@@ -287,8 +287,8 @@ private struct StatTile: View {
     }
 }
 
-private extension View {
-    /// The panel's groups: a flat fill with a hairline edge, like System Settings.
+extension View {
+    /// The panel's groups (Force Field's and Sync's): a flat fill with a hairline edge, like System Settings.
     func guardCard() -> some View {
         background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))

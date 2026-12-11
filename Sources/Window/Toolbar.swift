@@ -10,6 +10,7 @@ extension NSToolbarItem.Identifier {
     static let newTab = Self("newTab")
     static let share = Self("share")
     static let downloads = Self("downloads")
+    static let sync = Self("sync")
     /// Show or hide the tabs sidebar, and the divider the items after it line up with.
     static let tabSidebar = Self("tabSidebar")
     static let tabSidebarSeparator = Self("tabSidebarSeparator")
@@ -45,7 +46,8 @@ extension BrowserWindowController: NSToolbarDelegate {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .extensions, .share, .downloads, .newTab]
+        // Force Field and Sync side by side in one capsule; a space starts the next group.
+        [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .share, .downloads, .newTab]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .library, .tabSidebarSeparator]
@@ -164,6 +166,15 @@ extension BrowserWindowController: NSToolbarDelegate {
             extensionsWatch = ExtensionStore.shared.$installed.receive(on: DispatchQueue.main)
                 .sink { [weak item] list in item?.isHidden = list.isEmpty }
             return item
+        case .sync:
+            let item = symbolItem(id.rawValue, Self.syncSymbol(UfolioSync.shared.status), "Sync", #selector(showSync(_:)))
+            item.toolTip = "Ufolio Sync"
+            // The cloud says how Sync is doing: arrows while it syncs, a mark when it needs you.
+            syncWatch = UfolioSync.shared.$status.receive(on: DispatchQueue.main)
+                .sink { [weak item] status in
+                    item?.image = NSImage(systemSymbolName: Self.syncSymbol(status), accessibilityDescription: "Sync")
+                }
+            return item
         case .downloads:
             let item = NSToolbarItem(itemIdentifier: id)
             let button = DownloadsButton()
@@ -253,6 +264,25 @@ extension BrowserWindowController: NSToolbarDelegate {
 }
 
 extension BrowserWindowController {
+    static func syncSymbol(_ status: UfolioSync.Status) -> String {
+        switch status {
+        case .off, .upToDate: "arrow.triangle.2.circlepath.icloud"
+        case .syncing: "arrow.triangle.2.circlepath.icloud.fill"
+        default: "exclamationmark.icloud"
+        }
+    }
+
+    /// The Sync pop-up, under its button beside Force Field.
+    @objc func showSync(_ sender: Any?) {
+        guard let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .sync }) else { return }
+        if syncPopover.closeIfOpen() { return }
+        syncPopover.setSwiftUI(SyncPanel(onSettings: { [weak self] in
+            self?.syncPopover.performClose(nil)
+            SettingsWindow.show(.sync)
+        }))
+        syncPopover.show(relativeTo: item)
+    }
+
     /// The downloads pop-up, under the toolbar's downloads button.
     @objc func showDownloads(_ sender: Any?) {
         guard let anchor = (sender as? NSView) ?? window?.toolbar?.items.first(where: { $0.itemIdentifier == .downloads })?.view,

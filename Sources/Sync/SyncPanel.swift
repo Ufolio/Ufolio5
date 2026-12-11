@@ -1,0 +1,337 @@
+import AppKit
+import SwiftUI
+
+/// The Sync pop-up, from its toolbar button beside Force Field: whether Sync is on and up to date,
+/// your Macs, and what syncs. The same cards and type as the Force Field pop-up, so the two
+/// buttons read as a pair.
+struct SyncPanel: View {
+    @ObservedObject var sync = UfolioSync.shared
+    var onSettings: () -> Void = {}
+
+    @State private var typedCode = ""
+    @State private var wrongCode = false
+    @State private var turningOn = false
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 10) {
+            header
+            if !sync.isOn {
+                welcome
+            } else if sync.status == .needsCode {
+                pairing
+            } else if sync.status == .needsICloud {
+                iCloudMissing
+            } else {
+                devices
+                kinds
+            }
+            footer
+        }
+        .padding(14)
+        .frame(width: 340)
+        .animation(.smooth(duration: 0.26), value: sync.isOn)
+        .animation(.smooth(duration: 0.26), value: sync.status)
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            SyncBadge(status: sync.isOn ? sync.status : .off)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Ufolio Sync").font(.system(size: 14, weight: .semibold))
+                Text(sync.isOn ? sync.statusText : "Off")
+                    .font(.system(size: 12))
+                    .foregroundStyle(isProblem ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                    .lineLimit(2)
+                    .contentTransition(.opacity)
+            }
+            Spacer(minLength: 4)
+            if sync.isOn {
+                Button {
+                    Task { await sync.syncNow() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(width: 26, height: 26)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .background(Circle().fill(Color.primary.opacity(0.06)))
+                .disabled(sync.status == .syncing)
+                .help("Sync Now")
+                .accessibilityLabel("Sync Now")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .guardCard()
+    }
+
+    private var isProblem: Bool {
+        switch sync.status {
+        case .failed, .needsICloud, .needsCode, .paused: sync.isOn
+        default: false
+        }
+    }
+
+    // MARK: Off
+
+    private var welcome: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "lock.icloud.fill")
+                .font(.system(size: 38, weight: .regular))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.blue)
+                .padding(.top, 6)
+            Text("Your Ufolio on every Mac")
+                .font(.system(size: 15, weight: .semibold))
+            Text("Bookmarks, history, open tabs and settings, kept the same on all your Macs through your own iCloud Drive. Sealed with a key only your Macs have: no account, and no one else can read it.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                turningOn = true
+                Task { await sync.turnOn(); turningOn = false }
+            } label: {
+                Text(turningOn ? "Turning On…" : "Turn On Sync")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 3)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(turningOn)
+            .padding(.bottom, 2)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity)
+        .guardCard()
+        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+    }
+
+    // MARK: Needs a code or iCloud
+
+    private var pairing: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Pair this Mac", systemImage: "key.fill").font(.system(size: 13, weight: .semibold))
+            Text("Your other Macs already sync. Enter the pairing code shown in Ufolio Sync on one of them.")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                TextField("XXXX-XXXX-XXXX-XXXX", text: $typedCode)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 13, design: .monospaced))
+                    .onSubmit(pair)
+                Button("Pair", action: pair).disabled(typedCode.filter { $0.isLetter || $0.isNumber }.count < 16)
+            }
+            if wrongCode {
+                Text("That code doesn’t match. Check it on your other Mac.")
+                    .font(.system(size: 11)).foregroundStyle(.red)
+            }
+        }
+        .padding(12)
+        .guardCard()
+    }
+
+    private func pair() {
+        Task { wrongCode = !(await sync.pair(with: typedCode)) }
+    }
+
+    private var iCloudMissing: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("iCloud Drive is off", systemImage: "exclamationmark.icloud").font(.system(size: 13, weight: .semibold))
+            Text("Sync keeps its sealed files in your iCloud Drive. Turn it on in System Settings, then come back.")
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Open iCloud Settings…") {
+                if let url = URL(string: "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings") { NSWorkspace.shared.open(url) }
+            }
+        }
+        .padding(12)
+        .guardCard()
+    }
+
+    // MARK: Devices
+
+    private var devices: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionTitle("Your Macs")
+            if sync.devices.isEmpty {
+                Text("Turn on Sync on your other Macs with this pairing code: \(SyncLock.code ?? "…")")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 12).padding(.bottom, 10)
+            } else {
+                ForEach(sync.devices) { device in
+                    DeviceRow(device: device)
+                    if device.id != sync.devices.last?.id { Divider().padding(.leading, 50) }
+                }
+                .padding(.bottom, 4)
+            }
+        }
+        .guardCard()
+    }
+
+    // MARK: What syncs
+
+    private var kinds: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionTitle("Sync")
+            ForEach(SyncKind.allCases) { kind in
+                KindRow(kind: kind, isOn: Binding(get: { sync.syncs(kind) }, set: { sync.setSyncs(kind, $0) }))
+            }
+            KindRow(symbol: "key.fill", tint: .gray, title: "Passwords & AutoFill",
+                    detail: "Arrives with Ufolio’s password manager.", isOn: .constant(false))
+                .disabled(true)
+                .padding(.bottom, 4)
+        }
+        .guardCard()
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "lock.fill").font(.system(size: 10, weight: .semibold))
+            Text("End-to-end encrypted · AES-256")
+                .font(.system(size: 11))
+            Spacer()
+            Button(action: onSettings) {
+                Image(systemName: "gearshape").font(.system(size: 14))
+            }
+            .buttonStyle(.plain)
+            .help("Sync Settings")
+            .accessibilityLabel("Sync Settings")
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+    }
+}
+
+// MARK: Pieces
+
+/// The round badge at the top: a cloud whose arrows turn while syncing, and that says when
+/// something needs you.
+private struct SyncBadge: View {
+    let status: UfolioSync.Status
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Circle().fill(gradient)
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .symbolEffect(.rotate, options: .repeat(.continuous), isActive: status == .syncing && !reduceMotion)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .frame(width: 34, height: 34)
+        .shadow(color: tint.opacity(0.35), radius: 4, y: 1)
+        .accessibilityHidden(true)
+    }
+
+    private var symbol: String {
+        switch status {
+        case .off: "icloud"
+        case .syncing: "arrow.triangle.2.circlepath"
+        case .upToDate: "checkmark.icloud"
+        case .needsCode: "key.icloud"
+        default: "exclamationmark.icloud"
+        }
+    }
+
+    private var tint: Color {
+        switch status {
+        case .off: .gray
+        case .syncing, .upToDate: .blue
+        default: .orange
+        }
+    }
+
+    private var gradient: LinearGradient {
+        LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
+    }
+}
+
+private struct SectionTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
+    }
+}
+
+private struct DeviceRow: View {
+    let device: UfolioSync.Device
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: device.laptop ? "laptopcomputer" : "desktopcomputer")
+                .font(.system(size: 17))
+                .foregroundStyle(device.isThisMac ? AnyShapeStyle(.blue) : AnyShapeStyle(.secondary))
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(device.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var detail: String {
+        let tabs = device.tabs.count == 1 ? "1 tab" : "\(device.tabs.count) tabs"
+        if device.isThisMac { return "This Mac · \(tabs)" }
+        return "\(device.seen.formatted(.relative(presentation: .named))) · \(tabs)"
+    }
+}
+
+private struct KindRow: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    init(symbol: String, tint: Color, title: String, detail: String, isOn: Binding<Bool>) {
+        self.symbol = symbol; self.tint = tint; self.title = title; self.detail = detail; _isOn = isOn
+    }
+
+    init(kind: SyncKind, isOn: Binding<Bool>) {
+        let look: (String, Color) = switch kind {
+        case .bookmarks: ("book.fill", .blue)
+        case .history: ("clock.fill", .orange)
+        case .tabs: ("square.on.square.fill", .indigo)
+        case .settings: ("gearshape.fill", .gray)
+        }
+        self.init(symbol: look.0, tint: look.1, title: kind.title, detail: kind.detail, isOn: isOn)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 26, height: 26)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.gradient))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            Toggle("", isOn: $isOn).toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                .accessibilityLabel(title)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+    }
+}

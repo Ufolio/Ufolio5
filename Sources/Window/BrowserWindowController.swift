@@ -66,6 +66,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var blockCounts: [TabID: PageBlockCount] = [:]
     lazy var shieldPopover = ToolbarPopover()
     lazy var downloadsPopover = ToolbarPopover()
+    lazy var syncPopover = ToolbarPopover()
+    var syncWatch: AnyCancellable?
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
     private let favouritesAccessory = NSTitlebarAccessoryViewController()
     private let favourites = FavouritesBarModel()
