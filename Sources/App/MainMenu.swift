@@ -1,0 +1,75 @@
+import AppKit
+
+/// The menu bar, with Safari's shortcuts. Browser commands travel the responder chain to the
+/// front window's BrowserWindowController.
+@MainActor
+enum MainMenu {
+    static func make() -> NSMenu {
+        let main = NSMenu()
+        func menu(_ title: String, _ items: [NSMenuItem]) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: title)
+            items.forEach(sub.addItem)
+            item.submenu = sub
+            main.addItem(item)
+        }
+        func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command, tag: Int = 0) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            i.tag = tag
+            return i
+        }
+
+        menu("Ufolio Browser", [
+            item("About Ufolio Browser", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            .separator(),
+            item("Settings…", #selector(AppDelegate.showSettings(_:)), ","),
+            .separator(),
+            item("Hide Ufolio Browser", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            item("Show All", #selector(NSApplication.unhideAllApplications(_:))),
+            .separator(),
+            item("Quit Ufolio Browser", #selector(NSApplication.terminate(_:)), "q"),
+        ])
+        menu("File", [
+            item("New Window", #selector(AppDelegate.newWindow(_:)), "n"),
+            item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t"),
+            item("Open Location…", #selector(BrowserWindowController.openLocation(_:)), "l"),
+            .separator(),
+            item("Close Tab", #selector(BrowserWindowController.closeCurrentTab(_:)), "w"),
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
+        ])
+        menu("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ])
+        menu("View", [
+            item("Reload Page", #selector(BrowserWindowController.reloadPage(_:)), "r"),
+            .separator(),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+        ])
+        menu("History", [
+            item("Back", #selector(BrowserWindowController.goBack(_:)), "["),
+            item("Forward", #selector(BrowserWindowController.goForward(_:)), "]"),
+        ])
+        var windowItems: [NSMenuItem] = [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Zoom", #selector(NSWindow.performZoom(_:))),
+            .separator(),
+            item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "[", [.command, .shift]),
+            item("Show Next Tab", #selector(BrowserWindowController.nextTab(_:)), "]", [.command, .shift]),
+            .separator(),
+        ]
+        for n in 1...9 {
+            windowItems.append(item(n == 9 ? "Last Tab" : "Tab \(n)", #selector(BrowserWindowController.selectTabByNumber(_:)), "\(n)", tag: n))
+        }
+        menu("Window", windowItems)
+        NSApp.windowsMenu = main.items.last?.submenu
+        return main
+    }
+}

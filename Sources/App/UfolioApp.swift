@@ -13,15 +13,25 @@ enum UfolioApp {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var window: NSWindow?
+    private var windows: [BrowserWindowController] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = "Ufolio Browser"
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        self.window = window
+        Prefs.register()
+        NSApp.mainMenu = MainMenu.make()
+        newWindow(nil)
     }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { newWindow(nil) }
+        return true
+    }
+
+    @objc func newWindow(_ sender: Any?) {
+        let controller = BrowserWindowController()
+        controller.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
+        windows.append(controller)
+        controller.showWindow(nil)
+    }
+
+    @objc func showSettings(_ sender: Any?) {}   // Task 6
 }
