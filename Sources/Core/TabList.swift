@@ -66,6 +66,12 @@ final class TabList {
         for i in tabs.indices where set.contains(tabs[i].id) { tabs[i].isSuspended = true }
     }
 
+    /// Settings › Tabs › Automatically close tabs: tabs you haven't looked at for `after` seconds.
+    /// Never the tab in front.
+    func unseenTabs(now: Date, after: TimeInterval) -> [TabID] {
+        tabs.filter { $0.id != selectedID && now.timeIntervalSince($0.lastSelected) >= after }.map(\.id)
+    }
+
     /// Tabs whose web views can be let go: not selected, not among the `keepRecent` most recently
     /// selected, idle for at least `idleAfter` seconds, and not already suspended.
     func suspendCandidates(now: Date, keepRecent: Int, idleAfter: TimeInterval) -> [TabID] {

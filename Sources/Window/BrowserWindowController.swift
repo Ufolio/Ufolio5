@@ -656,8 +656,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Lets go of the web views of tabs nobody has looked at for a while (Settings › Memory Saver
     /// and its minutes, as in Ufolio2). The tab keeps its place, title and scroll position.
     func sleepIdleTabs() {
+        closeUnseenTabs()
         guard let idle = TabSleepPolicy.idleAfter(minutes: UserDefaults.standard.double(forKey: Prefs.tabSleepMinutes)) else { return }
         sleepTabs(keepRecent: TabSleepPolicy.keepRecent, idleAfter: idle)
+    }
+
+    /// Settings › Tabs › Automatically close tabs (checked each minute, with tab sleeping).
+    /// Tabs playing sound and the floating tab are left open.
+    private func closeUnseenTabs() {
+        guard let after = TabAutoClose.after(Prefs.string(Prefs.autoCloseTabs)) else { return }
+        for id in tabs.unseenTabs(now: Date(), after: after) where id != floatingTab {
+            if let webView = container.webView(for: id), (webView.value(forKey: "_isPlayingAudio") as? Bool) == true { continue }
+            closeTab(id)
+        }
     }
 
     /// The Mac is short of memory: only the last few tabs stay awake (as Ufolio2 did).

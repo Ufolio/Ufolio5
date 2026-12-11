@@ -156,6 +156,7 @@ enum SyncEngine {
         Prefs.hideCookieBanners, Prefs.autoRejectCookies, Prefs.collapseAdSpace, Prefs.historyRetention,
         Prefs.warnHTTP, Prefs.fraudWarning, Prefs.blockPopups, Prefs.deAMP, Prefs.debounceLinks,
         Prefs.preloadPages, Prefs.autoPictureInPicture, Prefs.homepage, Prefs.newTabPage, Prefs.newWindowPage,
+        Prefs.smoothText, Prefs.privateSearchEngine, Prefs.privateSearchSame, Prefs.autoCloseTabs,
     ]
 
     // MARK: This Mac → records

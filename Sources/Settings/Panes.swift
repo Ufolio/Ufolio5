@@ -158,6 +158,7 @@ struct TabsPane: View {
     @AppStorage(Prefs.commandClickTabs) private var commandClick = true
     @AppStorage(Prefs.newTabsActive) private var newActive = false
     @AppStorage(Prefs.commandNumberTabs) private var commandNumber = true
+    @AppStorage(Prefs.autoCloseTabs) private var autoClose = "manually"
 
     var body: some View {
         SettingsPage(pane: .tabs) {
@@ -167,8 +168,11 @@ struct TabsPane: View {
                     Text("Automatically").tag("automatic")
                     Text("Always").tag("always")
                 }
+                Picker("Automatically close tabs", selection: $autoClose) {
+                    ForEach(TabAutoClose.choices, id: \.tag) { Text($0.title).tag($0.tag) }
+                }
             } footer: {
-                Text("Automatically: a page that asks for a small window of its own (a sign-in pop-up, say) gets one; everything else opens in a tab.")
+                Text("Automatically: a page that asks for a small window of its own (a sign-in pop-up, say) gets one; everything else opens in a tab. Tabs closed automatically are kept in Recently Closed.")
                     .foregroundStyle(.secondary)
             }
             Section {
