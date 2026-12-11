@@ -102,7 +102,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     init(open urls: [URL?] = [nil], isPrivate: Bool = false, profile: UUID = Profiles.personalID) {
         self.isPrivate = isPrivate
-        space = ProfileSpace.space(for: isPrivate ? Profiles.personalID : profile)
+        // A profile deleted meanwhile (a menu left open, say) means Personal, never a fresh folder for it.
+        let known = Profiles.profile(profile) != nil ? profile : Profiles.personalID
+        space = ProfileSpace.space(for: isPrivate ? Profiles.personalID : known)
         privateStore = isPrivate ? .nonPersistent() : nil
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
