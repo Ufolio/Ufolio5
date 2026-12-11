@@ -70,6 +70,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
     private let favouritesAccessory = NSTitlebarAccessoryViewController()
     private let favourites = FavouritesBarModel()
+    private var warmTimer: Timer?
+
+    /// Opens connections (name lookup and secure handshake) to the first six Favourites ahead of
+    /// a click, through WebKit's own network session: a page then starts loading straight away.
+    /// Only connections, not the pages: six loaded pages would hold hundreds of megabytes.
+    func warmFavourites() {
+        guard Prefs.bool(Prefs.preloadPages), let webView = selectedWebView ?? container.webViews.values.first else { return }
+        let selector = NSSelectorFromString("_preconnectToServer:")
+        guard webView.responds(to: selector) else { return }
+        for mark in BookmarkStore.shared.items.lazy.filter({ $0.folder == nil }).prefix(6) {
+            webView.perform(selector, with: mark.url as NSURL)
+        }
+    }
 
     init(open urls: [URL?] = [nil]) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -110,7 +123,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         favourites.onOpen = { [weak self] url, newTab in
             if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
         }
+        favourites.onRest = { [weak self] url in
+            guard let self else { return }
+            if let url { self.headStart.preload(url, size: self.container.bounds.size) } else { self.headStart.discard() }
+        }
         favouritesAccessory.view = FavouritesBar.makeView(favourites)
+        // The first six Favourites' connections are kept open, so they start loading at once.
+        warmTimer = Timer.scheduledTimer(withTimeInterval: 240, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.warmFavourites() }
+        }
+        warmTimer?.tolerance = 30
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.warmFavourites() }
         favouritesAccessory.layoutAttribute = .bottom
         window.addTitlebarAccessoryViewController(favouritesAccessory)
         tabBarAccessory.view = tabBar
@@ -560,6 +583,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         sleepTimer?.invalidate()
+        warmTimer?.invalidate()
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if layout == .side, !sidebarItem.isCollapsed {
             UserDefaults.standard.set(Double(sidebar.view.frame.width), forKey: Prefs.sideTabsWidth)

@@ -9,6 +9,8 @@ final class FavouritesBarModel: ObservableObject {
     enum Anchor: Equatable { case centre(CGFloat), leading(CGFloat) }
     @Published var anchor: Anchor = .centre(0)
     var onOpen: (URL, Bool) -> Void = { _, _ in }
+    /// The pointer rests on a favourite (nil: it left): Head Start loads it ahead.
+    var onRest: (URL?) -> Void = { _ in }
 }
 
 @MainActor
@@ -41,7 +43,7 @@ private struct FavouritesBarView: View {
                         Text("Press ⌘D to add a page to Favourites")
                             .font(.system(size: 11.5)).foregroundStyle(.tertiary).padding(.horizontal, 8)
                     }
-                    ForEach(marks) { mark in Chip(bookmark: mark, open: model.onOpen) }
+                    ForEach(marks) { mark in Chip(bookmark: mark, open: model.onOpen, rest: model.onRest) }
                     ForEach(store.folders, id: \.self) { folder in
                         FolderChip(folder: folder, marks: store.items.filter { $0.folder == folder }, open: model.onOpen)
                     }
@@ -83,8 +85,10 @@ private struct SiteIcon: View {
 private struct Chip: View {
     let bookmark: Bookmark
     let open: (URL, Bool) -> Void
+    let rest: (URL?) -> Void
     @State private var hovering = false
     @State private var editing = false
+    @State private var resting: Task<Void, Never>?
 
     var body: some View {
         HStack(spacing: 5) {
@@ -95,7 +99,19 @@ private struct Chip: View {
         .frame(height: 24)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(hovering ? 0.08 : 0)))
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            hovering = inside
+            resting?.cancel()
+            if inside {
+                let url = bookmark.url
+                resting = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(250))   // resting on it, not passing over
+                    if !Task.isCancelled { rest(url) }
+                }
+            } else {
+                rest(nil)
+            }
+        }
         .onTapGesture { open(bookmark.url, NSEvent.modifierFlags.contains(.command)) }
         .help("\(bookmark.title)\n\(bookmark.url.absoluteString)")
         .accessibilityElement(children: .ignore)
