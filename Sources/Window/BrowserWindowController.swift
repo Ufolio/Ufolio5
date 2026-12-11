@@ -104,6 +104,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         sidebar.onOpenPage = { [weak self] url, newTab in
             if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
         }
+        sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
         sidebar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
         // The Favourites bar first, so it sits above the tabs (as Safari's).
         favourites.onOpen = { [weak self] url, newTab in

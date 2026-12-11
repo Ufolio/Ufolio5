@@ -13,18 +13,19 @@ struct SidebarLibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: showingHistory) {
-                Text("Bookmarks").tag(false)
-                Text("History").tag(true)
+            // One column: the switch and the search field the same width, on the same edges as
+            // the rows below, as in Finder's and Music's sidebars.
+            VStack(spacing: 8) {
+                FullWidthSegments(labels: ["Bookmarks", "History"],
+                                  selection: Binding(get: { showingHistory.wrappedValue ? 1 : 0 },
+                                                     set: { showingHistory.wrappedValue = $0 == 1 }))
+                    .frame(height: 24)
+                SidebarSearchField(text: $model.search)
+                    .frame(height: 28)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
             .padding(.bottom, 6)
-            SidebarSearchField(text: $model.search)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 4)
             List {
                 if model.place == .history { history } else { bookmarks }
             }
@@ -102,5 +103,34 @@ private struct SidebarLibraryRow: View {
                 NSPasteboard.general.setString(url.absoluteString, forType: .string)
             }
         }
+    }
+}
+
+/// The system segmented control with equal segments across the full width (SwiftUI's segmented
+/// picker keeps to its content's width).
+private struct FullWidthSegments: NSViewRepresentable {
+    let labels: [String]
+    @Binding var selection: Int
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: context.coordinator,
+                                         action: #selector(Coordinator.changed(_:)))
+        control.segmentDistribution = .fillEqually
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        if control.selectedSegment != selection { control.selectedSegment = selection }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+
+    @MainActor final class Coordinator: NSObject {
+        var selection: Binding<Int>
+        init(selection: Binding<Int>) { self.selection = selection }
+        @objc func changed(_ sender: NSSegmentedControl) { selection.wrappedValue = sender.selectedSegment }
     }
 }

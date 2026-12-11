@@ -7,6 +7,11 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     var onSelect: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
     var onMove: (TabID, Int) -> Void = { _, _ in }
+    var onNewTab: () -> Void = {}
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        tableView.makeView(withIdentifier: .init("TabRowView"), owner: nil) as? TabRowView ?? TabRowView()
+    }
 
     private let table = NSTableView()
     private var tabs: [TabState] = []
@@ -18,8 +23,12 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         let column = NSTableColumn(identifier: .init("tab"))
         table.addTableColumn(column)
         table.headerView = nil
-        table.style = .sourceList
-        table.rowHeight = 30
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .regular
+        table.rowHeight = 36
+        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.focusRingType = .none
         table.dataSource = self
         table.delegate = self
         table.registerForDraggedTypes([Self.dragType])
@@ -28,13 +37,29 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        tabsView = scroll
+        scroll.automaticallyAdjustsContentInsets = false   // it starts below the toolbar already
+        // "+ New Tab" above the tabs, then the tabs.
+        let newTab = NewTabRow { [weak self] in self?.onNewTab() }
+        let tabs = NSView()
+        for v in [newTab, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; tabs.addSubview(v) }
+        NSLayoutConstraint.activate([
+            // Below the toolbar: the window's content runs up under it.
+            newTab.topAnchor.constraint(equalTo: tabs.safeAreaLayoutGuide.topAnchor, constant: 6),
+            newTab.leadingAnchor.constraint(equalTo: tabs.leadingAnchor),
+            newTab.trailingAnchor.constraint(equalTo: tabs.trailingAnchor),
+            newTab.heightAnchor.constraint(equalToConstant: 36),
+            scroll.topAnchor.constraint(equalTo: newTab.bottomAnchor, constant: 2),
+            scroll.leadingAnchor.constraint(equalTo: tabs.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: tabs.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: tabs.bottomAnchor),
+        ])
+        tabsView = tabs
         let holder = NSView()
         holder.wantsLayer = true
         holder.layer?.masksToBounds = true   // the panels slide in from the edge
-        scroll.frame = holder.bounds
-        scroll.autoresizingMask = [.width, .height]
-        holder.addSubview(scroll)
+        tabs.frame = holder.bounds
+        tabs.autoresizingMask = [.width, .height]
+        holder.addSubview(tabs)
         view = holder
     }
 
@@ -164,16 +189,18 @@ final class TabRow: NSTableCellView {
         for v in [icon, title, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         textField = title
         imageView = icon
-        // As Finder's sidebar: a 16-point icon, 6 points before the name.
+        title.font = .systemFont(ofSize: 13)
+        title.textColor = .labelColor
+        // A 16-point icon, 8 points before the name, inside the row's rounded highlight.
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + 12),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 16),
             icon.heightAnchor.constraint(equalToConstant: 16),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             close.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
-            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(TabRowView.inset + 10)),
             close.centerYAnchor.constraint(equalTo: centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: 16),
         ])
@@ -193,7 +220,96 @@ final class TabRow: NSTableCellView {
         tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(tracking!)
     }
-    override func mouseEntered(with event: NSEvent) { close.isHidden = false }
-    override func mouseExited(with event: NSEvent) { close.isHidden = true }
+    private var hovering = false
+    var isSelectedTab = false { didSet { if isSelectedTab != oldValue { update() } } }
+    private func update() {
+        close.isHidden = !(hovering || isSelectedTab)
+        title.font = .systemFont(ofSize: 13, weight: isSelectedTab ? .semibold : .regular)
+    }
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true; update()
+        (superview as? TabRowView)?.hovering = true
+    }
+    override func mouseExited(with event: NSEvent) {
+        hovering = false; update()
+        (superview as? TabRowView)?.hovering = false
+    }
     @objc private func closeTab() { if let id { onClose(id) } }
+}
+
+/// A tab's row: a soft rounded highlight when selected (a fainter one under the pointer), never
+/// the accent colour, as Safari's tabs in its sidebar.
+final class TabRowView: NSTableRowView {
+    static let inset: CGFloat = 8
+    var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        identifier = .init("TabRowView")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isEmphasized: Bool { get { false } set {} }
+    override var isSelected: Bool {
+        // Not view(atColumn:): it asserts while the table is still building the row.
+        didSet { subviews.lazy.compactMap { $0 as? TabRow }.first?.isSelectedTab = isSelected }
+    }
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        (subview as? TabRow)?.isSelectedTab = isSelected
+    }
+
+    private var shape: NSBezierPath {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: Self.inset, dy: 0), xRadius: 10, yRadius: 10)
+    }
+    override func drawSelection(in dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(0.11).setFill()
+        shape.fill()
+    }
+    override func drawBackground(in dirtyRect: NSRect) {
+        guard hovering, !isSelected else { return }
+        NSColor.labelColor.withAlphaComponent(0.05).setFill()
+        shape.fill()
+    }
+}
+
+/// "+ New Tab" at the top of the tabs.
+final class NewTabRow: NSView {
+    private let action: () -> Void
+    private var hovering = false { didSet { needsDisplay = true } }
+
+    init(action: @escaping () -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        let plus = NSImageView(image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil)!)
+        plus.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+        plus.contentTintColor = .secondaryLabelColor
+        let label = NSTextField(labelWithString: "New Tab")
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = .secondaryLabelColor
+        for v in [plus, label] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            plus.centerXAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + 20),
+            plus.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + 36),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("New Tab")
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovering else { return }
+        NSColor.labelColor.withAlphaComponent(0.05).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: TabRowView.inset, dy: 0), xRadius: 10, yRadius: 10).fill()
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+    }
+    override func accessibilityPerformPress() -> Bool { action(); return true }
 }
