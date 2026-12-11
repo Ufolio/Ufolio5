@@ -1,3 +1,4 @@
+import ObjectiveC
 import WebKit
 
 /// The one place a web view's configuration is made, and where the ad blocker and the
@@ -6,6 +7,18 @@ import WebKit
 enum WebViewFactory {
     static func make(configuration: WKWebViewConfiguration? = nil) -> WKWebView {
         let config = configuration ?? WKWebViewConfiguration()
+        // Websites are told this is the Mac's current Safari (it is the same engine). Without it,
+        // Google and others served their old basic pages, with grey 2000s-style buttons, and some
+        // sites turned the browser away.
+        config.applicationNameForUserAgent = "Version/\(safariVersion) Safari/605.1.15"
+        config.defaultWebpagePreferences.preferredContentMode = .desktop
+        // Pages get the Mac's own fonts, not ones you installed, as in Safari: installed fonts are a
+        // fingerprint, and handing them to each new page process froze the window as tabs opened.
+        let noUserFonts = NSSelectorFromString("_setShouldAllowUserInstalledFonts:")
+        if let method = class_getInstanceMethod(type(of: config.preferences), noUserFonts) {
+            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+            unsafeBitCast(method_getImplementation(method), to: Setter.self)(config.preferences, noUserFonts, false)
+        }
         config.preferences.isElementFullscreenEnabled = true
         config.allowsAirPlayForMediaPlayback = true
         apply(config.preferences)
@@ -19,6 +32,13 @@ enum WebViewFactory {
         if zoom > 0 { webView.pageZoom = zoom }
         return webView
     }
+
+    /// The Safari on this Mac ("26.1"), read once, so the browser keeps up as macOS updates.
+    private static let safariVersion: String = {
+        let info = NSDictionary(contentsOfFile: "/Applications/Safari.app/Contents/Info.plist")
+        let parts = (info?["CFBundleShortVersionString"] as? String ?? "").split(separator: ".").prefix(2)
+        return parts.count == 2 ? parts.joined(separator: ".") : "26.1"
+    }()
 
     /// Settings › Privacy & Security and Advanced, for a page's preferences (new and open pages).
     static func apply(_ preferences: WKPreferences) {
