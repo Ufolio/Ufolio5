@@ -117,14 +117,31 @@ struct ForceFieldPanel: View {
 
     // MARK: Readings
 
+    /// "0 KB", not "Zero KB" (the formatter's word for nothing).
+    private static let bytes: ByteCountFormatter = {
+        let f = ByteCountFormatter()
+        f.countStyle = .file
+        f.allowsNonnumericFormatting = false
+        return f
+    }()
+
+    /// The start of an hour as this Mac writes times: "21:00", or "9 pm".
+    private static func hour(_ date: Date) -> String {
+        let start = Calendar.current.dateInterval(of: .hour, for: date)?.start ?? date
+        let twelveHour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") ?? false
+        return twelveHour ? start.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated)))
+                          : start.formatted(date: .omitted, time: .shortened)
+    }
+
     private var tiles: some View {
-        let saved = Double(page.count) * 20_000   // about 20 KB per blocked ad or tracker
+        // About 20 KB per blocked ad or tracker, over today (one page's alone was usually nothing).
+        let saved = Double(stats.today) * 20_000
         return HStack(spacing: 8) {
             StatTile(title: "This page", badge: "Live", value: page.count.formatted(),
                      detail: "\(counted(page.ads, "ad")) · \(counted(page.trackers, "tracker"))")
             StatTile(title: "Today", value: stats.today.formatted(), sparkline: Array(stats.hourly.suffix(12)))
-            StatTile(title: "Saved", value: ByteCountFormatter.string(fromByteCount: Int64(saved), countStyle: .file),
-                     meter: min(1, saved / 2_000_000))
+            StatTile(title: "Saved today", value: Self.bytes.string(fromByteCount: Int64(saved)),
+                     meter: min(1, saved / 20_000_000))
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
@@ -154,8 +171,8 @@ struct ForceFieldPanel: View {
             .accessibilityLabel("\(total) blocked in the last 24 hours")
             HStack {
                 // "Yesterday, 7 pm" ("Thu, 19" read as a date).
-                Text(Calendar.current.isDateInToday(start) ? start.formatted(.dateTime.hour())
-                                                           : "Yesterday, \(start.formatted(.dateTime.hour()))")
+                // "Yesterday, 21:00" or "Yesterday, 9 pm", as the Mac tells the time (a bare "21" read as a date).
+                Text(Calendar.current.isDateInToday(start) ? Self.hour(start) : "Yesterday, \(Self.hour(start))")
                 Spacer()
                 Text("Now")
             }
