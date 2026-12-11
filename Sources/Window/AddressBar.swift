@@ -205,7 +205,11 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         if let picked, let row = items.firstIndex(of: picked) { table.selectRowIndexes([row], byExtendingSelection: false) }
         guard let shape = anchor ?? field, let window = shape.window else { return }
         let rect = window.convertToScreen(shape.convert(shape.bounds, to: nil))
-        let height = CGFloat(items.count) * (table.rowHeight + 2) + 8
+        // Measured from the table itself: its inset style pads above and below the rows, which
+        // a sum of row heights left out, cutting the last suggestion off.
+        guard !items.isEmpty else { hide(); return }
+        let rows = table.rect(ofRow: items.count - 1).maxY + table.rect(ofRow: 0).minY
+        let height = ceil(rows) + 8
         // At least wide enough to read (the field in the sidebar is narrow).
         panel.setFrame(NSRect(x: rect.minX, y: rect.minY - height - 6, width: max(rect.width, 460), height: height), display: true)
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
