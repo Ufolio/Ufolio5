@@ -85,6 +85,7 @@ extension BrowserWindowController: NSToolbarDelegate {
             addressField.isBezeled = true
             addressField.drawsBackground = true
             addressField.focusRingType = .default
+            addressField.capsuleDrawsFocus = false
             addressField.translatesAutoresizingMaskIntoConstraints = true
             addressField.onEditingChange = { _ in }
             if #available(macOS 26.0, *) {
@@ -92,6 +93,7 @@ extension BrowserWindowController: NSToolbarDelegate {
                 addressField.drawsBackground = false
                 addressField.translatesAutoresizingMaskIntoConstraints = false
                 addressField.focusRingType = .none   // the capsule shows the focus instead, as Safari's
+                addressField.capsuleDrawsFocus = true
                 let holder = NSView()
                 holder.addSubview(addressField)
                 // Focus: a soft accent ring round the whole capsule, not a box round the text.
@@ -209,6 +211,7 @@ extension BrowserWindowController: NSToolbarDelegate {
         addressField.isBezeled = false
         addressField.drawsBackground = false
         addressField.focusRingType = .none
+        addressField.capsuleDrawsFocus = true
         addressField.onEditingChange = { [weak self, weak ring] editing in
             guard let ring else { return }
             ring.effectiveAppearance.performAsCurrentDrawingAppearance {
