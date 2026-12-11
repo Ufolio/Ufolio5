@@ -1,0 +1,177 @@
+import AppKit
+import SwiftUI
+
+/// The Favourites bar under the toolbar (View › Show Favourites Bar, ⇧⌘B): your Favourites, then
+/// your folders as menus. Centred under the address bar with tabs along the top; starting under
+/// Back and Forward with tabs down the side.
+@MainActor
+final class FavouritesBarModel: ObservableObject {
+    enum Anchor: Equatable { case centre(CGFloat), leading(CGFloat) }
+    @Published var anchor: Anchor = .centre(0)
+    var onOpen: (URL, Bool) -> Void = { _, _ in }
+}
+
+@MainActor
+enum FavouritesBar {
+    static let height: CGFloat = 30
+
+    static func makeView(_ model: FavouritesBarModel) -> NSView {
+        let host = NSHostingView(rootView: FavouritesBarView(model: model, store: BookmarkStore.shared))
+        host.sizingOptions = []
+        host.frame.size.height = height
+        return host
+    }
+}
+
+private struct FavouritesBarView: View {
+    @ObservedObject var model: FavouritesBarModel
+    @ObservedObject var store: BookmarkStore
+    @State private var rowWidth: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let lead: CGFloat = switch model.anchor {
+            case .centre(let x): max(0, min(x - rowWidth / 2, geo.size.width - rowWidth))
+            case .leading(let x): max(0, min(x - 6, geo.size.width - rowWidth))
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    let marks = store.items.filter { $0.folder == nil }
+                    if marks.isEmpty && store.folders.isEmpty {
+                        Text("Press ⌘D to add a page to Favourites")
+                            .font(.system(size: 11.5)).foregroundStyle(.tertiary).padding(.horizontal, 8)
+                    }
+                    ForEach(marks) { mark in Chip(bookmark: mark, open: model.onOpen) }
+                    ForEach(store.folders, id: \.self) { folder in
+                        FolderChip(folder: folder, marks: store.items.filter { $0.folder == folder }, open: model.onOpen)
+                    }
+                }
+                .fixedSize()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+                .padding(.leading, lead)
+                .frame(height: geo.size.height)
+            }
+            .scrollDisabled(rowWidth <= geo.size.width)
+        }
+        .frame(height: FavouritesBar.height)
+        .padding(.bottom, 2)
+    }
+}
+
+/// A bookmark's small icon: this session's, else the start page's saved one (fetched if needed).
+private struct SiteIcon: View {
+    let url: URL
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high)
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+            } else {
+                Image(systemName: "globe").resizable().foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 14, height: 14)
+        .task(id: url) {
+            image = Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url)
+            if image == nil { TileIcons.shared.load(url) { image = TileIcons.shared.icon(for: url) } }
+        }
+    }
+}
+
+private struct Chip: View {
+    let bookmark: Bookmark
+    let open: (URL, Bool) -> Void
+    @State private var hovering = false
+    @State private var editing = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            SiteIcon(url: bookmark.url)
+            Text(bookmark.title).font(.system(size: 12)).lineLimit(1).frame(maxWidth: 150, alignment: .leading).fixedSize()
+        }
+        .padding(.horizontal, 7)
+        .frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture { open(bookmark.url, NSEvent.modifierFlags.contains(.command)) }
+        .help("\(bookmark.title)\n\(bookmark.url.absoluteString)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(bookmark.title)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open(bookmark.url, false) }
+        .contextMenu {
+            Button("Open in New Tab") { open(bookmark.url, true) }
+            Button("Copy Address") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(bookmark.url.absoluteString, forType: .string)
+            }
+            Divider()
+            Button("Edit…") { editing = true }
+            Button("Delete") { BookmarkStore.shared.remove(bookmark) }
+        }
+        .popover(isPresented: $editing, arrowEdge: .bottom) { EditBookmarkForm(bookmark: bookmark) }
+    }
+}
+
+private struct FolderChip: View {
+    let folder: String
+    let marks: [Bookmark]
+    let open: (URL, Bool) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(marks) { mark in Button(mark.title) { open(mark.url, NSEvent.modifierFlags.contains(.command)) } }
+            if marks.isEmpty { Text("Empty") }
+            if marks.count > 1 {
+                Divider()
+                Button("Open in New Tabs") { marks.forEach { open($0.url, true) } }
+            }
+        } label: {
+            Label(folder, systemImage: "folder").font(.system(size: 12))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .padding(.horizontal, 7)
+        .frame(height: 24)
+    }
+}
+
+/// Name and address, in a popover from the bar.
+struct EditBookmarkForm: View {
+    let bookmark: Bookmark
+    @State private var title: String
+    @State private var address: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(bookmark: Bookmark) {
+        self.bookmark = bookmark
+        _title = State(initialValue: bookmark.title)
+        _address = State(initialValue: bookmark.url.absoluteString)
+    }
+
+    private var url: URL? { AddressInput.isAddress(address) ? AddressInput.resolve(address, search: Prefs.searchURL(for:)) : nil }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 12) {
+            Form {
+                TextField("Name", text: $title)
+                TextField("Address", text: $address)
+            }
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    if let url { BookmarkStore.shared.update(bookmark.id, title: title, url: url) }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(url == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 360)
+    }
+}

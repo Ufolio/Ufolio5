@@ -51,6 +51,8 @@ enum MainMenu {
         menu("View", [
             item("Reload Page", #selector(BrowserWindowController.reloadPage(_:)), "r"),
             .separator(),
+            item("Show Favourites Bar", #selector(AppDelegate.toggleFavouritesBar(_:)), "b", [.command, .shift]),
+            .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
         menu("History", [

@@ -115,6 +115,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         memoryWatch = source
     }
 
+    /// Show or Hide Favourites Bar, as Safari words it.
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleFavouritesBar(_:)) {
+            item.title = Prefs.bool(Prefs.showBookmarkBar) ? "Hide Favourites Bar" : "Show Favourites Bar"
+        }
+        return true
+    }
+    @objc func toggleFavouritesBar(_ sender: Any?) {
+        UserDefaults.standard.set(!Prefs.bool(Prefs.showBookmarkBar), forKey: Prefs.showBookmarkBar)
+    }
     @objc func showAllHistory(_ sender: Any?) { LibraryWindow.show(.history) }
     @objc func showAllBookmarks(_ sender: Any?) { LibraryWindow.show(.favourites) }
     @objc func newWindow(_ sender: Any?) { openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)]) }

@@ -65,6 +65,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let p = NSPopover(); p.behavior = .transient; return p
     }()
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
+    private let favouritesAccessory = NSTitlebarAccessoryViewController()
+    private let favourites = FavouritesBarModel()
 
     init(open urls: [URL?] = [nil]) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
@@ -97,6 +99,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         sidebar.onSelect = { [weak self] in self?.select($0) }
         sidebar.onClose = { [weak self] in self?.closeTab($0) }
         sidebar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
+        // The Favourites bar first, so it sits above the tabs (as Safari's).
+        favourites.onOpen = { [weak self] url, newTab in
+            if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
+        }
+        favouritesAccessory.view = FavouritesBar.makeView(favourites)
+        favouritesAccessory.layoutAttribute = .bottom
+        window.addTitlebarAccessoryViewController(favouritesAccessory)
         tabBarAccessory.view = tabBar
         tabBarAccessory.layoutAttribute = .bottom
         tabBar.frame.size.height = tabBar.intrinsicContentSize.height
@@ -105,14 +114,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         installToolbar()
         applyLayout(TabLayout.current())
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyPagePreferences() }
+            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyPagePreferences(); self?.placeFavourites() }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.placeFavourites() }
         }
         applyPagePreferences()
         // The sidebar's width is kept as you drag it (not only when the window closes, so a
         // crash or a new window doesn't lose it).
         NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.sidebarResized() }
+            MainActor.assumeIsolated { self?.sidebarResized(); self?.placeFavourites() }
         }
+        placeFavourites()
         for url in urls { openTab(url, select: true) }
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sleepIdleTabs() }
@@ -484,6 +497,31 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         tabs.markSuspended([id])
         observations[id] = nil
         container.remove(id)
+    }
+
+    /// Shows or hides the Favourites bar and lines it up with the toolbar: centred under the
+    /// address bar, or (tabs down the side) starting under Back and Forward. After the toolbar
+    /// has laid itself out for the new size.
+    func placeFavourites() {
+        let shown = Prefs.bool(Prefs.showBookmarkBar)
+        if favouritesAccessory.isHidden == shown { favouritesAccessory.isHidden = !shown }
+        guard shown else { return }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let toolbar = self.window?.toolbar else { return }
+                func frame(_ id: NSToolbarItem.Identifier) -> NSRect? {
+                    guard let view = toolbar.items.first(where: { $0.itemIdentifier == id })?.view, view.window != nil else { return nil }
+                    return view.convert(view.bounds, to: nil)
+                }
+                // Back and Forward have no view of their own (image items in a group): they sit
+                // at the sidebar's edge, so the bar starts there.
+                let sidebarEdge = self.sidebar.view.convert(self.sidebar.view.bounds, to: nil).maxX
+                let anchor: FavouritesBarModel.Anchor? = self.layout == .side
+                    ? .leading(sidebarEdge + 6)
+                    : frame(.address).map { .centre($0.midX) }
+                if let anchor, anchor != self.favourites.anchor { self.favourites.anchor = anchor }
+            }
+        }
     }
 
     private func sidebarResized() {
