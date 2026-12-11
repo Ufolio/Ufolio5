@@ -312,6 +312,12 @@ private struct EditBookmark: View {
     }
 }
 
+/// History since then, and the tabs closed since then (the start page would still show them).
+@MainActor private func clearHistory(since start: Date) {
+    HistoryStore.shared.clear(since: start)
+    RecentlyClosed.shared.clear(since: start)
+}
+
 private struct HistoryList: View {
     @ObservedObject var model: LibraryModel
     @State private var clearing = false
@@ -360,12 +366,12 @@ private struct HistoryList: View {
             }
         }
         .confirmationDialog("Clear History", isPresented: $clearing) {
-            Button("The Last Hour") { HistoryStore.shared.clear(since: Date(timeIntervalSinceNow: -3600)) }
-            Button("Today") { HistoryStore.shared.clear(since: Calendar.current.startOfDay(for: Date())) }
+            Button("The Last Hour") { clearHistory(since: Date(timeIntervalSinceNow: -3600)) }
+            Button("Today") { clearHistory(since: Calendar.current.startOfDay(for: Date())) }
             Button("Today and Yesterday") {
-                HistoryStore.shared.clear(since: Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!)
+                clearHistory(since: Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!)
             }
-            Button("All History", role: .destructive) { HistoryStore.shared.clear(); PrivacyLog.shared.clear() }
+            Button("All History", role: .destructive) { HistoryStore.shared.clear(); PrivacyLog.shared.clear(); RecentlyClosed.shared.clear() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Pages you visited are removed from History, and from your other Macs if Sync is on. Cookies and website data stay.")

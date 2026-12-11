@@ -79,7 +79,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard Prefs.bool(Prefs.preloadPages), let webView = selectedWebView ?? container.webViews.values.first else { return }
         let selector = NSSelectorFromString("_preconnectToServer:")
         guard webView.responds(to: selector) else { return }
-        for mark in BookmarkStore.shared.items.lazy.filter({ $0.folder == nil }).prefix(6) {
+        for mark in BookmarkStore.shared.favourites.prefix(6) {
             webView.perform(selector, with: mark.url as NSURL)
         }
     }
@@ -255,8 +255,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func closeTab(_ id: TabID) {
         if floatingTab == id { floatingTab = nil }
-        if let webView = container.webView(for: id), let url = webView.url {
-            RecentlyClosed.shared.add(url, title: webView.title ?? "")
+        // A sleeping tab has no page, only its saved address and title.
+        let state = tabs.tabs.first { $0.id == id }
+        if let url = container.webView(for: id)?.url ?? state?.url {
+            RecentlyClosed.shared.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
         }
         ExtensionEvents.tabClosed(id, in: self)
         extensionTabs[id] = nil

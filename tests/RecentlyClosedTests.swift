@@ -18,4 +18,11 @@ func registerRecentlyClosedTests() {
         let tab = r.popLatest()
         expect(tab?.title == "A" && r.tabs.isEmpty, "popped")
     }
+    test("recently closed: clearing history since a time forgets tabs closed since then") {
+        let r = RecentlyClosed(file: nil)
+        r.add(URL(string: "https://old.com")!, title: "Old", closed: Date(timeIntervalSinceNow: -7200))
+        r.add(URL(string: "https://new.com")!, title: "New")
+        r.clear(since: Date(timeIntervalSinceNow: -3600))
+        expect(r.tabs.map(\.title) == ["Old"], "kept the older one (\(r.tabs.map(\.title)))")
+    }
 }

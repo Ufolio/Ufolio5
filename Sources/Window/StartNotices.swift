@@ -78,9 +78,7 @@ enum HeadStartPicks {
         for entry in HistoryStore.shared.entries.values where ["http", "https"].contains(entry.url.scheme ?? "") {
             visits[TileIcons.host(entry.url), default: 0] += entry.score
         }
-        let marks = BookmarkStore.shared.items.filter {
-            $0.folder == nil || ["favourites", "favorites", "favourites bar", "favorites bar"].contains($0.folder!.lowercased())
-        }
+        let marks = BookmarkStore.shared.favourites
         var scored: [(Pick, Double)] = []
         var seen = Set<String>()
         for (i, mark) in marks.prefix(12).enumerated() {
@@ -240,7 +238,7 @@ struct StartNoticeBar: View {
                 }
                 .buttonStyle(NoticeButtonStyle(prominent: { if case .update = notice.kind { true } else { false } }()))
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
-                .keyboardShortcut(.defaultAction)
+                // No Return shortcut: Return on the start page mustn't restart Ufolio.
             }
             Button(action: onDismiss) {
                 Image(systemName: "xmark")

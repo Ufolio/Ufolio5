@@ -21,10 +21,10 @@ final class RecentlyClosed: ObservableObject {
         if let file, let saved = AppPaths.load([Tab].self, from: file) { tabs = saved }
     }
 
-    func add(_ url: URL, title: String) {
+    func add(_ url: URL, title: String, closed: Date = Date()) {
         guard url.scheme == "http" || url.scheme == "https" else { return }   // not start pages or blank tabs
         var list = tabs.filter { $0.url != url }
-        list.insert(Tab(url: url, title: title.isEmpty ? (url.host ?? url.absoluteString) : title, closed: Date()), at: 0)
+        list.insert(Tab(url: url, title: title.isEmpty ? (url.host ?? url.absoluteString) : title, closed: closed), at: 0)
         tabs = Array(list.prefix(Self.limit))
         save()
     }
@@ -39,6 +39,8 @@ final class RecentlyClosed: ObservableObject {
 
     func remove(_ tab: Tab) { tabs.removeAll { $0 == tab }; save() }
     func clear() { tabs = []; save() }
+    /// Clear History: tabs closed since then go too (they'd still show the pages on the start page).
+    func clear(since start: Date) { tabs.removeAll { $0.closed >= start }; save() }
 
     private func save() {
         guard let file else { return }

@@ -1,6 +1,16 @@
 import Foundation
 
 func registerLibraryTests() {
+    test("bookmarks: Favourites are unfiled ones and those in a Favourites folder; other folders stay folders") {
+        let store = BookmarkStore(file: nil)
+        store.remove(ids: Set(store.items.map(\.id)))
+        store.add(url: URL(string: "https://a.com")!, title: "A")
+        store.add(url: URL(string: "https://b.com")!, title: "B", folder: "Favorites")
+        store.add(url: URL(string: "https://c.com")!, title: "C", folder: "Work")
+        expect(store.favourites.map(\.title) == ["A", "B"], "favourites (\(store.favourites.map(\.title)))")
+        expect(store.otherFolders == ["Work"], "folders (\(store.otherFolders))")
+        expect(!store.add(url: URL(string: "https://a.com/")!, title: "A again"), "already a bookmark")
+    }
     func store(_ marks: [(String, String, String?)]) -> BookmarkStore {
         let s = BookmarkStore(file: nil)
         for (title, url, folder) in marks { s.add(url: URL(string: url)!, title: title, folder: folder) }

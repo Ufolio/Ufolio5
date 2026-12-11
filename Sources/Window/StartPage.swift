@@ -37,9 +37,7 @@ final class StartPageModel: ObservableObject {
     }
 
     func reload() {
-        let marks = BookmarkStore.shared.items.filter {
-            $0.folder == nil || ["favourites", "favorites", "favourites bar", "favorites bar"].contains($0.folder!.lowercased())
-        }
+        let marks = BookmarkStore.shared.favourites
         favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: $0.title, url: $0.url, bookmark: $0) }
         // The sites you go to most, one tile each, leaving out ones already in Favourites.
         let shown = Set(favourites.map { TileIcons.host($0.url) })

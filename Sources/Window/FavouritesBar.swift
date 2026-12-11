@@ -38,13 +38,13 @@ private struct FavouritesBarView: View {
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 2) {
-                    let marks = store.items.filter { $0.folder == nil }
-                    if marks.isEmpty && store.folders.isEmpty {
+                    let marks = store.favourites
+                    if marks.isEmpty && store.otherFolders.isEmpty {
                         Text("Press ⌘D to add a page to Favourites")
                             .font(.system(size: 11.5)).foregroundStyle(.tertiary).padding(.horizontal, 8)
                     }
                     ForEach(marks) { mark in Chip(bookmark: mark, open: model.onOpen, rest: model.onRest) }
-                    ForEach(store.folders, id: \.self) { folder in
+                    ForEach(store.otherFolders, id: \.self) { folder in
                         FolderChip(folder: folder, marks: store.items.filter { $0.folder == folder }, open: model.onOpen)
                     }
                 }

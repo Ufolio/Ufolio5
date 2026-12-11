@@ -53,9 +53,9 @@ struct SidebarLibraryView: View {
             ForEach(model.bookmarks) { row($0.title, $0.url) }
         } else {
             Section("Favourites") {
-                ForEach(store.items.filter { $0.folder == nil }) { row($0.title, $0.url) }
+                ForEach(store.favourites) { row($0.title, $0.url) }
             }
-            ForEach(model.folders, id: \.self) { folder in
+            ForEach(store.otherFolders, id: \.self) { folder in
                 Section(folder) {
                     ForEach(store.items.filter { $0.folder == folder }) { row($0.title, $0.url) }
                 }

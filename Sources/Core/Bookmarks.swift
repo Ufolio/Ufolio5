@@ -81,6 +81,16 @@ final class BookmarkStore: ObservableObject {
     }
 
     /// Folders, in the order they first appear, then empty ones you made.
+    /// Favourites: bookmarks in no folder, and those in a folder called Favourites (as Safari's,
+    /// imported). One meaning everywhere: the Favourites bar, the start page, Head Start.
+    static func isFavouritesFolder(_ name: String?) -> Bool {
+        guard let name else { return true }
+        return ["favourites", "favorites", "favourites bar", "favorites bar"].contains(name.lowercased())
+    }
+    var favourites: [Bookmark] { items.filter { Self.isFavouritesFolder($0.folder) } }
+    /// The folders shown as folders: all but Favourites, whose bookmarks are shown on their own.
+    var otherFolders: [String] { folders.filter { !Self.isFavouritesFolder($0) } }
+
     var folders: [String] {
         var seen: Set<String> = [], list: [String] = []
         for f in items.compactMap(\.folder) + emptyFolders where seen.insert(f).inserted { list.append(f) }
