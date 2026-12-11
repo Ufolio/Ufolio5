@@ -127,7 +127,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         favourites.onRest = { [weak self] url in
             guard let self else { return }
-            if let url { self.headStart.preload(url, size: self.container.bounds.size) } else { self.headStart.discard() }
+            if let url { self.headStart.preload(url, size: self.container.bounds.size) } else { self.headStart.discardShortLived() }
         }
         favouritesAccessory.view = FavouritesBar.makeView(favourites)
         // The first six Favourites' connections are kept open, so they start loading at once.
@@ -407,6 +407,42 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         updateStartPage()
     }
 
+    private var lastStartPageHeadStart = Date.distantPast
+
+    /// Head Start on the start page: your likeliest site loads ahead in full (kept three minutes
+    /// while the start page waits), and a few seconds later the next three are fetched into the
+    /// cache one at a time, each let go once loaded, so at most two extra pages are ever in memory.
+    /// At most every ten minutes, only on a fast unmetered connection, never in Low Power Mode.
+    private func headStartOnStartPage() {
+        guard HeadStart.enabled, Date().timeIntervalSince(lastStartPageHeadStart) > 600 else { return }
+        let picks = HeadStartPicks.likely()
+        guard let top = picks.first else { return }
+        lastStartPageHeadStart = Date()
+        headStart.onReady = { [weak self] url in
+            guard let self, let model = self.startPage?.model, model.isShown, PageRules.same(url, top.url) else { return }
+            let name = top.title.isEmpty ? TileIcons.host(top.url) : top.title
+            model.notice = StartNotice(
+                id: "headStart:\(top.url.absoluteString)", kind: .headStart(top.url),
+                title: "\(name) is ready",
+                detail: top.frequent
+                    ? "Head Start loaded it ahead because you visit it a lot, so it opens instantly."
+                    : "Head Start loaded your first Favourite ahead, so it opens instantly.",
+                action: "Open")
+        }
+        headStart.onGone = { [weak self] in
+            guard let model = self?.startPage?.model, case .headStart = model.notice?.kind else { return }
+            model.notice = nil
+        }
+        HeadStartPicks.onFastConnection { [weak self] in
+            guard let self, self.startPage?.model.isShown == true else { return }
+            self.headStart.preload(top.url, size: self.container.bounds.size, lifetime: 180)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard self?.startPage?.model.isShown == true else { return }
+                CacheWarmer.warm(picks.dropFirst().prefix(3).map(\.url))
+            }
+        }
+    }
+
     /// An empty tab shows the start page (made the first time it's needed, filled again when shown).
     func updateStartPage() {
         let tab = tabs.selectedID.flatMap { id in tabs.tabs.first { $0.id == id } }
@@ -423,6 +459,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if container.overlayShown == false { startPage?.model.reload() }
             startPage?.model.isShown = true
             container.setOverlay(startPage?.view)
+            headStartOnStartPage()
         } else {
             startPage?.model.isShown = false
             container.setOverlay(nil)
@@ -445,6 +482,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func go(to text: String) {
         suggestions.hide()
         guard let url = AddressInput.resolve(text, search: Prefs.searchURL(for:)) else { return }
+        CacheWarmer.stop()   // you're browsing now: the network is yours
         // Head Start already loaded it: it takes the place of an empty tab. A tab showing a page
         // loads it itself (so Back still works), from the cache Head Start just filled.
         let ready = (selectedWebView?.url == nil || selectedWebView?.backForwardList.currentItem == nil) ? headStart.take(url) : nil

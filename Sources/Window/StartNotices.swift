@@ -1,0 +1,385 @@
+import AppKit
+import Combine
+import Network
+import SwiftUI
+import WebKit
+
+// MARK: What the bar can say
+
+/// A notice at the top of the start page: an update that's ready, or a page Head Start has
+/// loaded ahead. One at a time, an update first.
+struct StartNotice: Identifiable, Equatable {
+    enum Kind: Equatable {
+        /// Downloading (0...1), then ready to install.
+        case update(version: String, progress: Double)
+        /// A page loaded ahead and ready to open.
+        case headStart(URL)
+    }
+    let id: String
+    var kind: Kind
+    var title: String
+    var detail: String
+    var action: String?
+
+    var isReady: Bool {
+        if case .update(_, let progress) = kind { return progress >= 1 }
+        return true
+    }
+}
+
+/// Notices for every window's start page that aren't about one window: today, a software update.
+/// The updater sets `update` as it downloads and once it's ready, and `install` to restart into it.
+@MainActor
+final class NoticeBoard: ObservableObject {
+    static let shared = NoticeBoard()
+
+    struct Update: Equatable {
+        var version: String
+        var progress: Double   // 1 = downloaded, checked and ready
+    }
+
+    @Published var update: Update?
+    /// Restarts into the new version (set by the updater).
+    var install: () -> Void = { NSSound.beep() }
+    /// Dismissed until the next launch (it comes back then, as macOS's own update notices do).
+    @Published private(set) var updateDismissed = false
+
+    func dismissUpdate() { updateDismissed = true }
+
+    /// Testing only (UFOLIO_NOTICE_TEST=update): a pretend update downloads, then is ready.
+    func showSampleIfAsked() {
+        guard ProcessInfo.processInfo.environment["UFOLIO_NOTICE_TEST"] == "update", update == nil else { return }
+        update = Update(version: "5.1", progress: 0)
+        var step = 0
+        Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                step += 1
+                self.update?.progress = min(1, Double(step) / 50)
+                if step >= 50 { timer.invalidate() }
+            }
+        }
+    }
+}
+
+// MARK: Head Start's picks
+
+/// The sites Head Start loads ahead on the start page, best first: your Favourites, ranked by how
+/// much you visit them (recent visits count most), then other sites you visit a lot.
+enum HeadStartPicks {
+    struct Pick: Equatable {
+        let url: URL
+        let title: String
+        /// You visit it a lot (rather than it simply being first in Favourites).
+        let frequent: Bool
+    }
+
+    @MainActor static func likely(limit: Int = 6) -> [Pick] {
+        var visits: [String: Double] = [:]
+        for entry in HistoryStore.shared.entries.values where ["http", "https"].contains(entry.url.scheme ?? "") {
+            visits[TileIcons.host(entry.url), default: 0] += entry.score
+        }
+        let marks = BookmarkStore.shared.items.filter {
+            $0.folder == nil || ["favourites", "favorites", "favourites bar", "favorites bar"].contains($0.folder!.lowercased())
+        }
+        var scored: [(Pick, Double)] = []
+        var seen = Set<String>()
+        for (i, mark) in marks.prefix(12).enumerated() {
+            let host = TileIcons.host(mark.url)
+            guard seen.insert(host).inserted else { continue }
+            let used = visits[host] ?? 0
+            // A favourite you never open still ranks by its place in the bar, behind ones you do.
+            scored.append((Pick(url: mark.url, title: mark.title, frequent: used >= 3), used + 1.5 / Double(i + 1)))
+        }
+        let frequent = HistoryStore.shared.entries.values
+            .filter { ["http", "https"].contains($0.url.scheme ?? "") }
+            .sorted { $0.score > $1.score }
+        for entry in frequent.prefix(20) {
+            let host = TileIcons.host(entry.url)
+            guard seen.insert(host).inserted, let used = visits[host], used >= 3 else { continue }
+            scored.append((Pick(url: entry.url, title: entry.title.isEmpty ? host : entry.title, frequent: true), used * 0.8))
+        }
+        return scored.sorted { $0.1 > $1.1 }.prefix(limit).map(\.0)
+    }
+
+    /// Runs `work` on the main thread if the connection is fast and unmetered, and the Mac isn't
+    /// in Low Power Mode: Head Start never spends your data or battery.
+    static func onFastConnection(_ work: @escaping @MainActor () -> Void) {
+        guard !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            monitor.cancel()
+            guard path.status == .satisfied, !path.isExpensive, !path.isConstrained else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated(work) }
+        }
+        monitor.start(queue: .global(qos: .utility))
+    }
+}
+
+/// Loads pages out of sight, one at a time, only so their files land in the cache: each is let go
+/// as soon as it has loaded (or after 8 seconds), so at most one extra page is ever in memory.
+/// Muted, with no pop-ups, downloads or dialogs, and your blocking rules applied. Stops the
+/// moment you open something.
+@MainActor
+final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
+    private static var current: CacheWarmer?
+    private var queue: [URL]
+    private var view: WKWebView?
+    private var timeout: DispatchWorkItem?
+
+    private init(_ urls: [URL]) { queue = urls }
+
+    static func warm(_ urls: [URL]) {
+        guard current == nil, !urls.isEmpty else { return }
+        let warmer = CacheWarmer(urls)
+        current = warmer
+        warmer.next()
+    }
+
+    static func stop() {
+        current?.finish()
+        current = nil
+    }
+
+    private func next() {
+        close()
+        guard HeadStart.enabled, !ProcessInfo.processInfo.isLowPowerModeEnabled, !queue.isEmpty else { Self.stop(); return }
+        let url = queue.removeFirst()
+        let webView = WebViewFactory.make()
+        webView.frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        WebKitExtras.setMuted(true, webView)
+        webView.setAllMediaPlaybackSuspended(true)
+        ContentBlocker.shared.update(webView.configuration.userContentController, forHost: url.host)
+        webView.load(URLRequest(url: url))
+        view = webView
+        let work = DispatchWorkItem { [weak self] in self?.next() }
+        timeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+    }
+
+    private func close() {
+        timeout?.cancel()
+        guard let view else { return }
+        self.view = nil
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.stopLoading()
+        WebKitExtras.close(view)
+    }
+
+    private func finish() { queue.removeAll(); close() }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // A moment for the files it asks for once loaded, then the next.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.view === webView else { return }
+            self.next()
+        }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { next() }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { next() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { next() }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        let ok = ["http", "https", "about", "blob", "data"].contains(action.request.url?.scheme?.lowercased() ?? "")
+        preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript)
+        decisionHandler(ok ? .allow : .cancel, preferences)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(response.isForMainFrame && !response.canShowMIMEType ? .cancel : .allow)
+    }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) { completionHandler() }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) { completionHandler(false) }
+}
+
+// MARK: The bar
+
+/// The notice bar: a frosted, rounded bar across the top of the start page with an icon, a line
+/// of news, and a button. It drops in on a spring, its words coming into focus, and a band of
+/// light runs round its edge once; an update shows its download filling a ring round the icon,
+/// which turns into a tick when it's ready.
+struct StartNoticeBar: View {
+    let notice: StartNotice
+    var onAction: () -> Void
+    var onDismiss: () -> Void
+
+    @State private var arrived = false
+    @State private var glow: Double = 0
+    @State private var hoveringClose = false
+    @Environment(\.colorScheme) private var scheme
+    private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            NoticeIcon(notice: notice)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(notice.title)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .contentTransition(.opacity)
+                Text(notice.detail)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+            }
+            .blur(radius: arrived || still ? 0 : 6)
+            Spacer(minLength: 12)
+            if let action = notice.action, notice.isReady {
+                Button(action: onAction) {
+                    Text(action)
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.horizontal, 16)
+                        .frame(height: 32)
+                }
+                .buttonStyle(NoticeButtonStyle(prominent: { if case .update = notice.kind { true } else { false } }()))
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
+                .keyboardShortcut(.defaultAction)
+            }
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(hoveringClose ? .primary : .secondary)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(Color.primary.opacity(hoveringClose ? 0.14 : 0.07)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hoveringClose = $0 }
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 14)
+        .padding(.vertical, 11)
+        .background {
+            // Frosted: the start page's own glass, lifted a shade and edged with a hairline.
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(.regularMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(LinearGradient(colors: [.white.opacity(scheme == .dark ? 0.06 : 0.35), .clear], startPoint: .top, endPoint: .bottom)))
+                .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.1), radius: 14, y: 6)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.08), lineWidth: 0.5)
+        }
+        .overlay {
+            // A band of light running round the edge, once, as it arrives (and again when an
+            // update becomes ready).
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(AngularGradient(stops: [
+                    .init(color: .clear, location: 0), .init(color: .clear, location: 0.62),
+                    .init(color: tint.opacity(0.9), location: 0.8), .init(color: .white.opacity(0.9), location: 0.86),
+                    .init(color: .clear, location: 1),
+                ], center: .center, angle: .degrees(glow * 360)), lineWidth: 1.5)
+                .opacity(glow > 0 && glow < 1 ? 1 : 0)
+                .allowsHitTesting(false)
+        }
+        .scaleEffect(arrived || still ? 1 : 0.97, anchor: .top)
+        .onAppear {
+            guard !still else { arrived = true; return }
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) { arrived = true }
+            runGlow()
+        }
+        .onChange(of: notice.isReady) { _, ready in if ready && !still { runGlow() } }
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: notice.isReady)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(notice.title). \(notice.detail)")
+    }
+
+    private var tint: Color {
+        if case .update = notice.kind { return .accentColor }
+        return Color(red: 0.25, green: 0.6, blue: 1)
+    }
+
+    private func runGlow() {
+        glow = 0.001
+        withAnimation(.easeInOut(duration: 1.6).delay(0.15)) { glow = 0.999 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.9) { glow = 1 }
+    }
+}
+
+/// The bar's icon: Ufolio's own tile with the download ring for an update; the site's icon with a
+/// little lightning badge for Head Start.
+private struct NoticeIcon: View {
+    let notice: StartNotice
+    @State private var bounce = 0
+
+    var body: some View {
+        switch notice.kind {
+        case .update(_, let progress):
+            ZStack {
+                HushLogoTile(size: 40)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 50, height: 50)
+                    .opacity(progress < 1 ? 1 : 0)
+                    .animation(.linear(duration: 0.12), value: progress)
+            }
+            .frame(width: 50, height: 50)
+            .overlay(alignment: .bottomTrailing) {
+                if progress >= 1 {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 17, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.green)
+                        .background(Circle().fill(.background).padding(1))
+                        .transition(.scale(scale: 0.2).combined(with: .opacity))
+                        .offset(x: 1, y: 1)
+                }
+            }
+            .animation(.spring(response: 0.4, dampingFraction: 0.55), value: progress >= 1)
+        case .headStart(let url):
+            Group {
+                if let image = TileIcons.shared.icon(for: url) {
+                    Image(nsImage: image).resizable().interpolation(.high).background(Color.white)
+                } else {
+                    Image(systemName: "globe").font(.system(size: 20)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).background(.quaternary)
+                }
+            }
+            .frame(width: 40, height: 40)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+            .overlay(alignment: .bottomTrailing) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .symbolEffect(.bounce, value: bounce)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(LinearGradient(colors: [Color(red: 0.35, green: 0.68, blue: 1), Color(red: 0.1, green: 0.42, blue: 0.95)],
+                                                             startPoint: .top, endPoint: .bottom)))
+                    .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
+                    .offset(x: 5, y: 5)
+            }
+            .frame(width: 50, height: 50)
+            .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { bounce += 1 } }
+        }
+    }
+}
+
+private struct NoticeButtonStyle: ButtonStyle {
+    let prominent: Bool
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(prominent ? Color.white : Color.primary)
+            .background(
+                Capsule().fill(prominent ? AnyShapeStyle(Color.accentColor.gradient) : AnyShapeStyle(Color.primary.opacity(hovering ? 0.14 : 0.09)))
+            )
+            .overlay(Capsule().fill(Color.white.opacity(prominent && hovering ? 0.12 : 0)))
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+            .onHover { hovering = $0 }
+    }
+}

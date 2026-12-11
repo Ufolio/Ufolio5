@@ -5,12 +5,20 @@ import WebKit
 /// left-aligned, once you click in to type.
 final class AddressField: NSTextField {
     /// The page's full address (shown while editing).
-    var fullAddress = "" { didSet { if !isEditing { showResting() } } }
+    var fullAddress = "" { didSet { if !isTyping { showResting() } } }
     /// Centred site name while you browse (the toolbar), or left-aligned (the sidebar).
-    var centredWhenResting = true { didSet { if !isEditing { showResting() } } }
+    var centredWhenResting = true { didSet { if !isTyping { showResting() } } }
     private(set) var isEditing = false { didSet { if isEditing != oldValue { onEditingChange(isEditing) } } }
     /// Typing starts or ends (the capsule shows its focus ring).
     var onEditingChange: (Bool) -> Void = { _ in }
+
+    /// Really being typed in. Focus given to the field in a window that isn't key yet (one opened
+    /// in the background) never starts an editing session, so it never ends one either: without
+    /// this check the field stayed blank, with its focus ring, after a page had loaded.
+    private var isTyping: Bool {
+        if isEditing && currentEditor() == nil { isEditing = false }
+        return isEditing
+    }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -21,7 +29,10 @@ final class AddressField: NSTextField {
             selectWholeAddress()
             // Again once the click that focused the field has finished: the click put the caret
             // where it landed, centred, instead of selecting the whole address on the left.
-            DispatchQueue.main.async { [weak self] in self?.selectWholeAddress() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.isTyping { self.selectWholeAddress() } else { self.showResting() }
+            }
         }
         return ok
     }
@@ -279,10 +290,16 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var url: URL?
     private var started = Date.distantPast
     private var expiry: DispatchWorkItem?
+    /// Kept a while on the start page (minutes), not just for a hover (seconds).
+    private(set) var isLongLived = false
+    /// The page has finished loading ahead.
+    var onReady: (URL) -> Void = { _ in }
+    /// It was opened or let go.
+    var onGone: () -> Void = {}
 
     static var enabled: Bool { Prefs.bool(Prefs.preloadPages) && Live.isOn("headStart") }
 
-    func preload(_ target: URL?, size: NSSize) {
+    func preload(_ target: URL?, size: NSSize, lifetime: TimeInterval = 30) {
         guard Self.enabled, let target, Live.isOn("headStart", host: target.host), ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
               !PageRules.hasSideEffects(target),
               // Never ahead of a warning you'd be shown: look-alike sites and plain HTTP.
@@ -297,16 +314,17 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.setAllMediaPlaybackSuspended(true)
         ContentBlocker.shared.update(webView.configuration.userContentController, forHost: target.host)
         webView.load(URLRequest(url: target))
-        view = webView; url = target; started = Date()
+        view = webView; url = target; started = Date(); isLongLived = lifetime > 30
         let work = DispatchWorkItem { [weak self] in self?.discard() }
         expiry = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + lifetime, execute: work)
     }
 
     /// The page loaded ahead for this address, handed over (it's no longer Head Start's).
     func take(_ target: URL) -> WKWebView? {
         guard let view, let url, PageRules.same(url, target) || view.url.map({ PageRules.same($0, target) }) == true else { return nil }
         self.view = nil; self.url = nil; expiry?.cancel()
+        onGone()
         view.navigationDelegate = nil
         view.uiDelegate = nil
         WebKitExtras.setMuted(false, view)
@@ -318,10 +336,19 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         expiry?.cancel()
         guard let view else { return }
         self.view = nil; url = nil
+        onGone()
         view.navigationDelegate = nil
         view.uiDelegate = nil
         view.stopLoading()
         WebKitExtras.close(view)
+    }
+
+    /// Lets go of a page loaded for a hover, but not one kept for the start page.
+    func discardShortLived() { if !isLongLived { discard() } }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === view, let url else { return }
+        onReady(url)
     }
 
     // A page loading ahead stays in its place: no other schemes, downloads, pop-ups or dialogs.
