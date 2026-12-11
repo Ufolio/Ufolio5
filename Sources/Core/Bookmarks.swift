@@ -108,15 +108,20 @@ final class BookmarkStore: ObservableObject {
     }
     private var memoryFolders: [String] = []
 
+    /// A name of only spaces made a folder with no name you could see.
     func addFolder(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !folders.contains(name) else { return }
         emptyFolders.append(name)
     }
 
+    /// Renaming onto another folder's name merges the two (listed once).
     func renameFolder(_ old: String, to new: String) {
+        let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !new.isEmpty, old != new else { return }
         for i in items.indices where items[i].folder == old { items[i].folder = new }
-        emptyFolders = emptyFolders.map { $0 == old ? new : $0 }
+        var seen = Set<String>()
+        emptyFolders = emptyFolders.map { $0 == old ? new : $0 }.filter { seen.insert($0).inserted }
         save()
     }
 

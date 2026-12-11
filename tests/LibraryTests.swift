@@ -1,6 +1,16 @@
 import Foundation
 
 func registerLibraryTests() {
+    test("bookmarks: folder names are trimmed, blank ones refused, renaming onto another doesn't list it twice") {
+        let store = BookmarkStore(file: nil)
+        store.addFolder("   ")
+        expect(!store.folders.contains("   ") && !store.folders.contains(""), "blank refused (\(store.folders))")
+        store.addFolder("  Work ")
+        expect(store.folders.contains("Work"), "trimmed (\(store.folders))")
+        store.addFolder("Home")
+        store.renameFolder("Home", to: "Work")
+        expect(store.folders.filter { $0 == "Work" }.count == 1, "once (\(store.folders))")
+    }
     test("bookmarks: Favourites are unfiled ones and those in a Favourites folder; other folders stay folders") {
         let store = BookmarkStore(file: nil)
         store.remove(ids: Set(store.items.map(\.id)))
