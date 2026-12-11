@@ -112,6 +112,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
         tabBar.onSelect = { [weak self] in self?.select($0) }
         tabBar.onClose = { [weak self] in self?.closeTab($0) }
+        tabBar.onNewTab = { [weak self] in self?.newTab(nil) }
+        tabBar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
         sidebar.onSelect = { [weak self] in self?.select($0) }
         sidebar.onClose = { [weak self] in self?.closeTab($0) }
         sidebar.onOpenPage = { [weak self] url, newTab in
