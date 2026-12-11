@@ -35,6 +35,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// the tagged address isn't cleaned again (that would loop), but a later visit is.
     private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
     private var pagePrefsSignature = ""
+    private var shieldClosed: NSObjectProtocol?
     private var sidebarWidthSave: Timer?
     /// Opens a link in a new window (⌘⌥-click); the app delegate makes the window.
     var onNewWindow: (URL, Bool) -> Void = { _, _ in }
@@ -214,6 +215,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         container.remove(id)
         blockCounts[id] = nil
         if let next = tabs.close(id) { select(next) } else { window?.close() }
+        ForgetOnClose.noteChange()
     }
 
     func selectTab(offset: Int) {
@@ -486,6 +488,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         ExtensionEvents.windowClosed(self)
         for tab in tabs.tabs { container.remove(tab.id) }
         onClose(self)
+        DispatchQueue.main.async { ForgetOnClose.noteChange() }   // a closed window's sites are closed too
     }
 }
 
@@ -590,6 +593,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// A page arrived: it goes in History (titles follow as they change).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if let url = webView.url { HistoryStore.shared.record(url, title: webView.title ?? "") }
+        ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -633,11 +637,21 @@ extension BrowserWindowController {
         guard let id = tabs.selectedID, let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .shield }) else { return }
         let host = selectedWebView?.url?.host
         let page = blockCounts[id] ?? PageBlockCount()
-        shieldPopover.contentViewController = NSHostingController(rootView: ForceFieldPanel(host: host, page: page) { [weak self] up in
+        var changed = false
+        if let token = shieldClosed { NotificationCenter.default.removeObserver(token) }
+        shieldPopover.contentViewController = NSHostingController(rootView: ForceFieldPanel(host: host, page: page, onToggle: { [weak self] up in
             guard let host else { return }
             ContentBlocker.shared.setShields(up, for: host)
             self?.selectedWebView?.reload()
-        })
+        }, onSiteChange: { changed = true }))
+        // The site's switches take effect on the page once the popup closes (one reload, not one per switch).
+        shieldClosed = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: shieldPopover, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let token = self.shieldClosed { NotificationCenter.default.removeObserver(token); self.shieldClosed = nil }
+                if changed { self.selectedWebView?.reload() }
+            }
+        }
         shieldPopover.show(relativeTo: item)
     }
 }

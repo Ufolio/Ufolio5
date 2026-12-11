@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watchLeaving()
         LivePack.shared.startUpdates()   // PushQuick (see LivePack.swift)
         _ = HistoryStore.shared           // read in the background now, ready for Sync and suggestions
+        ForgetOnClose.start()   // sites left open at the last quit are cleared first
         UfolioSync.shared.start()
         ExtensionEvents.launch()
         if pendingURLs.isEmpty { newWindow(nil) } else { application(NSApp, open: pendingURLs); pendingURLs = [] }
