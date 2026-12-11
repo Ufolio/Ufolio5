@@ -1,0 +1,302 @@
+import AppKit
+import WebKit
+
+/// The address field: the site's name centred while you browse (as Safari), the whole address,
+/// left-aligned, once you click in to type.
+final class AddressField: NSTextField {
+    /// The page's full address (shown while editing).
+    var fullAddress = "" { didSet { if !isEditing { showResting() } } }
+    private(set) var isEditing = false
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok {
+            isEditing = true
+            alignment = .natural
+            stringValue = fullAddress
+            currentEditor()?.selectAll(nil)
+        }
+        return ok
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        isEditing = false
+        showResting()
+    }
+
+    func showResting() {
+        alignment = .center
+        stringValue = Self.resting(fullAddress)
+    }
+
+    /// The name shown while you browse: "apple.com", or the whole address if you asked for it.
+    static func resting(_ address: String) -> String {
+        guard !Prefs.bool(Prefs.showFullAddress), let url = URL(string: address), let host = url.host,
+              url.scheme == "http" || url.scheme == "https" else { return address }
+        return host.strippingWWW
+    }
+}
+
+/// One line in the suggestions list.
+struct Suggestion: Equatable {
+    enum Kind { case website, search }
+    let kind: Kind
+    let text: String
+}
+
+/// Live suggestions under the address field (the search engine's, plus "Go to" for an
+/// address), with Head Start loading the likely pick ahead.
+@MainActor
+final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    private let panel: NSPanel
+    private let table = NSTableView()
+    private(set) var items: [Suggestion] = []
+    private var typed = ""
+    private var fetch: Task<Void, Never>?
+    private weak var field: NSTextField?
+    /// Opens what was picked (the controller resolves it like typed text).
+    var onPick: (String) -> Void = { _ in }
+    /// Head Start: load this page ahead, or nil to stop.
+    var onPreload: (URL?) -> Void = { _ in }
+
+    init(field: NSTextField) {
+        self.field = field
+        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        super.init()
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        let effect = NSVisualEffectView()
+        effect.material = .menu
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = 12
+        effect.layer?.cornerCurve = .continuous
+        effect.layer?.masksToBounds = true
+        let column = NSTableColumn(identifier: .init("s"))
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.style = .inset
+        table.rowHeight = 26
+        table.backgroundColor = .clear
+        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.action = #selector(clicked)
+        table.refusesFirstResponder = true
+        table.setAccessibilityLabel("Suggestions")
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: 4),
+            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -4),
+        ])
+        panel.contentView = effect
+    }
+
+    var selected: Suggestion? { items.indices.contains(table.selectedRow) ? items[table.selectedRow] : nil }
+
+    // MARK: Typing
+
+    func update(_ raw: String) {
+        typed = raw
+        let q = raw.trimmingCharacters(in: .whitespaces)
+        fetch?.cancel()
+        guard !q.isEmpty else { hide(); onPreload(nil); return }
+        let looksLikeAddress = AddressInput.isAddress(q)
+        var local = [Suggestion(kind: .search, text: q)]
+        if looksLikeAddress { local.insert(Suggestion(kind: .website, text: q), at: 0) }
+        let earlier = items.filter { $0.kind == .search && $0.text.lowercased().hasPrefix(q.lowercased()) && $0.text != q }
+        show(local + earlier.prefix(7))
+        fetch = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 90_000_000)   // a pause in typing
+            guard !Task.isCancelled, Prefs.bool(Prefs.searchSuggestions), !looksLikeAddress, !q.contains("://") else { return }
+            let remote = await Self.fetchSuggestions(q)
+            guard !Task.isCancelled, let self, self.typed == raw else { return }
+            let more = remote.filter { $0.lowercased() != q.lowercased() }.prefix(7).map { Suggestion(kind: .search, text: $0) }
+            self.show(local + more)
+            // Head Start: after a pause, the search you're typing is loaded ahead.
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            guard !Task.isCancelled, self.typed == raw, self.table.selectedRow < 0 else { return }
+            self.onPreload(Prefs.searchURL(for: q))
+        }
+    }
+
+    /// Up and down move through the list (the field shows the pick); Escape closes it.
+    func handle(_ command: Selector) -> Bool {
+        switch command {
+        case #selector(NSResponder.moveDown(_:)): move(1)
+        case #selector(NSResponder.moveUp(_:)): move(-1)
+        case #selector(NSResponder.cancelOperation(_:)):
+            guard panel.isVisible else { return false }
+            field?.stringValue = typed
+            hide()
+        default: return false
+        }
+        return true
+    }
+
+    private func move(_ delta: Int) {
+        guard panel.isVisible, !items.isEmpty else { return }
+        var next = table.selectedRow + delta
+        if next < -1 { next = items.count - 1 }
+        if next >= items.count { next = -1 }
+        if next < 0 { table.deselectAll(nil) } else { table.selectRowIndexes([next], byExtendingSelection: false); table.scrollRowToVisible(next) }
+        field?.stringValue = selected?.text ?? typed
+        (field?.currentEditor() as? NSTextView)?.moveToEndOfDocument(nil)
+        onPreload(selected.flatMap { AddressInput.resolve($0.text, search: Prefs.searchURL(for:)) })
+    }
+
+    @objc private func clicked() {
+        guard let pick = selected else { return }
+        hide()
+        onPick(pick.text)
+    }
+
+    // MARK: Panel
+
+    private func show(_ list: [Suggestion]) {
+        let picked = selected
+        items = list
+        table.reloadData()
+        if let picked, let row = items.firstIndex(of: picked) { table.selectRowIndexes([row], byExtendingSelection: false) }
+        guard let field, let window = field.window else { return }
+        let rect = window.convertToScreen(field.convert(field.bounds, to: nil))
+        let height = CGFloat(items.count) * (table.rowHeight + 2) + 8
+        panel.setFrame(NSRect(x: rect.minX, y: rect.minY - height - 6, width: rect.width, height: height), display: true)
+        if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+        panel.orderFront(nil)
+    }
+
+    func hide() {
+        fetch?.cancel()
+        table.deselectAll(nil)
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+    }
+
+    // MARK: Table
+
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let item = items[row]
+        let cell = NSTableCellView()
+        let icon = NSImageView(image: NSImage(systemSymbolName: item.kind == .website ? "globe" : "magnifyingglass",
+                                              accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = .secondaryLabelColor
+        let label = NSTextField(labelWithString: item.kind == .website ? "Go to \(item.text)" : item.text)
+        label.lineBreakMode = .byTruncatingTail
+        let stack = NSStackView(views: [icon, label])
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(stack)
+        cell.textField = label
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -6),
+            stack.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
+    }
+
+    /// Suggestions go without cookies or a cache, so the search engine can't tie your typing to you.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
+    private static func fetchSuggestions(_ q: String) async -> [String] {
+        guard let url = SearchEngine.current.suggestionURL(q) else { return [] }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        guard let (data, _) = try? await session.data(for: request) else { return [] }
+        return SearchEngine.parseSuggestions(data)
+    }
+}
+
+/// Head Start: the page you're about to open loads in the background, so it's there the moment
+/// you press Return. One page at a time, muted, with no pop-ups, downloads or dialogs, and let
+/// go after 30 seconds if you don't open it.
+@MainActor
+final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
+    private var view: WKWebView?
+    private var url: URL?
+    private var started = Date.distantPast
+    private var expiry: DispatchWorkItem?
+
+    static var enabled: Bool { Prefs.bool(Prefs.preloadPages) }
+
+    func preload(_ target: URL?, size: NSSize) {
+        guard Self.enabled, let target, ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
+              !PageRules.hasSideEffects(target) else { discard(); return }
+        if let url, PageRules.same(url, target) { return }
+        discard()
+        let webView = WebViewFactory.make()
+        webView.frame = NSRect(origin: .zero, size: size.width > 100 ? size : NSSize(width: 1280, height: 800))
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        WebKitExtras.setMuted(true, webView)
+        webView.setAllMediaPlaybackSuspended(true)
+        ContentBlocker.shared.update(webView.configuration.userContentController, forHost: target.host)
+        webView.load(URLRequest(url: target))
+        view = webView; url = target; started = Date()
+        let work = DispatchWorkItem { [weak self] in self?.discard() }
+        expiry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: work)
+    }
+
+    /// The page loaded ahead for this address, handed over (it's no longer Head Start's).
+    func take(_ target: URL) -> WKWebView? {
+        guard let view, let url, PageRules.same(url, target) || view.url.map({ PageRules.same($0, target) }) == true else { return nil }
+        self.view = nil; self.url = nil; expiry?.cancel()
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        WebKitExtras.setMuted(false, view)
+        view.setAllMediaPlaybackSuspended(false)
+        return view
+    }
+
+    func discard() {
+        expiry?.cancel()
+        guard let view else { return }
+        self.view = nil; url = nil
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.stopLoading()
+        WebKitExtras.close(view)
+    }
+
+    // A page loading ahead stays in its place: no other schemes, downloads, pop-ups or dialogs.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        let ok = ["http", "https", "about", "blob", "data"].contains(action.request.url?.scheme?.lowercased() ?? "")
+        if !ok, action.targetFrame?.isMainFrame ?? true { discard() }
+        preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript)
+        decisionHandler(ok ? .allow : .cancel, preferences)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, !response.canShowMIMEType { discard(); decisionHandler(.cancel); return }
+        decisionHandler(.allow)
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { discard() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { discard() }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) { completionHandler() }
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) { completionHandler(false) }
+}

@@ -1,0 +1,53 @@
+import Foundation
+
+func registerFeatureTests() {
+    test("suggestion addresses for each search engine") {
+        expect(SearchEngine.google.suggestionURL("a+b c")?.absoluteString == "https://suggestqueries.google.com/complete/search?client=firefox&q=a%2Bb%20c", "google, + encoded")
+        expect(SearchEngine.duckduckgo.suggestionURL("x")?.host == "duckduckgo.com", "ddg")
+        expect(SearchEngine.allCases.allSatisfy { $0.suggestionURL("x") != nil }, "every engine")
+    }
+    test("search engine replies are read as a list") {
+        let data = #"["swi",["swift","swiss"],[],{}]"#.data(using: .utf8)!
+        expect(SearchEngine.parseSuggestions(data) == ["swift", "swiss"], "OpenSearch format")
+        expect(SearchEngine.parseSuggestions(Data("nonsense".utf8)).isEmpty, "garbage → empty")
+    }
+    test("look-alike sites of well-known sites are caught") {
+        UserDefaults.standard.set(true, forKey: Prefs.lookalikeWarning)
+        expect(Lookalike.check(host: "paypa1.com")?.real == "paypal.com", "letter swap")
+        expect(Lookalike.check(host: "www.paypal.com") == nil, "the real site")
+        expect(Lookalike.check(host: "example.org") == nil, "unrelated")
+        UserDefaults.standard.set(false, forKey: Prefs.lookalikeWarning)
+        expect(Lookalike.check(host: "paypa1.com") == nil, "off")
+        UserDefaults.standard.removeObject(forKey: Prefs.lookalikeWarning)
+    }
+    test("settings keys match Ufolio2's") {
+        expect(Prefs.javaScript == "javaScriptEnabled", "javaScript key")
+        expect(Prefs.defaults[Prefs.preloadPages] as? Bool == true, "Head Start on by default")
+        expect(Prefs.defaults[Prefs.autoPictureInPicture] as? Bool == true, "PiP on by default")
+    }
+}
+
+func registerHeadStartTests() {
+    test("Head Start treats the same page written differently as one") {
+        expect(PageRules.same(URL(string: "https://www.apple.com/mac/")!, URL(string: "https://apple.com/mac#top")!), "www, slash, fragment")
+        expect(!PageRules.same(URL(string: "https://x.com/wiki/Apple")!, URL(string: "https://x.com/wiki/APPLE")!), "path case matters")
+    }
+    test("Head Start never loads links that do something") {
+        expect(PageRules.hasSideEffects(URL(string: "https://site.com/account/logout")!), "sign out")
+        expect(!PageRules.hasSideEffects(URL(string: "https://www.google.com/search?q=swift")!), "a search")
+    }
+}
+
+func registerAddressExtraTests() {
+    let search: (String) -> URL = { _ in URL(string: "https://search.test/")! }
+    test("address or search, told apart for suggestions") {
+        expect(AddressInput.isAddress("apple.com"), "domain")
+        expect(!AddressInput.isAddress("what is swift"), "words")
+        expect(!AddressInput.isAddress("swift"), "one word")
+    }
+    test("local hosts, in any case, open over http") {
+        expect(AddressInput.resolve("LOCALHOST:3000", search: search)?.scheme == "http", "upper case")
+        expect(AddressInput.resolve("app.localhost:3000", search: search)?.scheme == "http", ".localhost")
+        expect(AddressInput.isLocal("Printer.Local") && AddressInput.isLocal("192.168.1.1") && !AddressInput.isLocal("apple.com"), "isLocal")
+    }
+}

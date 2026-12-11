@@ -10,11 +10,21 @@ enum AddressInput {
 
         let host = String(s.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
         let name = host.split(separator: ":", maxSplits: 1).first.map(String.init) ?? host
-        if name == "localhost" || isIPv4(name) || name.hasSuffix(".local") {
-            return URL(string: "http://" + s)
-        }
+        if isLocal(name) { return URL(string: "http://" + s) }
         if looksLikeDomain(name) { return URL(string: "https://" + s) ?? search(s) }
         return search(s)
+    }
+
+    /// Typed text that would open as an address rather than a search.
+    static func isAddress(_ text: String) -> Bool {
+        let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return resolve(s, search: { _ in URL(string: "search:")! })?.scheme != "search"
+    }
+
+    /// This Mac or the local network (opened over http, never warned about).
+    static func isLocal(_ host: String) -> Bool {
+        let name = host.lowercased()
+        return name == "localhost" || name.hasSuffix(".localhost") || name.hasSuffix(".local") || isIPv4(name)
     }
 
     private static func hasScheme(_ s: String) -> Bool {

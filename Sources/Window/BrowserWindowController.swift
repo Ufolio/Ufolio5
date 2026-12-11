@@ -21,9 +21,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var defaultsObserver: NSObjectProtocol?
     private var sleepTimer: Timer?
     private var pendingScroll: [TabID: Double] = [:]
+    private var lastCleaned: URL?
+    /// Opens a link in a new window (⌘⌥-click); the app delegate makes the window.
+    var onNewWindow: (URL, Bool) -> Void = { _, _ in }
     var onClose: (BrowserWindowController) -> Void = { _ in }
 
-    let addressField = NSTextField()
+    let addressField = AddressField()
+    lazy var suggestions = SuggestionsController(field: addressField)
+    let headStart = HeadStart()
+    /// The tab whose video floated into Picture in Picture when you left it.
+    private var floatingTab: TabID?
+    /// Sites you chose to open over plain HTTP, or despite a look-alike warning (this run).
+    var allowedThisRun: Set<String> = []
     var backForward: NSToolbarItemGroup?
     private var observations: [TabID: [NSKeyValueObservation]] = [:]
     var blockCounts: [TabID: PageBlockCount] = [:]
@@ -64,7 +73,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         installToolbar()
         applyLayout(TabLayout.current())
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()) }
+            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyPagePreferences() }
         }
         for url in urls { openTab(url, select: true) }
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
@@ -105,6 +114,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func select(_ id: TabID) {
+        if let leaving = tabs.selectedID, leaving != id, let old = container.webView(for: leaving) { leftTab(leaving, old) }
+        if floatingTab == id, let back = container.webView(for: id) {   // its video comes home
+            floatingTab = nil
+            if WebKitExtras.isPictureInPictureActive(back) { WebKitExtras.togglePictureInPicture(back) }
+        }
         tabs.select(id, now: Date())
         if container.webView(for: id) == nil {   // a sleeping tab wakes
             let webView = makeWebView(for: id, configuration: nil)
@@ -120,6 +134,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func closeTab(_ id: TabID) {
+        if floatingTab == id { floatingTab = nil }
         observations[id] = nil
         container.remove(id)
         blockCounts[id] = nil
@@ -133,7 +148,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func selectTab(number: Int) {   // ⌘1–⌘8 pick that tab, ⌘9 the last one (as Safari)
-        guard !tabs.tabs.isEmpty else { return }
+        guard !tabs.tabs.isEmpty, Prefs.bool(Prefs.commandNumberTabs) else { return }
         let i = number == 9 ? tabs.tabs.count - 1 : number - 1
         if tabs.tabs.indices.contains(i) { select(tabs.tabs[i].id) }
     }
@@ -143,6 +158,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         container.add(webView, for: id)
+        attach(webView, for: id)
+        return webView
+    }
+
+    private func attach(_ webView: WKWebView, for id: TabID) {
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
         if blockCounts[id] == nil { blockCounts[id] = PageBlockCount() }
         observations[id] = [
             webView.observe(\.title) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
@@ -150,7 +172,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshChrome() } },
             webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshChrome() } },
         ]
-        return webView
     }
 
     private func pageChanged(_ id: TabID, _ webView: WKWebView) {
@@ -173,6 +194,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let vertical = new == .side
         tabBarAccessory.isHidden = vertical
         sidebarItem.isCollapsed = !vertical
+        container.isCard = vertical
         if let toolbar = window?.toolbar {
             let hasToggle = toolbar.items.first?.itemIdentifier == .toggleSidebar
             if vertical && !hasToggle {
@@ -192,9 +214,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func refreshChrome() {
         let webView = selectedWebView
-        if window?.firstResponder !== addressField.currentEditor() {
-            addressField.stringValue = webView?.url.map(displayAddress) ?? ""
-        }
+        addressField.fullAddress = webView?.url.map(displayAddress) ?? ""
         backForward?.subitems.first?.isEnabled = webView?.canGoBack ?? false
         backForward?.subitems.last?.isEnabled = webView?.canGoForward ?? false
         window?.title = webView?.title ?? "Ufolio Browser"
@@ -211,14 +231,71 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         addressField.currentEditor()?.selectAll(nil)
     }
 
-    @objc func addressEntered(_ sender: NSTextField) {
-        guard let url = AddressInput.resolve(sender.stringValue, search: Prefs.searchURL(for:)) else { return }
-        if let webView = selectedWebView {
+    @objc func addressEntered(_ sender: NSTextField) { go(to: sender.stringValue) }
+
+    func go(to text: String) {
+        suggestions.hide()
+        guard let url = AddressInput.resolve(text, search: Prefs.searchURL(for:)) else { return }
+        if let id = tabs.selectedID, let ready = headStart.take(url) {   // Head Start already loaded it
+            adopt(ready, for: id)
+            window?.makeFirstResponder(ready)
+        } else if let webView = selectedWebView {
             webView.load(URLRequest(url: url))
             window?.makeFirstResponder(webView)
         } else {
             openTab(url, select: true)
         }
+    }
+
+    /// Puts a page loaded ahead in a tab's place, as if it had loaded there.
+    private func adopt(_ webView: WKWebView, for id: TabID) {
+        observations[id] = nil
+        container.replace(id, with: webView)
+        attach(webView, for: id)
+        pageChanged(id, webView)
+        refreshChrome()
+    }
+
+    /// Settings that apply to open pages too (Privacy & Security, Advanced).
+    func applyPagePreferences() {
+        let inspectable = Prefs.bool(Prefs.developerFeatures)
+        for webView in container.webViews.values {
+            WebViewFactory.apply(webView.configuration.preferences)
+            if webView.isInspectable != inspectable { webView.isInspectable = inspectable }
+        }
+    }
+
+    /// You switched away from a tab: its video floats (Picture in Picture), or its sound and
+    /// video pause, as Settings say.
+    private func leftTab(_ id: TabID, _ webView: WKWebView) {
+        if Prefs.bool(Prefs.autoPictureInPicture) { floatIfPlaying(id, webView) }
+        if Prefs.bool(Prefs.pauseBackgroundMedia), floatingTab != id { webView.pauseAllMediaPlayback(completionHandler: nil) }
+    }
+
+    func floatIfPlaying(_ id: TabID, _ webView: WKWebView) {
+        guard WebKitExtras.canPictureInPicture(webView), !WebKitExtras.isPictureInPictureActive(webView) else { return }
+        let playing = "return Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && v.readyState > 2 && v.offsetWidth > 150);"
+        webView.callAsyncJavaScript(playing, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
+            MainActor.assumeIsolated {
+                guard let self, let webView, case .success(let value) = result, (value as? Bool) == true else { return }
+                WebKitExtras.togglePictureInPicture(webView)
+                self.floatingTab = id
+            }
+        }
+    }
+
+    /// Ufolio left (another app in front, or the window minimised): the video in front floats.
+    func appLeft() {
+        guard Prefs.bool(Prefs.autoPictureInPicture), Prefs.bool(Prefs.autoPictureInPictureAway),
+              let id = tabs.selectedID, let webView = selectedWebView else { return }
+        floatIfPlaying(id, webView)
+    }
+
+    /// Back in Ufolio: the floating video returns to its tab, if that tab is in front.
+    func appReturned() {
+        guard let id = floatingTab, id == tabs.selectedID, let webView = selectedWebView else { return }
+        floatingTab = nil
+        if WebKitExtras.isPictureInPictureActive(webView) { WebKitExtras.togglePictureInPicture(webView) }
     }
 
     // MARK: Window
@@ -232,6 +309,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// The Mac is short of memory: only the last few tabs stay awake (as Ufolio2 did).
     func memoryPressure(critical: Bool) {
+        guard Prefs.bool(Prefs.freeMemoryAutomatically) else { return }
         let rule = TabSleepPolicy.underPressure(critical: critical)
         sleepTabs(keepRecent: rule.keepRecent, idleAfter: rule.idleAfter)
     }
@@ -261,6 +339,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             UserDefaults.standard.set(Double(sidebar.view.frame.width), forKey: Prefs.sideTabsWidth)
         }
         observations.removeAll()
+        suggestions.hide()
+        headStart.discard()
         for tab in tabs.tabs { container.remove(tab.id) }
         onClose(self)
     }
@@ -288,6 +368,40 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let mainFrame = action.targetFrame?.isMainFrame ?? true
+        // ⌘-click: a new tab (⇧ makes it the one in front; ⌥ a new window), as Safari.
+        if action.navigationType == .linkActivated, action.modifierFlags.contains(.command),
+           Prefs.bool(Prefs.commandClickTabs), let url = action.request.url {
+            decisionHandler(.cancel, preferences)
+            let front = action.modifierFlags.contains(.shift) != Prefs.bool(Prefs.newTabsActive)
+            if action.modifierFlags.contains(.option) { onNewWindow(url, front) } else { openTab(url, select: front) }
+            return
+        }
+        if mainFrame, let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            // Skip tracking redirects and AMP copies, straight to the real page.
+            if action.navigationType != .backForward, let real = CleanLinks.skipRedirect(url) {
+                decisionHandler(.cancel, preferences); webView.load(URLRequest(url: real)); return
+            }
+            // The same page without tracking tags (not twice in a row: a server sending you back would loop).
+            if CleanLinks.isEnabled, action.request.httpMethod ?? "GET" == "GET", let clean = CleanLinks.cleaned(url), clean != lastCleaned {
+                lastCleaned = clean
+                decisionHandler(.cancel, preferences); webView.load(URLRequest(url: clean)); return
+            }
+            let site = url.host.map(Domains.site) ?? ""
+            if action.navigationType != .backForward, !allowedThisRun.contains(site), let host = url.host,
+               let match = Lookalike.check(host: host) {
+                decisionHandler(.cancel, preferences)
+                warn(webView, url: url, site: site, title: "This might not be \(match.real)",
+                     detail: "\(match.visited) looks like \(match.real), a site often copied to steal passwords. Check the address before you sign in or pay.",
+                     remember: { Lookalike.allow(site) })
+                return
+            }
+            if scheme == "http", Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site), !AddressInput.isLocal(url.host ?? "") {
+                decisionHandler(.cancel, preferences)
+                warn(webView, url: url, site: site, title: "This website isn’t secure",
+                     detail: "\(url.host ?? site) doesn’t use an encrypted connection, so others on your network could see or change what you send it.", remember: nil)
+                return
+            }
+        }
         if mainFrame {
             // Per-site shields must be in place before the page starts loading.
             ContentBlocker.shared.update(webView.configuration.userContentController, forHost: action.request.url?.host)
@@ -298,6 +412,25 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         let scriptsBlocked = siteOn && ShieldSettings.shared.effective(for: scriptHost).scripts == .blockAll
         preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !scriptsBlocked
         decisionHandler(.allow, preferences)
+    }
+
+    /// Stops a page and asks first (a look-alike site, or a plain HTTP connection).
+    private func warn(_ webView: WKWebView, url: URL, site: String, title: String, detail: String, remember: (() -> Void)?) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "Go Back")
+        alert.addButton(withTitle: "Visit Website")
+        alert.beginSheetModal(for: window) { [weak self, weak webView] answer in
+            MainActor.assumeIsolated {
+                guard answer == .alertSecondButtonReturn, let self, let webView else { return }
+                self.allowedThisRun.insert(site)
+                remember?()
+                webView.load(URLRequest(url: url))
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

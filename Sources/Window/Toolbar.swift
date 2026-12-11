@@ -26,6 +26,13 @@ extension BrowserWindowController: NSToolbarDelegate {
         addressField.focusRingType = .default
         addressField.target = self
         addressField.action = #selector(addressEntered(_:))
+        addressField.delegate = self
+        addressField.alignment = .center
+        suggestions.onPick = { [weak self] in self?.go(to: $0) }
+        suggestions.onPreload = { [weak self] url in
+            guard let self else { return }
+            if let url { self.headStart.preload(url, size: self.container.bounds.size) } else { self.headStart.discard() }
+        }
         addressField.setAccessibilityLabel("Address and search")
     }
 
@@ -81,6 +88,14 @@ extension BrowserWindowController: NSToolbarDelegate {
         item.action = action
         item.isBordered = true
         return item
+    }
+}
+
+extension BrowserWindowController: NSTextFieldDelegate {
+    func controlTextDidChange(_ obj: Notification) { suggestions.update(addressField.stringValue) }
+    func controlTextDidEndEditing(_ obj: Notification) { suggestions.hide() }
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        suggestions.handle(commandSelector)
     }
 }
 

@@ -12,7 +12,7 @@ enum Prefs {
     static let tabSleepMinutes = "tabSleepMinutes"
     static let memorySaver = "memorySaver"
     static let reduceMotion = "reduceMotion"
-    static let javaScript = "javaScript"
+    static let javaScript = "javaScriptEnabled"   // Ufolio2's key
     // AutoFill
     static let autofillPasswords = "autofillPasswords"
     static let autofillCards = "autofillCards"
@@ -44,6 +44,25 @@ enum Prefs {
     static let fingerprintMode = "fingerprintMode"
     static let cookiePolicy = "cookiePolicy"
     static let forgetOnClose = "forgetOnClose"
+    static let lookalikeWarning = "lookalikeWarning"
+    static let warnHTTP = "warnHTTP"
+    static let minimumFontSize = "minimumFontSize"
+    static let tabHighlightsLinks = "tabHighlightsLinks"
+    static let styleSheet = "styleSheet"
+    static let developerFeatures = "developerFeatures"
+    // Appearance, tabs and speed
+    static let showFullAddress = "showFullAddress"
+    static let autoPictureInPicture = "autoPictureInPicture"
+    static let autoPictureInPictureAway = "autoPictureInPictureAway"
+    static let preloadPages = "preloadPages"
+    static let pauseBackgroundMedia = "pauseBackgroundMedia"
+    static let freeMemoryAutomatically = "freeMemoryAutomatically"
+    static let clearCacheOnQuit = "clearCacheOnQuit"
+    static let commandClickTabs = "commandClickTabs"
+    static let newTabsActive = "newTabsActive"
+    static let commandNumberTabs = "commandNumberTabs"
+    static let pagesInTabs = "pagesInTabs"
+    static let homepage = "homepage"
 
     /// Ufolio2's defaults for the settings v5 still uses.
     static let defaults: [String: Any] = [
@@ -55,6 +74,10 @@ enum Prefs {
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,
         fraudWarning: true, blockPopups: true, blockAnnoyances: true, blockChatWidgets: false,
         autoUpdateLists: true, fingerprintProtection: true, deAMP: true, cleanLinks: true, debounceLinks: true, forgetOnClose: false, blockingMode: "strict",
+        lookalikeWarning: true, warnHTTP: false, minimumFontSize: 0, tabHighlightsLinks: false, styleSheet: "", developerFeatures: false,
+        showFullAddress: false, autoPictureInPicture: true, autoPictureInPictureAway: true, preloadPages: true,
+        pauseBackgroundMedia: false, freeMemoryAutomatically: true, clearCacheOnQuit: true,
+        commandClickTabs: true, newTabsActive: false, commandNumberTabs: true, pagesInTabs: "automatic", homepage: "",
     ]
 
     static func register(_ store: UserDefaults = .standard) { store.register(defaults: defaults) }
@@ -90,6 +113,30 @@ enum SearchEngine: String, CaseIterable, Identifiable {
         }
     }
     static var current: SearchEngine { SearchEngine(rawValue: Prefs.string(Prefs.searchEngine)) ?? .google }
+
+    /// The engine's public suggestion endpoint (answers in the OpenSearch list format).
+    func suggestionURL(_ query: String) -> URL? {
+        let (base, items): (String, [URLQueryItem]) = switch self {
+        case .google: ("https://suggestqueries.google.com/complete/search", [.init(name: "client", value: "firefox"), .init(name: "q", value: query)])
+        case .duckduckgo: ("https://duckduckgo.com/ac/", [.init(name: "q", value: query), .init(name: "type", value: "list")])
+        case .bing: ("https://api.bing.com/osjson.aspx", [.init(name: "query", value: query), .init(name: "form", value: "OSDJAS")])
+        case .brave: ("https://search.brave.com/api/suggest", [.init(name: "q", value: query)])
+        case .ecosia: ("https://ac.ecosia.org/autocomplete", [.init(name: "q", value: query), .init(name: "type", value: "list")])
+        }
+        var c = URLComponents(string: base)
+        c?.queryItems = items
+        // A "+" left as it is reads as a space to the server.
+        let query = c?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        c?.percentEncodedQuery = query
+        return c?.url
+    }
+
+    /// `["query", ["one", "two"], …]` → `["one", "two"]`; anything else → none.
+    static func parseSuggestions(_ data: Data) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [Any], json.count > 1,
+              let list = json[1] as? [String] else { return [] }
+        return list
+    }
 
     func searchURL(_ query: String) -> URL? {
         let base: String

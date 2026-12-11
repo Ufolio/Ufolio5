@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 
 @main
 enum UfolioApp {
@@ -39,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         launched = true
         watchMemory()
+        watchLeaving()
         if pendingURLs.isEmpty { newWindow(nil) } else { application(NSApp, open: pendingURLs); pendingURLs = [] }
     }
 
@@ -51,13 +53,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         guard launched else { pendingURLs += urls; return }   // opened once launch has finished
         guard let front = windows.first(where: { $0.window?.isMainWindow == true }) ?? windows.last else {
-            let controller = BrowserWindowController(open: urls)
-            controller.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
-            windows.append(controller)
-            controller.showWindow(nil)
+            openWindow(urls)
             return
         }
         for url in urls { front.openTab(url, select: true) }
+    }
+
+    /// Picture in Picture when you leave Ufolio (another app, or the window minimised), and back
+    /// when you return.
+    private func watchLeaving() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.windows.first { $0.window?.isMainWindow == true }?.appLeft() ?? self?.windows.last?.appLeft() }
+        }
+        center.addObserver(forName: NSWindow.didMiniaturizeNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { self?.windows.first { $0.window === note.object as? NSWindow }?.appLeft() }
+        }
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.windows.filter { $0.window?.isMiniaturized == false }.forEach { $0.appReturned() } }
+        }
+        center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { self?.windows.first { $0.window === note.object as? NSWindow }?.appReturned() }
+        }
+    }
+
+    /// Settings › Performance › Clear page cache when Ufolio quits (sign-ins and cookies stay).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard Prefs.bool(Prefs.clearCacheOnQuit) else { return .terminateNow }
+        let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
+        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     /// Short of memory: every window keeps only its last few tabs awake.
@@ -73,11 +100,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         memoryWatch = source
     }
 
-    @objc func newWindow(_ sender: Any?) {
-        let controller = BrowserWindowController()
+    @objc func newWindow(_ sender: Any?) { openWindow([nil]) }
+
+    @discardableResult
+    func openWindow(_ urls: [URL?], inFront: Bool = true) -> BrowserWindowController {
+        let controller = BrowserWindowController(open: urls)
+        controller.onNewWindow = { [weak self] url, front in self?.openWindow([url], inFront: front) }
         controller.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         windows.append(controller)
-        controller.showWindow(nil)
+        if inFront { controller.showWindow(nil) } else { controller.window?.orderBack(nil) }
+        return controller
     }
 
     @objc func showSettings(_ sender: Any?) { SettingsWindow.show() }
