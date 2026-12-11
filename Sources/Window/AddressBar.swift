@@ -6,6 +6,8 @@ import WebKit
 final class AddressField: NSTextField {
     /// The page's full address (shown while editing).
     var fullAddress = "" { didSet { if !isEditing { showResting() } } }
+    /// Centred site name while you browse (the toolbar), or left-aligned (the sidebar).
+    var centredWhenResting = true { didSet { if !isEditing { showResting() } } }
     private(set) var isEditing = false { didSet { if isEditing != oldValue { onEditingChange(isEditing) } } }
     /// Typing starts or ends (the capsule shows its focus ring).
     var onEditingChange: (Bool) -> Void = { _ in }
@@ -37,7 +39,7 @@ final class AddressField: NSTextField {
     }
 
     func showResting() {
-        alignment = .center
+        alignment = centredWhenResting ? .center : .natural
         stringValue = Self.resting(fullAddress)
     }
 
@@ -193,7 +195,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         guard let shape = anchor ?? field, let window = shape.window else { return }
         let rect = window.convertToScreen(shape.convert(shape.bounds, to: nil))
         let height = CGFloat(items.count) * (table.rowHeight + 2) + 8
-        panel.setFrame(NSRect(x: rect.minX, y: rect.minY - height - 6, width: rect.width, height: height), display: true)
+        // At least wide enough to read (the field in the sidebar is narrow).
+        panel.setFrame(NSRect(x: rect.minX, y: rect.minY - height - 6, width: max(rect.width, 460), height: height), display: true)
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
         panel.orderFront(nil)
     }

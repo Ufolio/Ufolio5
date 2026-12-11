@@ -117,6 +117,7 @@ extension BrowserWindowController: NSToolbarDelegate {
                 ])
                 shape = glass
             }
+            addressField.centredWhenResting = true
             suggestions.anchor = shape
             item.view = shape
             item.label = "Address"
@@ -152,6 +153,52 @@ extension BrowserWindowController: NSToolbarDelegate {
         default:
             return nil
         }
+    }
+
+    /// The address field for the top of the sidebar (tabs down the side): left-aligned after a
+    /// magnifying glass, in the same glass capsule (the standard rounded field on macOS 15).
+    func makeSidebarAddress() -> NSView {
+        addressField.removeFromSuperview()
+        addressField.centredWhenResting = false
+        addressField.translatesAutoresizingMaskIntoConstraints = false
+        let glass = Self.addressCapsule()
+        let holder = NSView()
+        let magnifier = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)!)
+        magnifier.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+        magnifier.contentTintColor = .secondaryLabelColor
+        let ring = NSView()
+        ring.wantsLayer = true
+        ring.layer?.cornerRadius = 18
+        ring.layer?.cornerCurve = .continuous
+        ring.layer?.borderWidth = 3
+        ring.isHidden = true
+        for v in [magnifier, addressField, ring] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(v) }
+        if #available(macOS 26.0, *) {
+            addressField.isBezeled = false
+            addressField.drawsBackground = false
+            addressField.focusRingType = .none
+        }
+        addressField.onEditingChange = { [weak ring] editing in
+            guard let ring else { return }
+            ring.effectiveAppearance.performAsCurrentDrawingAppearance {
+                ring.layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+            }
+            ring.isHidden = !editing
+        }
+        NSLayoutConstraint.activate([
+            magnifier.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 12),
+            magnifier.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            addressField.leadingAnchor.constraint(equalTo: magnifier.trailingAnchor, constant: 6),
+            addressField.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -12),
+            addressField.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            ring.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+            ring.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+            ring.topAnchor.constraint(equalTo: holder.topAnchor),
+            ring.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+        ])
+        glass.setContent(holder)
+        suggestions.anchor = glass
+        return glass
     }
 
     private func symbolItem(_ id: String, _ symbol: String, _ label: String, _ action: Selector?) -> NSToolbarItem {
@@ -231,4 +278,34 @@ extension BrowserWindowController {
     @objc func nextTab(_ sender: Any?) { selectTab(offset: 1) }
     @objc func previousTab(_ sender: Any?) { selectTab(offset: -1) }
     @objc func selectTabByNumber(_ sender: NSMenuItem) { selectTab(number: sender.tag) }
+}
+
+/// The capsule behind the sidebar's address field: Liquid Glass on macOS 26, a soft fill on 15.
+final class AddressCapsule: NSView {
+    private var content: NSView?
+    func setContent(_ view: NSView) {
+        content?.removeFromSuperview()
+        content = view
+        let host: NSView
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = 18
+            glass.contentView = view
+            host = glass
+        } else {
+            wantsLayer = true
+            layer?.cornerRadius = 18
+            layer?.cornerCurve = .continuous
+            layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.12).cgColor
+            host = view
+        }
+        subviews.forEach { $0.removeFromSuperview() }
+        host.frame = bounds
+        host.autoresizingMask = [.width, .height]
+        addSubview(host)
+    }
+}
+
+extension BrowserWindowController {
+    static func addressCapsule() -> AddressCapsule { AddressCapsule() }
 }

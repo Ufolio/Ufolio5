@@ -43,8 +43,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         let tabs = NSView()
         for v in [newTab, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; tabs.addSubview(v) }
         NSLayoutConstraint.activate([
-            // Below the toolbar: the window's content runs up under it.
-            newTab.topAnchor.constraint(equalTo: tabs.safeAreaLayoutGuide.topAnchor, constant: 6),
+            newTab.topAnchor.constraint(equalTo: tabs.topAnchor),
             newTab.leadingAnchor.constraint(equalTo: tabs.leadingAnchor),
             newTab.trailingAnchor.constraint(equalTo: tabs.trailingAnchor),
             newTab.heightAnchor.constraint(equalToConstant: 36),
@@ -54,13 +53,51 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
             scroll.bottomAnchor.constraint(equalTo: tabs.bottomAnchor),
         ])
         tabsView = tabs
-        let holder = NSView()
-        holder.wantsLayer = true
-        holder.layer?.masksToBounds = true   // the panels slide in from the edge
-        tabs.frame = holder.bounds
+        // The address field at the top (tabs down the side), then the tabs or History and
+        // Bookmarks, which slide in over them below it.
+        let root = NSView()
+        panels.wantsLayer = true
+        panels.layer?.masksToBounds = true   // the panels slide in from the edge
+        for v in [addressSlot, panels] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
+        addressHeight = addressSlot.heightAnchor.constraint(equalToConstant: 0)
+        addressGap = panels.topAnchor.constraint(equalTo: addressSlot.bottomAnchor, constant: 6)
+        NSLayoutConstraint.activate([
+            // Below the toolbar: the window's content runs up under it.
+            addressSlot.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 6),
+            addressSlot.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: TabRowView.inset + 2),
+            addressSlot.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -(TabRowView.inset + 2)),
+            addressHeight, addressGap,
+            panels.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            panels.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            panels.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        tabs.frame = panels.bounds
         tabs.autoresizingMask = [.width, .height]
-        holder.addSubview(tabs)
-        view = holder
+        panels.addSubview(tabs)
+        view = root
+    }
+
+    private let addressSlot = NSView()
+    private let panels = NSView()
+    private var addressHeight: NSLayoutConstraint!
+    private var addressGap: NSLayoutConstraint!
+
+    /// Puts the address field at the top of the sidebar (nil: it's gone back to the toolbar).
+    func setAddress(_ field: NSView?) {
+        _ = view
+        addressSlot.subviews.forEach { $0.removeFromSuperview() }
+        if let field {
+            field.translatesAutoresizingMaskIntoConstraints = false
+            addressSlot.addSubview(field)
+            NSLayoutConstraint.activate([
+                field.leadingAnchor.constraint(equalTo: addressSlot.leadingAnchor),
+                field.trailingAnchor.constraint(equalTo: addressSlot.trailingAnchor),
+                field.topAnchor.constraint(equalTo: addressSlot.topAnchor),
+                field.bottomAnchor.constraint(equalTo: addressSlot.bottomAnchor),
+            ])
+        }
+        addressHeight.constant = field == nil ? 0 : 36
+        addressGap.constant = field == nil ? 0 : 10
     }
 
     // MARK: History and Bookmarks panel
@@ -84,12 +121,12 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
             libraryView = host
         }
         guard let library = libraryView else { return }
-        let width = view.bounds.width
-        let shown = view.bounds, offLeft = shown.offsetBy(dx: -width, dy: 0), offRight = shown.offsetBy(dx: width, dy: 0)
+        let width = panels.bounds.width
+        let shown = panels.bounds, offLeft = shown.offsetBy(dx: -width, dy: 0), offRight = shown.offsetBy(dx: width, dy: 0)
         if show {
             libraryModel.refresh()
             library.frame = offLeft
-            view.addSubview(library)
+            panels.addSubview(library)
             library.isHidden = false
         } else {
             tabsView.isHidden = false

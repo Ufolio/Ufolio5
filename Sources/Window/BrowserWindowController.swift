@@ -334,6 +334,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window?.titlebarSeparatorStyle = vertical ? .none : .automatic
         if let toolbar = window?.toolbar {
             let hasToggle = toolbar.items.first?.itemIdentifier == .tabSidebar
+            // The address field: at the top of the sidebar with tabs down the side, in the
+            // middle of the toolbar with tabs along the top.
+            if vertical, let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == .address }) {
+                toolbar.removeItem(at: index)
+                sidebar.setAddress(makeSidebarAddress())
+            } else if !vertical, !toolbar.items.contains(where: { $0.itemIdentifier == .address }) {
+                sidebar.setAddress(nil)
+                let at = (toolbar.items.firstIndex { $0.itemIdentifier == .backForward } ?? 0) + 2
+                toolbar.insertItem(withItemIdentifier: .address, at: min(at, toolbar.items.count))
+            }
             if vertical && !hasToggle {
                 toolbar.insertItem(withItemIdentifier: .tabSidebar, at: 0)
                 toolbar.insertItem(withItemIdentifier: .library, at: 1)
