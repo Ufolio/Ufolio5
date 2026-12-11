@@ -197,6 +197,8 @@ struct SearchPane: View {
     @AppStorage(Prefs.searchEngine) private var engine = SearchEngine.google.rawValue
     @AppStorage(Prefs.searchSuggestions) private var suggestions = true
     @AppStorage(Prefs.preloadPages) private var headStart = true
+    @AppStorage(Prefs.privateSearchSame) private var privateSame = true
+    @AppStorage(Prefs.privateSearchEngine) private var privateEngine = SearchEngine.google.rawValue
 
     var body: some View {
         SettingsPage(pane: .search) {
@@ -204,6 +206,14 @@ struct SearchPane: View {
                 Picker("Search engine", selection: $engine) {
                     ForEach(SearchEngine.allCases) { Text($0.name).tag($0.rawValue) }
                 }
+                Toggle("Also use in Private Browsing", isOn: $privateSame)
+                Picker("Private Browsing search engine", selection: privateSame ? $engine : $privateEngine) {
+                    ForEach(SearchEngine.allCases) { Text($0.name).tag($0.rawValue) }
+                }
+                .disabled(privateSame)
+            } footer: {
+                Text("Private Browsing suggests searches from this Mac only: nothing you type there is sent to the search engine until you search.")
+                    .foregroundStyle(.secondary)
             }
             Section("Address bar") {
                 SettingToggle(title: "Include search engine suggestions",

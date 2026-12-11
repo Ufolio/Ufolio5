@@ -75,7 +75,7 @@ struct SyncPane: View {
                             }
                             ForEach(device.tabs, id: \.self) { tab in
                                 Button(tab.title.isEmpty ? tab.url.absoluteString : tab.title) {
-                                    AppDelegate.shared?.frontWindow?.openTab(tab.url, select: true)
+                                    AppDelegate.shared?.frontNormalWindow?.openTab(tab.url, select: true)
                                 }
                                 .buttonStyle(.link)
                                 .help(tab.url.absoluteString)

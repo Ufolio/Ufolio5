@@ -34,8 +34,8 @@ enum LibraryWindow {
 
     /// Opens a page in the front browser window (a new one if there's none).
     static func open(_ url: URL, newTab: Bool) {
-        if AppDelegate.shared?.allWindows.isEmpty ?? true { AppDelegate.shared?.newWindow(nil) }
-        guard let browser = AppDelegate.shared?.frontWindow else { return }
+        if AppDelegate.shared?.frontNormalWindow == nil { AppDelegate.shared?.newWindow(nil) }   // none, or only private ones
+        guard let browser = AppDelegate.shared?.frontNormalWindow else { return }
         if newTab { browser.openTab(url, select: true) } else { browser.go(to: url.absoluteString) }
         browser.window?.makeKeyAndOrderFront(nil)
     }

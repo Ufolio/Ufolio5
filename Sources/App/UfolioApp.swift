@@ -18,6 +18,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static var shared: AppDelegate? { NSApp.delegate as? AppDelegate }
     var allWindows: [BrowserWindowController] { windows }
     var frontWindow: BrowserWindowController? { windows.first { $0.window?.isMainWindow == true } ?? windows.last }
+    /// The front normal window: where links from other apps, Sync's tabs and the Library open
+    /// (never into Private Browsing, as in Safari). The windows list runs oldest first.
+    var frontNormalWindow: BrowserWindowController? {
+        windows.first { $0.window?.isMainWindow == true && !$0.isPrivate } ?? windows.last { !$0.isPrivate }
+    }
     /// Settings › Performance › Sleep Background Tabs.
     func sleepBackgroundTabs() { windows.forEach { $0.sleepTabs(keepRecent: 0, idleAfter: 0) } }
     private var launched = false
@@ -59,10 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Links opened from other apps (and `open -a Ufolio url`) open in a new tab of the front window.
+    /// Links opened from other apps (and `open -a Ufolio url`) open in a new tab of the front
+    /// normal window (a private window is left alone, as in Safari).
     func application(_ application: NSApplication, open urls: [URL]) {
         guard launched else { pendingURLs += urls; return }   // opened once launch has finished
-        guard let front = windows.first(where: { $0.window?.isMainWindow == true }) ?? windows.last else {
+        guard let front = frontNormalWindow else {
             openWindow(urls)
             return
         }
@@ -140,13 +146,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showAllHistory(_ sender: Any?) { LibraryWindow.show(.history) }
     @objc func showAllBookmarks(_ sender: Any?) { LibraryWindow.show(.favourites) }
     @objc func newWindow(_ sender: Any?) { openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)]) }
+    @objc func newPrivateWindow(_ sender: Any?) { openWindow([nil], isPrivate: true) }
 
+    /// `isPrivate`: a Private Browsing window. Windows a private page opens are private too.
     @discardableResult
-    func openWindow(_ urls: [URL?], inFront: Bool = true) -> BrowserWindowController {
-        let controller = BrowserWindowController(open: urls)
-        controller.onNewWindow = { [weak self] url, front in self?.openWindow([url], inFront: front) }
+    func openWindow(_ urls: [URL?], inFront: Bool = true, isPrivate: Bool = false) -> BrowserWindowController {
+        let controller = BrowserWindowController(open: urls, isPrivate: isPrivate)
+        controller.onNewWindow = { [weak self] url, front in self?.openWindow([url], inFront: front, isPrivate: isPrivate) }
         controller.onWindowFromPage = { [weak self] configuration in
-            self?.openWindow([]).openTabFromPage(configuration: configuration) ?? WKWebView()
+            self?.openWindow([], isPrivate: isPrivate).openTabFromPage(configuration: configuration) ?? WKWebView()
         }
         controller.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         windows.append(controller)

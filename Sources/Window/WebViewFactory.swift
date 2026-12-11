@@ -5,8 +5,12 @@ import WebKit
 /// Settings that apply to every page (Advanced, Privacy) hook in.
 @MainActor
 enum WebViewFactory {
-    static func make(configuration: WKWebViewConfiguration? = nil) -> WKWebView {
+    /// `store`: a private window's own website data, kept in memory and gone when it closes.
+    static func make(configuration: WKWebViewConfiguration? = nil, store: WKWebsiteDataStore? = nil) -> WKWebView {
         let config = configuration ?? WKWebViewConfiguration()
+        // A page opened by a private page already carries its opener's store.
+        if let store, configuration == nil { config.websiteDataStore = store }
+        let isPrivate = !config.websiteDataStore.isPersistent
         // Websites are told this is the Mac's current Safari (it is the same engine). Without it,
         // Google and others served their old basic pages, with grey 2000s-style buttons, and some
         // sites turned the browser away.
@@ -23,7 +27,8 @@ enum WebViewFactory {
         config.allowsAirPlayForMediaPlayback = true
         apply(config.preferences)
         ContentBlocker.shared.attach(config.userContentController)
-        if #available(macOS 15.4, *) { if config.webExtensionController == nil { ExtensionEvents.attach(config) } }
+        // Extensions stay out of Private Browsing, as in Safari.
+        if #available(macOS 15.4, *), !isPrivate { if config.webExtensionController == nil { ExtensionEvents.attach(config) } }
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true

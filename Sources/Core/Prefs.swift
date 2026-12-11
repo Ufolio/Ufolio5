@@ -6,6 +6,9 @@ enum Prefs {
     // Browsing
     static let searchEngine = "searchEngine"
     static let searchSuggestions = "searchSuggestions"
+    /// Private Browsing's own search engine, unless "also use in Private Browsing" is on.
+    static let privateSearchEngine = "privateSearchEngine"
+    static let privateSearchSame = "privateSearchSame"
     static let defaultZoom = "defaultZoom"
     static let tabLayout = "tabLayout"
     static let sideTabsWidth = "sideTabsWidth"
@@ -79,7 +82,7 @@ enum Prefs {
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
         tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
-        smoothText: true,
+        smoothText: true, privateSearchSame: true,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,
@@ -99,6 +102,11 @@ enum Prefs {
 
     static func searchURL(for query: String) -> URL {
         SearchEngine.current.searchURL(query) ?? SearchEngine.google.searchURL(query)!
+    }
+
+    /// A search from a private window: Private Browsing's engine.
+    static func privateSearchURL(for query: String) -> URL {
+        SearchEngine.currentPrivate.searchURL(query) ?? searchURL(for: query)
     }
 }
 
@@ -125,6 +133,10 @@ enum SearchEngine: String, CaseIterable, Identifiable {
         }
     }
     static var current: SearchEngine { SearchEngine(rawValue: Prefs.string(Prefs.searchEngine)) ?? .google }
+    /// Private Browsing's engine: the same one, unless Settings › Search gives it its own.
+    static var currentPrivate: SearchEngine {
+        Prefs.bool(Prefs.privateSearchSame) ? current : SearchEngine(rawValue: Prefs.string(Prefs.privateSearchEngine)) ?? current
+    }
 
     /// The engine's public suggestion endpoint (answers in the OpenSearch list format).
     func suggestionURL(_ query: String) -> URL? {

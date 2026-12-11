@@ -95,6 +95,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     var onPick: (String) -> Void = { _ in }
     /// Head Start: load this page ahead, or nil to stop.
     var onPreload: (URL?) -> Void = { _ in }
+    /// A private window's: on-device suggestions only (nothing typed goes to the search engine),
+    /// and its searches use Private Browsing's engine.
+    var isPrivate = false
+    private func searchURL(_ q: String) -> URL { isPrivate ? Prefs.privateSearchURL(for: q) : Prefs.searchURL(for: q) }
 
     init(field: NSTextField) {
         self.field = field
@@ -160,7 +164,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             guard !Task.isCancelled, let self, self.typed == raw else { return }
             self.show(local + past + earlier.prefix(7))
             try? await Task.sleep(nanoseconds: 90_000_000)   // a pause in typing
-            guard !Task.isCancelled, Prefs.bool(Prefs.searchSuggestions), Live.isOn("suggestions"), !looksLikeAddress, !q.contains("://") else { return }
+            guard !Task.isCancelled, !self.isPrivate, Prefs.bool(Prefs.searchSuggestions), Live.isOn("suggestions"), !looksLikeAddress, !q.contains("://") else { return }
             let remote = await Self.fetchSuggestions(q)
             guard !Task.isCancelled, self.typed == raw else { return }
             let more = remote.filter { $0.lowercased() != q.lowercased() }.prefix(7).map { Suggestion(kind: .search, text: $0) }
@@ -168,7 +172,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             // Head Start: after a pause, the search you're typing is loaded ahead.
             try? await Task.sleep(nanoseconds: 260_000_000)
             guard !Task.isCancelled, self.typed == raw, self.table.selectedRow < 0 else { return }
-            self.onPreload(Prefs.searchURL(for: q))
+            self.onPreload(self.searchURL(q))
         }
     }
 
@@ -194,7 +198,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         if next < 0 { table.deselectAll(nil) } else { table.selectRowIndexes([next], byExtendingSelection: false); table.scrollRowToVisible(next) }
         field?.stringValue = selected?.text ?? typed
         (field?.currentEditor() as? NSTextView)?.moveToEndOfDocument(nil)
-        onPreload(selected.flatMap { AddressInput.resolve($0.text, search: Prefs.searchURL(for:)) })
+        onPreload(selected.flatMap { AddressInput.resolve($0.text, search: searchURL) })
     }
 
     @objc private func clicked() {
@@ -310,8 +314,11 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     static var enabled: Bool { Prefs.bool(Prefs.preloadPages) && Live.isOn("headStart") }
 
+    /// Off in private windows: a page loaded ahead would use the normal website data.
+    var isOff = false
+
     func preload(_ target: URL?, size: NSSize, lifetime: TimeInterval = 30) {
-        guard Self.enabled, let target, Live.isOn("headStart", host: target.host), ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
+        guard Self.enabled, !isOff, let target, Live.isOn("headStart", host: target.host), ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
               !PageRules.hasSideEffects(target),
               // Never ahead of a warning you'd be shown: look-alike sites and plain HTTP.
               target.scheme?.lowercased() == "https", Lookalike.check(host: target.host ?? "") == nil else { discard(); return }

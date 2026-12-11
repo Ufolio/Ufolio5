@@ -40,6 +40,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var pagePrefsSignature = ""
     private var shieldClosed: NSObjectProtocol?
     private var startPage: (model: StartPageModel, view: NSView)?
+    /// A private window's start page (it shows nothing of your history or Favourites).
+    private lazy var privateStartPage: NSView = NSHostingView(rootView: PrivateStartPage())
+
+    /// Private Browsing: this window keeps no history, recently closed tabs or suggestions, its
+    /// cookies and website data live in memory only and go when it closes, and extensions, Sync
+    /// and Head Start leave it alone.
+    let isPrivate: Bool
+    /// The private window's own website data (each private window is kept apart from the others).
+    private let privateStore: WKWebsiteDataStore?
     private var sidebarWidthSave: Timer?
     /// Opens a link in a new window (⌘⌥-click); the app delegate makes the window.
     var onNewWindow: (URL, Bool) -> Void = { _, _ in }
@@ -85,7 +94,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    init(open urls: [URL?] = [nil]) {
+    init(open urls: [URL?] = [nil], isPrivate: Bool = false) {
+        self.isPrivate = isPrivate
+        privateStore = isPrivate ? .nonPersistent() : nil
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -96,6 +107,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window.minSize = NSSize(width: 520, height: 360)
         super.init(window: window)
         window.delegate = self
+        if isPrivate {
+            window.title = "Private Browsing"
+            window.appearance = NSAppearance(named: .darkAqua)   // dark and purple, so it's obvious at a glance
+            headStart.isOff = true
+            suggestions.isPrivate = true
+        }
 
         let content = NSViewController(); content.view = container
         let contentItem = NSSplitViewItem(viewController: content)
@@ -103,7 +120,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         split.addSplitViewItem(contentItem)
         // One frosted sheet behind the whole window (sidebar, toolbar and the margins round the page).
         let frosted = NSViewController()
-        frosted.view = WindowFrost()
+        frosted.view = WindowFrost(tint: isPrivate ? PrivateChrome.tint : nil)
         frosted.addChild(split)
         split.view.frame = frosted.view.bounds
         split.view.autoresizingMask = [.width, .height]
@@ -132,11 +149,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         favouritesAccessory.view = FavouritesBar.makeView(favourites)
         // The first six Favourites' connections are kept open, so they start loading at once.
-        warmTimer = Timer.scheduledTimer(withTimeInterval: 240, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.warmFavourites() }
+        if !isPrivate {
+            warmTimer = Timer.scheduledTimer(withTimeInterval: 240, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.warmFavourites() }
+            }
+            warmTimer?.tolerance = 30
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.warmFavourites() }
         }
-        warmTimer?.tolerance = 30
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.warmFavourites() }
         favouritesAccessory.layoutAttribute = .bottom
         window.addTitlebarAccessoryViewController(favouritesAccessory)
         tabBarAccessory.view = tabBar
@@ -145,6 +164,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window.addTitlebarAccessoryViewController(tabBarAccessory)
 
         installToolbar()
+        if isPrivate { addressField.placeholderString = "Search privately or enter website name" }
         applyLayout(TabLayout.current())
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyPagePreferences(); self?.placeFavourites() }
@@ -165,7 +185,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         sleepTimer?.tolerance = 10
         window.center()
-        window.setFrameAutosaveName("BrowserWindow")
+        window.setFrameAutosaveName(isPrivate ? "PrivateWindow" : "BrowserWindow")
         ExtensionEvents.windowOpened(self)
     }
 
@@ -259,7 +279,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if floatingTab == id { floatingTab = nil }
         // A sleeping tab has no page, only its saved address and title.
         let state = tabs.tabs.first { $0.id == id }
-        if let url = container.webView(for: id)?.url ?? state?.url {
+        if !isPrivate, let url = container.webView(for: id)?.url ?? state?.url {
             RecentlyClosed.shared.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
         }
         ExtensionEvents.tabClosed(id, in: self)
@@ -285,7 +305,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func makeWebView(for id: TabID, configuration: WKWebViewConfiguration?) -> WKWebView {
-        let webView = WebViewFactory.make(configuration: configuration)
+        let webView = WebViewFactory.make(configuration: configuration, store: privateStore)
         webView.navigationDelegate = self
         webView.uiDelegate = self
         container.add(webView, for: id)
@@ -308,7 +328,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func pageChanged(_ id: TabID, _ webView: WKWebView) {
-        if let url = webView.url, let title = webView.title { HistoryStore.shared.updateTitle(url, title: title) }
+        if !isPrivate, let url = webView.url, let title = webView.title { HistoryStore.shared.updateTitle(url, title: title) }
         let before = tabs.tabs.first { $0.id == id }
         tabs.update(id) {
             if let url = webView.url { $0.url = url }
@@ -508,7 +528,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func updateStartPage() {
         let tab = tabs.selectedID.flatMap { id in tabs.tabs.first { $0.id == id } }
         let empty = tab != nil && tab?.url == nil && selectedWebView?.url == nil
-        if empty {
+        if empty, isPrivate {
+            container.setOverlay(privateStartPage)
+        } else if empty {
             if startPage == nil {
                 let model = StartPageModel()
                 model.onOpen = { [weak self] url, newTab in
@@ -542,7 +564,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func go(to text: String) {
         suggestions.hide()
-        guard let url = AddressInput.resolve(text, search: Prefs.searchURL(for:)) else { return }
+        guard let url = AddressInput.resolve(text, search: isPrivate ? Prefs.privateSearchURL(for:) : Prefs.searchURL(for:)) else { return }
         CacheWarmer.stop()   // you're browsing now: the network is yours
         // Head Start already loaded it: it takes the place of an empty tab. A tab showing a page
         // loads it itself (so Back still works), from the cache Head Start just filled.
@@ -847,7 +869,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     /// A page arrived: it goes in History (titles follow as they change).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if let url = webView.url { HistoryStore.shared.record(url, title: webView.title ?? "") }
+        if !isPrivate, let url = webView.url { HistoryStore.shared.record(url, title: webView.title ?? "") }
         ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
         ElementHider.apply(in: webView)   // things you've hidden on this site
         if let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") {
@@ -881,7 +903,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
               (action.value(forKey: "blockedLoad") as? Bool) == true,
               BuiltInRules.category(of: identifier) != .other else { return }
         BlockStats.shared.record(identifier)
-        if let tracker = url.host, let page = webView.url?.host {   // the start page's Privacy Report
+        if !isPrivate, let tracker = url.host, let page = webView.url?.host {   // the start page's Privacy Report (it names sites, so not private ones)
             PrivacyLog.shared.blocked(tracker: Domains.site(tracker), on: Domains.site(page))
         }
         guard let id = tabID(of: webView), let total = blockCounts[id]?.note(ad: BuiltInRules.category(of: identifier) == .ads) else { return }

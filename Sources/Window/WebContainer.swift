@@ -119,12 +119,27 @@ final class WebContainer: NSView {
 /// what's behind the window (never the page, which stays solid, so scrolling costs nothing extra).
 /// Plain when the window isn't in front and solid with Reduce Transparency, as Finder's sidebar.
 final class WindowFrost: NSVisualEffectView {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    /// `tint`: a colour laid over the frost (Private Browsing's purple).
+    init(tint: NSColor? = nil) {
+        super.init(frame: .zero)
         material = .sidebar
         blendingMode = .behindWindow
         state = .followsWindowActiveState
+        if let tint {
+            veil.wantsLayer = true
+            veil.layer?.backgroundColor = tint.cgColor
+            addSubview(veil)
+        }
     }
+
+    private let veil = NSView()
+
+    override func layout() {
+        super.layout()
+        veil.frame = bounds
+    }
+
+    override convenience init(frame: NSRect) { self.init(tint: nil) }
     required init?(coder: NSCoder) { fatalError() }
 }
 

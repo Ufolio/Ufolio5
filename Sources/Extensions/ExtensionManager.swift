@@ -16,27 +16,27 @@ enum ExtensionEvents {
         ExtensionManager.shared.loadAll()
     }
     static func windowOpened(_ window: BrowserWindowController) {
-        guard active, #available(macOS 15.4, *) else { return }
+        guard active, !window.isPrivate, #available(macOS 15.4, *) else { return }
         ExtensionManager.shared.windowOpened(window)
     }
     static func windowClosed(_ window: BrowserWindowController) {
-        guard active, #available(macOS 15.4, *) else { return }
+        guard active, !window.isPrivate, #available(macOS 15.4, *) else { return }
         ExtensionManager.shared.windowClosed(window)
     }
     static func tabOpened(_ id: TabID, in window: BrowserWindowController) {
-        guard active, #available(macOS 15.4, *) else { return }
+        guard active, !window.isPrivate, #available(macOS 15.4, *) else { return }
         ExtensionManager.shared.controller.didOpenTab(window.extensionTab(id))
     }
     static func tabClosed(_ id: TabID, in window: BrowserWindowController) {
-        guard active, #available(macOS 15.4, *) else { return }
+        guard active, !window.isPrivate, #available(macOS 15.4, *) else { return }
         ExtensionManager.shared.controller.didCloseTab(window.extensionTab(id), windowIsClosing: false)
     }
     static func tabActivated(_ id: TabID, previous: TabID?, in window: BrowserWindowController) {
-        guard active, #available(macOS 15.4, *) else { return }
+        guard active, !window.isPrivate, #available(macOS 15.4, *) else { return }
         ExtensionManager.shared.controller.didActivateTab(window.extensionTab(id), previousActiveTab: previous.map(window.extensionTab))
     }
     static func tabChanged(_ id: TabID, in window: BrowserWindowController) {
-        guard active, #available(macOS 15.4, *) else { return }
+        guard active, !window.isPrivate, #available(macOS 15.4, *) else { return }
         ExtensionManager.shared.controller.didChangeTabProperties([.URL, .title, .loading], for: window.extensionTab(id))
     }
 }
@@ -65,8 +65,9 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
         controller.delegate = self
     }
 
-    private var windows: [BrowserWindowController] { AppDelegate.shared?.allWindows ?? [] }
-    private var front: BrowserWindowController? { AppDelegate.shared?.frontWindow }
+    /// Private windows aren't shown to extensions.
+    private var windows: [BrowserWindowController] { (AppDelegate.shared?.allWindows ?? []).filter { !$0.isPrivate } }
+    private var front: BrowserWindowController? { AppDelegate.shared?.frontNormalWindow }
 
     func loadAll() {
         for ext in ExtensionStore.shared.installed where ext.enabled { Task { await load(ext) } }

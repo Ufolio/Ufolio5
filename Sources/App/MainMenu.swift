@@ -33,6 +33,7 @@ enum MainMenu {
         ])
         menu("File", [
             item("New Window", #selector(AppDelegate.newWindow(_:)), "n"),
+            item("New Private Window", #selector(AppDelegate.newPrivateWindow(_:)), "n", [.command, .shift]),
             item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t"),
             item("Open Location…", #selector(BrowserWindowController.openLocation(_:)), "l"),
             .separator(),
