@@ -77,7 +77,7 @@ final class ContentBlocker: ObservableObject {
          Prefs.blockPopups, Prefs.fraudWarning, Prefs.memorySaver]
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + Prefs.string(Prefs.blockingMode)
             + Prefs.string(Prefs.scriptPolicy) + Prefs.string(Prefs.fingerprintMode) + Prefs.string(Prefs.cookiePolicy)
-            + Prefs.string(ShieldSettings.sitesKey)
+            + Prefs.string(ShieldSettings.sitesKey) + Prefs.string(Prefs.styleSheet)
     }
 
     // MARK: Setup
@@ -314,6 +314,9 @@ final class ContentBlocker: ObservableObject {
         if Prefs.bool(Prefs.globalPrivacyControl) { controller.addUserScript(UserScripts.globalPrivacyControl) }
         if CleanLinks.deAMPEnabled { controller.addUserScript(CleanLinks.deAMPScript) }
         if RemoteRules.shared.isOn("videoCodecs"), let codecs = VideoCodecs.script { controller.addUserScript(codecs) }   // hardware-decoded YouTube
+        // Settings › Advanced › Style sheet. Added here, as the scripts above are set again for
+        // every site a page moves to: added once when the tab was made, it was lost on the next site.
+        MainActor.assumeIsolated { if let sheet = WebViewFactory.userStyleSheet() { controller.addUserScript(sheet) } }
     }
 
     // MARK: Sites without https

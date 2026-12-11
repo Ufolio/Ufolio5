@@ -40,9 +40,12 @@ final class AddressField: NSTextField {
 
 /// One line in the suggestions list.
 struct Suggestion: Equatable {
-    enum Kind { case website, search }
+    enum Kind { case website, search, history }
     let kind: Kind
+    /// What it opens (an address or a search).
     let text: String
+    /// A page from your history: its title, shown instead of the address.
+    var title: String = ""
 }
 
 /// Live suggestions under the address field (the search engine's, plus "Go to" for an
@@ -117,14 +120,20 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         var local = [Suggestion(kind: .search, text: q)]
         if looksLikeAddress { local.insert(Suggestion(kind: .website, text: q), at: 0) }
         let earlier = items.filter { $0.kind == .search && $0.text.lowercased().hasPrefix(q.lowercased()) && $0.text != q }
-        show(local + earlier.prefix(7))
+        let pastBefore = items.filter { $0.kind == .history && ($0.title.lowercased().contains(q.lowercased()) || $0.text.lowercased().contains(q.lowercased())) }
+        show(local + pastBefore + earlier.prefix(7))
         fetch = Task { [weak self] in
+            // Pages you've been to first (on this Mac, nothing leaves it), as Safari's Top Hits.
+            let past = await HistoryStore.shared.search(q, limit: 3)
+                .map { Suggestion(kind: .history, text: $0.url.absoluteString, title: $0.title) }
+            guard !Task.isCancelled, let self, self.typed == raw else { return }
+            self.show(local + past + earlier.prefix(7))
             try? await Task.sleep(nanoseconds: 90_000_000)   // a pause in typing
             guard !Task.isCancelled, Prefs.bool(Prefs.searchSuggestions), Live.isOn("suggestions"), !looksLikeAddress, !q.contains("://") else { return }
             let remote = await Self.fetchSuggestions(q)
-            guard !Task.isCancelled, let self, self.typed == raw else { return }
+            guard !Task.isCancelled, self.typed == raw else { return }
             let more = remote.filter { $0.lowercased() != q.lowercased() }.prefix(7).map { Suggestion(kind: .search, text: $0) }
-            self.show(local + more)
+            self.show(local + past + more)
             // Head Start: after a pause, the search you're typing is loaded ahead.
             try? await Task.sleep(nanoseconds: 260_000_000)
             guard !Task.isCancelled, self.typed == raw, self.table.selectedRow < 0 else { return }
@@ -192,10 +201,29 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = items[row]
         let cell = NSTableCellView()
-        let icon = NSImageView(image: NSImage(systemSymbolName: item.kind == .website ? "globe" : "magnifyingglass",
-                                              accessibilityDescription: nil) ?? NSImage())
+        let image: NSImage = switch item.kind {
+        case .history: Favicons.shared.icon(for: URL(string: item.text)) ?? Favicons.placeholder
+        case .website: Favicons.placeholder
+        case .search: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage()
+        }
+        let icon = NSImageView(image: image)
         icon.contentTintColor = .secondaryLabelColor
-        let label = NSTextField(labelWithString: item.kind == .website ? "Go to \(item.text)" : item.text)
+        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        let label = NSTextField(labelWithString: "")
+        switch item.kind {
+        case .website: label.stringValue = "Go to \(item.text)"
+        case .search: label.stringValue = item.text
+        case .history:
+            // The page's title, then its site in grey, as Safari shows a Top Hit.
+            let host = URL(string: item.text)?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? item.text
+            let line = NSMutableAttributedString(string: item.title.isEmpty ? host : item.title,
+                                                 attributes: [.foregroundColor: NSColor.labelColor])
+            if !item.title.isEmpty {
+                line.append(NSAttributedString(string: " — \(host)", attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+            }
+            label.attributedStringValue = line
+        }
         label.lineBreakMode = .byTruncatingTail
         let stack = NSStackView(views: [icon, label])
         stack.spacing = 8

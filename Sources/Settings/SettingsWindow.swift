@@ -22,12 +22,17 @@ enum SettingsWindow {
             window.minSize = NSSize(width: 700, height: 480)
             window.setContentSize(NSSize(width: 780, height: 640))
             window.setFrameAutosaveName("Settings")
-            controller = NSWindowController(window: window)
+            controller = SettingsWindowController(window: window)
             window.center()
         }
         controller?.showWindow(nil)
         controller?.window?.makeKeyAndOrderFront(nil)
     }
+}
+
+/// File › Close Tab (⌘W) closes Settings, as in every Mac app.
+final class SettingsWindowController: NSWindowController {
+    @objc func closeCurrentTab(_ sender: Any?) { window?.performClose(sender) }
 }
 
 @MainActor @Observable
@@ -154,6 +159,9 @@ struct SettingsRoot: View {
         } detail: {
             pane(model.pane)
                 .navigationTitle(model.pane.title)
+                // Frosted, as the sidebar is: the panes' grouped boxes sit on the window's glass.
+                .scrollContentBackground(.hidden)
+                .background { Frost(material: .underWindowBackground).ignoresSafeArea() }
         }
         .tint(.purple)
         .onChange(of: model.search) { _, query in
@@ -197,6 +205,20 @@ private struct AppRow: View {
 }
 
 // MARK: Shared parts
+
+/// The system's frosted material (blurs what's behind the window; plain when the window isn't in
+/// front, solid with Reduce Transparency).
+struct Frost: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) { view.material = material }
+}
 
 /// A small coloured square with a white symbol, as System Settings uses.
 struct IconTile: View {

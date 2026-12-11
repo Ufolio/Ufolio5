@@ -22,7 +22,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var defaultsObserver: NSObjectProtocol?
     private var sleepTimer: Timer?
     private var pendingScroll: [TabID: Double] = [:]
-    private var lastCleaned: URL?
+    /// The last address each page was cleaned to, and when: a server sending you straight back to
+    /// the tagged address isn't cleaned again (that would loop), but a later visit is.
+    private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
+    private var pagePrefsSignature = ""
+    private var sidebarWidthSave: Timer?
     /// Opens a link in a new window (⌘⌥-click); the app delegate makes the window.
     var onNewWindow: (URL, Bool) -> Void = { _, _ in }
     /// Makes a new window for a page that asked for one (Settings › Tabs).
@@ -84,6 +88,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         applyLayout(TabLayout.current())
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyPagePreferences() }
+        }
+        applyPagePreferences()
+        // The sidebar's width is kept as you drag it (not only when the window closes, so a
+        // crash or a new window doesn't lose it).
+        NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sidebarResized() }
         }
         for url in urls { openTab(url, select: true) }
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
@@ -252,6 +262,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         tabBarAccessory.isHidden = vertical
         sidebarItem.isCollapsed = !vertical
         container.isCard = vertical
+        // Vertical: the toolbar sits straight on the frost (no bar of its own). Original: the
+        // standard toolbar, which frosts the page scrolling under it, as Safari's does.
+        window?.titlebarAppearsTransparent = vertical
         // The card makes its own edge: no line under the toolbar across the sidebar.
         window?.titlebarSeparatorStyle = vertical ? .none : .automatic
         if let toolbar = window?.toolbar {
@@ -320,7 +333,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Settings that apply to open pages too (Privacy & Security, Advanced).
+    /// Settings that apply to open pages, applied only when one of them changed (any setting
+    /// written anywhere calls this, and going through hundreds of tabs each time would stutter).
     func applyPagePreferences() {
+        let signature = [Prefs.fraudWarning, Prefs.tabHighlightsLinks, Prefs.blockPopups, Prefs.developerFeatures]
+            .map { Prefs.bool($0) ? "1" : "0" }.joined() + "\(Prefs.double(Prefs.minimumFontSize))"
+        guard signature != pagePrefsSignature else { return }
+        let first = pagePrefsSignature.isEmpty
+        pagePrefsSignature = signature
+        if first { return }   // pages made from now on already have them
         let inspectable = Prefs.bool(Prefs.developerFeatures)
         for webView in container.webViews.values {
             WebViewFactory.apply(webView.configuration.preferences)
@@ -406,12 +427,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         container.remove(id)
     }
 
+    private func sidebarResized() {
+        guard layout == .side, !sidebarItem.isCollapsed, window?.inLiveResize == false else { return }
+        let width = Double(sidebar.view.frame.width)
+        guard width >= 180, abs(width - UserDefaults.standard.double(forKey: Prefs.sideTabsWidth)) >= 1 else { return }
+        sidebarWidthSave?.invalidate()
+        sidebarWidthSave = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { _ in
+            UserDefaults.standard.set(width, forKey: Prefs.sideTabsWidth)
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         sleepTimer?.invalidate()
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if layout == .side, !sidebarItem.isCollapsed {
             UserDefaults.standard.set(Double(sidebar.view.frame.width), forKey: Prefs.sideTabsWidth)
         }
+        sidebarWidthSave?.invalidate()
         observations.removeAll()
         suggestions.hide()
         headStart.discard()
@@ -461,8 +493,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                 decisionHandler(.cancel, preferences); webView.load(URLRequest(url: real)); return
             }
             // The same page without tracking tags (not twice in a row: a server sending you back would loop).
-            if CleanLinks.isEnabled, action.request.httpMethod ?? "GET" == "GET", let clean = CleanLinks.cleaned(url), clean != lastCleaned {
-                lastCleaned = clean
+            let previous = lastCleaned[ObjectIdentifier(webView)]
+            if CleanLinks.isEnabled, action.request.httpMethod ?? "GET" == "GET", let clean = CleanLinks.cleaned(url),
+               !(previous?.url == clean && Date().timeIntervalSince(previous!.at) < 10) {
+                lastCleaned[ObjectIdentifier(webView)] = (clean, Date())
                 decisionHandler(.cancel, preferences); webView.load(URLRequest(url: clean)); return
             }
             let site = url.host.map(Domains.site) ?? ""
