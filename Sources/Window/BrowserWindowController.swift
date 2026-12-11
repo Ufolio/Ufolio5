@@ -524,6 +524,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             action: nil))
     }
 
+    /// A search typed in the address field: a site's own (Quick Website Search, "wikipedia mac"),
+    /// else the search engine (Private Browsing's in a private window).
+    private func searchURL(for query: String) -> URL {
+        if Prefs.bool(Prefs.quickWebsiteSearch), let site = QuickSearch.url(forTyped: query) { return site }
+        return isPrivate ? Prefs.privateSearchURL(for: query) : Prefs.searchURL(for: query)
+    }
+
     /// An empty tab shows the start page (made the first time it's needed, filled again when shown).
     func updateStartPage() {
         let tab = tabs.selectedID.flatMap { id in tabs.tabs.first { $0.id == id } }
@@ -564,7 +571,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func go(to text: String) {
         suggestions.hide()
-        guard let url = AddressInput.resolve(text, search: isPrivate ? Prefs.privateSearchURL(for:) : Prefs.searchURL(for:)) else { return }
+        guard let url = AddressInput.resolve(text, search: searchURL(for:)) else { return }
         CacheWarmer.stop()   // you're browsing now: the network is yours
         // Head Start already loaded it: it takes the place of an empty tab. A tab showing a page
         // loads it itself (so Back still works), from the cache Head Start just filled.
@@ -804,6 +811,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let mainFrame = action.targetFrame?.isMainFrame ?? true
+        // Quick Website Search learns a site's search when you use its search box (not in Private Browsing).
+        if action.navigationType == .formSubmitted, mainFrame, !isPrivate, action.request.httpMethod == "GET",
+           Prefs.bool(Prefs.quickWebsiteSearch), let url = action.request.url { QuickSearch.learn(from: url) }
         // <a download> and the like.
         if action.shouldPerformDownload { decisionHandler(.download, preferences); return }
         // ⌘-click: a new tab (⇧ makes it the one in front; ⌥ a new window), as Safari.

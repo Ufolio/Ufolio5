@@ -203,6 +203,8 @@ struct SearchPane: View {
     @AppStorage(Prefs.preloadPages) private var headStart = true
     @AppStorage(Prefs.privateSearchSame) private var privateSame = true
     @AppStorage(Prefs.privateSearchEngine) private var privateEngine = SearchEngine.google.rawValue
+    @AppStorage(Prefs.quickWebsiteSearch) private var quickSearch = true
+    @State private var managing = false
 
     var body: some View {
         SettingsPage(pane: .search) {
@@ -226,7 +228,70 @@ struct SearchPane: View {
                 SettingToggle(title: "Preload top hit in the background",
                               detail: "Part of Head Start: the search or page you’re about to open starts loading before you press Return.",
                               symbol: "bolt.fill", color: .orange, isOn: $headStart)
+                SettingToggle(title: "Enable Quick Website Search",
+                              detail: "Type a site’s name and what you’re looking for, like “wikipedia mac”, to search that site. Ufolio learns a site when you use its own search box.",
+                              symbol: "text.magnifyingglass", color: .green, isOn: $quickSearch)
+                LabeledContent("Websites") {
+                    Button("Manage Websites…") { managing = true }
+                }
+                .disabled(!quickSearch)
             }
+            .sheet(isPresented: $managing) { ManageQuickSearchSheet() }
+        }
+    }
+}
+
+/// Settings › Search › Manage Websites: the sites Quick Website Search knows.
+private struct ManageQuickSearchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var sites = QuickSearch.all()
+    @State private var selection = Set<String>()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Quick Website Search").font(.headline)
+            Text("Type a site’s name followed by what you’re looking for to search it from the address field.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            List(sites, selection: $selection) { site in
+                HStack(spacing: 10) {
+                    SiteIcon(host: site.host).frame(width: 16, height: 16)
+                    Text(site.host.hasPrefix("www.") ? String(site.host.dropFirst(4)) : site.host)
+                    Spacer()
+                    Text("\(site.name) …").foregroundStyle(.secondary).font(.callout)
+                }
+                .tag(site.host)
+            }
+            .listStyle(.bordered(alternatesRowBackgrounds: true))
+            .frame(minHeight: 220)
+            .overlay { if sites.isEmpty { Text("No Websites").foregroundStyle(.secondary) } }
+            .onDeleteCommand { remove(selection) }
+            HStack {
+                Button("Remove") { remove(selection) }.disabled(selection.isEmpty)
+                Button("Remove All") { QuickSearch.removeAll(); sites = []; selection = [] }.disabled(sites.isEmpty)
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+
+    private func remove(_ hosts: Set<String>) {
+        for host in hosts { QuickSearch.remove(host) }
+        sites = QuickSearch.all()
+        selection = []
+    }
+}
+
+/// A site's icon from the icon cache (a globe until one is known).
+private struct SiteIcon: View {
+    let host: String
+    var body: some View {
+        if let icon = Favicons.shared.icon(for: URL(string: "https://\(host)")) {
+            Image(nsImage: icon).resizable().interpolation(.high)
+        } else {
+            Image(systemName: "globe").foregroundStyle(.secondary)
         }
     }
 }

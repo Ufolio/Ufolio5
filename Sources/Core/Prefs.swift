@@ -57,6 +57,7 @@ enum Prefs {
     static let minimumFontSize = "minimumFontSize"
     static let smoothText = "smoothText"
     static let autoCloseTabs = "autoCloseTabs"
+    static let quickWebsiteSearch = "quickWebsiteSearch"
     static let tabHighlightsLinks = "tabHighlightsLinks"
     static let styleSheet = "styleSheet"
     static let developerFeatures = "developerFeatures"
@@ -83,7 +84,7 @@ enum Prefs {
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
         tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
-        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually",
+        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,
