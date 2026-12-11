@@ -51,6 +51,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     let space: ProfileSpace
     /// A Personal window that isn't private: the one extensions and Sync see.
     var isPersonalWindow: Bool { !isPrivate && space.isPersonal }
+    /// Tabs closed in this window can come back (⌘⇧T): the profile's list, or in Private Browsing
+    /// one kept in memory for this window alone, gone when it closes (as Safari's).
+    private lazy var closedTabs: RecentlyClosed = isPrivate ? RecentlyClosed(file: nil) : space.recentlyClosed
     weak var profileItem: NSMenuToolbarItem?
     var profileSignature = ""
     /// The private window's own website data (each private window is kept apart from the others).
@@ -291,8 +294,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if floatingTab == id { floatingTab = nil }
         // A sleeping tab has no page, only its saved address and title.
         let state = tabs.tabs.first { $0.id == id }
-        if !isPrivate, let url = container.webView(for: id)?.url ?? state?.url {
-            space.recentlyClosed.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
+        if let url = container.webView(for: id)?.url ?? state?.url {
+            closedTabs.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
         }
         ExtensionEvents.tabClosed(id, in: self)
         extensionTabs[id] = nil
@@ -407,7 +410,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The toolbar's Sidebar button: slides the tabs away and back (no slide with Reduce Motion).
     /// History › Reopen Last Closed Tab (⇧⌘T).
     @objc func reopenClosedTab(_ sender: Any?) {
-        guard let tab = space.recentlyClosed.popLatest() else { NSSound.beep(); return }
+        guard let tab = closedTabs.popLatest() else { NSSound.beep(); return }
         openTab(tab.url, select: true)
     }
 
