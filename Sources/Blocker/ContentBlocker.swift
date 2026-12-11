@@ -316,7 +316,7 @@ final class ContentBlocker: ObservableObject {
         if RemoteRules.shared.isOn("videoCodecs"), let codecs = VideoCodecs.script { controller.addUserScript(codecs) }   // hardware-decoded YouTube
         // Settings › Advanced › Style sheet. Added here, as the scripts above are set again for
         // every site a page moves to: added once when the tab was made, it was lost on the next site.
-        MainActor.assumeIsolated { if let sheet = WebViewFactory.userStyleSheet() { controller.addUserScript(sheet) } }
+        MainActor.assumeIsolated { if let sheet = UserStyleSheet.script() { controller.addUserScript(sheet) } }
     }
 
     // MARK: Sites without https
