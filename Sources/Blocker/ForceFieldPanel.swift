@@ -1,27 +1,88 @@
+import AppKit
 import SwiftUI
 
-/// What the shield button shows: the Force Field scene, this page's count, the switch for this
-/// site, and this site's own settings.
+/// What the shield button shows, laid out like a dashboard: the site and its switch, the Force
+/// Field scene, three readings, the last 24 hours, this site's own settings, then the totals.
 struct ForceFieldPanel: View {
     let host: String?
+    var icon: NSImage? = nil
     @ObservedObject var page: PageBlockCount
     let onToggle: (Bool) -> Void
     var onSiteChange: () -> Void = {}
     @State private var shieldsUp: Bool
+    @State private var showSite = false
+    @ObservedObject private var stats = BlockStats.shared
+    @ObservedObject private var siteShields = ShieldSettings.shared
     @Environment(\.colorScheme) private var scheme
 
-    init(host: String?, page: PageBlockCount, onToggle: @escaping (Bool) -> Void, onSiteChange: @escaping () -> Void = {}) {
+    init(host: String?, icon: NSImage? = nil, page: PageBlockCount, onToggle: @escaping (Bool) -> Void, onSiteChange: @escaping () -> Void = {}) {
         self.host = host
+        self.icon = icon
         self.page = page
         self.onToggle = onToggle
         self.onSiteChange = onSiteChange
         _shieldsUp = State(initialValue: !(host.map(ContentBlocker.shared.isShieldsDown) ?? false))
     }
 
+    private var everywhereOff: Bool { !Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled) }
+
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
+            siteRow
+            hero
+            if shieldsUp { tiles }
+            dayChart
+            if host != nil { siteDisclosure }
+            footer
+        }
+        .padding(14)
+        .frame(width: 372)
+        .animation(.smooth(duration: 0.26), value: shieldsUp)
+        .animation(.smooth(duration: 0.26), value: showSite)
+        .onAppear { stats.rollHours() }
+    }
+
+    // MARK: The site and its switch
+
+    private var siteRow: some View {
+        HStack(spacing: 10) {
+            Group {
+                if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 22, height: 22) }
+                else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 17)).foregroundStyle(.secondary) }
+            }
+            .frame(width: 34, height: 34)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.07)))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(host.map(Domains.site) ?? "Start Page").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Text(status).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if host != nil {
+                Toggle("", isOn: $shieldsUp)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .onChange(of: shieldsUp) { _, up in onToggle(up) }
+                    .accessibilityLabel("Force Field on this site")
+                    .help("Turn Force Field off if this site doesn’t work properly")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .guardCard()
+    }
+
+    private var status: String {
+        if everywhereOff { return "Blocking is off everywhere" }
+        return shieldsUp ? "Protected" : "Off for this site"
+    }
+
+    // MARK: The scene
+
+    private var hero: some View {
+        VStack(spacing: 0) {
             GuardIllustration(on: shieldsUp, blocked: page.count)
                 .frame(height: 170)
+                .padding(.vertical, 6)
                 .background {
                     let haze = scheme == .dark ? GuardPalette.night : Color(red: 0.42, green: 0.38, blue: 0.70)
                     let depth = scheme == .dark ? (0.92, 0.6) : (0.62, 0.30)
@@ -33,41 +94,177 @@ struct ForceFieldPanel: View {
                         EllipticalGradient(colors: [GuardPalette.violet.opacity(shieldsUp ? 0.22 : 0.06), .clear],
                                            center: .init(x: 0.5, y: 0.38), startRadiusFraction: 0, endRadiusFraction: 0.42)
                     }
-                    .padding(.horizontal, -20).padding(.vertical, -20)
+                    .padding(.horizontal, -20).padding(.vertical, -26)
                     .allowsHitTesting(false)
                 }
                 .accessibilityLabel(shieldsUp ? "Force Field on" : "Force Field off")
-
-            VStack(spacing: 2) {
-                Text(shieldsUp ? page.count.formatted() : "Off")
-                    .font(.system(size: 28, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                Text(shieldsUp ? (page.count == 1 ? "ad or tracker blocked on this page" : "ads and trackers blocked on this page")
-                               : "Blocking is off for this site")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Circle().fill(shieldsUp ? Color.green : Color.orange).frame(width: 7, height: 7)
+                Text(shieldsUp ? "Force Field Active" : "Force Field Off for This Site")
+                    .font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
             }
+            .padding(.top, 10).padding(.bottom, 4)
+        }
+        .frame(maxWidth: .infinity)
+    }
 
-            if let host {
-                Toggle(isOn: $shieldsUp) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Force Field")
-                        Text(Domains.site(host)).font(.caption).foregroundStyle(.secondary)
-                    }
+    // MARK: Readings
+
+    private var tiles: some View {
+        let saved = Double(page.count) * 20_000   // about 20 KB per blocked ad or tracker
+        return HStack(spacing: 8) {
+            StatTile(title: "This page", badge: "Live", value: page.count.formatted(),
+                     detail: "\(counted(page.ads, "ad")) · \(counted(page.trackers, "tracker"))")
+            StatTile(title: "Today", value: stats.today.formatted(), sparkline: Array(stats.hourly.suffix(12)))
+            StatTile(title: "Saved", value: ByteCountFormatter.string(fromByteCount: Int64(saved), countStyle: .file),
+                     meter: min(1, saved / 2_000_000))
+        }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private var dayChart: some View {
+        let hours = stats.hourly
+        let peak = max(1, hours.max() ?? 1)
+        let total = hours.reduce(0, +)
+        let start = Calendar.current.date(byAdding: .hour, value: -23, to: Date()) ?? Date()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Last 24 hours").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text("\(total.formatted()) blocked").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+            }
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(hours.indices, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(i >= 21 ? Color.green : Color.primary.opacity(0.18))
+                        .frame(height: max(3, 54 * CGFloat(hours[i]) / CGFloat(peak)))
+                        .frame(maxWidth: .infinity)
+                        .help("\(hours[i]) blocked")
                 }
-                .toggleStyle(.switch)
-                .onChange(of: shieldsUp) { _, up in onToggle(up) }
-                .padding(.horizontal, 4)
+            }
+            .frame(height: 54, alignment: .bottom)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(total) blocked in the last 24 hours")
+            HStack {
+                Text(start.formatted(.dateTime.weekday(.abbreviated).hour()))
+                Spacer()
+                Text("Now")
+            }
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .guardCard()
+    }
+
+    // MARK: This site
+
+    private var siteDisclosure: some View {
+        VStack(spacing: 8) {
+            Button { showSite.toggle() } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.blue))
+                    Text("This site").font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    if let host, !siteShields.overrides(for: host).isEmpty {
+                        Text("Custom").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(showSite ? 90 : 0))
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 40)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .guardCard()
+            .accessibilityHint(showSite ? "Hides this site’s settings" : "Shows this site’s settings")
+            if showSite, let host {
                 if shieldsUp {
                     SiteSwitches(host: host, onChange: onSiteChange)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                } else {
+                    Text("Turn Force Field back on to change this site’s settings.")
+                        .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                 }
             }
         }
-        .padding(16)
-        .frame(width: 320)
-        .animation(.smooth(duration: 0.26), value: shieldsUp)
+    }
+
+    // MARK: Totals
+
+    private var footer: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(stats.total.formatted()) blocked in total").font(.system(size: 12.5, weight: .semibold))
+                Text("\(stats.week.formatted()) this week").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+            }
+            Spacer()
+            Button { SettingsWindow.show(.forceField) } label: {
+                Image(systemName: "gearshape").font(.system(size: 14))
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary)
+            .help("Force Field Settings")
+            .accessibilityLabel("Force Field Settings")
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func counted(_ n: Int, _ word: String) -> String { "\(n.formatted()) \(word)\(n == 1 ? "" : "s")" }
+}
+
+/// A reading: a title, a big number, and a detail, sparkline or meter.
+private struct StatTile: View {
+    let title: String
+    var badge: String? = nil
+    let value: String
+    var detail: String? = nil
+    var sparkline: [Int]? = nil
+    var meter: Double? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if let badge { Text(badge).font(.system(size: 11, weight: .semibold)).foregroundStyle(.green) }
+            }
+            Text(value)
+                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
+            if let sparkline {
+                let peak = max(1, sparkline.max() ?? 1)
+                HStack(alignment: .bottom, spacing: 1.5) {
+                    ForEach(sparkline.indices, id: \.self) { i in
+                        Capsule().fill(i == sparkline.count - 1 ? Color.green : Color.primary.opacity(0.25))
+                            .frame(width: 2.5, height: max(2, 12 * CGFloat(sparkline[i]) / CGFloat(peak)))
+                    }
+                }
+                .frame(height: 12, alignment: .bottom)
+            } else if let meter {
+                Capsule().fill(Color.primary.opacity(0.1)).frame(height: 4)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { geo in Capsule().fill(Color.orange).frame(width: max(4, geo.size.width * meter)) }
+                    }
+                    .padding(.vertical, 4)
+            } else if let detail {
+                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+        .guardCard()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private extension View {
+    /// The panel's groups: a flat fill with a hairline edge, like System Settings.
+    func guardCard() -> some View {
+        background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
     }
 }
 
@@ -75,22 +272,28 @@ struct ForceFieldPanel: View {
 @MainActor
 final class PageBlockCount: ObservableObject {
     @Published private(set) var count = 0
-    private var pending = 0
+    @Published private(set) var ads = 0
+    private(set) var trackers = 0
+    private var pending = 0, pendingAds = 0
     private var flushScheduled = false
 
-    func reset() { pending = 0; if count != 0 { count = 0 } }
+    func reset() { pending = 0; pendingAds = 0; trackers = 0; if count != 0 { count = 0 }; if ads != 0 { ads = 0 } }
 
     /// Returns the running total, counting the one just noted.
     @discardableResult
-    func note() -> Int {
+    func note(ad: Bool = false) -> Int {
         pending += 1
+        if ad { pendingAds += 1 }
         if !flushScheduled {
             flushScheduled = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 guard let self else { return }
                 self.flushScheduled = false
+                self.trackers += self.pending - self.pendingAds
+                if self.pendingAds > 0 { self.ads += self.pendingAds }
                 self.count += self.pending
                 self.pending = 0
+                self.pendingAds = 0
             }
         }
         return count + pending

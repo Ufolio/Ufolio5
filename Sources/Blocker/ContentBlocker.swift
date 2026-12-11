@@ -1097,6 +1097,29 @@ final class BlockStats: ObservableObject {
     @Published private(set) var hourly: [Int]
     private var hourStamp: Int
     private var saveScheduled = false
+    /// Blocked each day of the last week ("yyyy-MM-dd"): Force Field's Today and This Week.
+    @Published private(set) var daily: [String: Int]
+    var today: Int { Self.today(daily, now: Date()) }
+    var week: Int { Self.week(daily, now: Date()) }
+
+    private static func key(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+    /// Adds a count to a day, keeping only the last 8 days.
+    static func adding(_ n: Int, to daily: [String: Int], on date: Date) -> [String: Int] {
+        var d = daily
+        d[key(date), default: 0] += n
+        let oldest = key(Calendar.current.date(byAdding: .day, value: -7, to: date) ?? date)
+        return d.filter { $0.key >= oldest }
+    }
+    static func today(_ daily: [String: Int], now: Date) -> Int { daily[key(now)] ?? 0 }
+    /// The last seven days, today included.
+    static func week(_ daily: [String: Int], now: Date) -> Int {
+        (0..<7).reduce(0) { sum, back in
+            sum + (Calendar.current.date(byAdding: .day, value: -back, to: now).flatMap { daily[key($0)] } ?? 0)
+        }
+    }
 
     var total: Int { ads + trackers + fromLists }
 
@@ -1108,6 +1131,7 @@ final class BlockStats: ObservableObject {
         let savedHours = d.array(forKey: "stats.hourly") as? [Int] ?? []
         hourly = savedHours.count == 24 ? savedHours : Array(repeating: 0, count: 24)
         hourStamp = d.integer(forKey: "stats.hourStamp")
+        daily = d.dictionary(forKey: "stats.daily") as? [String: Int] ?? [:]
         if let date = d.object(forKey: "stats.since") as? Date {
             since = date
         } else {
@@ -1143,6 +1167,7 @@ final class BlockStats: ObservableObject {
         if p.ads + p.trackers + p.lists > 0 {
             rollHours()
             hourly[23] += p.ads + p.trackers + p.lists
+            daily = Self.adding(p.ads + p.trackers + p.lists, to: daily, on: Date())
             scheduleSave()
         }
     }
@@ -1180,6 +1205,7 @@ final class BlockStats: ObservableObject {
             // The chart too: these were lost from it, so the last 24 hours could read fewer than today.
             rollHours()
             hourly[23] += pending.ads + pending.trackers + pending.lists
+            daily = Self.adding(pending.ads + pending.trackers + pending.lists, to: daily, on: Date())
             pending = (0, 0, 0)
         }
         let d = UserDefaults.standard
@@ -1189,6 +1215,7 @@ final class BlockStats: ObservableObject {
         d.set(since, forKey: "stats.since")
         d.set(hourly, forKey: "stats.hourly")
         d.set(hourStamp, forKey: "stats.hourStamp")
+        d.set(daily, forKey: "stats.daily")
     }
 }
 

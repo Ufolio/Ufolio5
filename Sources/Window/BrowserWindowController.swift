@@ -320,7 +320,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         if vertical {
             let width = CGFloat(UserDefaults.standard.double(forKey: Prefs.sideTabsWidth))
-            split.splitView.setPosition(width > 0 ? width : 190, ofDividerAt: 0)
+            split.splitView.setPosition(width > 0 ? width : 253.5, ofDividerAt: 0)
         }
         container.sidebarShown = vertical && !sidebarItem.isCollapsed
         reloadTabBar()
@@ -707,7 +707,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if let tracker = url.host, let page = webView.url?.host {   // the start page's Privacy Report
             PrivacyLog.shared.blocked(tracker: Domains.site(tracker), on: Domains.site(page))
         }
-        guard let id = tabID(of: webView), let total = blockCounts[id]?.note() else { return }
+        guard let id = tabID(of: webView), let total = blockCounts[id]?.note(ad: BuiltInRules.category(of: identifier) == .ads) else { return }
         // Tell the page's ad-space collapser that ads really were blocked (again at the 5th and 20th,
         // in case the first came before the page's script was ready).
         if [1, 5, 20].contains(total) && Prefs.bool(Prefs.collapseAdSpace) {
@@ -727,7 +727,7 @@ extension BrowserWindowController {
         let page = blockCounts[id] ?? PageBlockCount()
         var changed = false
         if let token = shieldClosed { NotificationCenter.default.removeObserver(token) }
-        shieldPopover.contentViewController = NSHostingController(rootView: ForceFieldPanel(host: host, page: page, onToggle: { [weak self] up in
+        shieldPopover.contentViewController = NSHostingController(rootView: ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, onToggle: { [weak self] up in
             guard let host else { return }
             ContentBlocker.shared.setShields(up, for: host)
             self?.selectedWebView?.reload()
