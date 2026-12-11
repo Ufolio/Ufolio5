@@ -300,6 +300,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             // Back and Forward only follow the tab in front.
             webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
             webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
+            webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.updateReloadButton() } } },
         ]
     }
 
@@ -407,10 +408,36 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         backForward?.subitems.first?.isEnabled = webView?.canGoBack ?? false
         backForward?.subitems.last?.isEnabled = webView?.canGoForward ?? false
         window?.title = webView?.title ?? "Ufolio Browser"
+        updateReloadButton()
         updateStartPage()
     }
 
+    /// Reload, at the end of the address field (Stop while a page loads), as Safari's.
+    lazy var reloadButton: HoverIconButton = {
+        let button = HoverIconButton(symbol: "arrow.clockwise", label: "Reload Page", pointSize: 12, weight: .semibold, size: 24)
+        button.toolTip = "Reload Page (⌘R)"
+        button.action = { [weak self] in
+            guard let webView = self?.selectedWebView else { return }
+            if webView.isLoading { webView.stopLoading() } else { webView.reload() }
+        }
+        return button
+    }()
+
+    /// Reload or Stop, and hidden on the start page and while you type.
+    func updateReloadButton() {
+        let webView = selectedWebView
+        let loading = webView?.isLoading ?? false
+        reloadButton.setSymbol(loading ? "xmark" : "arrow.clockwise", label: loading ? "Stop Loading" : "Reload Page")
+        reloadButton.isHidden = webView?.url == nil || addressField.isEditing
+    }
+
+    var downloadsWatch: AnyCancellable?
     private var lastStartPageHeadStart = Date.distantPast
+    /// The site Head Start loaded for the start page, and why.
+    private var startPagePick: HeadStartPicks.Pick?
+    /// Sites whose Head Start notice has been shown since launch (once each, so it never nags).
+    private static var headStartNoticed: Set<String> = []
+    private lazy var pageNotice = PageNotice(in: container)
 
     /// Head Start on the start page: your likeliest site loads ahead in full (kept three minutes
     /// while the start page waits), and a few seconds later the next three are fetched into the
@@ -421,21 +448,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let picks = HeadStartPicks.likely()
         guard let top = picks.first else { return }
         lastStartPageHeadStart = Date()
-        headStart.onReady = { [weak self] url in
-            guard let self, let model = self.startPage?.model, model.isShown, PageRules.same(url, top.url) else { return }
-            let name = top.title.isEmpty ? TileIcons.host(top.url) : top.title
-            model.notice = StartNotice(
-                id: "headStart:\(top.url.absoluteString)", kind: .headStart(top.url),
-                title: "\(name) is ready",
-                detail: top.frequent
-                    ? "You visit \(name) a lot, so Head Start loaded it ahead of time for an instant open."
-                    : "Head Start loaded your first Favourite ahead, so it opens instantly.",
-                action: "Open")
-        }
-        headStart.onGone = { [weak self] in
-            guard let model = self?.startPage?.model, case .headStart = model.notice?.kind else { return }
-            model.notice = nil
-        }
+        // Said only once you open it (PageNotice), not while it waits: then it's news, not an advert.
+        startPagePick = top
         HeadStartPicks.onFastConnection { [weak self] in
             guard let self, self.startPage?.model.isShown == true else { return }
             self.headStart.preload(top.url, size: self.container.bounds.size, lifetime: 180)
@@ -467,6 +481,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var selectedTabIsEmpty: Bool {
         guard let id = tabs.selectedID, let tab = tabs.tabs.first(where: { $0.id == id }) else { return false }
         return tab.url == nil && selectedWebView?.url == nil
+    }
+
+    /// The page you opened was Head Start's: a word about it over the page, once per site per launch.
+    private func announceHeadStart(_ url: URL) {
+        guard let pick = startPagePick, PageRules.same(url, pick.url) || TileIcons.host(url) == TileIcons.host(pick.url) else { return }
+        startPagePick = nil
+        let host = TileIcons.host(pick.url)
+        guard Self.headStartNoticed.insert(host).inserted else { return }
+        let name = pick.title.isEmpty ? host : pick.title
+        pageNotice.show(StartNotice(
+            id: "headStart:\(pick.url.absoluteString)", kind: .headStart(pick.url),
+            title: "Opened instantly with Head Start",
+            detail: pick.frequent
+                ? "You visit \(name) a lot, so Head Start loaded it ahead of time for an instant open."
+                : "\(name) is first in your Favourites, so Head Start loaded it ahead of time for an instant open.",
+            action: nil))
     }
 
     /// An empty tab shows the start page (made the first time it's needed, filled again when shown).
@@ -516,6 +546,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let id = tabs.selectedID, let ready {
             adopt(ready, for: id)
             window?.makeFirstResponder(ready)
+            announceHeadStart(url)
         } else if let webView = selectedWebView {
             webView.load(URLRequest(url: url))
             window?.makeFirstResponder(webView)
@@ -707,9 +738,27 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     func tabID(of webView: WKWebView) -> TabID? { container.webViews.first { $0.value === webView }?.key }
 
+    /// Something a page can't show (a zip, a disk image) or a server sends as an attachment: downloaded.
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        let attachment = (response.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
+        decisionHandler(attachment || !response.canShowMIMEType ? .download : .allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        DownloadCenter.shared.adopt(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        DownloadCenter.shared.adopt(download)
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let mainFrame = action.targetFrame?.isMainFrame ?? true
+        // <a download> and the like.
+        if action.shouldPerformDownload { decisionHandler(.download, preferences); return }
         // ⌘-click: a new tab (⇧ makes it the one in front; ⌥ a new window), as Safari.
         if action.navigationType == .linkActivated, action.modifierFlags.contains(.command),
            Prefs.bool(Prefs.commandClickTabs), let url = action.request.url {

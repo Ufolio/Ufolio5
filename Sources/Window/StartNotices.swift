@@ -381,3 +381,75 @@ private struct NoticeButtonStyle: ButtonStyle {
             .onHover { hovering = $0 }
     }
 }
+
+// MARK: Over the page
+
+/// A notice dropped in over the top of the page (Head Start's, once you've opened its page): the
+/// same frosted bar as the start page's, gone by itself after a few seconds or with its ×. Its view
+/// is only as big as the bar, so the page stays clickable all round it, and exists only while shown.
+@MainActor
+final class PageNotice {
+    private weak var container: NSView?
+    private var host: NSView?
+    private var hide: DispatchWorkItem?
+    private let model = Model()
+
+    final class Model: ObservableObject { @Published var notice: StartNotice? }
+
+    init(in container: NSView) { self.container = container }
+
+    func show(_ notice: StartNotice) {
+        guard let container else { return }
+        if host == nil {
+            let view = NSHostingView(rootView: PageNoticeView(model: model) { [weak self] in self?.dismiss() })
+            view.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(view)
+            let wide = view.widthAnchor.constraint(equalTo: container.widthAnchor, constant: -48)
+            wide.priority = .defaultHigh
+            NSLayoutConstraint.activate([
+                view.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: 12),
+                view.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+                view.widthAnchor.constraint(lessThanOrEqualToConstant: 640), wide,
+            ])
+            host = view
+        } else if let host {
+            container.addSubview(host, positioned: .above, relativeTo: nil)   // above a page added since
+        }
+        model.notice = notice
+        hide?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.dismiss() }
+        hide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+    }
+
+    func dismiss() {
+        hide?.cancel()
+        model.notice = nil
+        // Gone once it has faded out.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.model.notice == nil else { return }
+            self.host?.removeFromSuperview()
+            self.host = nil
+        }
+    }
+}
+
+private struct PageNoticeView: View {
+    @ObservedObject var model: PageNotice.Model
+    let onDismiss: () -> Void
+    private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+
+    var body: some View {
+        ZStack {
+            if let notice = model.notice {
+                StartNoticeBar(notice: notice, onAction: {}, onDismiss: onDismiss)
+                    .id(notice.id)
+                    .transition(still ? .opacity : .asymmetric(
+                        insertion: .move(edge: .top).combined(with: .opacity),
+                        removal: .scale(scale: 0.97, anchor: .top).combined(with: .opacity)))
+            }
+        }
+        .padding(.bottom, 24)   // room for its shadow
+        .animation(still ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.82), value: model.notice?.id)
+    }
+}

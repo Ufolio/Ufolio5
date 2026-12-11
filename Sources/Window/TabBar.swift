@@ -400,6 +400,13 @@ final class HoverIconButton: NSView {
         image.frame = bounds
     }
 
+    /// A different symbol and name (the address field's reload button becomes Stop while loading).
+    func setSymbol(_ symbol: String, label: String) {
+        image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        setAccessibilityLabel(label)
+        toolTip = label
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard hovering || pressed else { return }
         NSColor.labelColor.withAlphaComponent(pressed ? 0.16 : 0.09).setFill()

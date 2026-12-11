@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Combine
 
 extension NSToolbarItem.Identifier {
@@ -8,6 +9,7 @@ extension NSToolbarItem.Identifier {
     static let shield = Self("shield")
     static let newTab = Self("newTab")
     static let share = Self("share")
+    static let downloads = Self("downloads")
     /// Show or hide the tabs sidebar, and the divider the items after it line up with.
     static let tabSidebar = Self("tabSidebar")
     static let tabSidebarSeparator = Self("tabSidebarSeparator")
@@ -43,7 +45,7 @@ extension BrowserWindowController: NSToolbarDelegate {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .extensions, .share, .newTab]
+        [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .extensions, .share, .downloads, .newTab]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .library, .tabSidebarSeparator]
@@ -101,19 +103,29 @@ extension BrowserWindowController: NSToolbarDelegate {
                 ring.isHidden = true
                 ring.translatesAutoresizingMaskIntoConstraints = false
                 holder.addSubview(ring)
-                addressField.onEditingChange = { [weak ring] editing in
+                addressField.onEditingChange = { [weak self, weak ring] editing in
                     guard let ring else { return }
                     ring.effectiveAppearance.performAsCurrentDrawingAppearance {
                         ring.layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
                     }
                     ring.isHidden = !editing
+                    self?.updateReloadButton()
                 }
+                reloadButton.removeFromSuperview()
+                reloadButton.translatesAutoresizingMaskIntoConstraints = false
+                holder.addSubview(reloadButton)
                 let glass = NSGlassEffectView()
                 glass.contentView = holder
                 glass.cornerRadius = 17
                 NSLayoutConstraint.activate([
-                    addressField.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 14),
-                    addressField.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -14),
+                    // Balanced: as much room on the left as the reload button takes on the right,
+                    // so the site's name stays centred in the capsule.
+                    addressField.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 36),
+                    addressField.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -4),
+                    reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -8),
+                    reloadButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+                    reloadButton.widthAnchor.constraint(equalToConstant: 24),
+                    reloadButton.heightAnchor.constraint(equalToConstant: 24),
                     addressField.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
                     glass.heightAnchor.constraint(equalToConstant: 34),
                     ring.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
@@ -150,6 +162,19 @@ extension BrowserWindowController: NSToolbarDelegate {
             extensionsWatch = ExtensionStore.shared.$installed.receive(on: DispatchQueue.main)
                 .sink { [weak item] list in item?.isHidden = list.isEmpty }
             return item
+        case .downloads:
+            let item = NSToolbarItem(itemIdentifier: id)
+            let button = DownloadsButton()
+            button.target = self
+            button.action = #selector(showDownloads(_:))
+            item.view = button
+            item.label = "Downloads"
+            item.toolTip = "Downloads"
+            // Appears with your first download, as Safari's; gone again when the list is cleared.
+            item.isHidden = DownloadCenter.shared.items.isEmpty
+            downloadsWatch = DownloadCenter.shared.$items.receive(on: DispatchQueue.main)
+                .sink { [weak item] list in item?.isHidden = list.isEmpty }
+            return item
         case .newTab:
             return symbolItem(id.rawValue, "plus", "New Tab", #selector(newTab(_:)))
         case .share:
@@ -178,23 +203,29 @@ extension BrowserWindowController: NSToolbarDelegate {
         ring.layer?.cornerCurve = .continuous
         ring.layer?.borderWidth = 3
         ring.isHidden = true
-        for v in [magnifier, addressField, ring] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(v) }
+        reloadButton.removeFromSuperview()
+        for v in [magnifier, addressField, reloadButton, ring] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(v) }
         // Plain text in the capsule on every macOS (15's bezel drew a second border inside it).
         addressField.isBezeled = false
         addressField.drawsBackground = false
         addressField.focusRingType = .none
-        addressField.onEditingChange = { [weak ring] editing in
+        addressField.onEditingChange = { [weak self, weak ring] editing in
             guard let ring else { return }
             ring.effectiveAppearance.performAsCurrentDrawingAppearance {
                 ring.layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
             }
             ring.isHidden = !editing
+            self?.updateReloadButton()
         }
         NSLayoutConstraint.activate([
             magnifier.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 12),
             magnifier.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
             addressField.leadingAnchor.constraint(equalTo: magnifier.trailingAnchor, constant: 6),
-            addressField.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -12),
+            addressField.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -2),
+            reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -7),
+            reloadButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            reloadButton.widthAnchor.constraint(equalToConstant: 24),
+            reloadButton.heightAnchor.constraint(equalToConstant: 24),
             addressField.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
             ring.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
             ring.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
@@ -219,6 +250,16 @@ extension BrowserWindowController: NSToolbarDelegate {
 }
 
 extension BrowserWindowController {
+    /// The downloads pop-up, under the toolbar's downloads button.
+    @objc func showDownloads(_ sender: Any?) {
+        guard let anchor = (sender as? NSView) ?? window?.toolbar?.items.first(where: { $0.itemIdentifier == .downloads })?.view,
+              anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor else { return }
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(rootView: DownloadsList())
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+    }
+
     /// Your extensions in a menu under the toolbar button; choosing one opens its pop-up.
     @objc func showExtensionsMenu(_ sender: NSButton) {
         let menu = NSMenu()
