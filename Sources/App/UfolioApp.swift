@@ -17,6 +17,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Prefs.register()
+        ContentBlocker.shared.prepare()
+        HaGeZi.retireHushlist()
+        ContentBlocker.shared.startListUpdates()
+        YouTubeAds.startUpdates()
+        RemoteRules.shared.startUpdates()   // Force Field's rules pack from GitHub
         NSApp.mainMenu = MainMenu.make()
         newWindow(nil)
     }
@@ -24,6 +29,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag { newWindow(nil) }
         return true
+    }
+
+    /// Links opened from other apps (and `open -a Ufolio url`) open in a new tab of the front window.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let front = windows.first(where: { $0.window?.isMainWindow == true }) ?? windows.last else {
+            let controller = BrowserWindowController(open: urls)
+            controller.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
+            windows.append(controller)
+            controller.showWindow(nil)
+            return
+        }
+        for url in urls { front.openTab(url, select: true) }
     }
 
     @objc func newWindow(_ sender: Any?) {

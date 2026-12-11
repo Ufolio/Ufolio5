@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import WebKit
 
 /// One browser window: toolbar, tabs and the web content.
@@ -13,6 +14,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     let addressField = NSTextField()
     var backForward: NSToolbarItemGroup?
     private var observations: [TabID: [NSKeyValueObservation]] = [:]
+    var blockCounts: [TabID: PageBlockCount] = [:]
+    lazy var shieldPopover: NSPopover = {
+        let p = NSPopover(); p.behavior = .transient; return p
+    }()
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
 
     init(open urls: [URL?] = [nil]) {
@@ -63,6 +68,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The web view for a tab created from a page (target=_blank, window.open): WebKit supplies the configuration.
     func openTabFromPage(configuration: WKWebViewConfiguration) -> WKWebView {
         let id = tabs.open(nil, after: tabs.selectedID, select: true, now: Date())
+        configuration.userContentController = WKUserContentController()   // its own page rules, not the opener's
         let webView = makeWebView(for: id, configuration: configuration)
         select(id)
         return webView
@@ -83,6 +89,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func closeTab(_ id: TabID) {
         container.remove(id)
         observations[id] = nil
+        blockCounts[id] = nil
         if let next = tabs.close(id) { select(next) } else { window?.close() }
     }
 
@@ -103,6 +110,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         container.add(webView, for: id)
+        if blockCounts[id] == nil { blockCounts[id] = PageBlockCount() }
         observations[id] = [
             webView.observe(\.title) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
             webView.observe(\.url) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
@@ -174,4 +182,60 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+
+    func tabID(of webView: WKWebView) -> TabID? { container.webViews.first { $0.value === webView }?.key }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        let mainFrame = action.targetFrame?.isMainFrame ?? true
+        if mainFrame {
+            // Per-site shields must be in place before the page starts loading.
+            ContentBlocker.shared.update(webView.configuration.userContentController, forHost: action.request.url?.host)
+        }
+        // Script blocking: the site's Force Field setting (Block all turns JavaScript off for it).
+        let scriptHost = mainFrame ? action.request.url?.host : webView.url?.host
+        let siteOn = !(scriptHost.map(ContentBlocker.shared.isShieldsDown) ?? false)
+        let scriptsBlocked = siteOn && ShieldSettings.shared.effective(for: scriptHost).scripts == .blockAll
+        preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !scriptsBlocked
+        decisionHandler(.allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if let id = tabID(of: webView) { blockCounts[id]?.reset() }
+    }
+
+    /// WebKit reports each blocked request here: part of WebKit's private navigation-delegate API
+    /// (the one Safari uses for its counts). If WebKit drops it, blocking still works; only the count stops.
+    @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
+    func ufolio_webView(_ webView: WKWebView, contentRuleListWithIdentifier identifier: String,
+                        performedAction action: NSObject, forURL url: URL) {
+        guard action.responds(to: NSSelectorFromString("blockedLoad")),
+              (action.value(forKey: "blockedLoad") as? Bool) == true,
+              BuiltInRules.category(of: identifier) != .other else { return }
+        BlockStats.shared.record(identifier)
+        guard let id = tabID(of: webView), let total = blockCounts[id]?.note() else { return }
+        // Tell the page's ad-space collapser that ads really were blocked (again at the 5th and 20th,
+        // in case the first came before the page's script was ready).
+        if [1, 5, 20].contains(total) && Prefs.bool(Prefs.collapseAdSpace) {
+            webView.evaluateJavaScript("window.__hushAdsBlocked = true; window.__hushSweep && window.__hushSweep();",
+                                       in: nil, in: .defaultClient) { _ in }
+        }
+    }
+}
+
+// MARK: Force Field button
+
+extension BrowserWindowController {
+    @objc func showForceField(_ sender: Any?) {
+        if shieldPopover.isShown { shieldPopover.close(); return }
+        guard let id = tabs.selectedID, let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .shield }) else { return }
+        let host = selectedWebView?.url?.host
+        let page = blockCounts[id] ?? PageBlockCount()
+        shieldPopover.contentViewController = NSHostingController(rootView: ForceFieldPanel(host: host, page: page) { [weak self] up in
+            guard let host else { return }
+            ContentBlocker.shared.setShields(up, for: host)
+            self?.selectedWebView?.reload()
+        })
+        shieldPopover.show(relativeTo: item)
+    }
 }

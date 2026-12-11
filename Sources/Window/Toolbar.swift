@@ -60,7 +60,7 @@ extension BrowserWindowController: NSToolbarDelegate {
             preferred.isActive = true
             return item
         case .shield:
-            return symbolItem(id.rawValue, "shield.lefthalf.filled", "Force Field", nil)
+            return symbolItem(id.rawValue, "shield.lefthalf.filled", "Force Field", #selector(showForceField(_:)))
         case .newTab:
             return symbolItem(id.rawValue, "plus", "New Tab", #selector(newTab(_:)))
         case .share:

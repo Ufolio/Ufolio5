@@ -1,0 +1,35 @@
+! Title: Ufolio test list
+! A comment line
+[Adblock Plus 2.0]
+# hosts style comment
+0.0.0.0 ads.example.com
+127.0.0.1 tracker.example.net
+0.0.0.0 0.0.0.0
+plain-domain.example.org
+||doubleclick.net^
+||adservice.google.com^$third-party
+||ads.cdn.example^$script,third-party
+||banner.example.com^$image
+||popup.example.com^$popup
+||scoped.example^$domain=news.example.com|blog.example.com
+||scoped2.example^$domain=~safe.example.com
+|https://exact.example/ad.js|
+/banner/ad-*.gif
+@@||doubleclick.net/allowed^
+@@||good.example.com^$document
+##.ad-banner
+##div[id^="google_ads"]
+###sponsored-box
+example.com##.sponsor
+news.example.com,blog.example.com##.promo
+~safe.example.com##.never-here
+example.com#@#.ad-banner
+example.com##+js(nowebrtc)
+example.com##.text:has-text(Ad)
+/^https?:\/\/regex\.example/
+||redirect.example^$redirect=noop.js
+||csp.example^$csp=script-src 'none'
+||Upper.Example.COM^
+junk line with spaces
+||xn--bcher-kva.example^
+||wild*.example^

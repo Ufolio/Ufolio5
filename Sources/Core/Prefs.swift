@@ -11,6 +11,8 @@ enum Prefs {
     static let sideTabsWidth = "sideTabsWidth"
     static let tabSleepMinutes = "tabSleepMinutes"
     static let memorySaver = "memorySaver"
+    static let reduceMotion = "reduceMotion"
+    static let javaScript = "javaScript"
     // AutoFill
     static let autofillPasswords = "autofillPasswords"
     static let autofillCards = "autofillCards"
@@ -35,21 +37,24 @@ enum Prefs {
     static let autoUpdateLists = "autoUpdateLists"
     static let fingerprintProtection = "fingerprintProtection"
     static let deAMP = "deAMP"
+    static let cleanLinks = "cleanLinks"
+    static let debounceLinks = "debounceLinks"
     static let blockingMode = "blockingMode"
     static let scriptPolicy = "scriptPolicy"
     static let fingerprintMode = "fingerprintMode"
     static let cookiePolicy = "cookiePolicy"
+    static let forgetOnClose = "forgetOnClose"
 
     /// Ufolio2's defaults for the settings v5 still uses.
     static let defaults: [String: Any] = [
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
-        tabLayout: TabLayout.top.rawValue, sideTabsWidth: 250.0, tabSleepMinutes: 60, memorySaver: true,
+        tabLayout: TabLayout.top.rawValue, sideTabsWidth: 250.0, tabSleepMinutes: 60, memorySaver: true, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,
         fraudWarning: true, blockPopups: true, blockAnnoyances: true, blockChatWidgets: false,
-        autoUpdateLists: true, fingerprintProtection: true, deAMP: true, blockingMode: "strict",
+        autoUpdateLists: true, fingerprintProtection: true, deAMP: true, cleanLinks: true, debounceLinks: true, forgetOnClose: false, blockingMode: "strict",
     ]
 
     static func register(_ store: UserDefaults = .standard) { store.register(defaults: defaults) }
@@ -100,3 +105,28 @@ enum SearchEngine: String, CaseIterable, Identifiable {
         return components?.url
     }
 }
+
+/// How hard Hush Guard works: Standard for everyday browsing, Strict for more protection
+/// (a few sites may need it turned down), or Off.
+enum BlockingMode: String, CaseIterable, Identifiable {
+    case standard, strict, off
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .standard: return "Standard"
+        case .strict: return "Strict"
+        case .off: return "Off"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .standard: return "Blocks ads and trackers without breaking sites."
+        case .strict: return "Also blocks social widgets, fingerprinting services and tracking pings. A few sites may not work."
+        case .off: return "No ad or tracker blocking. Not recommended."
+        }
+    }
+    static var current: BlockingMode { BlockingMode(rawValue: Prefs.string(Prefs.blockingMode)) ?? .standard }
+}
+
+
+/// Tidies away what features removed from Hush left behind.
