@@ -254,10 +254,9 @@ extension BrowserWindowController {
     @objc func showDownloads(_ sender: Any?) {
         guard let anchor = (sender as? NSView) ?? window?.toolbar?.items.first(where: { $0.itemIdentifier == .downloads })?.view,
               anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor else { return }
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.setSwiftUI(DownloadsList())
-        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        if downloadsPopover.closeIfOpen() { return }
+        downloadsPopover.setSwiftUI(DownloadsList())
+        downloadsPopover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
     /// Your extensions in a menu under the toolbar button; choosing one opens its pop-up.
@@ -357,6 +356,31 @@ final class AddressCapsule: NSView {
 
 extension BrowserWindowController {
     static func addressCapsule() -> AddressCapsule { AddressCapsule() }
+}
+
+/// A toolbar button's pop-up. A transient pop-up closes itself as the mouse goes down outside it,
+/// its own button included, and the button's click then opened it straight back up: a click on the
+/// button now closes it, as in Safari.
+@MainActor
+final class ToolbarPopover: NSPopover {
+    private var closedAt = Date.distantPast
+    private var watch: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        behavior = .transient
+        watch = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: self, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closedAt = Date() }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// True when this click is for closing: it's open, or it closed itself a moment ago on this same click.
+    func closeIfOpen() -> Bool {
+        if isShown { performClose(nil); return true }
+        return Date().timeIntervalSince(closedAt) < 0.3
+    }
 }
 
 extension NSPopover {

@@ -42,10 +42,14 @@ final class RecentlyClosed: ObservableObject {
     /// Clear History: tabs closed since then go too (they'd still show the pages on the start page).
     func clear(since start: Date) { tabs.removeAll { $0.closed >= start }; save() }
 
+    private let saveQueue = DispatchQueue(label: "Ufolio.recentlyClosed.save", qos: .utility)
+
     private func save() {
         guard let file else { return }
         let snapshot = tabs
-        DispatchQueue.global(qos: .utility).async {
+        // One save at a time, in order: on a shared queue two could run at once and an older
+        // list could land on disk after a newer one.
+        saveQueue.async {
             if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: file, options: .atomic) }
         }
     }

@@ -159,9 +159,14 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     }
 
     func reload(_ tabs: [TabState], selected: TabID?) {
+        // Switching tabs changes nothing but the selection: rebuilding every row for it cost a
+        // frame with a long list, and reset the row under the pointer mid-click.
+        let same = tabs.count == self.tabs.count && zip(tabs, self.tabs).allSatisfy {
+            $0.id == $1.id && $0.title == $1.title && $0.url == $1.url
+        }
         self.tabs = tabs
         reloading = true
-        table.reloadData()
+        if !same { table.reloadData() }
         if let selected, let row = tabs.firstIndex(where: { $0.id == selected }) {
             table.selectRowIndexes([row], byExtendingSelection: false)
             if selected != lastSelected { table.scrollRowToVisible(row) }   // not when another tab's title changes

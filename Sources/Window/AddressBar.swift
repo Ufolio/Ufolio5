@@ -12,6 +12,13 @@ final class AddressField: NSTextField {
     /// Typing starts or ends (the capsule shows its focus ring).
     var onEditingChange: (Bool) -> Void = { _ in }
 
+    /// In a capsule that draws its own ring round the whole thing. The system's box round the
+    /// text was still drawn inside it at times (an empty field on the start page), whatever
+    /// focusRingType said: with no outline to draw, there's nothing to draw.
+    var capsuleDrawsFocus = false { didSet { noteFocusRingMaskChanged() } }
+    override var focusRingMaskBounds: NSRect { capsuleDrawsFocus ? .zero : super.focusRingMaskBounds }
+    override func drawFocusRingMask() { if !capsuleDrawsFocus { super.drawFocusRingMask() } }
+
     /// Really being typed in. Focus given to the field in a window that isn't key yet (one opened
     /// in the background) never starts an editing session, so it never ends one either: without
     /// this check the field stayed blank, with its focus ring, after a page had loaded.

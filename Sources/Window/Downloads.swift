@@ -118,7 +118,11 @@ final class DownloadItem: ObservableObject, Identifiable {
     }
 
     var fraction: Double? { total > 0 ? min(1, Double(received) / Double(total)) : nil }
-    var canResume: Bool { (state == .failed || state == .stopped) && webView != nil && (resumeData != nil || source != nil) }
+    /// A file a page made itself (blob:, data:) can't be fetched again, so only web addresses restart.
+    var canResume: Bool {
+        guard state == .failed || state == .stopped, webView != nil else { return false }
+        return resumeData != nil || ["http", "https"].contains(source?.scheme?.lowercased() ?? "")
+    }
 
     private func watch(_ download: WKDownload) {
         watch = download.progress.observe(\.completedUnitCount) { [weak self] progress, _ in
@@ -190,7 +194,7 @@ final class DownloadItem: ObservableObject, Identifiable {
         if let resumeData {
             self.resumeData = nil
             webView.resumeDownload(fromResumeData: resumeData) { download in adopt(download) }
-        } else if let source {
+        } else if let source, ["http", "https"].contains(source.scheme?.lowercased() ?? "") {
             webView.startDownload(using: URLRequest(url: source)) { download in adopt(download) }
         }
     }
@@ -304,10 +308,19 @@ final class DownloadsButton: NSButton {
             }
             setAccessibilityValue(spinning ? "Downloading" : "\(Int(progress * 100)) percent")
         } else {
+            // Full as it fades away, then back to empty out of sight, so the next download
+            // fills from nothing rather than sweeping back from full.
             ring.strokeEnd = 1
             track.opacity = 0; ring.opacity = 0
             ring.removeAnimation(forKey: "spin")
             setAccessibilityValue(nil)
+            CATransaction.setCompletionBlock { [weak self] in
+                guard let self, DownloadCenter.shared.progress == nil else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.ring.strokeEnd = 0
+                CATransaction.commit()
+            }
         }
         CATransaction.commit()
     }

@@ -64,9 +64,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var backForward: NSToolbarItemGroup?
     private var observations: [TabID: [NSKeyValueObservation]] = [:]
     var blockCounts: [TabID: PageBlockCount] = [:]
-    lazy var shieldPopover: NSPopover = {
-        let p = NSPopover(); p.behavior = .transient; return p
-    }()
+    lazy var shieldPopover = ToolbarPopover()
+    lazy var downloadsPopover = ToolbarPopover()
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
     private let favouritesAccessory = NSTitlebarAccessoryViewController()
     private let favourites = FavouritesBarModel()
@@ -226,6 +225,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let id = tabs.open(nil, after: tabs.selectedID, select: true, now: Date())
         configuration.userContentController = WKUserContentController()   // its own page rules, not the opener's
         let webView = makeWebView(for: id, configuration: configuration)
+        openedByPage.insert(id)
         ExtensionEvents.tabOpened(id, in: self)
         select(id)
         return webView
@@ -262,6 +262,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         ExtensionEvents.tabClosed(id, in: self)
         extensionTabs[id] = nil
+        openedByPage.remove(id)
         observations[id] = nil
         container.remove(id)
         blockCounts[id] = nil
@@ -432,6 +433,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     var downloadsWatch: AnyCancellable?
+    /// Tabs a page opened (a link to a new tab, window.open), as opposed to ones you opened.
+    private var openedByPage: Set<TabID> = []
     private var lastStartPageHeadStart = Date.distantPast
     /// The site Head Start loaded for the start page, and why.
     private var startPagePick: HeadStartPicks.Pick?
@@ -752,6 +755,15 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
         DownloadCenter.shared.adopt(download)
+        closeIfOnlyADownload(webView)
+    }
+
+    /// A download link that opened a new tab leaves nothing to see in it: the tab goes once the
+    /// download has started, as in Safari.
+    private func closeIfOnlyADownload(_ webView: WKWebView) {
+        guard webView.backForwardList.currentItem == nil, let id = tabID(of: webView), openedByPage.contains(id),
+              tabs.tabs.count > 1 else { return }
+        DispatchQueue.main.async { [weak self] in self?.closeTab(id) }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
@@ -843,8 +855,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Favicons.shared.load(from: webView) { [weak self, weak webView] in   // its tab shows it once it arrives
-            guard let self, let webView, let id = self.tabID(of: webView), let tab = self.tabs.tabs.first(where: { $0.id == id }) else { return }
-            if self.layout == .side { self.sidebar.refresh(tab) } else { self.tabBar.refresh(tab, selected: id == self.tabs.selectedID) }
+            guard let self, let webView, let host = webView.url?.host else { return }
+            // Every tab on that site gets the icon, not only the one that fetched it.
+            for tab in self.tabs.tabs where tab.url?.host?.lowercased() == host.lowercased() {
+                if self.layout == .side { self.sidebar.refresh(tab) } else { self.tabBar.refresh(tab, selected: tab.id == self.tabs.selectedID) }
+            }
         }
         if let id = tabID(of: webView), let y = pendingScroll.removeValue(forKey: id) {
             webView.evaluateJavaScript("window.scrollTo(0, \(y))") { _, _ in }
@@ -881,7 +896,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
 extension BrowserWindowController {
     @objc func showForceField(_ sender: Any?) {
-        if shieldPopover.isShown { shieldPopover.close(); return }
+        if shieldPopover.closeIfOpen() { return }
         guard let id = tabs.selectedID, let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .shield }) else { return }
         let host = selectedWebView?.url?.host
         let page = blockCounts[id] ?? PageBlockCount()

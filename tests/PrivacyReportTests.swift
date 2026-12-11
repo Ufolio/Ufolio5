@@ -32,7 +32,7 @@ func registerPrivacyReportTests() {
         let log = PrivacyLog(file: file)
         log.visited("a.com", at: now)
         log.blocked(tracker: "t.net", on: "a.com", at: now)
-        log.saveNow()
+        log.saveNow(waiting: true)
         let again = PrivacyLog(file: file)
         expect(again.report(now: now).trackers == 1, "read back")
     }

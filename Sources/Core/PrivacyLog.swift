@@ -105,8 +105,14 @@ final class PrivacyLog {
         }
     }
 
-    func saveNow() {
-        guard let file, let data = try? JSONEncoder().encode(days) else { return }
-        try? data.write(to: file, options: .atomic)
+    /// Written away from the main thread (this ran every 10 seconds while you browsed); `waiting`
+    /// as Ufolio quits.
+    func saveNow(waiting: Bool = false) {
+        guard let file else { return }
+        let snapshot = days
+        let write = { if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: file, options: .atomic) } }
+        if waiting { saveQueue.sync(execute: write) } else { saveQueue.async(execute: write) }
     }
+
+    private let saveQueue = DispatchQueue(label: "Ufolio.privacyLog.save", qos: .utility)
 }
