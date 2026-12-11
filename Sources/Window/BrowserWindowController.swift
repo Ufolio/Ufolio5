@@ -428,7 +428,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 id: "headStart:\(top.url.absoluteString)", kind: .headStart(top.url),
                 title: "\(name) is ready",
                 detail: top.frequent
-                    ? "Head Start loaded it ahead because you visit it a lot, so it opens instantly."
+                    ? "You visit \(name) a lot, so Head Start loaded it ahead of time for an instant open."
                     : "Head Start loaded your first Favourite ahead, so it opens instantly.",
                 action: "Open")
         }
