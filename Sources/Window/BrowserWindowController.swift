@@ -36,6 +36,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
     private var pagePrefsSignature = ""
     private var shieldClosed: NSObjectProtocol?
+    private var startPage: (model: StartPageModel, view: NSView)?
     private var sidebarWidthSave: Timer?
     /// Opens a link in a new window (⌘⌥-click); the app delegate makes the window.
     var onNewWindow: (URL, Bool) -> Void = { _, _ in }
@@ -325,6 +326,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         backForward?.subitems.first?.isEnabled = webView?.canGoBack ?? false
         backForward?.subitems.last?.isEnabled = webView?.canGoForward ?? false
         window?.title = webView?.title ?? "Ufolio Browser"
+        updateStartPage()
+    }
+
+    /// An empty tab shows the start page (made the first time it's needed, filled again when shown).
+    func updateStartPage() {
+        let tab = tabs.selectedID.flatMap { id in tabs.tabs.first { $0.id == id } }
+        let empty = tab != nil && tab?.url == nil && selectedWebView?.url == nil
+        if empty {
+            if startPage == nil {
+                let model = StartPageModel()
+                model.onOpen = { [weak self] url, newTab in
+                    guard let self else { return }
+                    if newTab { self.openTab(url, select: Prefs.bool(Prefs.newTabsActive)) } else { self.go(to: url.absoluteString) }
+                }
+                startPage = (model, NSHostingView(rootView: StartPageView(model: model)))
+            }
+            if container.overlayShown == false { startPage?.model.reload() }
+            startPage?.model.isShown = true
+            container.setOverlay(startPage?.view)
+        } else {
+            startPage?.model.isShown = false
+            container.setOverlay(nil)
+        }
     }
 
     private func displayAddress(_ url: URL) -> String {
@@ -594,6 +618,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if let url = webView.url { HistoryStore.shared.record(url, title: webView.title ?? "") }
         ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
+        if let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") {
+            PrivacyLog.shared.visited(Domains.site(host))
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -619,6 +646,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
               (action.value(forKey: "blockedLoad") as? Bool) == true,
               BuiltInRules.category(of: identifier) != .other else { return }
         BlockStats.shared.record(identifier)
+        if let tracker = url.host, let page = webView.url?.host {   // the start page's Privacy Report
+            PrivacyLog.shared.blocked(tracker: Domains.site(tracker), on: Domains.site(page))
+        }
         guard let id = tabID(of: webView), let total = blockCounts[id]?.note() else { return }
         // Tell the page's ad-space collapser that ads really were blocked (again at the 5th and 20th,
         // in case the first came before the page's script was ready).

@@ -62,6 +62,21 @@ final class WebContainer: NSView {
             : bounds
     }
 
+    /// The start page, over the page area while an empty tab is selected.
+    private weak var overlay: NSView?
+    var overlayShown: Bool { overlay != nil }
+
+    func setOverlay(_ view: NSView?) {
+        guard view !== overlay else { return }
+        overlay?.removeFromSuperview()
+        if let view {
+            view.frame = frameView.bounds
+            view.autoresizingMask = [.width, .height]
+            frameView.addSubview(view, positioned: .above, relativeTo: nil)
+        }
+        overlay = view
+    }
+
     func webView(for id: TabID) -> WKWebView? { webViews[id] }
 
     func add(_ webView: WKWebView, for id: TabID) { webViews[id] = webView }
@@ -81,7 +96,7 @@ final class WebContainer: NSView {
         if let next {
             next.frame = frameView.bounds
             next.autoresizingMask = [.width, .height]
-            frameView.addSubview(next)
+            if let overlay { frameView.addSubview(next, positioned: .below, relativeTo: overlay) } else { frameView.addSubview(next) }
         }
         shown = next
     }

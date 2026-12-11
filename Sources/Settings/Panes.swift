@@ -21,11 +21,11 @@ struct GeneralPane: View {
             }
             Section {
                 Picker("New windows open with", selection: $newWindowPage) {
-                    Text("Empty Page").tag("startPage")
+                    Text("Start Page").tag("startPage")
                     Text("Homepage").tag("homepage")
                 }
                 Picker("New tabs open with", selection: $newTabPage) {
-                    Text("Empty Page").tag("startPage")
+                    Text("Start Page").tag("startPage")
                     Text("Homepage").tag("homepage")
                 }
                 TextField("Homepage", text: $homepage, prompt: Text("apple.com"))
