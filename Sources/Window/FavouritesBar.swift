@@ -17,8 +17,8 @@ final class FavouritesBarModel: ObservableObject {
 enum FavouritesBar {
     static let height: CGFloat = 30
 
-    static func makeView(_ model: FavouritesBarModel) -> NSView {
-        let host = NSHostingView(rootView: FavouritesBarView(model: model, store: BookmarkStore.shared))
+    static func makeView(_ model: FavouritesBarModel, store: BookmarkStore) -> NSView {
+        let host = NSHostingView(rootView: FavouritesBarView(model: model, store: store))
         host.sizingOptions = []
         host.frame.size.height = height
         return host
@@ -43,7 +43,7 @@ private struct FavouritesBarView: View {
                         Text("Press ⌘D to add a page to Favourites")
                             .font(.system(size: 11.5)).foregroundStyle(.tertiary).padding(.horizontal, 8)
                     }
-                    ForEach(marks) { mark in Chip(bookmark: mark, open: model.onOpen, rest: model.onRest) }
+                    ForEach(marks) { mark in Chip(bookmark: mark, store: store, open: model.onOpen, rest: model.onRest) }
                     ForEach(store.otherFolders, id: \.self) { folder in
                         FolderChip(folder: folder, marks: store.items.filter { $0.folder == folder }, open: model.onOpen)
                     }
@@ -84,6 +84,7 @@ private struct SiteIcon: View {
 
 private struct Chip: View {
     let bookmark: Bookmark
+    let store: BookmarkStore
     let open: (URL, Bool) -> Void
     let rest: (URL?) -> Void
     @State private var hovering = false
@@ -126,9 +127,9 @@ private struct Chip: View {
             }
             Divider()
             Button("Edit…") { editing = true }
-            Button("Delete") { BookmarkStore.shared.remove(bookmark) }
+            Button("Delete") { store.remove(bookmark) }
         }
-        .popover(isPresented: $editing, arrowEdge: .bottom) { EditBookmarkForm(bookmark: bookmark) }
+        .popover(isPresented: $editing, arrowEdge: .bottom) { EditBookmarkForm(bookmark: bookmark, store: store) }
     }
 }
 
@@ -159,12 +160,14 @@ private struct FolderChip: View {
 /// Name and address, in a popover from the bar.
 struct EditBookmarkForm: View {
     let bookmark: Bookmark
+    var store: BookmarkStore = .shared
     @State private var title: String
     @State private var address: String
     @Environment(\.dismiss) private var dismiss
 
-    init(bookmark: Bookmark) {
+    init(bookmark: Bookmark, store: BookmarkStore = .shared) {
         self.bookmark = bookmark
+        self.store = store
         _title = State(initialValue: bookmark.title)
         _address = State(initialValue: bookmark.url.absoluteString)
     }
@@ -180,7 +183,7 @@ struct EditBookmarkForm: View {
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    if let url { BookmarkStore.shared.update(bookmark.id, title: title, url: url) }
+                    if let url { store.update(bookmark.id, title: title, url: url) }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

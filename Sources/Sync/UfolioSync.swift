@@ -381,7 +381,7 @@ final class UfolioSync: ObservableObject {
     private func openTabs() -> [SyncFile.Tab] {
         var seen = Set<String>()
         var tabs: [SyncFile.Tab] = []
-        for window in AppDelegate.shared?.allWindows ?? [] where !window.isPrivate {
+        for window in AppDelegate.shared?.allWindows ?? [] where window.isPersonalWindow {   // Sync is Personal's
             for tab in window.tabs.tabs {
                 guard let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                       seen.insert(url.absoluteString).inserted else { continue }

@@ -1,0 +1,74 @@
+import Foundation
+
+/// Profiles, as in Safari: Personal plus any you add (Work, School…), each with its own
+/// history, Favourites, recently closed tabs, cookies and website data, and its own windows.
+/// Off until switched on in Settings › Profiles. Personal is the browser as it always was:
+/// its data stays where it is, so switching profiles on or off never moves anything.
+struct Profile: Codable, Identifiable, Equatable, Hashable {
+    enum Tint: String, Codable, CaseIterable, Identifiable {
+        case blue, purple, pink, red, orange, yellow, green, teal, gray
+        var id: String { rawValue }
+    }
+    var id: UUID
+    var name: String
+    /// An SF Symbol.
+    var symbol: String
+    var color: Tint
+    var isPersonal: Bool { id == Profiles.personalID }
+}
+
+enum Profiles {
+    static let personalID = UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!
+    static let personal = Profile(id: personalID, name: "Personal", symbol: "person.fill", color: .blue)
+    static let key = "profiles.list"
+    static let symbols = ["person.fill", "briefcase.fill", "graduationcap.fill", "house.fill", "building.2.fill",
+                          "laptopcomputer", "gamecontroller.fill", "heart.fill", "star.fill", "leaf.fill",
+                          "airplane", "paintbrush.fill"]
+
+    /// Personal first, then the ones you added, in the order you added them.
+    static func all(defaults: UserDefaults = .standard) -> [Profile] {
+        let added = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Profile].self, from: $0) } ?? []
+        let saved = added.first { $0.isPersonal } ?? personal
+        return [saved] + added.filter { !$0.isPersonal }
+    }
+
+    static func profile(_ id: UUID, defaults: UserDefaults = .standard) -> Profile? {
+        all(defaults: defaults).first { $0.id == id }
+    }
+
+    /// The profile, or Personal when it no longer exists.
+    static func resolve(_ id: UUID?, defaults: UserDefaults = .standard) -> Profile {
+        id.flatMap { profile($0, defaults: defaults) } ?? all(defaults: defaults)[0]
+    }
+
+    @discardableResult
+    static func add(name: String, symbol: String, color: Profile.Tint, defaults: UserDefaults = .standard) -> Profile {
+        var list = all(defaults: defaults)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profile = Profile(id: UUID(), name: trimmed.isEmpty ? "Profile \(list.count + 1)" : String(trimmed.prefix(40)),
+                              symbol: symbol, color: color)
+        list.append(profile)
+        save(list, defaults)
+        return profile
+    }
+
+    /// Personal's name, icon and colour can change too; it just can't be removed.
+    static func update(_ profile: Profile, defaults: UserDefaults = .standard) {
+        var list = all(defaults: defaults)
+        guard let i = list.firstIndex(where: { $0.id == profile.id }) else { return }
+        var changed = profile
+        let trimmed = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        changed.name = trimmed.isEmpty ? list[i].name : String(trimmed.prefix(40))
+        list[i] = changed
+        save(list, defaults)
+    }
+
+    static func remove(_ id: UUID, defaults: UserDefaults = .standard) {
+        guard id != personalID else { return }
+        save(all(defaults: defaults).filter { $0.id != id }, defaults)
+    }
+
+    private static func save(_ list: [Profile], _ defaults: UserDefaults) {
+        if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: key) }
+    }
+}

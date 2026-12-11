@@ -145,16 +145,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func showAllHistory(_ sender: Any?) { LibraryWindow.show(.history) }
     @objc func showAllBookmarks(_ sender: Any?) { LibraryWindow.show(.favourites) }
-    @objc func newWindow(_ sender: Any?) { openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)]) }
+    /// A new window is in the front window's profile (Personal when Profiles is off).
+    @objc func newWindow(_ sender: Any?) {
+        let profile = Prefs.bool(Prefs.profilesEnabled) ? (frontWindow?.space.id ?? Profiles.personalID) : Profiles.personalID
+        openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)], profile: profile)
+    }
     @objc func newPrivateWindow(_ sender: Any?) { openWindow([nil], isPrivate: true) }
+    /// File › New Window in Profile, and the profile button's menu.
+    @objc func newProfileWindow(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)], profile: id)
+    }
+    @objc func manageProfiles(_ sender: Any?) { SettingsWindow.show(.profiles) }
+
+    /// A profile is being deleted: its windows close first (WebKit can only remove a data store
+    /// no page is using), then its files and website data go.
+    func deleteProfile(_ id: UUID) {
+        guard id != Profiles.personalID else { return }
+        for controller in windows where controller.space.id == id { controller.window?.close() }
+        Profiles.remove(id)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ProfileSpace.erase(id) }
+    }
 
     /// `isPrivate`: a Private Browsing window. Windows a private page opens are private too.
     @discardableResult
-    func openWindow(_ urls: [URL?], inFront: Bool = true, isPrivate: Bool = false) -> BrowserWindowController {
-        let controller = BrowserWindowController(open: urls, isPrivate: isPrivate)
-        controller.onNewWindow = { [weak self] url, front in self?.openWindow([url], inFront: front, isPrivate: isPrivate) }
+    func openWindow(_ urls: [URL?], inFront: Bool = true, isPrivate: Bool = false, profile: UUID = Profiles.personalID) -> BrowserWindowController {
+        let controller = BrowserWindowController(open: urls, isPrivate: isPrivate, profile: profile)
+        // Windows a page opens stay in its profile (and private, if it is).
+        controller.onNewWindow = { [weak self] url, front in self?.openWindow([url], inFront: front, isPrivate: isPrivate, profile: profile) }
         controller.onWindowFromPage = { [weak self] configuration in
-            self?.openWindow([], isPrivate: isPrivate).openTabFromPage(configuration: configuration) ?? WKWebView()
+            self?.openWindow([], isPrivate: isPrivate, profile: profile).openTabFromPage(configuration: configuration) ?? WKWebView()
         }
         controller.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         windows.append(controller)

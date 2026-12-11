@@ -47,7 +47,7 @@ struct SidebarLibraryView: View {
     }
 
     @ViewBuilder private var bookmarks: some View {
-        let store = BookmarkStore.shared
+        let store = model.bookmarkStore
         let q = model.search.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
             ForEach(model.bookmarks) { row($0.title, $0.url) }

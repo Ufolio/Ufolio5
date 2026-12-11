@@ -42,15 +42,20 @@ enum Shredder {
         CacheWarmer.stop()
     }
 
-    /// Removes the data records of the sites `matches` picks (by site: example.com).
+    /// Removes the data records of the sites `matches` picks (by site: example.com), in every
+    /// profile's website data: shredding a site means every profile forgets it.
     static func remove(where matches: @escaping (String) -> Bool, then done: @escaping () -> Void) {
-        let store = WKWebsiteDataStore.default()
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        store.fetchDataRecords(ofTypes: types) { records in
-            let picked = records.filter { matches(Domains.site($0.displayName)) }
-            guard !picked.isEmpty else { done(); return }
-            store.removeData(ofTypes: types, for: picked) { done() }
+        let group = DispatchGroup()
+        for store in ProfileSpace.allDataStores() {
+            group.enter()
+            store.fetchDataRecords(ofTypes: types) { records in
+                let picked = records.filter { matches(Domains.site($0.displayName)) }
+                guard !picked.isEmpty else { group.leave(); return }
+                store.removeData(ofTypes: types, for: picked) { group.leave() }
+            }
         }
+        group.notify(queue: .main) { done() }
     }
 
     // MARK: History › Shred Site Data…

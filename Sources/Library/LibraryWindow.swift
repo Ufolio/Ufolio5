@@ -70,9 +70,18 @@ final class LibraryModel: ObservableObject {
     private var watch: Set<AnyCancellable> = []
     private var pending: DispatchWorkItem?
 
-    init() {
-        BookmarkStore.shared.objectWillChange.sink { [weak self] _ in self?.refreshSoon(0.05) }.store(in: &watch)
-        HistoryStore.shared.$entries.dropFirst().sink { [weak self] _ in
+    /// The profile's stores this library shows (the History & Bookmarks window: Personal's).
+    let bookmarkStore: BookmarkStore
+    let historyStore: HistoryStore
+    let closedStore: RecentlyClosed
+
+    init(space given: ProfileSpace? = nil) {
+        let space = given ?? .personal
+        bookmarkStore = space.bookmarks
+        historyStore = space.history
+        closedStore = space.recentlyClosed
+        bookmarkStore.objectWillChange.sink { [weak self] _ in self?.refreshSoon(0.05) }.store(in: &watch)
+        historyStore.$entries.dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated { if self?.place == .history { self?.refreshSoon(0.5) } }
         }.store(in: &watch)
     }
@@ -85,7 +94,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func refresh() {
-        let store = BookmarkStore.shared
+        let store = bookmarkStore
         folders = store.folders
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         func matches(_ title: String, _ url: URL) -> Bool {
@@ -99,7 +108,7 @@ final class LibraryModel: ObservableObject {
             days = []
         case .history:
             bookmarks = []
-            let list = HistoryStore.shared.entries.values.filter { matches($0.title, $0.url) }.sorted { $0.lastVisit > $1.lastVisit }
+            let list = historyStore.entries.values.filter { matches($0.title, $0.url) }.sorted { $0.lastVisit > $1.lastVisit }
             let calendar = Calendar.current
             var grouped: [(Date, [HistoryEntry])] = []
             for entry in list.prefix(5_000) {
@@ -146,7 +155,7 @@ struct LibraryRoot: View {
                                     Button("Delete Folder…", role: .destructive) { deleting = folder }
                                 }
                                 .dropDestination(for: String.self) { ids, _ in
-                                    BookmarkStore.shared.move(Set(ids.compactMap(UUID.init(uuidString:))), toFolder: folder); return true
+                                    model.bookmarkStore.move(Set(ids.compactMap(UUID.init(uuidString:))), toFolder: folder); return true
                                 }
                         }
                     }
@@ -173,7 +182,7 @@ struct LibraryRoot: View {
         .background { Frost(material: .sidebar).ignoresSafeArea() }
         .alert("New Folder", isPresented: $newFolder) {
             TextField("Name", text: $folderName)
-            Button("Create") { BookmarkStore.shared.addFolder(folderName.trimmingCharacters(in: .whitespaces)) }
+            Button("Create") { model.bookmarkStore.addFolder(folderName.trimmingCharacters(in: .whitespaces)) }
             Button("Cancel", role: .cancel) {}
         }
         .alert("Rename Folder", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -181,7 +190,7 @@ struct LibraryRoot: View {
             Button("Rename") {
                 if let old = renaming {
                     let new = folderName.trimmingCharacters(in: .whitespaces)
-                    BookmarkStore.shared.renameFolder(old, to: new)
+                    model.bookmarkStore.renameFolder(old, to: new)
                     if model.place == .folder(old) { model.place = .folder(new) }
                 }
             }
@@ -190,7 +199,7 @@ struct LibraryRoot: View {
         .confirmationDialog("Delete “\(deleting ?? "")” and the bookmarks in it?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete Folder", role: .destructive) {
-                if let name = deleting { BookmarkStore.shared.deleteFolder(name); if model.place == .folder(name) { model.place = .favourites } }
+                if let name = deleting { model.bookmarkStore.deleteFolder(name); if model.place == .folder(name) { model.place = .favourites } }
             }
         } message: { Text("This can’t be undone.") }
     }
@@ -239,7 +248,7 @@ private struct BookmarkList: View {
                             .draggable(mark.id.uuidString)
                     }
                     .onMove(perform: model.canReorder ? { source, destination in
-                        BookmarkStore.shared.reorder(in: model.currentFolder, from: source, to: destination)
+                        model.bookmarkStore.reorder(in: model.currentFolder, from: source, to: destination)
                     } : nil)
                 }
                 .scrollContentBackground(.hidden)
@@ -248,10 +257,10 @@ private struct BookmarkList: View {
                 } primaryAction: { ids in
                     for mark in marks(ids) { LibraryWindow.open(mark.url, newTab: ids.count > 1) }
                 }
-                .onDeleteCommand { BookmarkStore.shared.remove(ids: model.selection) }
+                .onDeleteCommand { model.bookmarkStore.remove(ids: model.selection) }
             }
         }
-        .sheet(item: $editing) { mark in EditBookmark(bookmark: mark) }
+        .sheet(item: $editing) { mark in EditBookmark(bookmark: mark, store: model.bookmarkStore) }
     }
 
     private func marks(_ ids: Set<UUID>) -> [Bookmark] { model.bookmarks.filter { ids.contains($0.id) } }
@@ -263,9 +272,9 @@ private struct BookmarkList: View {
             Divider()
             if ids.count == 1, let mark = marks(ids).first { Button("Edit…") { editing = mark } }
             Menu("Move To") {
-                Button("Favourites") { BookmarkStore.shared.move(ids, toFolder: nil) }
+                Button("Favourites") { model.bookmarkStore.move(ids, toFolder: nil) }
                 ForEach(model.folders, id: \.self) { folder in
-                    Button(folder) { BookmarkStore.shared.move(ids, toFolder: folder) }
+                    Button(folder) { model.bookmarkStore.move(ids, toFolder: folder) }
                 }
             }
             Button("Copy Address") {
@@ -273,19 +282,21 @@ private struct BookmarkList: View {
                 NSPasteboard.general.setString(marks(ids).map(\.url.absoluteString).joined(separator: "\n"), forType: .string)
             }
             Divider()
-            Button("Delete", role: .destructive) { BookmarkStore.shared.remove(ids: ids) }
+            Button("Delete", role: .destructive) { model.bookmarkStore.remove(ids: ids) }
         }
     }
 }
 
 private struct EditBookmark: View {
     let bookmark: Bookmark
+    let store: BookmarkStore
     @State private var title: String
     @State private var address: String
     @Environment(\.dismiss) private var dismiss
 
-    init(bookmark: Bookmark) {
+    init(bookmark: Bookmark, store: BookmarkStore) {
         self.bookmark = bookmark
+        self.store = store
         _title = State(initialValue: bookmark.title)
         _address = State(initialValue: bookmark.url.absoluteString)
     }
@@ -303,7 +314,7 @@ private struct EditBookmark: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    if let url { BookmarkStore.shared.update(bookmark.id, title: title, url: url) }
+                    if let url { store.update(bookmark.id, title: title, url: url) }
                     dismiss()
                 }
                 .disabled(url == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -313,9 +324,9 @@ private struct EditBookmark: View {
 }
 
 /// History since then, and the tabs closed since then (the start page would still show them).
-@MainActor private func clearHistory(since start: Date) {
-    HistoryStore.shared.clear(since: start)
-    RecentlyClosed.shared.clear(since: start)
+@MainActor private func clearHistory(since start: Date, in model: LibraryModel) {
+    model.historyStore.clear(since: start)
+    model.closedStore.clear(since: start)
 }
 
 private struct HistoryList: View {
@@ -350,33 +361,36 @@ private struct HistoryList: View {
                         Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { urls(ids).forEach { LibraryWindow.open($0, newTab: true) } }
                         Divider()
                         Button("Add to Favourites") {
-                            for id in ids { if let e = HistoryStore.shared.entries[id] { BookmarkStore.shared.add(url: e.url, title: e.title) } }
+                            for id in ids { if let e = model.historyStore.entries[id] { model.bookmarkStore.add(url: e.url, title: e.title) } }
                         }
                         Button("Copy Address") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(urls(ids).map(\.absoluteString).joined(separator: "\n"), forType: .string)
                         }
                         Divider()
-                        Button("Delete", role: .destructive) { HistoryStore.shared.remove(ids: ids) }
+                        Button("Delete", role: .destructive) { model.historyStore.remove(ids: ids) }
                     }
                 } primaryAction: { ids in
                     urls(ids).forEach { LibraryWindow.open($0, newTab: ids.count > 1) }
                 }
-                .onDeleteCommand { HistoryStore.shared.remove(ids: model.historySelection) }
+                .onDeleteCommand { model.historyStore.remove(ids: model.historySelection) }
             }
         }
         .confirmationDialog("Clear History", isPresented: $clearing) {
-            Button("The Last Hour") { clearHistory(since: Date(timeIntervalSinceNow: -3600)) }
-            Button("Today") { clearHistory(since: Calendar.current.startOfDay(for: Date())) }
+            Button("The Last Hour") { clearHistory(since: Date(timeIntervalSinceNow: -3600), in: model) }
+            Button("Today") { clearHistory(since: Calendar.current.startOfDay(for: Date()), in: model) }
             Button("Today and Yesterday") {
-                clearHistory(since: Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!)
+                clearHistory(since: Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!, in: model)
             }
-            Button("All History", role: .destructive) { HistoryStore.shared.clear(); PrivacyLog.shared.clear(); RecentlyClosed.shared.clear() }
+            Button("All History", role: .destructive) {
+                model.historyStore.clear(); model.closedStore.clear()
+                if model.historyStore === HistoryStore.shared { PrivacyLog.shared.clear() }   // the Privacy Report is Personal's
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Pages you visited are removed from History, and from your other Macs if Sync is on. Cookies and website data stay.")
         }
     }
 
-    private func urls(_ ids: Set<String>) -> [URL] { ids.compactMap { HistoryStore.shared.entries[$0]?.url } }
+    private func urls(_ ids: Set<String>) -> [URL] { ids.compactMap { model.historyStore.entries[$0]?.url } }
 }

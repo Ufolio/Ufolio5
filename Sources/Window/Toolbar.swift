@@ -11,6 +11,8 @@ extension NSToolbarItem.Identifier {
     static let share = Self("share")
     static let downloads = Self("downloads")
     static let sync = Self("sync")
+    /// The window's profile, when Profiles is on: its icon and name, with a menu of new windows.
+    static let profile = Self("profile")
     /// Show or hide the tabs sidebar, and the divider the items after it line up with.
     static let tabSidebar = Self("tabSidebar")
     static let tabSidebarSeparator = Self("tabSidebarSeparator")
@@ -47,7 +49,7 @@ extension BrowserWindowController: NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // Force Field and Sync side by side in one capsule; a space starts the next group.
-        [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .share, .downloads, .newTab]
+        [.profile, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .share, .downloads, .newTab]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .library, .tabSidebarSeparator]
@@ -166,6 +168,14 @@ extension BrowserWindowController: NSToolbarDelegate {
             extensionsWatch = ExtensionStore.shared.$installed.receive(on: DispatchQueue.main)
                 .sink { [weak item] list in item?.isHidden = list.isEmpty }
             return item
+        case .profile:
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.showsIndicator = true
+            item.isBordered = true
+            profileItem = item
+            profileSignature = ""
+            updateProfileItem()
+            return item
         case .sync:
             let item = symbolItem(id.rawValue, Self.syncSymbol(UfolioSync.shared.status), "Sync", #selector(showSync(_:)))
             item.toolTip = "Ufolio Sync"
@@ -264,6 +274,27 @@ extension BrowserWindowController: NSToolbarDelegate {
 }
 
 extension BrowserWindowController {
+    /// The profile button: shown while Profiles is on (not in Private Browsing), remade only when
+    /// the profiles or this window's profile changed (settings are written often).
+    func updateProfileItem() {
+        MainMenu.refreshProfileItem()
+        guard let item = profileItem else { return }
+        let on = Prefs.bool(Prefs.profilesEnabled) && !isPrivate
+        let profile = space.profile
+        let signature = on ? "\(profile.name)|\(profile.symbol)|\(profile.color.rawValue)|" + Profiles.all().map { "\($0.id)\($0.name)\($0.symbol)\($0.color.rawValue)" }.joined() : "off"
+        guard signature != profileSignature else { return }
+        profileSignature = signature
+        item.isHidden = !on
+        guard on else { return }
+        item.title = profile.name
+        item.label = profile.name
+        item.toolTip = "\(profile.name) profile"
+        item.image = ProfileLook.image(profile)
+        let menu = NSMenu(title: "Profiles")
+        ProfileLook.newWindowItems().forEach(menu.addItem)
+        item.menu = menu
+    }
+
     static func syncSymbol(_ status: UfolioSync.Status) -> String {
         switch status {
         case .off, .upToDate: "arrow.triangle.2.circlepath.icloud"
@@ -348,7 +379,7 @@ extension BrowserWindowController {
     @objc func addBookmark(_ sender: Any?) {
         guard let webView = selectedWebView, let url = webView.url, ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }
         // Already a bookmark: a beep, rather than nothing happening at all.
-        if !BookmarkStore.shared.add(url: url, title: webView.title?.isEmpty == false ? webView.title! : (url.host ?? url.absoluteString)) {
+        if !space.bookmarks.add(url: url, title: webView.title?.isEmpty == false ? webView.title! : (url.host ?? url.absoluteString)) {
             NSSound.beep()
         }
     }

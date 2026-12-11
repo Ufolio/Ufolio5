@@ -98,6 +98,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     /// A private window's: on-device suggestions only (nothing typed goes to the search engine),
     /// and its searches use Private Browsing's engine.
     var isPrivate = false
+    /// The window's profile's history, for Top Hits.
+    var history: HistoryStore = .shared
     private func searchURL(_ q: String) -> URL {
         if Prefs.bool(Prefs.quickWebsiteSearch), let site = QuickSearch.url(forTyped: q) { return site }
         return isPrivate ? Prefs.privateSearchURL(for: q) : Prefs.searchURL(for: q)
@@ -167,7 +169,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         show(local + pastBefore + earlier.prefix(7))
         fetch = Task { [weak self] in
             // Pages you've been to first (on this Mac, nothing leaves it), as Safari's Top Hits.
-            let past = await HistoryStore.shared.search(q, limit: 3)
+            let history = self?.history ?? .shared
+            let past = await history.search(q, limit: 3)
                 .map { Suggestion(kind: .history, text: $0.url.absoluteString, title: $0.title) }
             guard !Task.isCancelled, let self, self.typed == raw else { return }
             self.show(local + past + earlier.prefix(7))
@@ -327,6 +330,8 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// Off in private windows: a page loaded ahead would use the normal website data.
     var isOff = false
+    /// A profile window's own website data: pages it loads ahead are signed in as that profile.
+    var store: WKWebsiteDataStore?
 
     func preload(_ target: URL?, size: NSSize, lifetime: TimeInterval = 30) {
         guard Self.enabled, !isOff, let target, Live.isOn("headStart", host: target.host), ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
@@ -335,7 +340,7 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
               target.scheme?.lowercased() == "https", Lookalike.check(host: target.host ?? "") == nil else { discard(); return }
         if let url, PageRules.same(url, target) { return }
         discard()
-        let webView = WebViewFactory.make()
+        let webView = WebViewFactory.make(store: store)
         webView.frame = NSRect(origin: .zero, size: size.width > 100 ? size : NSSize(width: 1280, height: 800))
         webView.navigationDelegate = self
         webView.uiDelegate = self

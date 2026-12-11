@@ -104,7 +104,9 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 
     private var tabsView: NSView!
     private var libraryView: NSView?
-    private let libraryModel = LibraryModel()
+    /// The window's profile (set before the panel is first shown).
+    var space: ProfileSpace = .personal
+    private lazy var libraryModel = LibraryModel(space: space)
     var onOpenPage: (URL, Bool) -> Void = { _, _ in }
     private(set) var showsLibrary = false
 

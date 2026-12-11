@@ -73,12 +73,13 @@ enum HeadStartPicks {
         let frequent: Bool
     }
 
-    @MainActor static func likely(limit: Int = 6) -> [Pick] {
+    @MainActor static func likely(limit: Int = 6, space given: ProfileSpace? = nil) -> [Pick] {
+        let space = given ?? .personal
         var visits: [String: Double] = [:]
-        for entry in HistoryStore.shared.entries.values where ["http", "https"].contains(entry.url.scheme ?? "") {
+        for entry in space.history.entries.values where ["http", "https"].contains(entry.url.scheme ?? "") {
             visits[TileIcons.host(entry.url), default: 0] += entry.score
         }
-        let marks = BookmarkStore.shared.favourites
+        let marks = space.bookmarks.favourites
         var scored: [(Pick, Double)] = []
         var seen = Set<String>()
         for (i, mark) in marks.prefix(12).enumerated() {
@@ -88,7 +89,7 @@ enum HeadStartPicks {
             // A favourite you never open still ranks by its place in the bar, behind ones you do.
             scored.append((Pick(url: mark.url, title: mark.title, frequent: used >= 3), used + 1.5 / Double(i + 1)))
         }
-        let frequent = HistoryStore.shared.entries.values
+        let frequent = space.history.entries.values
             .filter { ["http", "https"].contains($0.url.scheme ?? "") }
             .sorted { $0.score > $1.score }
         for entry in frequent.prefix(20) {

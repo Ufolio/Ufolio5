@@ -4,6 +4,15 @@ import AppKit
 /// front window's BrowserWindowController.
 @MainActor
 enum MainMenu {
+    static let profileMenuTag = 5150
+
+    /// File › New Window in Profile shows only while Profiles is on.
+    static func refreshProfileItem() {
+        guard let file = NSApp.mainMenu?.item(withTitle: "File")?.submenu,
+              let item = file.item(withTag: profileMenuTag) else { return }
+        let hidden = !Prefs.bool(Prefs.profilesEnabled)
+        if item.isHidden != hidden { item.isHidden = hidden }
+    }
     static func make() -> NSMenu {
         let main = NSMenu()
         func menu(_ title: String, _ items: [NSMenuItem]) {
@@ -34,6 +43,16 @@ enum MainMenu {
         menu("File", [
             item("New Window", #selector(AppDelegate.newWindow(_:)), "n"),
             item("New Private Window", #selector(AppDelegate.newPrivateWindow(_:)), "n", [.command, .shift]),
+            {
+                // Shown when Profiles is on (Settings › Profiles).
+                let item = NSMenuItem(title: "New Window in Profile", action: nil, keyEquivalent: "")
+                let sub = NSMenu(title: "New Window in Profile")
+                sub.delegate = ProfileMenuFiller.shared
+                item.submenu = sub
+                item.tag = MainMenu.profileMenuTag
+                item.isHidden = !Prefs.bool(Prefs.profilesEnabled)
+                return item
+            }(),
             item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t"),
             item("Open Location…", #selector(BrowserWindowController.openLocation(_:)), "l"),
             .separator(),

@@ -1,0 +1,69 @@
+import WebKit
+
+/// One profile's own things: history, Favourites, recently closed tabs, and cookies and website
+/// data. Personal's are the browser's usual stores and files, so nothing moves when Profiles is
+/// switched on. Each profile's set is made once, when its first window opens.
+@MainActor
+final class ProfileSpace {
+    let id: UUID
+    let history: HistoryStore
+    let bookmarks: BookmarkStore
+    let recentlyClosed: RecentlyClosed
+    /// Personal: the default store. Others: their own persistent store, kept apart by WebKit.
+    let dataStore: WKWebsiteDataStore
+
+    var isPersonal: Bool { id == Profiles.personalID }
+    var profile: Profile { Profiles.resolve(id) }
+
+    private static var spaces: [UUID: ProfileSpace] = [:]
+
+    static var personal: ProfileSpace { space(for: Profiles.personalID) }
+
+    static func space(for id: UUID) -> ProfileSpace {
+        if let space = spaces[id] { return space }
+        let space = ProfileSpace(id: id)
+        spaces[id] = space
+        return space
+    }
+
+    /// Where a profile's own files are kept (Personal's stay in the main folder).
+    static func folder(_ id: UUID) -> URL {
+        AppPaths.support.appendingPathComponent("Profiles", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    private init(id: UUID) {
+        self.id = id
+        if id == Profiles.personalID {
+            history = .shared
+            bookmarks = .shared
+            recentlyClosed = .shared
+            dataStore = .default()
+        } else {
+            let folder = Self.folder(id)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            history = HistoryStore(file: folder.appendingPathComponent("history.json"))
+            bookmarks = BookmarkStore(file: folder.appendingPathComponent("bookmarks.json"))
+            recentlyClosed = RecentlyClosed(file: folder.appendingPathComponent("recently-closed.json"))
+            dataStore = WKWebsiteDataStore(forIdentifier: id)
+        }
+    }
+
+    /// Every profile's website data store: Personal's, then each profile's (made only for this
+    /// when its windows haven't opened since launch).
+    static func allDataStores() -> [WKWebsiteDataStore] {
+        Profiles.all().map { profile in
+            if profile.isPersonal { return WKWebsiteDataStore.default() }
+            return spaces[profile.id]?.dataStore ?? WKWebsiteDataStore(forIdentifier: profile.id)
+        }
+    }
+
+    /// A deleted profile: its files and its cookies and website data go (its windows are closed first).
+    static func erase(_ id: UUID) {
+        guard id != Profiles.personalID else { return }
+        spaces[id] = nil
+        try? FileManager.default.removeItem(at: folder(id))
+        WKWebsiteDataStore.remove(forIdentifier: id) { error in
+            if let error { NSLog("Ufolio: a deleted profile's website data couldn't be removed yet: \(error.localizedDescription)") }
+        }
+    }
+}

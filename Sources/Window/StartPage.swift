@@ -29,26 +29,31 @@ final class StartPageModel: ObservableObject {
     var isShown = false
     private var historyWatch: AnyCancellable?
 
-    init() {
-        historyWatch = HistoryStore.shared.$entries
+    /// The window's profile: its Favourites and history fill the page.
+    let space: ProfileSpace
+
+    init(space: ProfileSpace? = nil) {
+        let space = space ?? .personal
+        self.space = space
+        historyWatch = space.history.$entries
             .dropFirst()
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown == true { self?.reload() } } }
     }
 
     func reload() {
-        let marks = BookmarkStore.shared.favourites
+        let marks = space.bookmarks.favourites
         favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: $0.title, url: $0.url, bookmark: $0) }
         // The sites you go to most, one tile each, leaving out ones already in Favourites.
         let shown = Set(favourites.map { TileIcons.host($0.url) })
         var seen = shown
-        frequent = HistoryStore.shared.entries.values
+        frequent = space.history.entries.values
             .sorted { $0.score > $1.score }
             .filter { ["http", "https"].contains($0.url.scheme ?? "") && seen.insert(TileIcons.host($0.url)).inserted }
             .prefix(6)
             .map { Site(id: $0.id, title: $0.title.isEmpty ? TileIcons.host($0.url) : $0.title, url: $0.url, lastVisit: $0.lastVisit) }
         report = PrivacyLog.shared.report()
-        otherMacs = UfolioSync.shared.devices.filter { !$0.isThisMac && !$0.tabs.isEmpty }
+        otherMacs = space.isPersonal ? UfolioSync.shared.devices.filter { !$0.isThisMac && !$0.tabs.isEmpty } : []   // Sync is Personal's
         for site in favourites + frequent {
             TileIcons.shared.load(site.url) { [weak self] in self?.icons += 1 }
         }
@@ -57,14 +62,14 @@ final class StartPageModel: ObservableObject {
     func bumpIcons() { icons += 1 }
 
     func remove(_ site: Site) {
-        if let bookmark = site.bookmark { BookmarkStore.shared.remove(bookmark) } else { HistoryStore.shared.remove(ids: [site.id]) }
+        if let bookmark = site.bookmark { space.bookmarks.remove(bookmark) } else { space.history.remove(ids: [site.id]) }
         reload()
     }
 }
 
 struct StartPageView: View {
     @ObservedObject var model: StartPageModel
-    @ObservedObject private var closed = RecentlyClosed.shared
+    @ObservedObject var closed: RecentlyClosed
     @ObservedObject private var board = NoticeBoard.shared
     /// The suggestions grid's width, so it shows whole rows only.
     @State private var suggestionWidth: CGFloat = 0
@@ -229,7 +234,7 @@ private struct RecentlyClosedSection: View {
 
     var body: some View {
         StartSection(title: "Recently Closed Tabs") {
-            Button { RecentlyClosed.shared.clear() } label: {
+            Button { model.space.recentlyClosed.clear() } label: {
                 Label("Clear All", systemImage: "xmark.circle.fill").font(.system(size: 12.5, weight: .medium))
             }
             .buttonStyle(.plain)
@@ -250,7 +255,7 @@ private struct ClosedTabPill: View {
     var body: some View {
         let _ = model.icons
         Button {
-            RecentlyClosed.shared.remove(tab)
+            model.space.recentlyClosed.remove(tab)
             model.onOpen(tab.url, NSEvent.modifierFlags.contains(.command))
         } label: {
             HStack(spacing: 9) {
@@ -405,7 +410,7 @@ private struct SuggestionCard: View {
         .animation(.spring(response: 0.28, dampingFraction: 0.8), value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
-            Button("Add to Favourites") { BookmarkStore.shared.add(url: site.url, title: site.title); model.reload() }
+            Button("Add to Favourites") { model.space.bookmarks.add(url: site.url, title: site.title); model.reload() }
             Divider()
             Button("Remove from Suggestions") { model.remove(site) }
         }

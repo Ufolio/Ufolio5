@@ -47,6 +47,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// cookies and website data live in memory only and go when it closes, and extensions, Sync
     /// and Head Start leave it alone.
     let isPrivate: Bool
+    /// The profile this window belongs to (Personal unless Profiles is on and you chose another).
+    let space: ProfileSpace
+    /// A Personal window that isn't private: the one extensions and Sync see.
+    var isPersonalWindow: Bool { !isPrivate && space.isPersonal }
+    weak var profileItem: NSMenuToolbarItem?
+    var profileSignature = ""
     /// The private window's own website data (each private window is kept apart from the others).
     private let privateStore: WKWebsiteDataStore?
     private var sidebarWidthSave: Timer?
@@ -89,13 +95,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard Prefs.bool(Prefs.preloadPages), let webView = selectedWebView ?? container.webViews.values.first else { return }
         let selector = NSSelectorFromString("_preconnectToServer:")
         guard webView.responds(to: selector) else { return }
-        for mark in BookmarkStore.shared.favourites.prefix(6) {
+        for mark in space.bookmarks.favourites.prefix(6) {
             webView.perform(selector, with: mark.url as NSURL)
         }
     }
 
-    init(open urls: [URL?] = [nil], isPrivate: Bool = false) {
+    init(open urls: [URL?] = [nil], isPrivate: Bool = false, profile: UUID = Profiles.personalID) {
         self.isPrivate = isPrivate
+        space = ProfileSpace.space(for: isPrivate ? Profiles.personalID : profile)
         privateStore = isPrivate ? .nonPersistent() : nil
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -113,6 +120,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             headStart.isOff = true
             suggestions.isPrivate = true
         }
+        suggestions.history = space.history
+        sidebar.space = space
+        if !space.isPersonal { headStart.store = space.dataStore }
 
         let content = NSViewController(); content.view = container
         let contentItem = NSSplitViewItem(viewController: content)
@@ -147,7 +157,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             if let url { self.headStart.preload(url, size: self.container.bounds.size) } else { self.headStart.discardShortLived() }
         }
-        favouritesAccessory.view = FavouritesBar.makeView(favourites)
+        favouritesAccessory.view = FavouritesBar.makeView(favourites, store: space.bookmarks)
         // The first six Favourites' connections are kept open, so they start loading at once.
         if !isPrivate {
             warmTimer = Timer.scheduledTimer(withTimeInterval: 240, repeats: true) { [weak self] _ in
@@ -167,7 +177,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if isPrivate { addressField.placeholderString = "Search privately or enter website name" }
         applyLayout(TabLayout.current())
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyPagePreferences(); self?.placeFavourites() }
+            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyPagePreferences(); self?.placeFavourites(); self?.updateProfileItem() }
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.placeFavourites() }
@@ -280,7 +290,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // A sleeping tab has no page, only its saved address and title.
         let state = tabs.tabs.first { $0.id == id }
         if !isPrivate, let url = container.webView(for: id)?.url ?? state?.url {
-            RecentlyClosed.shared.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
+            space.recentlyClosed.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
         }
         ExtensionEvents.tabClosed(id, in: self)
         extensionTabs[id] = nil
@@ -305,7 +315,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func makeWebView(for id: TabID, configuration: WKWebViewConfiguration?) -> WKWebView {
-        let webView = WebViewFactory.make(configuration: configuration, store: privateStore)
+        let webView = WebViewFactory.make(configuration: configuration, store: privateStore ?? (space.isPersonal ? nil : space.dataStore))
         webView.navigationDelegate = self
         webView.uiDelegate = self
         container.add(webView, for: id)
@@ -328,7 +338,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func pageChanged(_ id: TabID, _ webView: WKWebView) {
-        if !isPrivate, let url = webView.url, let title = webView.title { HistoryStore.shared.updateTitle(url, title: title) }
+        if !isPrivate, let url = webView.url, let title = webView.title { space.history.updateTitle(url, title: title) }
         let before = tabs.tabs.first { $0.id == id }
         tabs.update(id) {
             if let url = webView.url { $0.url = url }
@@ -395,7 +405,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The toolbar's Sidebar button: slides the tabs away and back (no slide with Reduce Motion).
     /// History › Reopen Last Closed Tab (⇧⌘T).
     @objc func reopenClosedTab(_ sender: Any?) {
-        guard let tab = RecentlyClosed.shared.popLatest() else { NSSound.beep(); return }
+        guard let tab = space.recentlyClosed.popLatest() else { NSSound.beep(); return }
         openTab(tab.url, select: true)
     }
 
@@ -470,7 +480,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// At most every ten minutes, only on a fast unmetered connection, never in Low Power Mode.
     private func headStartOnStartPage() {
         guard HeadStart.enabled, Date().timeIntervalSince(lastStartPageHeadStart) > 600 else { return }
-        let picks = HeadStartPicks.likely()
+        let picks = HeadStartPicks.likely(space: space)
         guard let top = picks.first else { return }
         lastStartPageHeadStart = Date()
         // Said only once you open it (PageNotice), not while it waits: then it's news, not an advert.
@@ -479,7 +489,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             guard let self, self.startPage?.model.isShown == true else { return }
             self.headStart.preload(top.url, size: self.container.bounds.size, lifetime: 180)
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
-                guard self?.startPage?.model.isShown == true else { return }
+                // The cache warmer loads with Personal's website data, so only for Personal windows.
+                guard self?.startPage?.model.isShown == true, self?.space.isPersonal == true else { return }
                 CacheWarmer.warm(picks.dropFirst().prefix(3).map(\.url))
             }
         }
@@ -539,12 +550,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             container.setOverlay(privateStartPage)
         } else if empty {
             if startPage == nil {
-                let model = StartPageModel()
+                let model = StartPageModel(space: space)
                 model.onOpen = { [weak self] url, newTab in
                     guard let self else { return }
                     if newTab { self.openTab(url, select: Prefs.bool(Prefs.newTabsActive)) } else { self.go(to: url.absoluteString) }
                 }
-                startPage = (model, NSHostingView(rootView: StartPageView(model: model)))
+                startPage = (model, NSHostingView(rootView: StartPageView(model: model, closed: space.recentlyClosed)))
             }
             if container.overlayShown == false { startPage?.model.reload() }
             startPage?.model.isShown = true
@@ -890,7 +901,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     /// A page arrived: it goes in History (titles follow as they change).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if !isPrivate, let url = webView.url { HistoryStore.shared.record(url, title: webView.title ?? "") }
+        if !isPrivate, let url = webView.url { space.history.record(url, title: webView.title ?? "") }
         ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
         ElementHider.apply(in: webView)   // things you've hidden on this site
         if let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") {
