@@ -18,6 +18,7 @@ enum SettingsWindow {
             window.titlebarAppearsTransparent = true
             window.toolbarStyle = .unified
             window.title = "Settings"
+            window.titleVisibility = .hidden   // each pane's big title says where you are
             window.isRestorable = false
             window.minSize = NSSize(width: 700, height: 480)
             window.setContentSize(NSSize(width: 780, height: 640))
@@ -137,32 +138,36 @@ struct SettingsRoot: View {
     @Bindable var model: SettingsModel
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $model.pane) {
-                AppRow()
-                ForEach(SettingsPane.groups, id: \.self) { group in
-                    let panes = SettingsPane.allCases.filter { $0.group == group && $0.matches(model.search) }
-                    if !panes.isEmpty {
-                        Section(group) {
-                            ForEach(panes) { pane in
-                                Label { Text(pane.title) } icon: { IconTile(symbol: pane.symbol, color: pane.color, size: 22) }
-                                    .tag(pane)
+        // Not a NavigationSplitView: macOS 26 draws its sidebar as a separate floating panel in a
+        // different grey. Here the sidebar and the pane share one frosted sheet, edge to edge.
+        HStack(spacing: 0) {
+            VStack(spacing: 8) {
+                SidebarSearchField(text: $model.search)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)   // clear of the window's buttons, as System Settings
+                List(selection: $model.pane) {
+                    AppRow()
+                    ForEach(SettingsPane.groups, id: \.self) { group in
+                        let panes = SettingsPane.allCases.filter { $0.group == group && $0.matches(model.search) }
+                        if !panes.isEmpty {
+                            Section(group) {
+                                ForEach(panes) { pane in
+                                    Label { Text(pane.title) } icon: { IconTile(symbol: pane.symbol, color: pane.color, size: 22) }
+                                        .tag(pane)
+                                }
                             }
                         }
                     }
                 }
-            }
-            .searchable(text: $model.search, placement: .sidebar, prompt: "Search")
-            .frame(minWidth: 225)
-            .navigationSplitViewColumnWidth(min: 225, ideal: 235, max: 280)
-            .toolbar(removing: .sidebarToggle)
-        } detail: {
-            pane(model.pane)
-                .navigationTitle(model.pane.title)
-                // Frosted, as the sidebar is: the panes' grouped boxes sit on the window's glass.
+                .listStyle(.sidebar)
                 .scrollContentBackground(.hidden)
-                .background { Frost(material: .underWindowBackground).ignoresSafeArea() }
+            }
+            .frame(width: 235)
+            pane(model.pane)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .scrollContentBackground(.hidden)
         }
+        .background { Frost(material: .sidebar).ignoresSafeArea() }
         .tint(.purple)
         .onChange(of: model.search) { _, query in
             if !model.pane.matches(query), let first = SettingsPane.allCases.first(where: { $0.matches(query) }) {
@@ -205,6 +210,29 @@ private struct AppRow: View {
 }
 
 // MARK: Shared parts
+
+/// The standard Mac search field (as System Settings' sidebar has), for the sidebar.
+struct SidebarSearchField: NSViewRepresentable {
+    @Binding var text: String
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = "Search"
+        field.controlSize = .large
+        field.delegate = context.coordinator
+        return field
+    }
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        if field.stringValue != text { field.stringValue = text }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+        func controlTextDidChange(_ note: Notification) {
+            if let field = note.object as? NSSearchField { text.wrappedValue = field.stringValue }
+        }
+    }
+}
 
 /// The system's frosted material (blurs what's behind the window; plain when the window isn't in
 /// front, solid with Reduce Transparency).

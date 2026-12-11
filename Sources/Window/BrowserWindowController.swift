@@ -9,10 +9,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     let tabs = TabList()
     let container = WebContainer()
     let tabBar = TabBar()
-    let split = NSSplitViewController()
+    let split: NSSplitViewController = {
+        let controller = NSSplitViewController()
+        controller.splitView = PlainSplitView()
+        controller.splitView.isVertical = true
+        controller.splitView.dividerStyle = .thin
+        return controller
+    }()
     let sidebar = SidebarController()
     lazy var sidebarItem: NSSplitViewItem = {
-        let item = NSSplitViewItem(sidebarWithViewController: sidebar)
+        // A plain pane, not a system sidebar: macOS 26 draws a system sidebar as a separate floating
+        // panel of glass in a different grey. Here the tabs sit on the same frost as the rest of the
+        // window, one sheet from edge to edge.
+        let item = NSSplitViewItem(viewController: sidebar)
         item.minimumThickness = 180
         item.maximumThickness = 420
         item.canCollapse = true
@@ -71,7 +80,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let contentItem = NSSplitViewItem(viewController: content)
         split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(contentItem)
-        window.contentViewController = split
+        // One frosted sheet behind the whole window (sidebar, toolbar and the margins round the page).
+        let frosted = NSViewController()
+        frosted.view = WindowFrost()
+        frosted.addChild(split)
+        split.view.frame = frosted.view.bounds
+        split.view.autoresizingMask = [.width, .height]
+        frosted.view.addSubview(split.view)
+        window.contentViewController = frosted
         window.setContentSize(NSSize(width: 1280, height: 820))   // setting the controller shrank it to the empty view's size
 
         tabBar.onSelect = { [weak self] in self?.select($0) }
@@ -268,10 +284,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // The card makes its own edge: no line under the toolbar across the sidebar.
         window?.titlebarSeparatorStyle = vertical ? .none : .automatic
         if let toolbar = window?.toolbar {
-            let hasToggle = toolbar.items.first?.itemIdentifier == .toggleSidebar
+            let hasToggle = toolbar.items.first?.itemIdentifier == .tabSidebar
             if vertical && !hasToggle {
-                toolbar.insertItem(withItemIdentifier: .toggleSidebar, at: 0)
-                toolbar.insertItem(withItemIdentifier: .sidebarTrackingSeparator, at: 1)
+                toolbar.insertItem(withItemIdentifier: .tabSidebar, at: 0)
+                toolbar.insertItem(withItemIdentifier: .tabSidebarSeparator, at: 1)
             } else if !vertical && hasToggle {
                 toolbar.removeItem(at: 1)
                 toolbar.removeItem(at: 0)
@@ -281,7 +297,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             let width = CGFloat(UserDefaults.standard.double(forKey: Prefs.sideTabsWidth))
             split.splitView.setPosition(width > 0 ? width : 250, ofDividerAt: 0)
         }
+        container.sidebarShown = vertical && !sidebarItem.isCollapsed
         reloadTabBar()
+    }
+
+    /// The toolbar's Sidebar button: slides the tabs away and back (no slide with Reduce Motion).
+    @objc func toggleTabSidebar(_ sender: Any?) {
+        guard layout == .side else { return }
+        let collapse = !sidebarItem.isCollapsed
+        container.sidebarShown = !collapse
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) {
+            sidebarItem.isCollapsed = collapse
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.25
+                context.allowsImplicitAnimation = true
+                sidebarItem.animator().isCollapsed = collapse
+            }
+        }
     }
 
     func refreshChrome() {
@@ -428,7 +461,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func sidebarResized() {
-        guard layout == .side, !sidebarItem.isCollapsed, window?.inLiveResize == false else { return }
+        container.sidebarShown = layout == .side && !sidebarItem.isCollapsed   // also when dragged shut
+        // Only your own drags of the divider (not the widths the window sets while it opens or resizes).
+        guard layout == .side, !sidebarItem.isCollapsed, window?.inLiveResize == false,
+              NSApp.currentEvent?.type == .leftMouseDragged else { return }
         let width = Double(sidebar.view.frame.width)
         guard width >= 180, abs(width - UserDefaults.standard.double(forKey: Prefs.sideTabsWidth)) >= 1 else { return }
         sidebarWidthSave?.invalidate()

@@ -9,11 +9,8 @@ final class WebContainer: NSView {
     private weak var shown: WKWebView?
     /// Clips the page to the card's rounded corners.
     private let frameView = NSView()
-    /// Vertical layout: the window round the card is frosted, the same system material as the
-    /// sidebar, so sidebar, toolbar and margins read as one sheet of glass. It blurs what's behind
-    /// the window (never the page, which stays solid, so scrolling costs nothing extra), goes
-    /// plain when the window isn't in front, and solid with Reduce Transparency, as Finder's does.
-    private let frost = NSVisualEffectView()
+    /// Vertical layout with the tabs showing: the sidebar's own inset is the gap on the card's left.
+    var sidebarShown = false { didSet { if sidebarShown != oldValue { needsLayout = true } } }
 
     var isCard = false { didSet { if isCard != oldValue { needsLayout = true; styleFrame() } } }
 
@@ -23,11 +20,6 @@ final class WebContainer: NSView {
         frameView.wantsLayer = true
         frameView.layer?.masksToBounds = true
         frameView.layer?.cornerCurve = .continuous
-        frost.material = .sidebar
-        frost.blendingMode = .behindWindow
-        frost.state = .followsWindowActiveState
-        frost.isHidden = true
-        addSubview(frost)
         addSubview(frameView)
         styleFrame()
     }
@@ -50,7 +42,6 @@ final class WebContainer: NSView {
     }
 
     private func styleFrame() {
-        frost.isHidden = !isCard
         frameView.layer?.cornerRadius = isCard ? cardRadius : 0
         frameView.layer?.borderWidth = isCard ? 1 : 0
         frameView.layer?.borderColor = NSColor.separatorColor.cgColor
@@ -63,10 +54,11 @@ final class WebContainer: NSView {
 
     override func layout() {
         super.layout()
-        frost.frame = bounds
         // Card: below the toolbar, a small margin on the other sides (the window shows round it).
         frameView.frame = isCard
-            ? NSRect(x: 0, y: Self.margin, width: bounds.width - Self.margin, height: bounds.height - safeAreaInsets.top - Self.margin)
+            ? NSRect(x: sidebarShown ? 0 : Self.margin, y: Self.margin,
+                     width: bounds.width - Self.margin - (sidebarShown ? 0 : Self.margin),
+                     height: bounds.height - safeAreaInsets.top - Self.margin)
             : bounds
     }
 
@@ -106,4 +98,22 @@ final class WebContainer: NSView {
         // view has gone (with 250 tabs, a GPU restart then crashed resetting such a page).
         WebKitExtras.close(webView)
     }
+}
+
+/// The frosted sheet behind the whole browser window: the system's sidebar material, blurring
+/// what's behind the window (never the page, which stays solid, so scrolling costs nothing extra).
+/// Plain when the window isn't in front and solid with Reduce Transparency, as Finder's sidebar.
+final class WindowFrost: NSVisualEffectView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        material = .sidebar
+        blendingMode = .behindWindow
+        state = .followsWindowActiveState
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// The browser's split view, with no line between the tabs and the page: the card makes its own edge.
+final class PlainSplitView: NSSplitView {
+    override var dividerColor: NSColor { .clear }
 }

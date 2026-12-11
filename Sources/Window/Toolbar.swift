@@ -8,6 +8,9 @@ extension NSToolbarItem.Identifier {
     static let shield = Self("shield")
     static let newTab = Self("newTab")
     static let share = Self("share")
+    /// Show or hide the tabs sidebar, and the divider the items after it line up with.
+    static let tabSidebar = Self("tabSidebar")
+    static let tabSidebarSeparator = Self("tabSidebarSeparator")
 }
 
 /// Safari's toolbar, from standard items only, so macOS 26 draws it in Liquid Glass.
@@ -42,19 +45,27 @@ extension BrowserWindowController: NSToolbarDelegate {
         [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .extensions, .share, .newTab]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [.toggleSidebar, .sidebarTrackingSeparator]
+        toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .tabSidebarSeparator]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         switch id {
+        case .tabSidebar:
+            let item = symbolItem(id.rawValue, "sidebar.left", "Sidebar", #selector(toggleTabSidebar(_:)))
+            item.toolTip = "Show or hide the sidebar"
+            item.isNavigational = true   // at the leading edge, before Back and Forward, as the system's own
+            return item
+        case .tabSidebarSeparator:
+            return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split.splitView, dividerIndex: 0)
         case .backForward:
             let back = symbolItem("backItem", "chevron.backward", "Back", #selector(goBack(_:)))
             let forward = symbolItem("forwardItem", "chevron.forward", "Forward", #selector(goForward(_:)))
             let group = NSToolbarItemGroup(itemIdentifier: id)
             group.subitems = [back, forward]
             group.label = "Back/Forward"
-            group.isNavigational = true
+            // Not "navigational": those are drawn first, ahead of the sidebar's divider. Placed after it,
+            // Back and Forward follow the sidebar's edge in Vertical layout, as Safari's do.
             backForward = group
             return group
         case .address:
