@@ -52,6 +52,7 @@ enum MainMenu {
             item("Reload Page", #selector(BrowserWindowController.reloadPage(_:)), "r"),
             .separator(),
             item("Show Favourites Bar", #selector(AppDelegate.toggleFavouritesBar(_:)), "b", [.command, .shift]),
+            item("Hide an Element…", #selector(BrowserWindowController.hideElement(_:))),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
@@ -60,6 +61,7 @@ enum MainMenu {
             item("Forward", #selector(BrowserWindowController.goForward(_:)), "]"),
             .separator(),
             item("Reopen Last Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "t", [.command, .shift]),
+            item("Shred Site Data…", #selector(BrowserWindowController.shredSiteData(_:)), "\u{8}", [.command, .shift]),
             item("Show All History", #selector(AppDelegate.showAllHistory(_:)), "y"),
         ])
         menu("Bookmarks", [

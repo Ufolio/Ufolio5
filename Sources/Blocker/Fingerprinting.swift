@@ -124,6 +124,18 @@ enum Fingerprinting {
             } catch (e) {}
           }
           getter(Navigator.prototype, 'hardwareConcurrency', 8);
+          // WebGPU: the graphics card's identity is reported as a plain "Apple" GPU, as WebGL's is
+          // (sites read the vendor, architecture and model to tell Macs apart).
+          if (window.GPUAdapter) {
+            var plain = { vendor: 'apple', architecture: 'common-3', device: '', description: '' };
+            try {
+              var infoDesc = Object.getOwnPropertyDescriptor(GPUAdapter.prototype, 'info');
+              if (infoDesc && infoDesc.get) getter(GPUAdapter.prototype, 'info', plain);
+            } catch (e) {}
+            if (GPUAdapter.prototype.requestAdapterInfo) {
+              wrap(GPUAdapter.prototype, 'requestAdapterInfo', function () { return Promise.resolve(plain); });
+            }
+          }
           if (STRICT) {
             getter(Navigator.prototype, 'maxTouchPoints', 0);
             getter(Screen.prototype, 'availWidth', screen.width);
@@ -143,4 +155,41 @@ enum Fingerprinting {
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
     }
+
+    /// Session tracking: a tab's window.name survives moving to another site, so trackers park an
+    /// ID in it and read it back on the next site. It's emptied when the tab moves to a different
+    /// site, and kept within one site (where sites use it for real). The name is tagged with its
+    /// site as the page leaves, and checked as the next one starts.
+    static let windowNameGuard = WKUserScript(source: """
+        (function () {
+          if (window.top !== window) return;
+          function site(host) {
+            var p = host.split('.');
+            if (p.length > 2 && p[p.length - 1].length === 2 && /^(co|com|org|net|ac|gov|edu|ne|or)$/.test(p[p.length - 2]))
+              return p.slice(-3).join('.');
+            return p.slice(-2).join('.');
+          }
+          var here = site(location.hostname), mark = '\\u2063ufolio:';
+          try {
+            var name = window.name;
+            if (name.indexOf(mark) === 0) {
+              var end = name.indexOf('\\u2063', mark.length);
+              var from = end > 0 ? name.slice(mark.length, end) : '';
+              window.name = from === here && end > 0 ? name.slice(end + 1) : '';
+            } else if (name && document.referrer) {
+              try { if (site(new URL(document.referrer).hostname) !== here) window.name = ''; } catch (e) {}
+            }
+          } catch (e) {}
+          addEventListener('pagehide', function () {
+            try { window.name = mark + here + '\\u2063' + window.name; } catch (e) {}
+          }, true);
+          addEventListener('pageshow', function (event) {
+            // Back from the cache: the name is the page's own again.
+            try {
+              var n = window.name;
+              if (n.indexOf(mark) === 0) { var e = n.indexOf('\\u2063', mark.length); if (e > 0) window.name = n.slice(e + 1); }
+            } catch (e) {}
+          }, true);
+        })();
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
 }

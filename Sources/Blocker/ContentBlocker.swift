@@ -72,7 +72,7 @@ final class ContentBlocker: ObservableObject {
     private static func settingsSignature() -> String {
         [Prefs.adBlockEnabled, Prefs.trackerBlockEnabled, Prefs.hideCookieBanners, Prefs.collapseAdSpace, Prefs.autoRejectCookies,
          Prefs.autofillPasswords, Prefs.autofillCards, Prefs.autofillContact,
-         Prefs.blockThirdPartyCookies, Prefs.httpsUpgrade, Prefs.globalPrivacyControl,
+         Prefs.blockThirdPartyCookies, Prefs.httpsUpgrade, Prefs.globalPrivacyControl, Prefs.sessionTrackingGuard,
          Prefs.fingerprintProtection, Prefs.deAMP, Prefs.blockAnnoyances, Prefs.blockChatWidgets,
          Prefs.blockPopups, Prefs.fraudWarning, Prefs.memorySaver]
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + Prefs.string(Prefs.blockingMode)
@@ -290,6 +290,7 @@ final class ContentBlocker: ObservableObject {
             case .strict: controller.addUserScript(Fingerprinting.strict)
             case .off: break
             }
+            if Prefs.bool(Prefs.sessionTrackingGuard) { controller.addUserScript(Fingerprinting.windowNameGuard) }
             for id in identifiers(for: shields) {
                 if let list = compiled[id] { controller.add(list) }
             }

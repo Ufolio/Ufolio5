@@ -11,6 +11,8 @@ struct ForceFieldPanel: View {
     var onSiteChange: () -> Void = {}
     /// The gear: Settings › Force Field (opened by the window; Settings isn't part of the blocker).
     var onSettings: () -> Void = {}
+    /// Hide an Element and Shred, done by the window (they reach into its pages).
+    var tools = SiteTools()
     @State private var shieldsUp: Bool
     @State private var showSite = false
     @ObservedObject private var stats = BlockStats.shared
@@ -18,8 +20,9 @@ struct ForceFieldPanel: View {
     @Environment(\.colorScheme) private var scheme
 
     init(host: String?, icon: NSImage? = nil, page: PageBlockCount, onToggle: @escaping (Bool) -> Void,
-         onSiteChange: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}) {
+         onSiteChange: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}, tools: SiteTools = SiteTools()) {
         self.onSettings = onSettings
+        self.tools = tools
         self.host = host
         self.icon = icon
         self.page = page
@@ -190,6 +193,7 @@ struct ForceFieldPanel: View {
             if showSite, let host {
                 if shieldsUp {
                     SiteSwitches(host: host, onChange: onSiteChange)
+                    SiteToolsRow(host: host, tools: tools, onChange: onSiteChange)
                 } else {
                     Text("Turn Force Field back on to change this site’s settings.")
                         .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
@@ -391,5 +395,79 @@ struct SiteSwitches: View {
             store.update(host) { $0.forgetOnClose = value == defaults.forgetOnClose ? nil : (value ? "on" : "off") }
             onChange()
         })
+    }
+}
+
+/// What the popup can ask the window to do to the page.
+struct SiteTools {
+    var hideElement: () -> Void = {}
+    /// Clears the site's data, then calls back.
+    var shred: (@escaping () -> Void) -> Void = { $0() }
+}
+
+/// Under a site's switches: keep its data when shredding, hide things on it, shred it now.
+private struct SiteToolsRow: View {
+    let host: String
+    let tools: SiteTools
+    let onChange: () -> Void
+    @ObservedObject private var hidden = HiddenElements.shared
+    @State private var kept: Bool
+    @State private var shredded = false
+    @State private var shredding = false
+
+    init(host: String, tools: SiteTools, onChange: @escaping () -> Void) {
+        self.host = host
+        self.tools = tools
+        self.onChange = onChange
+        _kept = State(initialValue: KeptSites.contains(Domains.site(host)))
+    }
+
+    private var site: String { Domains.site(host) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: Binding(get: { kept }, set: { kept = $0; KeptSites.set(site, kept: $0) })) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Keep data when shredding")
+                    Text("Shred Site Data and auto-shred leave you signed in here").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            HStack(spacing: 8) {
+                Button { tools.hideElement() } label: {
+                    Label("Hide an Element…", systemImage: "eye.slash").frame(maxWidth: .infinity)
+                }
+                Button {
+                    shredding = true
+                    tools.shred {
+                        shredding = false
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { shredded = true }
+                    }
+                } label: {
+                    Label(shredded ? "Shredded" : "Shred Site", systemImage: shredded ? "checkmark" : "flame")
+                        .frame(maxWidth: .infinity)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .tint(shredded ? .green : .red)
+                .disabled(shredding || shredded)
+                .help("Clears \(site)’s cookies and website data, signing you out, and loads its pages again")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
+            let count = hidden.selectors(for: site).count
+            if count > 0 {
+                Button(count == 1 ? "Show 1 Hidden Item" : "Show \(count) Hidden Items") {
+                    hidden.clear(site: site)
+                    onChange()
+                }
+                .buttonStyle(.link)
+                .font(.callout)
+                .padding(.leading, 4)
+            }
+        }
     }
 }

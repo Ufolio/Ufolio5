@@ -312,6 +312,7 @@ struct PrivacyPane: View {
     @AppStorage(Prefs.deAMP) private var amp = true
     @AppStorage(Prefs.lookalikeWarning) private var lookalike = true
     @AppStorage(Prefs.globalPrivacyControl) private var gpc = true
+    @AppStorage(Prefs.sessionTrackingGuard) private var sessionGuard = true
     @AppStorage(Prefs.fraudWarning) private var fraud = true
     @AppStorage(Prefs.warnHTTP) private var warnHTTP = false
     @AppStorage(Prefs.javaScript) private var javaScript = true
@@ -338,6 +339,8 @@ struct PrivacyPane: View {
                               symbol: "arrow.uturn.right", color: .teal, isOn: $redirects)
                 SettingToggle(title: "Open original pages instead of AMP", detail: "Swaps Google’s AMP copies of articles for the publisher’s real page.",
                               symbol: "bolt.slash.fill", color: .orange, isOn: $amp)
+                SettingToggle(title: "Stop tracking between sites in a tab", detail: "Clears the name a tab carries when it moves to another site, which trackers use to pass an ID along.",
+                              symbol: "arrow.left.arrow.right", color: .indigo, isOn: $sessionGuard)
                 SettingToggle(title: "Ask websites not to sell or share my data", detail: "Sends the Global Privacy Control signal, which some laws require sites to honour.",
                               symbol: "person.crop.circle.badge.xmark", color: .purple, isOn: $gpc)
             }

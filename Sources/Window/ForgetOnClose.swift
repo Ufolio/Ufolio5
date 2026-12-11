@@ -63,12 +63,6 @@ enum ForgetOnClose {
     /// The site's cookies and website data, and any page of it loaded ahead.
     private static func clear(_ site: String) {
         AppDelegate.shared?.allWindows.forEach { $0.headStart.discard() }
-        let store = WKWebsiteDataStore.default()
-        let types = WKWebsiteDataStore.allWebsiteDataTypes()
-        store.fetchDataRecords(ofTypes: types) { records in
-            let matching = records.filter { Domains.site($0.displayName) == site }
-            guard !matching.isEmpty else { return }
-            store.removeData(ofTypes: types, for: matching) {}
-        }
+        Shredder.remove(where: { $0 == site }) {}
     }
 }

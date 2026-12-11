@@ -95,11 +95,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BookmarkStore.shared.saveNow(waiting: true)
         HistoryStore.shared.save(waiting: true)
         PrivacyLog.shared.saveNow()
-        guard Prefs.bool(Prefs.clearCacheOnQuit) else { return .terminateNow }
-        let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
-        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
-            sender.reply(toApplicationShouldTerminate: true)
+        let shred = Prefs.bool(Prefs.autoShredOnQuit), clearCache = Prefs.bool(Prefs.clearCacheOnQuit)
+        guard shred || clearCache else { return .terminateNow }
+        let once = QuitReply()
+        let finish: @MainActor @Sendable () -> Void = { if !once.sent { once.sent = true; NSApp.reply(toApplicationShouldTerminate: true) } }
+        // Never held up for long: quitting goes ahead after 4 seconds whatever is left.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: finish)
+        let clearCacheThenFinish = {
+            guard clearCache else { finish(); return }
+            let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
+            WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) { finish() }
         }
+        // Auto-shred: every site's data but the sites you keep.
+        if shred { let keep = Shredder.kept; Shredder.remove(where: { !keep.contains($0) }, then: clearCacheThenFinish) }
+        else { clearCacheThenFinish() }
         return .terminateLater
     }
 
@@ -169,3 +178,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     #endif
 }
+
+/// Quitting is answered once: by whichever finishes first, the clearing or the time limit.
+@MainActor private final class QuitReply { var sent = false }

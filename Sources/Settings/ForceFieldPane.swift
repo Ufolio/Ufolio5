@@ -17,6 +17,9 @@ struct ForceFieldPane: View {
     @AppStorage(Prefs.fingerprintMode) private var fingerprint = FingerprintLevel.strict.rawValue
     @AppStorage(Prefs.cookiePolicy) private var cookies = CookiePolicy.blockThirdParty.rawValue
     @AppStorage(Prefs.forgetOnClose) private var forget = false
+    @AppStorage(Prefs.autoShredOnQuit) private var shredOnQuit = false
+    @ObservedObject private var hidden = HiddenElements.shared
+    @State private var kept: [String] = KeptSites.all().sorted()
     @AppStorage("hagezi.level") private var hagezi = "none"
     @AppStorage("hagezi.popupAds") private var popupAds = true
     @State private var webAddress = ""
@@ -98,15 +101,66 @@ struct ForceFieldPane: View {
                 Picker("Scripts", selection: $scripts) { ForEach(ScriptPolicy.allCases) { Text($0.label).tag($0.rawValue) } }
                 Picker("Fingerprinting protection", selection: $fingerprint) { ForEach(FingerprintLevel.allCases) { Text($0.label).tag($0.rawValue) } }
                 Picker("Cookies", selection: $cookies) { ForEach(CookiePolicy.allCases) { Text($0.label).tag($0.rawValue) } }
-                SettingToggle(title: "Forget me when I close a site",
-                              detail: "Clears a site’s cookies and data once you close its last tab, so you’re signed out next time.", isOn: $forget)
             } header: {
                 Text("Defaults for every site")
             } footer: {
                 Text("Each site can be set differently from the Force Field button in the toolbar. Blocking scripts or all cookies makes many sites stop working, so they’re best chosen for single sites.")
                     .foregroundStyle(.secondary)
             }
+            Section {
+                SettingToggle(title: "Shred a site when I close it",
+                              detail: "Clears a site’s cookies and data once you close its last tab, so you’re signed out next time.",
+                              symbol: "xmark.bin.fill", color: .orange, isOn: $forget)
+                SettingToggle(title: "Shred all sites when Ufolio quits",
+                              detail: "Every site forgets you each time you quit, except the sites you keep.",
+                              symbol: "flame.fill", color: .red, isOn: $shredOnQuit)
+                if kept.isEmpty {
+                    Text("Keep a site signed in through shredding with “Keep data when shredding” in its Force Field settings.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    ForEach(kept, id: \.self) { site in
+                        LabeledContent(site) {
+                            Button("Don’t Keep") { KeptSites.set(site, kept: false); kept = KeptSites.all().sorted() }
+                                .buttonStyle(.link)
+                        }
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("Shred Site Data…") { Shredder.confirmShredAll(in: NSApp.keyWindow) }
+                }
+            } header: {
+                Text("Shred")
+            } footer: {
+                Text("Shredding clears cookies and website data, so sites sign you out and forget you. History and bookmarks stay. Sites listed above are kept.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                if hidden.sites.isEmpty {
+                    Text("Use View › Hide an Element… to hide a banner, a sticky video or anything else on a page, on every page of that site.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    ForEach(hidden.sites.keys.sorted(), id: \.self) { site in
+                        DisclosureGroup {
+                            ForEach(hidden.selectors(for: site), id: \.self) { selector in
+                                LabeledContent {
+                                    Button("Show") { hidden.remove(selector, site: site) }.buttonStyle(.link)
+                                } label: {
+                                    Text(selector).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                                }
+                            }
+                        } label: {
+                            LabeledContent(site) {
+                                Text("\(hidden.selectors(for: site).count) hidden").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("Hidden elements")
+            }
         }
+        .onAppear { kept = KeptSites.all().sorted() }
         .alert("Add a filter list from the web", isPresented: $askingAddress) {
             TextField("https://…", text: $webAddress)
             Button("Add") {

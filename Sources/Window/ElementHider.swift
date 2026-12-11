@@ -1,0 +1,126 @@
+import AppKit
+import WebKit
+
+/// Hide an Element (View menu, and the Force Field popup): point at something on the page, such
+/// as a banner, a sticky video or a "recommended" box, click, and it's gone, on that page and every
+/// page of the site from then on. Esc stops picking. What you've hidden is listed in Settings ›
+/// Force Field, and the popup can show a site's again.
+@MainActor
+enum ElementHider {
+    /// The site's hidden things, styled away as the page arrives (in Ufolio's own script world,
+    /// out of the page's reach; the style itself is part of the page, as any style is).
+    static func apply(in webView: WKWebView) {
+        guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { return }
+        let css = HiddenElements.shared.css(for: Domains.site(host))
+        // Nothing hidden on this site: no script at all (a page that showed them again reloads).
+        guard !css.isEmpty else { return }
+        let js = """
+        (function (css) {
+          var id = 'ufolio-hidden-elements', el = document.getElementById(id);
+          if (!css) { if (el) el.remove(); return; }
+          if (!el) { el = document.createElement('style'); el.id = id; (document.head || document.documentElement).appendChild(el); }
+          if (el.textContent !== css) el.textContent = css;
+        })(\(jsonString(css)));
+        """
+        webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { _ in }
+    }
+
+    /// Starts picking on the page; what you click is hidden and remembered for its site.
+    static func pick(in webView: WKWebView) {
+        guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { NSSound.beep(); return }
+        let site = Domains.site(host)
+        webView.window?.makeFirstResponder(webView)
+        webView.callAsyncJavaScript(pickerScript, arguments: [:], in: nil, in: .defaultClient) { result in
+            guard case .success(let value) = result, let selector = value as? String, !selector.isEmpty else { return }
+            HiddenElements.shared.add(selector, site: site)
+            apply(in: webView)
+        }
+    }
+
+    private static func jsonString(_ text: String) -> String {
+        let data = try? JSONSerialization.data(withJSONObject: [text])
+        let array = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        return String(array.dropFirst().dropLast())
+    }
+
+    /// Highlights what's under the pointer with a soft accent box and its name; a click resolves
+    /// with a selector for it (an id where it has a steady one, else a short path of tags,
+    /// classes and positions), Esc with nothing.
+    private static let pickerScript = """
+    return await new Promise(function (resolve) {
+      var box = document.createElement('div'), tip = document.createElement('div'), hint = document.createElement('div');
+      var z = '2147483647';
+      box.style.cssText = 'position:fixed;pointer-events:none;z-index:' + z + ';border:2px solid #0a84ff;background:rgba(10,132,255,.14);border-radius:6px;transition:all .08s ease-out;box-sizing:border-box';
+      tip.style.cssText = 'position:fixed;pointer-events:none;z-index:' + z + ';font:600 11px -apple-system,system-ui;color:#fff;background:#0a84ff;padding:3px 7px;border-radius:5px;white-space:nowrap';
+      hint.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:' + z + ';font:500 13px -apple-system,system-ui;color:#fff;background:rgba(30,30,32,.86);-webkit-backdrop-filter:blur(20px);padding:9px 16px;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none';
+      hint.textContent = 'Click something to hide it · ↑ ↓ for more or less · Esc to stop';
+      document.documentElement.append(box, tip, hint);
+      var current = null;
+      function steady(id) { return id && !/\\d{3,}|[:\\s]/.test(id) && id.length < 60; }
+      function part(el) {
+        if (steady(el.id)) return '#' + CSS.escape(el.id);
+        var s = el.tagName.toLowerCase();
+        var classes = Array.from(el.classList).filter(function (c) { return c.length < 40 && !/\\d{3,}/.test(c); }).slice(0, 2);
+        if (classes.length) s += '.' + classes.map(CSS.escape).join('.');
+        var parent = el.parentElement;
+        if (parent) {
+          var same = Array.from(parent.children).filter(function (c) { return c.tagName === el.tagName; });
+          if (same.length > 1) s += ':nth-of-type(' + (same.indexOf(el) + 1) + ')';
+        }
+        return s;
+      }
+      function selector(el) {
+        var parts = [], node = el;
+        while (node && node.nodeType === 1 && node !== document.body && node !== document.documentElement && parts.length < 5) {
+          var p = part(node);
+          parts.unshift(p);
+          if (p.charAt(0) === '#') break;
+          node = node.parentElement;
+        }
+        return parts.join(' > ');
+      }
+      function usable(el) { return el && el !== box && el !== tip && el !== hint && el !== document.body && el !== document.documentElement; }
+      // A line of text or a link is part of something: start from the whole box it sits in.
+      function boxOf(el) {
+        while (usable(el) && el.parentElement && usable(el.parentElement)) {
+          var display = getComputedStyle(el).display;
+          if (display !== 'inline' && display !== 'contents') break;
+          el = el.parentElement;
+        }
+        return el;
+      }
+      var stack = [];   // ↑ climbs to the parent, ↓ steps back down
+      function target(e) {
+        var el = document.elementFromPoint(e.clientX, e.clientY);
+        return usable(el) ? boxOf(el) : null;
+      }
+      function show(el) {
+        current = el;
+        if (!el) { box.style.opacity = '0'; tip.style.opacity = '0'; return; }
+        var r = el.getBoundingClientRect();
+        box.style.opacity = '1'; tip.style.opacity = '1';
+        box.style.left = r.left + 'px'; box.style.top = r.top + 'px'; box.style.width = r.width + 'px'; box.style.height = r.height + 'px';
+        tip.textContent = part(el);
+        tip.style.left = Math.max(4, r.left) + 'px'; tip.style.top = Math.max(4, r.top - 24) + 'px';
+      }
+      function move(e) { stack = []; show(target(e)); }
+      function swallow(e) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }
+      function done(value) {
+        removeEventListener('mousemove', move, true); removeEventListener('click', click, true);
+        removeEventListener('mousedown', swallow, true); removeEventListener('mouseup', swallow, true);
+        removeEventListener('keydown', key, true);
+        box.remove(); tip.remove(); hint.remove();
+        resolve(value);
+      }
+      function click(e) { swallow(e); var el = current || target(e); done(el ? selector(el) : ''); }
+      function key(e) {
+        if (e.key === 'Escape') { swallow(e); done(''); }
+        else if (e.key === 'ArrowUp' && current && usable(current.parentElement)) { swallow(e); stack.push(current); show(current.parentElement); }
+        else if (e.key === 'ArrowDown' && stack.length) { swallow(e); show(stack.pop()); }
+      }
+      addEventListener('mousemove', move, true); addEventListener('click', click, true);
+      addEventListener('mousedown', swallow, true); addEventListener('mouseup', swallow, true);
+      addEventListener('keydown', key, true);
+    });
+    """
+}

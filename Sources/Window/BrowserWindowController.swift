@@ -446,6 +446,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Shred Site Data with "Also close all tabs": the window starts again with one new tab.
+    func closeAllTabsForShred() {
+        let old = tabs.tabs.map(\.id)
+        newTab(nil)
+        for id in old { closeTab(id) }
+        RecentlyClosed.shared.clear()   // they'd still name the sites just shredded
+    }
+
+    /// View › Hide an Element…
+    @objc func hideElement(_ sender: Any?) {
+        guard let webView = selectedWebView else { NSSound.beep(); return }
+        ElementHider.pick(in: webView)
+    }
+
+    /// History › Shred Site Data… (⇧⌘⌫).
+    @objc func shredSiteData(_ sender: Any?) { Shredder.confirmShredAll(in: window) }
+
     /// The selected tab shows the start page (nothing loaded or loading in it).
     var selectedTabIsEmpty: Bool {
         guard let id = tabs.selectedID, let tab = tabs.tabs.first(where: { $0.id == id }) else { return false }
@@ -769,6 +786,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if let url = webView.url { HistoryStore.shared.record(url, title: webView.title ?? "") }
         ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
+        ElementHider.apply(in: webView)   // things you've hidden on this site
         if let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") {
             PrivacyLog.shared.visited(Domains.site(host))
         }
@@ -827,7 +845,13 @@ extension BrowserWindowController {
         }, onSiteChange: { changed = true }, onSettings: { [weak self] in
             self?.shieldPopover.performClose(nil)
             SettingsWindow.show(.forceField)
-        }))
+        }, tools: SiteTools(hideElement: { [weak self] in
+            self?.shieldPopover.performClose(nil)
+            self?.hideElement(nil)
+        }, shred: { done in
+            guard let host else { done(); return }
+            Shredder.shred(site: Domains.site(host), then: done)
+        })))
         // The site's switches take effect on the page once the popup closes (one reload, not one per switch).
         shieldClosed = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: shieldPopover, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {

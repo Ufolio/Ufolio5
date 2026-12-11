@@ -45,6 +45,10 @@ enum Prefs {
     static let fingerprintMode = "fingerprintMode"
     static let cookiePolicy = "cookiePolicy"
     static let forgetOnClose = "forgetOnClose"
+    /// Empty a tab's window.name when it moves to another site (session tracking).
+    static let sessionTrackingGuard = "sessionTrackingGuard"
+    /// Shred every site's data, except the sites you keep, when Ufolio quits.
+    static let autoShredOnQuit = "autoShredOnQuit"
     static let lookalikeWarning = "lookalikeWarning"
     static let warnHTTP = "warnHTTP"
     static let minimumFontSize = "minimumFontSize"
@@ -78,7 +82,7 @@ enum Prefs {
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,
         fraudWarning: true, blockPopups: true, blockAnnoyances: true, blockChatWidgets: false,
-        autoUpdateLists: true, fingerprintProtection: true, deAMP: true, cleanLinks: true, debounceLinks: true, forgetOnClose: false, blockingMode: "strict",
+        autoUpdateLists: true, fingerprintProtection: true, deAMP: true, cleanLinks: true, debounceLinks: true, forgetOnClose: false, sessionTrackingGuard: true, autoShredOnQuit: false, blockingMode: "strict",
         lookalikeWarning: true, warnHTTP: false, minimumFontSize: 0, tabHighlightsLinks: false, styleSheet: "", developerFeatures: false,
         showFullAddress: false, autoPictureInPicture: true, autoPictureInPictureAway: true, preloadPages: true,
         pauseBackgroundMedia: false, freeMemoryAutomatically: true, clearCacheOnQuit: true,
