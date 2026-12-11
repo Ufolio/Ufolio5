@@ -418,12 +418,18 @@ private struct WebsiteDataSheet: View {
 
 struct AdvancedPane: View {
     @AppStorage(Prefs.minimumFontSize) private var minimumFont = 0.0
+    @AppStorage(Prefs.smoothText) private var smoothText = true
     @AppStorage(Prefs.tabHighlightsLinks) private var tabLinks = false
     @AppStorage(Prefs.styleSheet) private var styleSheet = ""
     @AppStorage(Prefs.developerFeatures) private var developer = false
 
     var body: some View {
         SettingsPage(pane: .advanced) {
+            Section {
+                SettingToggle(title: "Smooth text on websites",
+                              detail: "Draws web text with the finer smoothing Apple uses on its own sites. Pages open as fast as ever.",
+                              isOn: $smoothText)
+            } header: { Text("Text") }
             Section("Accessibility") {
                 Toggle("Never use font sizes smaller than", isOn: Binding(get: { minimumFont > 0 }, set: { minimumFont = $0 ? 9 : 0 }))
                 if minimumFont > 0 {

@@ -72,7 +72,7 @@ final class ContentBlocker: ObservableObject {
     private static func settingsSignature() -> String {
         [Prefs.adBlockEnabled, Prefs.trackerBlockEnabled, Prefs.hideCookieBanners, Prefs.collapseAdSpace, Prefs.autoRejectCookies,
          Prefs.autofillPasswords, Prefs.autofillCards, Prefs.autofillContact,
-         Prefs.blockThirdPartyCookies, Prefs.httpsUpgrade, Prefs.globalPrivacyControl, Prefs.sessionTrackingGuard,
+         Prefs.blockThirdPartyCookies, Prefs.httpsUpgrade, Prefs.globalPrivacyControl, Prefs.sessionTrackingGuard, Prefs.smoothText,
          Prefs.fingerprintProtection, Prefs.deAMP, Prefs.blockAnnoyances, Prefs.blockChatWidgets,
          Prefs.blockPopups, Prefs.fraudWarning, Prefs.memorySaver]
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + Prefs.string(Prefs.blockingMode)
@@ -317,7 +317,10 @@ final class ContentBlocker: ObservableObject {
         if RemoteRules.shared.isOn("videoCodecs"), let codecs = VideoCodecs.script { controller.addUserScript(codecs) }   // hardware-decoded YouTube
         // Settings › Advanced › Style sheet. Added here, as the scripts above are set again for
         // every site a page moves to: added once when the tab was made, it was lost on the next site.
-        MainActor.assumeIsolated { if let sheet = UserStyleSheet.script() { controller.addUserScript(sheet) } }
+        MainActor.assumeIsolated {
+            if Prefs.bool(Prefs.smoothText) { controller.addUserScript(UserStyleSheet.smoothText) }
+            if let sheet = UserStyleSheet.script() { controller.addUserScript(sheet) }
+        }
     }
 
     // MARK: Sites without https

@@ -18,6 +18,14 @@ enum UserStyleSheet {
         return script
     }
 
+    /// Settings › Advanced › Smooth text on websites: web text drawn with thin grayscale smoothing (as Apple's
+    /// own sites ask for), instead of the heavier "font smoothing" stroke. One CSS property set
+    /// once as the page starts, inherited by everything: nothing runs afterwards, so it costs
+    /// nothing while you scroll. A site that sets its own smoothing keeps it (its rules come later).
+    static let smoothText = WKUserScript(
+        source: "(()=>{const s=document.createElement('style');s.id='ufolio-smooth-text';s.textContent='html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}';document.documentElement.appendChild(s)})()",
+        injectionTime: .atDocumentStart, forMainFrameOnly: false)
+
     private static func makeStyleSheet(_ path: String) -> WKUserScript? {
         guard let css = try? String(contentsOfFile: path, encoding: .utf8),
               let json = try? JSONSerialization.data(withJSONObject: [css]),
