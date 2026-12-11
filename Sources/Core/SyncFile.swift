@@ -1,0 +1,321 @@
+import Foundation
+
+/// One Mac's file in iCloud Drive: its records of everything that syncs.
+struct SyncFile: Codable {
+    var format = 1
+    var device = ""
+    var name = ""
+    var laptop = false
+    var app = ""
+    var updated: Date?
+
+    var bookmarks: [String: BookmarkRecord]?
+    var bookmarkOrder: [String]?
+    var bookmarkOrderModified: Date?
+    var history: [String: HistoryRecord]?
+    var historyCleared: Date?
+    var settings: [String: Setting]?
+    var tabs: [Tab]?
+
+    /// "Older than anything": what a Mac already had before it first synced.
+    static let beginning = Date(timeIntervalSince1970: 0)
+    /// Older still: a setting never changed from Ufolio's own default.
+    static let untouched = Date(timeIntervalSince1970: -1)
+    /// Deletions are remembered for 90 days (a Mac away for longer may bring something back).
+    static let keepDeletions: TimeInterval = 90 * 86_400
+
+    /// Undoes the old launch bug: a time saved in milliseconds since 1970 was read back as seconds
+    /// since 2001, so each launch moved it about a thousand times further on. Undone a step at a
+    /// time until it's no longer in the future (one that started out "old" ends up in 2001, still
+    /// older than any real change).
+    static func repaired(_ date: Date, now: Date = Date()) -> Date {
+        let limit = now.timeIntervalSince1970 + 2 * 86_400
+        var t = date.timeIntervalSince1970
+        var steps = 0
+        while t > limit, t.isFinite, steps < 40 {
+            t = (t - Date.timeIntervalBetween1970AndReferenceDate) / 1000
+            steps += 1
+        }
+        return t > limit || !t.isFinite ? beginning : Date(timeIntervalSince1970: t)
+    }
+
+    /// This file with any time from the old launch bug brought back (see `repaired`).
+    func repairingDates() -> SyncFile {
+        let now = Date()
+        func fix(_ d: Date) -> Date { Self.repaired(d, now: now) }
+        var file = self
+        file.updated = updated.map(fix)
+        file.bookmarkOrderModified = bookmarkOrderModified.map(fix)
+        file.historyCleared = historyCleared.map(fix)
+        file.bookmarks = bookmarks?.mapValues { var r = $0; r.modified = fix(r.modified); return r }
+        file.history = history?.mapValues { var r = $0; r.last = fix(r.last); r.deleted = r.deleted.map(fix); return r }
+        file.settings = settings?.mapValues { var r = $0; r.modified = fix(r.modified); return r }
+        return file
+    }
+
+    /// Whether a change beats another: the newer one, or (made at the same moment) the same pick
+    /// on every Mac.
+    static func newer(_ a: Date, _ aTieBreak: String, than b: Date, _ bTieBreak: String) -> Bool {
+        a != b ? a > b : aTieBreak > bTieBreak
+    }
+
+    struct BookmarkRecord: Codable, Equatable {
+        var title: String
+        var url: URL
+        var folder: String?
+        var modified: Date
+        var deleted: Bool?
+    }
+
+    struct HistoryRecord: Codable, Equatable {
+        var url: URL
+        var title: String
+        var visits: Int
+        var last: Date
+        /// When it was removed (a visit after that brings it back).
+        var deleted: Date?
+
+        static func newer(_ a: HistoryRecord, _ b: HistoryRecord) -> HistoryRecord {
+            let aTime = a.deleted ?? a.last, bTime = b.deleted ?? b.last
+            if a.deleted != nil || b.deleted != nil { return aTime >= bTime ? a : b }
+            var merged = a.last >= b.last ? a : b
+            merged.visits = max(a.visits, b.visits)
+            return merged
+        }
+    }
+
+    struct Setting: Codable, Equatable {
+        var value: Value
+        var modified: Date
+
+        /// A setting's value as text with its kind ("b:1", "i:2", "d:1.5", "s:google").
+        struct Value: Codable, Equatable {
+            var text: String
+            var decoded: Any? {
+                let body = String(text.dropFirst(2))
+                switch text.prefix(2) {
+                case "b:": return body == "1"
+                case "i:": return Int(body)
+                case "d:": return Double(body)
+                case "s:": return body
+                default: return nil
+                }
+            }
+        }
+
+        static func encode(_ object: Any?) -> Value? {
+            switch object {
+            case let number as NSNumber:
+                if CFGetTypeID(number) == CFBooleanGetTypeID() { return Value(text: "b:" + (number.boolValue ? "1" : "0")) }
+                if CFNumberIsFloatType(number) { return Value(text: "d:\(number.doubleValue)") }
+                return Value(text: "i:\(number.intValue)")
+            case let string as String:
+                return Value(text: "s:" + string)
+            default:
+                return nil
+            }
+        }
+    }
+
+    struct Tab: Codable, Hashable {
+        var title: String
+        var url: URL
+    }
+}
+
+/// What syncs (each can be switched off in Settings › Sync).
+enum SyncKind: String, CaseIterable, Identifiable {
+    case bookmarks, history, tabs, settings
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .bookmarks: "Bookmarks"
+        case .history: "History"
+        case .tabs: "Open Tabs"
+        case .settings: "Settings"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .bookmarks: "Every bookmark and folder, in the same order."
+        case .history: "Pages you’ve visited, for suggestions and History."
+        case .tabs: "See what’s open on your other Macs, and pick up where you left off."
+        case .settings: "Your layout, search engine and privacy choices."
+        }
+    }
+}
+
+/// Ufolio Sync's records, merging and putting in place: the same rules as Ufolio2, so Macs on
+/// either version sync with each other. Each thing is merged one by one, the newest change wins,
+/// and deletions are remembered (90 days) so they don't come back from another Mac.
+enum SyncEngine {
+    /// Settings that sync: Ufolio2's that v5 still has, plus v5's own. Nothing tied to one Mac.
+    static let settings: [String] = [
+        Prefs.showFullAddress, Prefs.tabLayout, Prefs.searchEngine, Prefs.searchSuggestions,
+        Prefs.cleanLinks, Prefs.lookalikeWarning, Prefs.httpsUpgrade, Prefs.globalPrivacyControl,
+        Prefs.hideCookieBanners, Prefs.autoRejectCookies, Prefs.collapseAdSpace, Prefs.historyRetention,
+        Prefs.warnHTTP, Prefs.fraudWarning, Prefs.blockPopups, Prefs.deAMP, Prefs.debounceLinks,
+        Prefs.preloadPages, Prefs.autoPictureInPicture, Prefs.homepage, Prefs.newTabPage, Prefs.newWindowPage,
+    ]
+
+    // MARK: This Mac → records
+
+    static func collectBookmarks(_ local: [Bookmark], into mine: inout SyncFile, now: Date, joining: Bool) {
+        let first = mine.bookmarks == nil
+        let when = first ? SyncFile.beginning : now
+        var records = mine.bookmarks ?? [:]
+        var local = local
+        // Joining Macs already syncing: untouched starter bookmarks don't come along.
+        if first && joining {
+            let starters = Set(BookmarkStore.starters.map { "\($0.title)|\(BookmarkStore.key($0.url))" })
+            local.removeAll { $0.folder == nil && starters.contains("\($0.title)|\(BookmarkStore.key($0.url))") }
+        }
+        var here = Set<String>()
+        for bookmark in local {
+            let key = BookmarkStore.key(bookmark.url)
+            guard here.insert(key).inserted else { continue }   // the same page twice counts once
+            if let r = records[key], r.deleted != true, r.title == bookmark.title, r.folder == bookmark.folder { continue }
+            records[key] = .init(title: bookmark.title, url: bookmark.url, folder: bookmark.folder, modified: when, deleted: nil)
+        }
+        for (key, r) in records where r.deleted != true && !here.contains(key) {
+            records[key]?.deleted = true
+            records[key]?.modified = now
+        }
+        mine.bookmarks = records.filter { $0.value.deleted != true || now.timeIntervalSince($0.value.modified) < SyncFile.keepDeletions }
+        var listed = Set<String>()
+        let order = local.map { BookmarkStore.key($0.url) }.filter { listed.insert($0).inserted }
+        if order != mine.bookmarkOrder {
+            mine.bookmarkOrder = order
+            mine.bookmarkOrderModified = first ? SyncFile.beginning : now
+        }
+    }
+
+    static func collectHistory(_ local: [String: HistoryEntry], removals: [String: Date], clearedAt: Date?,
+                               into mine: inout SyncFile, now: Date) {
+        var records = mine.history ?? [:]
+        if let cleared = clearedAt, cleared > (mine.historyCleared ?? .distantPast) {
+            mine.historyCleared = cleared
+            records = records.filter { $0.value.deleted != nil || $0.value.last > cleared }
+        }
+        for (id, entry) in local {
+            let last = SyncFile.repaired(entry.lastVisit, now: now)
+            if let r = records[id], r.deleted == nil, r.last == last, r.title == entry.title, r.visits == entry.visits { continue }
+            if let r = records[id], let gone = r.deleted, last <= gone { continue }   // removed elsewhere since
+            records[id] = .init(url: entry.url, title: entry.title, visits: entry.visits, last: last, deleted: nil)
+        }
+        for (id, when) in removals where local[id] == nil {
+            if let r = records[id], r.deleted == nil { records[id]?.deleted = max(when, r.last) }
+        }
+        let cutoff = HistoryRetention.current.maxAge.map { now.addingTimeInterval(-$0) } ?? .distantPast
+        records = records.filter { $0.value.deleted.map { now.timeIntervalSince($0) < SyncFile.keepDeletions } ?? ($0.value.last >= cutoff) }
+        let live = records.filter { $0.value.deleted == nil }
+        if live.count > HistoryStore.maxEntries {
+            for (id, _) in live.sorted(by: { $0.value.last > $1.value.last }).dropFirst(HistoryStore.maxEntries) { records[id] = nil }
+        }
+        mine.history = records
+    }
+
+    static func collectSettings(_ defaults: UserDefaults, chosen: Set<String>, into mine: inout SyncFile, now: Date) {
+        let first = mine.settings == nil
+        var records = mine.settings ?? [:]
+        for key in settings {
+            guard let value = SyncFile.Setting.encode(defaults.object(forKey: key)) else { continue }
+            if records[key]?.value == value { continue }
+            // The first time, a setting you chose counts as old, one never touched as older still.
+            records[key] = .init(value: value, modified: first ? (chosen.contains(key) ? SyncFile.beginning : SyncFile.untouched) : now)
+        }
+        mine.settings = records
+    }
+
+    // MARK: Other Macs → records
+
+    static func merge(_ files: [SyncFile], into mine: inout SyncFile, kinds: Set<SyncKind>) {
+        for file in files {
+            if kinds.contains(.bookmarks), let theirs = file.bookmarks {
+                var records = mine.bookmarks ?? [:]
+                for (key, r) in theirs where records[key].map({ SyncFile.newer(r.modified, r.title, than: $0.modified, $0.title) }) ?? true { records[key] = r }
+                mine.bookmarks = records
+                if let order = file.bookmarkOrder, let when = file.bookmarkOrderModified,
+                   SyncFile.newer(when, order.joined(separator: " "), than: mine.bookmarkOrderModified ?? .distantPast, (mine.bookmarkOrder ?? []).joined(separator: " ")) {
+                    mine.bookmarkOrder = order
+                    mine.bookmarkOrderModified = when
+                }
+            }
+            if kinds.contains(.history) {
+                if let cleared = file.historyCleared, cleared > (mine.historyCleared ?? .distantPast) { mine.historyCleared = cleared }
+                if let theirs = file.history {
+                    var records = mine.history ?? [:]
+                    for (id, r) in theirs { records[id] = records[id].map { SyncFile.HistoryRecord.newer($0, r) } ?? r }
+                    mine.history = records
+                }
+            }
+            if kinds.contains(.settings), let theirs = file.settings {
+                var records = mine.settings ?? [:]
+                for (key, r) in theirs where settings.contains(key) && (records[key].map { SyncFile.newer(r.modified, r.value.text, than: $0.modified, $0.value.text) } ?? true) {
+                    records[key] = r
+                }
+                mine.settings = records
+            }
+        }
+        if let cleared = mine.historyCleared, let records = mine.history {
+            mine.history = records.filter { $0.value.deleted != nil || $0.value.last > cleared }
+        }
+    }
+
+    // MARK: Records → this Mac
+
+    static func bookmarks(from mine: SyncFile, current: [Bookmark]) -> [Bookmark] {
+        let live = (mine.bookmarks ?? [:]).filter { $0.value.deleted != true }
+        let keys = ordered(live.mapValues(\.modified), order: mine.bookmarkOrder)
+        let ids = Dictionary(current.map { (BookmarkStore.key($0.url), $0.id) }, uniquingKeysWith: { a, _ in a })
+        return keys.compactMap { key in
+            live[key].map { Bookmark(id: ids[key] ?? UUID(), title: $0.title, url: $0.url, folder: $0.folder) }
+        }
+    }
+
+    static func history(from mine: SyncFile, now: Date) -> [String: HistoryEntry] {
+        let cutoff = HistoryRetention.current.maxAge.map { now.addingTimeInterval(-$0) } ?? .distantPast
+        var wanted: [String: HistoryEntry] = [:]
+        for (id, r) in mine.history ?? [:] where r.deleted == nil && r.last >= cutoff {
+            wanted[id] = HistoryEntry(url: r.url, title: r.title, visits: r.visits, lastVisit: r.last)
+        }
+        if wanted.count > HistoryStore.maxEntries {
+            let keep = wanted.sorted { $0.value.lastVisit > $1.value.lastVisit }.prefix(HistoryStore.maxEntries)
+            wanted = Dictionary(keep.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
+        }
+        return wanted
+    }
+
+    /// Settings to change here (key → value), where the merged record differs.
+    static func settingsToApply(from mine: SyncFile, defaults: UserDefaults) -> [String: Any] {
+        var changes: [String: Any] = [:]
+        for (key, record) in mine.settings ?? [:] where settings.contains(key) {
+            guard SyncFile.Setting.encode(defaults.object(forKey: key)) != record.value, let value = record.value.decoded else { continue }
+            changes[key] = value
+        }
+        return changes
+    }
+
+    /// Live keys in the newest order, then any it doesn't mention (each once).
+    static func ordered(_ live: [String: Date], order: [String]?) -> [String] {
+        var seen = Set<String>()
+        var result = (order ?? []).filter { live[$0] != nil && seen.insert($0).inserted }
+        for key in live.keys.sorted(by: { (live[$0]!, $0) < (live[$1]!, $1) }) where !seen.contains(key) {
+            result.append(key)
+            seen.insert(key)
+        }
+        return result
+    }
+
+    static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }()
+    static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        return decoder
+    }()
+}

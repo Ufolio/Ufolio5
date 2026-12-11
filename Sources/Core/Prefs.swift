@@ -38,6 +38,7 @@ enum Prefs {
     static let fingerprintProtection = "fingerprintProtection"
     static let deAMP = "deAMP"
     static let cleanLinks = "cleanLinks"
+    static let historyRetention = "historyRetention"
     static let debounceLinks = "debounceLinks"
     static let blockingMode = "blockingMode"
     static let scriptPolicy = "scriptPolicy"
@@ -68,6 +69,7 @@ enum Prefs {
 
     /// Ufolio2's defaults for the settings v5 still uses.
     static let defaults: [String: Any] = [
+        historyRetention: HistoryRetention.year.rawValue,
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
         tabLayout: TabLayout.top.rawValue, sideTabsWidth: 250.0, tabSleepMinutes: 60, memorySaver: true, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
@@ -118,6 +120,7 @@ enum SearchEngine: String, CaseIterable, Identifiable {
 
     /// The engine's public suggestion endpoint (answers in the OpenSearch list format).
     func suggestionURL(_ query: String) -> URL? {
+        if let pushed = LivePack.shared.suggestionURL(engine: rawValue, query: query) { return pushed }   // PushQuick
         let (base, items): (String, [URLQueryItem]) = switch self {
         case .google: ("https://suggestqueries.google.com/complete/search", [.init(name: "client", value: "firefox"), .init(name: "q", value: query)])
         case .duckduckgo: ("https://duckduckgo.com/ac/", [.init(name: "q", value: query), .init(name: "type", value: "list")])

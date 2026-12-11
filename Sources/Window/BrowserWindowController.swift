@@ -224,6 +224,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func pageChanged(_ id: TabID, _ webView: WKWebView) {
+        if let url = webView.url, let title = webView.title { HistoryStore.shared.updateTitle(url, title: title) }
         tabs.update(id) {
             if let url = webView.url { $0.url = url }
             $0.title = webView.title ?? ""
@@ -325,7 +326,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let pause = Prefs.bool(Prefs.pauseBackgroundMedia)
         let pauseNow = { [weak webView] in if pause { webView?.pauseAllMediaPlayback(completionHandler: nil) } }
         // Pausing waits for the Picture in Picture check: a paused video would float frozen.
-        if Prefs.bool(Prefs.autoPictureInPicture) { floatIfPlaying(id, webView, otherwise: pauseNow) } else { pauseNow() }
+        if Self.autoPiP(webView) { floatIfPlaying(id, webView, otherwise: pauseNow) } else { pauseNow() }
+    }
+
+    /// Settings › Appearance, unless PushQuick has switched it off (everywhere or on this site).
+    static func autoPiP(_ webView: WKWebView) -> Bool {
+        Prefs.bool(Prefs.autoPictureInPicture) && Live.isOn("autoPiP", host: webView.url?.host)
     }
 
     func floatIfPlaying(_ id: TabID, _ webView: WKWebView, otherwise: @escaping @MainActor () -> Void = {}) {
@@ -345,8 +351,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Ufolio left (another app in front, or the window minimised): the video in front floats.
     func appLeft() {
-        guard Prefs.bool(Prefs.autoPictureInPicture), Prefs.bool(Prefs.autoPictureInPictureAway),
-              let id = tabs.selectedID, let webView = selectedWebView else { return }
+        guard Prefs.bool(Prefs.autoPictureInPictureAway), let id = tabs.selectedID, let webView = selectedWebView,
+              Self.autoPiP(webView) else { return }
         floatIfPlaying(id, webView)
     }
 
@@ -454,16 +460,20 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             if action.navigationType != .backForward, !allowedThisRun.contains(site), let host = url.host,
                let match = Lookalike.check(host: host) {
                 decisionHandler(.cancel, preferences)
-                warn(webView, url: url, site: site, title: "This might not be \(match.real)",
-                     detail: "\(match.visited) looks like \(match.real), a site often copied to steal passwords. Check the address before you sign in or pay.",
+                warn(webView, url: url, site: site,
+                     title: Live.text("warning.lookalike.title", "This might not be \(match.real)", ["real": match.real]),
+                     detail: Live.text("warning.lookalike.detail", "\(match.visited) looks like \(match.real), a site often copied to steal passwords. Check the address before you sign in or pay.",
+                                       ["visited": match.visited, "real": match.real]),
                      remember: { Lookalike.allow(site) })
                 return
             }
             let upgraded = Prefs.bool(Prefs.httpsUpgrade) && !ContentBlocker.shared.isInsecureAllowed(url.host ?? "")
             if scheme == "http", !upgraded, Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site), !AddressInput.isLocal(url.host ?? "") {
                 decisionHandler(.cancel, preferences)
-                warn(webView, url: url, site: site, title: "This website isn’t secure",
-                     detail: "\(url.host ?? site) doesn’t use an encrypted connection, so others on your network could see or change what you send it.", remember: nil)
+                let host = url.host ?? site
+                warn(webView, url: url, site: site, title: Live.text("warning.http.title", "This website isn’t secure"),
+                     detail: Live.text("warning.http.detail", "\(host) doesn’t use an encrypted connection, so others on your network could see or change what you send it.", ["site": host]),
+                     remember: nil)
                 return
             }
         }
@@ -486,8 +496,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         alert.alertStyle = .warning
         alert.messageText = title
         alert.informativeText = detail
-        alert.addButton(withTitle: "Go Back")
-        alert.addButton(withTitle: "Visit Website")
+        alert.addButton(withTitle: Live.text("warning.goBack", "Go Back"))
+        alert.addButton(withTitle: Live.text("warning.visit", "Visit Website"))
         alert.beginSheetModal(for: window) { [weak self, weak webView] answer in
             MainActor.assumeIsolated {
                 guard answer == .alertSecondButtonReturn, let self, let webView else { return }
@@ -496,6 +506,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                 webView.load(URLRequest(url: url))
             }
         }
+    }
+
+    /// A page arrived: it goes in History (titles follow as they change).
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if let url = webView.url { HistoryStore.shared.record(url, title: webView.title ?? "") }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

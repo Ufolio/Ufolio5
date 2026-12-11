@@ -46,6 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launched = true
         watchMemory()
         watchLeaving()
+        LivePack.shared.startUpdates()   // PushQuick (see LivePack.swift)
+        _ = HistoryStore.shared           // read in the background now, ready for Sync and suggestions
+        UfolioSync.shared.start()
         ExtensionEvents.launch()
         if pendingURLs.isEmpty { newWindow(nil) } else { application(NSApp, open: pendingURLs); pendingURLs = [] }
     }
@@ -85,6 +88,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Settings › Performance › Clear page cache when Ufolio quits (sign-ins and cookies stay).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        BookmarkStore.shared.saveNow(waiting: true)
+        HistoryStore.shared.save(waiting: true)
         guard Prefs.bool(Prefs.clearCacheOnQuit) else { return .terminateNow }
         let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
         WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {

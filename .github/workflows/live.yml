@@ -55,7 +55,9 @@ jobs:
               assert a.get("color") in (None, "green", "amber", "blue"), f"announcement {i}: color is green, amber or blue"
               if "until" in a: assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", a["until"]), f"announcement {i}: until is YYYY-MM-DD"
               audience(a.get("audience"), f"announcement {i}")
-          feats = {"headStart", "forceField", "adWall", "autoPiP", "tabPreviews"}
+          # Ufolio2's feature names and v5's (both read this file while people move to v5).
+          feats = {"headStart", "forceField", "adWall", "autoPiP", "tabPreviews",
+                   "suggestions", "lookalike", "cleanLinks", "extensions", "sync"}
           for host, f in (p.get("sites") or {}).items():
               assert re.fullmatch(r"[a-z0-9.-]+\.[a-z]+", host), f"site {host} should be a plain host name"
               assert set(f.get("off") or []) <= feats, f"site {host}: off holds {sorted(feats)}"
@@ -65,6 +67,7 @@ jobs:
               assert all(isinstance(x, str) and x for x in L.get(k) or []), f"lists.{k} must be words"
           for e, u in (L.get("suggestions") or {}).items():
               assert u.startswith("https://") and "{query}" in u, f"lists.suggestions.{e} must be https with {{query}}"
+              assert e in {"google", "duckduckgo", "bing", "brave", "ecosia"}, f"lists.suggestions.{e}: unknown search engine"
           for b in L.get("starterBookmarks") or []:
               assert isinstance(b.get("title"), str) and str(b.get("url", "")).startswith("https://"), "starter bookmarks need a title and an https url"
           for k, n in (p.get("tuning") or {}).items():

@@ -5,7 +5,7 @@ import WebKit
 /// (no WebKit extension system) every call does nothing.
 @MainActor
 enum ExtensionEvents {
-    private static var active: Bool { !ExtensionStore.shared.installed.isEmpty }
+    private static var active: Bool { !ExtensionStore.shared.installed.isEmpty && Live.isOn("extensions") }
 
     static func attach(_ config: WKWebViewConfiguration) {
         guard active, #available(macOS 15.4, *) else { return }
@@ -129,7 +129,8 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
         }
         let message = lines.isEmpty ? "This extension doesn’t ask for any special access."
             : "It will be able to:\n" + lines.map { "• " + $0 }.joined(separator: "\n")
-        return ask(title: "Add “\(name)” to Ufolio?", message: message, yes: "Add Extension", icon: ext.icon(for: CGSize(width: 64, height: 64)))
+        return ask(title: Live.text("extensions.add.title", "Add “\(name)” to Ufolio?", ["name": name]), message: message,
+                   yes: Live.text("extensions.add.button", "Add Extension"), icon: ext.icon(for: CGSize(width: 64, height: 64)))
     }
 
     /// A native alert (on the front window when there is one).

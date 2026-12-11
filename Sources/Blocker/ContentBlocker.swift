@@ -345,6 +345,7 @@ final class ContentBlocker: ObservableObject {
 
     func isShieldsDown(_ host: String) -> Bool {
         let h = Self.normalize(host)
+        if !Live.isOn("forceField", host: h) { return true }   // PushQuick site fix: Force Field off here
         return shieldsDown.contains { h == $0 || h.hasSuffix("." + $0) }
             || sessionShieldsDown.contains { h == $0 || h.hasSuffix("." + $0) }
     }

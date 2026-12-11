@@ -24,7 +24,7 @@ enum CleanLinks {
         "linkedin.com": ["trk", "trkinfo", "lipi", "trackingid"],
     ]
 
-    static var isEnabled: Bool { Prefs.bool(Prefs.cleanLinks) }
+    static var isEnabled: Bool { Prefs.bool(Prefs.cleanLinks) && Live.isOn("cleanLinks") }
 
     /// The address without tracking tags, or nil if there was nothing to remove.
     static func cleaned(_ url: URL) -> URL? {
@@ -32,13 +32,15 @@ enum CleanLinks {
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let query = components.percentEncodedQuery, !query.isEmpty else { return nil }
         let host = url.host?.lowercased().strippingWWW ?? ""
+        guard Live.isOn("cleanLinks", host: host) else { return nil }
         let siteRules = perSite.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value ?? []
+        let pushed = LivePack.shared.trackingTags   // more tags from PushQuick
         // Work on the raw, still-encoded pieces, so everything kept stays exactly as it was.
         let pieces = query.split(separator: "&", omittingEmptySubsequences: false)
         let kept = pieces.filter { piece in
             let rawName = piece.split(separator: "=", maxSplits: 1).first.map(String.init) ?? ""
             let name = (rawName.removingPercentEncoding ?? rawName).lowercased()
-            if everywhere.contains(name) || siteRules.contains(name) { return false }
+            if everywhere.contains(name) || siteRules.contains(name) || pushed.contains(name) { return false }
             if prefixes.contains(where: name.hasPrefix) { return false }
             return true
         }

@@ -118,7 +118,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         show(local + earlier.prefix(7))
         fetch = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 90_000_000)   // a pause in typing
-            guard !Task.isCancelled, Prefs.bool(Prefs.searchSuggestions), !looksLikeAddress, !q.contains("://") else { return }
+            guard !Task.isCancelled, Prefs.bool(Prefs.searchSuggestions), Live.isOn("suggestions"), !looksLikeAddress, !q.contains("://") else { return }
             let remote = await Self.fetchSuggestions(q)
             guard !Task.isCancelled, let self, self.typed == raw else { return }
             let more = remote.filter { $0.lowercased() != q.lowercased() }.prefix(7).map { Suggestion(kind: .search, text: $0) }
@@ -236,10 +236,10 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var started = Date.distantPast
     private var expiry: DispatchWorkItem?
 
-    static var enabled: Bool { Prefs.bool(Prefs.preloadPages) }
+    static var enabled: Bool { Prefs.bool(Prefs.preloadPages) && Live.isOn("headStart") }
 
     func preload(_ target: URL?, size: NSSize) {
-        guard Self.enabled, let target, ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
+        guard Self.enabled, let target, Live.isOn("headStart", host: target.host), ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
               !PageRules.hasSideEffects(target),
               // Never ahead of a warning you'd be shown: look-alike sites and plain HTTP.
               target.scheme?.lowercased() == "https", Lookalike.check(host: target.host ?? "") == nil else { discard(); return }

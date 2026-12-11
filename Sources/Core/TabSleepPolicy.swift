@@ -3,7 +3,8 @@ import Foundation
 /// When tabs let go of their web pages. Same rules as Ufolio2: the Memory Saver minutes
 /// (0 = Never), and only your last few tabs stay awake when the Mac is short of memory.
 enum TabSleepPolicy {
-    static let keepRecent = 10
+    /// Tabs kept awake before background tabs open asleep (PushQuick tuning `sleep.keepAwake`).
+    static var keepRecent: Int { Int(Live.number("sleep.keepAwake", 10, 3...40)) }
 
     /// Seconds idle before a tab sleeps; nil when the user chose Never.
     static func idleAfter(minutes: Double) -> TimeInterval? { minutes > 0 ? minutes * 60 : nil }
@@ -13,6 +14,6 @@ enum TabSleepPolicy {
     static func opensAsleep(selected: Bool, liveCount: Int) -> Bool { !selected && liveCount > keepRecent }
 
     static func underPressure(critical: Bool) -> (keepRecent: Int, idleAfter: TimeInterval) {
-        (3, critical ? 0 : 120)
+        (Int(Live.number("sleep.keepAwakeLowMemory", 3, 1...10)), critical ? 0 : Live.number("sleep.idleLowMemory", 120, 0...900))
     }
 }

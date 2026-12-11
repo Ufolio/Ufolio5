@@ -1,0 +1,404 @@
+import AppKit
+import Combine
+import CryptoKit
+import SystemConfiguration
+
+/// Ufolio Sync: bookmarks, history, open tabs and settings, the same on every Mac you use,
+/// through your own iCloud Drive, sealed with a pairing code. No account and no Ufolio servers.
+///
+/// Each Mac writes one file of its own (iCloud Drive › Ufolio › Macs › <id>.json) and reads the
+/// others', so iCloud never has two Macs writing the same file. Same files and rules as Ufolio2
+/// (see SyncEngine), so Macs on either version sync while they update.
+@MainActor
+final class UfolioSync: ObservableObject {
+    static let shared = UfolioSync()
+
+    enum Status: Equatable { case off, needsICloud, needsCode, syncing, upToDate, paused, failed(String) }
+
+    struct Device: Identifiable, Equatable {
+        var id: String
+        var name: String
+        var laptop: Bool
+        var seen: Date
+        var tabs: [SyncFile.Tab]
+        var isThisMac: Bool
+    }
+
+    @Published private(set) var status: Status = .off
+    @Published private(set) var devices: [Device] = []
+    @Published private(set) var lastSynced: Date?
+
+    private enum Key {
+        static let on = "sync.on", device = "sync.device", name = "sync.name", last = "sync.last"
+        static func kind(_ k: SyncKind) -> String { "sync.kind." + k.rawValue }
+    }
+
+    var isOn: Bool { UserDefaults.standard.bool(forKey: Key.on) }
+    func syncs(_ kind: SyncKind) -> Bool { UserDefaults.standard.object(forKey: Key.kind(kind)) as? Bool ?? true }
+    func setSyncs(_ kind: SyncKind, _ on: Bool) {
+        UserDefaults.standard.set(on, forKey: Key.kind(kind))
+        objectWillChange.send()
+        localChanged = true
+        syncSoon(after: 0.5)
+    }
+    private var kinds: Set<SyncKind> { Set(SyncKind.allCases.filter(syncs)) }
+
+    var deviceName: String {
+        get { UserDefaults.standard.string(forKey: Key.name) ?? Self.computerName }
+        set { UserDefaults.standard.set(String(newValue.prefix(60)), forKey: Key.name); localChanged = true; syncSoon(after: 1) }
+    }
+    private var deviceID: String {
+        if let id = UserDefaults.standard.string(forKey: Key.device) { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: Key.device)
+        return id
+    }
+    private static let computerName: String = {
+        (SCDynamicStoreCopyComputerName(nil, nil) as String?).flatMap { $0.isEmpty ? nil : $0 } ?? "Mac"
+    }()
+    private static let isLaptop: Bool = {
+        var size = 0
+        sysctlbyname("hw.model", nil, &size, nil, 0)
+        var model = [CChar](repeating: 0, count: max(size, 1))
+        sysctlbyname("hw.model", &model, &size, nil, 0)
+        return String(cString: model).contains("Book")
+    }()
+
+    private var mine = SyncFile()
+    private var mineFile: URL { AppPaths.support.appendingPathComponent("sync-state.json") }
+    private var others: [String: (date: Date, file: SyncFile)] = [:]
+    private var lastWritten: Data?
+    private var running = false
+    private var again = false
+    private var timer: Timer?
+    private var soon: DispatchWorkItem?
+    private var soonAt: Date = .distantFuture
+    private var generation = 0
+    private var observers: Set<AnyCancellable> = []
+    private var applying = false
+    private var localChanged = true
+    private var settingsSeen: [String] = []
+
+    /// iCloud Drive › Ufolio › Macs (a test copy keeps to a folder of its own).
+    static var folder: URL? {
+        let drive = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: drive.path, isDirectory: &isFolder), isFolder.boolValue else { return nil }
+        let name = Bundle.main.bundleIdentifier == "com.danxharvard.hushbrowser" ? "Ufolio" : "Ufolio Test"
+        return drive.appendingPathComponent(name, isDirectory: true).appendingPathComponent("Macs", isDirectory: true)
+    }
+
+    private init() {
+        mine = AppPaths.load(SyncFile.self, from: mineFile, decoder: SyncEngine.decoder)?.repairingDates() ?? SyncFile()
+        lastSynced = UserDefaults.standard.object(forKey: Key.last) as? Date
+    }
+
+    // MARK: On and off
+
+    /// At launch: carries on if sync is on.
+    func start() {
+        guard isOn else { status = .off; return }
+        watch()
+        syncSoon(after: 2)
+    }
+
+    func turnOn() async {
+        UserDefaults.standard.set(true, forKey: Key.on)
+        objectWillChange.send()
+        localChanged = true
+        watch()
+        await sync()
+    }
+
+    /// Everything stays on this Mac; its file stays in iCloud Drive unless removed.
+    func turnOff(removeThisMac: Bool) {
+        UserDefaults.standard.set(false, forKey: Key.on)
+        generation += 1
+        soonAt = .distantFuture
+        timer?.invalidate(); timer = nil
+        observers.removeAll()
+        soon?.cancel()
+        if removeThisMac, let folder = Self.folder {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(deviceID + ".json"))
+            mine = SyncFile()
+            try? FileManager.default.removeItem(at: mineFile)
+            lastWritten = nil
+        }
+        status = .off
+        devices = []
+    }
+
+    /// The pairing code from one of your Macs that already syncs. False if it's not right.
+    func pair(with typed: String) async -> Bool {
+        guard let folder = Self.folder, SyncLock.pair(with: typed, in: folder) else { return false }
+        await sync()
+        return true
+    }
+
+    func forget(_ device: Device) {
+        guard !device.isThisMac, let folder = Self.folder else { return }
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(device.id + ".json"))
+        others[device.id] = nil
+        devices.removeAll { $0.id == device.id }
+    }
+
+    /// Syncs soon after changes here, every 45 seconds while you use Ufolio (5 minutes otherwise),
+    /// and when you come back to it.
+    private func watch() {
+        observers.removeAll()
+        BookmarkStore.shared.$items.dropFirst().sink { [weak self] _ in self?.changedHere(after: 3) }.store(in: &observers)
+        HistoryStore.shared.$entries.dropFirst().sink { [weak self] _ in self?.changedHere(after: 30) }.store(in: &observers)
+        settingsSeen = settingsNow()
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .debounce(for: .seconds(4), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let now = self.settingsNow()
+                if now != self.settingsSeen { self.settingsSeen = now; self.changedHere(after: 0.5) }
+            }.store(in: &observers)
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.syncSoon(after: 1) }.store(in: &observers)
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if NSApp.isActive || Date().timeIntervalSince(self.lastSynced ?? .distantPast) > 300 { self.syncSoon(after: 0) }
+            }
+        }
+        timer?.tolerance = 10
+    }
+
+    private func settingsNow() -> [String] {
+        SyncEngine.settings.map { SyncFile.Setting.encode(UserDefaults.standard.object(forKey: $0))?.text ?? "" }
+    }
+
+    private func changedHere(after seconds: Double) {
+        guard isOn, !applying else { return }
+        localChanged = true
+        syncSoon(after: seconds)
+    }
+
+    /// A sooner sync replaces a later one; a later one never delays a sooner one.
+    func syncSoon(after seconds: Double) {
+        guard isOn else { return }
+        let when = Date().addingTimeInterval(seconds)
+        if soon != nil, soonAt <= when { return }
+        soon?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.soon = nil
+                self?.soonAt = .distantFuture
+            }
+            Task { @MainActor in await self?.sync() }
+        }
+        soon = work
+        soonAt = when
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    /// Sync Now: waits for a round already under way, then runs one of its own.
+    func syncNow() async {
+        let start = Date()
+        while running, Date().timeIntervalSince(start) < 30 { try? await Task.sleep(nanoseconds: 100_000_000) }
+        await sync()
+    }
+
+    // MARK: A round
+
+    func sync() async {
+        guard isOn else { return }
+        guard Live.isOn("sync") else { status = .paused; return }   // PushQuick can pause Sync if it misbehaves
+        guard let folder = Self.folder else { status = .needsICloud; return }
+        if running { again = true; return }
+        running = true
+        let round = generation
+        if status != .upToDate && status != .needsCode { status = .syncing }
+        defer {
+            running = false
+            if again { again = false; syncSoon(after: 1) }
+        }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let key: SymmetricKey
+            switch SyncLock.state(in: folder) {
+            case .ready(let k): key = k
+            case .needsCode: status = .needsCode; return
+            case .waiting: syncSoon(after: 5); return
+            }
+            let me = deviceID
+            let known = others.mapValues(\.date)
+            let read = await Task.detached(priority: .utility) { Self.readOthers(in: folder, except: me, known: known, key: key) }.value
+            for (id, entry) in read.changed { others[id] = entry }
+            for id in others.keys where !read.present.contains(id) { others[id] = nil }
+            let tabsNow = syncs(.tabs) ? openTabs() : nil
+            let fresh = Date().timeIntervalSince(mine.updated ?? .distantPast) < 86_400
+            // Nothing changed anywhere: no merging (going through all of history every 45 seconds stutters).
+            if !localChanged, read.changed.isEmpty, lastWritten != nil, tabsNow == mine.tabs, fresh {
+                finishRound()
+                return
+            }
+            localChanged = false
+            collectHere(joining: !others.isEmpty)
+            SyncEngine.merge(others.values.map(\.file), into: &mine, kinds: kinds)
+            applyHere()
+            collectHere(joining: false)   // what was just put in place counts as this Mac's own now
+            guard round == generation, isOn else { return }
+            try await writeMine(to: folder, key: key)
+            guard round == generation, isOn else { return }
+            finishRound()
+        } catch {
+            guard round == generation else { return }
+            status = .failed(Live.text("sync.failed", "Ufolio couldn’t reach iCloud Drive. It’ll try again shortly."))
+        }
+    }
+
+    private func finishRound() {
+        lastSynced = Date()
+        UserDefaults.standard.set(lastSynced, forKey: Key.last)
+        refreshDevices()
+        status = .upToDate
+    }
+
+    var statusText: String {
+        switch status {
+        case .off: "Off"
+        case .needsICloud: Live.text("sync.needsICloud", "Turn on iCloud Drive in System Settings to sync.")
+        case .needsCode: "Enter the pairing code from one of your other Macs."
+        case .syncing: "Syncing…"
+        case .upToDate: lastSynced.map { "Up to date · \($0.formatted(.relative(presentation: .named)))" } ?? "Up to date"
+        case .paused: "Sync is paused for a moment while Ufolio fixes a problem."
+        case .failed(let message): message
+        }
+    }
+
+    /// The other Macs' files (only those changed since last read), away from the main thread.
+    nonisolated private static func readOthers(in folder: URL, except me: String, known: [String: Date], key: SymmetricKey)
+        -> (changed: [String: (date: Date, file: SyncFile)], present: Set<String>) {
+        let manager = FileManager.default
+        guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return ([:], []) }
+        var changed: [String: (date: Date, file: SyncFile)] = [:]
+        var present: Set<String> = []
+        for name in names {
+            // Not downloaded yet (".<name>.icloud"): ask for it; still one of your Macs meanwhile.
+            if name.hasPrefix("."), name.hasSuffix(".json.icloud") {
+                let realName = String(name.dropFirst().dropLast(".icloud".count))
+                try? manager.startDownloadingUbiquitousItem(at: folder.appendingPathComponent(realName))
+                let id = String(realName.dropLast(5))
+                if id != me, UUID(uuidString: id) != nil { present.insert(id) }
+                continue
+            }
+            guard name.hasSuffix(".json"), !name.contains(" ") else { continue }   // "x 2.json": a conflict copy
+            let id = String(name.dropLast(5))
+            guard id != me, UUID(uuidString: id) != nil else { continue }
+            present.insert(id)
+            let url = folder.appendingPathComponent(name)
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if known[id] == date { continue }
+            guard let raw = try? Data(contentsOf: url), raw.count < 60_000_000, let data = SyncLock.open(raw, with: key),
+                  let file = try? SyncEngine.decoder.decode(SyncFile.self, from: data) else { continue }
+            changed[id] = (date, file.repairingDates())
+        }
+        return (changed, present)
+    }
+
+    private func writeMine(to folder: URL, key: SymmetricKey) async throws {
+        mine.device = deviceID
+        mine.name = deviceName
+        mine.laptop = Self.isLaptop
+        mine.app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        mine.tabs = syncs(.tabs) ? openTabs() : nil
+        let target = folder.appendingPathComponent(deviceID + ".json"), state = mineFile
+        let unchanged = lastWritten
+        let fresh = Date().timeIntervalSince(mine.updated ?? .distantPast) < 86_400
+        // What you've switched off leaves iCloud Drive; this Mac keeps its own records.
+        var shared = mine
+        if !syncs(.bookmarks) { shared.bookmarks = nil; shared.bookmarkOrder = nil; shared.bookmarkOrderModified = nil }
+        if !syncs(.history) { shared.history = nil; shared.historyCleared = nil }
+        if !syncs(.settings) { shared.settings = nil }
+        let file = shared, full = mine, now = Date()
+        let result: (comparable: Data, wrote: Bool) = try await Task.detached(priority: .utility) {
+            var check = file
+            check.updated = nil
+            let comparable = try SyncEngine.encoder.encode(check)
+            var before = unchanged
+            let existing = try? Data(contentsOf: target)
+            if before == nil, let existing, let data = SyncLock.open(existing, with: key),
+               var there = try? SyncEngine.decoder.decode(SyncFile.self, from: data) {
+                there.updated = nil
+                before = try? SyncEngine.encoder.encode(there)
+            }
+            let sealedThere = existing.map(SyncLock.isSealed) ?? false
+            if fresh, comparable == before, sealedThere { return (comparable, false) }   // iCloud uploads every write
+            var stamped = file
+            stamped.updated = now
+            try SyncLock.seal(try SyncEngine.encoder.encode(stamped), with: key).write(to: target, options: .atomic)
+            var kept = full
+            kept.updated = now
+            try? SyncEngine.encoder.encode(kept).write(to: state, options: .atomic)
+            return (comparable, true)
+        }.value
+        lastWritten = result.comparable
+        if result.wrote { mine.updated = now }
+    }
+
+    // MARK: Here ↔ records
+
+    private func collectHere(joining: Bool) {
+        let now = Date()
+        if syncs(.bookmarks) { SyncEngine.collectBookmarks(BookmarkStore.shared.items, into: &mine, now: now, joining: joining) }
+        if syncs(.history), HistoryStore.shared.isLoaded {
+            let store = HistoryStore.shared
+            SyncEngine.collectHistory(store.entries, removals: store.takeRemovals(), clearedAt: store.clearedAt, into: &mine, now: now)
+        }
+        if syncs(.settings) {
+            let chosen = mine.settings == nil
+                ? Set(UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?.keys.map { $0 } ?? []) : []
+            SyncEngine.collectSettings(.standard, chosen: chosen, into: &mine, now: now)
+        }
+    }
+
+    private func applyHere() {
+        applying = true
+        defer { DispatchQueue.main.async { self.applying = false } }
+        if syncs(.bookmarks), mine.bookmarks != nil {
+            let wanted = SyncEngine.bookmarks(from: mine, current: BookmarkStore.shared.items)
+            if wanted != BookmarkStore.shared.items { BookmarkStore.shared.replaceFromSync(wanted) }
+        }
+        if syncs(.history), mine.history != nil, HistoryStore.shared.isLoaded {
+            let wanted = SyncEngine.history(from: mine, now: Date())
+            if wanted != HistoryStore.shared.entries { HistoryStore.shared.replaceFromSync(wanted) }
+        }
+        if syncs(.settings) {
+            let changes = SyncEngine.settingsToApply(from: mine, defaults: .standard)
+            for (key, value) in changes { UserDefaults.standard.set(value, forKey: key) }
+            if changes[Prefs.historyRetention] != nil { HistoryStore.shared.prune() }
+            settingsSeen = settingsNow()   // put in place by Sync: not a change to send back
+        }
+    }
+
+    /// What's open in this Mac's windows, for your other Macs to show.
+    private func openTabs() -> [SyncFile.Tab] {
+        var seen = Set<String>()
+        var tabs: [SyncFile.Tab] = []
+        for window in AppDelegate.shared?.allWindows ?? [] {
+            for tab in window.tabs.tabs {
+                guard let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                      seen.insert(url.absoluteString).inserted else { continue }
+                tabs.append(.init(title: String((tab.title.isEmpty ? url.host ?? "" : tab.title).prefix(200)), url: url))
+                if tabs.count == 80 { return tabs }
+            }
+        }
+        return tabs
+    }
+
+    private func refreshDevices() {
+        var list = others.map { id, entry in
+            Device(id: id, name: entry.file.name.isEmpty ? "Mac" : entry.file.name, laptop: entry.file.laptop,
+                   seen: entry.file.updated ?? entry.date, tabs: entry.file.tabs ?? [], isThisMac: false)
+        }
+        .sorted { $0.seen > $1.seen }
+        list.insert(Device(id: deviceID, name: deviceName, laptop: Self.isLaptop, seen: lastSynced ?? Date(), tabs: [], isThisMac: true), at: 0)
+        if list != devices { devices = list }
+    }
+}

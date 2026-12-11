@@ -38,7 +38,7 @@ final class SettingsModel {
 
 /// The panes, in sidebar order, with what each one is called and how it looks.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, tabs, search, performance, extensions, forceField, privacy, advanced
+    case general, appearance, tabs, search, sync, performance, extensions, forceField, privacy, advanced
     var id: String { rawValue }
 
     var title: String {
@@ -47,6 +47,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: "Appearance"
         case .tabs: "Tabs"
         case .search: "Search"
+        case .sync: "Sync"
         case .performance: "Performance"
         case .extensions: "Extensions"
         case .forceField: "Force Field"
@@ -60,6 +61,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: "paintbrush.pointed.fill"
         case .tabs: "square.on.square"
         case .search: "magnifyingglass"
+        case .sync: "arrow.triangle.2.circlepath.icloud.fill"
         case .performance: "speedometer"
         case .extensions: "puzzlepiece.extension.fill"
         case .forceField: "shield.lefthalf.filled"
@@ -73,6 +75,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: .indigo
         case .tabs: .teal
         case .search: .blue
+        case .sync: .cyan
         case .performance: .red
         case .extensions: .orange
         case .forceField: .purple
@@ -81,7 +84,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
     var group: String {
         switch self {
-        case .general, .appearance, .tabs, .search: ""
+        case .general, .appearance, .tabs, .search, .sync: ""
         case .performance, .extensions: "Browsing"
         case .forceField, .privacy: "Protection"
         case .advanced: "Ufolio"
@@ -93,6 +96,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: "How tabs are laid out and how the toolbar looks."
         case .tabs: "How links open, and the shortcuts for moving between tabs."
         case .search: "Where your searches go, and the suggestions as you type."
+        case .sync: "Your bookmarks, history, tabs and settings on every Mac, through your own iCloud Drive."
         case .performance: "Ufolio stays quick and light, even with hundreds of tabs open."
         case .extensions: "Add features to Ufolio with Safari and web extensions."
         case .forceField: "Ads, trackers and cookie pop-ups, stopped before they load."
@@ -107,6 +111,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: "layout vertical original sidebar full address picture in picture motion zoom"
         case .tabs: "open pages windows command click switch tabs shortcuts active"
         case .search: "engine google duckduckgo bing suggestions"
+        case .sync: "icloud pairing code macs devices bookmarks history"
         case .performance: "memory sleep tabs head start preload cache media energy"
         case .extensions: "safari web extension add-on"
         case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting"
@@ -164,6 +169,7 @@ struct SettingsRoot: View {
         case .appearance: AppearancePane()
         case .tabs: TabsPane()
         case .search: SearchPane()
+        case .sync: SyncPane()
         case .performance: PerformancePane()
         case .extensions: ExtensionsPane()
         case .forceField: ForceFieldPane()
