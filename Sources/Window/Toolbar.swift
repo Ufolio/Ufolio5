@@ -256,7 +256,7 @@ extension BrowserWindowController {
               anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor else { return }
         let popover = NSPopover()
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: DownloadsList())
+        popover.setSwiftUI(DownloadsList())
         popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
@@ -357,4 +357,18 @@ final class AddressCapsule: NSView {
 
 extension BrowserWindowController {
     static func addressCapsule() -> AddressCapsule { AddressCapsule() }
+}
+
+extension NSPopover {
+    /// SwiftUI content, measured before the pop-up opens. A pop-up is placed against the size it
+    /// opens at: left at the standard 320 × 320 and then shrunk to fit, it shrank away from its
+    /// button and hung in mid-air. Later changes in size (a section opening) still follow, from the
+    /// right place, because the pop-up tracks the content's preferred size.
+    func setSwiftUI<Content: View>(_ view: Content) {
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = [.preferredContentSize]
+        let size = host.view.fittingSize
+        if size.width > 0, size.height > 0 { contentSize = size }
+        contentViewController = host
+    }
 }

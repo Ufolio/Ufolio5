@@ -887,7 +887,7 @@ extension BrowserWindowController {
         let page = blockCounts[id] ?? PageBlockCount()
         var changed = false
         if let token = shieldClosed { NotificationCenter.default.removeObserver(token) }
-        shieldPopover.contentViewController = NSHostingController(rootView: ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, onToggle: { [weak self] up in
+        shieldPopover.setSwiftUI(ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, onToggle: { [weak self] up in
             guard let host else { return }
             ContentBlocker.shared.setShields(up, for: host)
             self?.selectedWebView?.reload()
