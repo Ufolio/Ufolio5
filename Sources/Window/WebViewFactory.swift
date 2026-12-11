@@ -10,11 +10,14 @@ enum WebViewFactory {
         config.allowsAirPlayForMediaPlayback = true
         apply(config.preferences)
         ContentBlocker.shared.attach(config.userContentController)
+        if #available(macOS 15.4, *) { if config.webExtensionController == nil { ExtensionEvents.attach(config) } }
         if let sheet = userStyleSheet() { config.userContentController.addUserScript(sheet) }
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.isInspectable = Prefs.bool(Prefs.developerFeatures)
+        let zoom = Prefs.double(Prefs.defaultZoom)
+        if zoom > 0 { webView.pageZoom = zoom }
         return webView
     }
 

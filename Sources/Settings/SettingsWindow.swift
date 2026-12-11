@@ -1,22 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// Ufolio's Settings window (⌘,): standard toolbar panes, the window titled after the open pane.
+/// Ufolio's Settings window (⌘,), laid out like System Settings: a searchable sidebar of
+/// panes on the left, the chosen pane's grouped settings on the right.
 @MainActor
 enum SettingsWindow {
     private static var controller: NSWindowController?
+    static let model = SettingsModel()
 
-    static func show() {
+    static func show(_ pane: SettingsPane? = nil) {
+        if let pane { model.pane = pane }
         if controller == nil {
-            let tabs = NSTabViewController()
-            tabs.tabStyle = .toolbar
-            tabs.canPropagateSelectedChildViewControllerTitle = true
-            tabs.addTabViewItem(pane("General", "gearshape", GeneralSettings()))
-            tabs.addTabViewItem(pane("Force Field", "shield.lefthalf.filled", ForceFieldSettings()))
-            let window = NSWindow(contentViewController: tabs)
-            window.styleMask = [.titled, .closable]
-            window.toolbarStyle = .preference
+            let hosting = NSHostingController(rootView: SettingsRoot(model: model))
+            hosting.sizingOptions = []
+            let window = NSWindow(contentViewController: hosting)
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.titlebarAppearsTransparent = true
+            window.toolbarStyle = .unified
+            window.title = "Settings"
             window.isRestorable = false
+            window.minSize = NSSize(width: 700, height: 480)
+            window.setContentSize(NSSize(width: 780, height: 640))
             window.setFrameAutosaveName("Settings")
             controller = NSWindowController(window: window)
             window.center()
@@ -24,14 +28,276 @@ enum SettingsWindow {
         controller?.showWindow(nil)
         controller?.window?.makeKeyAndOrderFront(nil)
     }
+}
 
-    private static func pane(_ title: String, _ symbol: String, _ view: some View) -> NSTabViewItem {
-        let hosting = NSHostingController(rootView: view.frame(width: 520).fixedSize(horizontal: false, vertical: true))
-        hosting.sizingOptions = [.preferredContentSize]
-        hosting.title = title
-        let item = NSTabViewItem(viewController: hosting)
-        item.label = title
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-        return item
+@MainActor @Observable
+final class SettingsModel {
+    var pane: SettingsPane = .general
+    var search = ""
+}
+
+/// The panes, in sidebar order, with what each one is called and how it looks.
+enum SettingsPane: String, CaseIterable, Identifiable {
+    case general, appearance, tabs, search, performance, extensions, forceField, privacy, advanced
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .appearance: "Appearance"
+        case .tabs: "Tabs"
+        case .search: "Search"
+        case .performance: "Performance"
+        case .extensions: "Extensions"
+        case .forceField: "Force Field"
+        case .privacy: "Privacy & Security"
+        case .advanced: "Advanced"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .general: "gearshape.fill"
+        case .appearance: "paintbrush.pointed.fill"
+        case .tabs: "square.on.square"
+        case .search: "magnifyingglass"
+        case .performance: "speedometer"
+        case .extensions: "puzzlepiece.extension.fill"
+        case .forceField: "shield.lefthalf.filled"
+        case .privacy: "hand.raised.fill"
+        case .advanced: "slider.horizontal.3"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .general, .advanced: .gray
+        case .appearance: .indigo
+        case .tabs: .teal
+        case .search: .blue
+        case .performance: .red
+        case .extensions: .orange
+        case .forceField: .purple
+        case .privacy: .blue
+        }
+    }
+    var group: String {
+        switch self {
+        case .general, .appearance, .tabs, .search: ""
+        case .performance, .extensions: "Browsing"
+        case .forceField, .privacy: "Protection"
+        case .advanced: "Ufolio"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .general: "How Ufolio starts, and the pages new windows and tabs open with."
+        case .appearance: "How tabs are laid out and how the toolbar looks."
+        case .tabs: "How links open, and the shortcuts for moving between tabs."
+        case .search: "Where your searches go, and the suggestions as you type."
+        case .performance: "Ufolio stays quick and light, even with hundreds of tabs open."
+        case .extensions: "Add features to Ufolio with Safari and web extensions."
+        case .forceField: "Ads, trackers and cookie pop-ups, stopped before they load."
+        case .privacy: "Ufolio keeps what you do on one site from following you to the next."
+        case .advanced: "Accessibility, style sheets, proxies and tools for web developers."
+        }
+    }
+    /// Words a search in the sidebar matches, beyond the title.
+    var keywords: String {
+        switch self {
+        case .general: "default browser homepage new window new tab opens with"
+        case .appearance: "layout vertical original sidebar full address picture in picture motion zoom"
+        case .tabs: "open pages windows command click switch tabs shortcuts active"
+        case .search: "engine google duckduckgo bing suggestions"
+        case .performance: "memory sleep tabs head start preload cache media energy"
+        case .extensions: "safari web extension add-on"
+        case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting"
+        case .privacy: "tracking https links redirects amp look-alike fraud javascript website data cookies"
+        case .advanced: "font size tab highlight style sheet proxies developer inspector"
+        }
+    }
+
+    static let groups: [String] = ["", "Browsing", "Protection", "Ufolio"]
+
+    func matches(_ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return q.isEmpty || title.lowercased().contains(q) || keywords.contains(q)
+    }
+}
+
+struct SettingsRoot: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $model.pane) {
+                AppRow()
+                ForEach(SettingsPane.groups, id: \.self) { group in
+                    let panes = SettingsPane.allCases.filter { $0.group == group && $0.matches(model.search) }
+                    if !panes.isEmpty {
+                        Section(group) {
+                            ForEach(panes) { pane in
+                                Label { Text(pane.title) } icon: { IconTile(symbol: pane.symbol, color: pane.color, size: 22) }
+                                    .tag(pane)
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $model.search, placement: .sidebar, prompt: "Search")
+            .frame(minWidth: 225)
+            .navigationSplitViewColumnWidth(min: 225, ideal: 235, max: 280)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            pane(model.pane)
+                .navigationTitle(model.pane.title)
+        }
+        .tint(.purple)
+        .onChange(of: model.search) { _, query in
+            if !model.pane.matches(query), let first = SettingsPane.allCases.first(where: { $0.matches(query) }) {
+                model.pane = first
+            }
+        }
+    }
+
+    @ViewBuilder private func pane(_ pane: SettingsPane) -> some View {
+        switch pane {
+        case .general: GeneralPane()
+        case .appearance: AppearancePane()
+        case .tabs: TabsPane()
+        case .search: SearchPane()
+        case .performance: PerformancePane()
+        case .extensions: ExtensionsPane()
+        case .forceField: ForceFieldPane()
+        case .privacy: PrivacyPane()
+        case .advanced: AdvancedPane()
+        }
+    }
+}
+
+/// Ufolio itself at the top of the sidebar, as your account is in System Settings.
+private struct AppRow: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Ufolio Browser").font(.headline)
+                Text("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 6)
+        .selectionDisabled()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: Shared parts
+
+/// A small coloured square with a white symbol, as System Settings uses.
+struct IconTile: View {
+    let symbol: String
+    let color: Color
+    var size: CGFloat = 22
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.52, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(color.gradient, in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The top of a pane: its tile, the group in the accent colour, a big title and what's here.
+struct PaneHeader: View {
+    let pane: SettingsPane
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            IconTile(symbol: pane.symbol, color: pane.color, size: 48).padding(.bottom, 8)
+            if !pane.group.isEmpty {
+                Text(pane.group).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
+            }
+            Text(pane.title).font(.largeTitle.weight(.bold))
+            Text(pane.subtitle).font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .textCase(nil)
+        .foregroundStyle(.primary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A pane: its header, then grouped sections, as System Settings.
+struct SettingsPage<Content: View>: View {
+    let pane: SettingsPane
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Form {
+            Section { EmptyView() } header: { PaneHeader(pane: pane) }
+            content
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// A switch with an optional coloured icon and a grey line saying what it does.
+struct SettingToggle: View {
+    let title: String
+    var detail: String? = nil
+    var symbol: String? = nil
+    var color: Color = .blue
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            HStack(spacing: 10) {
+                if let symbol { IconTile(symbol: symbol, color: color, size: 26) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                }
+            }
+        }
+        .toggleStyle(.switch)
+    }
+}
+
+/// A large choice with a tile, a title and a line (blocking modes).
+struct ChoiceCard: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    let color: Color
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top) {
+                    IconTile(symbol: symbol, color: color, size: 28)
+                    Spacer()
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        .font(.title3)
+                }
+                Text(title).font(.headline)
+                Text(detail).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(.quaternary.opacity(selected ? 0.9 : 0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 2))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

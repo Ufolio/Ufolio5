@@ -1,0 +1,464 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+// MARK: General
+
+struct GeneralPane: View {
+    @AppStorage(Prefs.newWindowPage) private var newWindowPage = "startPage"
+    @AppStorage(Prefs.newTabPage) private var newTabPage = "startPage"
+    @AppStorage(Prefs.homepage) private var homepage = ""
+    @State private var isDefault = DefaultBrowser.isDefault
+
+    var body: some View {
+        SettingsPage(pane: .general) {
+            Section {
+                LabeledContent(isDefault ? "Ufolio is your default web browser." : "Ufolio isn’t your default web browser.") {
+                    if !isDefault {
+                        Button("Set Default…") { DefaultBrowser.set { isDefault = DefaultBrowser.isDefault } }
+                    }
+                }
+            }
+            Section {
+                Picker("New windows open with", selection: $newWindowPage) {
+                    Text("Empty Page").tag("startPage")
+                    Text("Homepage").tag("homepage")
+                }
+                Picker("New tabs open with", selection: $newTabPage) {
+                    Text("Empty Page").tag("startPage")
+                    Text("Homepage").tag("homepage")
+                }
+                TextField("Homepage", text: $homepage, prompt: Text("apple.com"))
+                LabeledContent("") {
+                    Button("Set to Current Page") {
+                        if let url = AppDelegate.shared?.frontWindow?.selectedWebView?.url { homepage = url.absoluteString }
+                    }
+                }
+            }
+        }
+        .onAppear { isDefault = DefaultBrowser.isDefault }
+    }
+}
+
+enum DefaultBrowser {
+    static var isDefault: Bool {
+        guard let http = URL(string: "https://apple.com") else { return false }
+        return NSWorkspace.shared.urlForApplication(toOpen: http)?.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
+    }
+
+    /// macOS asks you to confirm; `done` runs once it has answered.
+    @MainActor static func set(done: @escaping @MainActor () -> Void) {
+        let app = Bundle.main.bundleURL
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { _ in
+            NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "https") { _ in
+                Task { @MainActor in done() }
+            }
+        }
+    }
+}
+
+// MARK: Appearance
+
+struct AppearancePane: View {
+    @AppStorage(Prefs.tabLayout) private var layout = TabLayout.top.rawValue
+    @AppStorage(Prefs.showFullAddress) private var fullAddress = false
+    @AppStorage(Prefs.autoPictureInPicture) private var pip = true
+    @AppStorage(Prefs.autoPictureInPictureAway) private var pipAway = true
+    @AppStorage(Prefs.reduceMotion) private var reduceMotion = false
+    @AppStorage(Prefs.defaultZoom) private var zoom = 1.0
+
+    var body: some View {
+        SettingsPage(pane: .appearance) {
+            Section("Tab layout") {
+                HStack(spacing: 18) {
+                    ForEach(TabLayout.allCases, id: \.self) { option in
+                        LayoutCard(layout: option, selected: layout == option.rawValue) { layout = option.rawValue }
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+            }
+            Section("Toolbar and tabs") {
+                SettingToggle(title: "Show full website address", isOn: $fullAddress)
+                SettingToggle(title: "Pop playing videos out into Picture in Picture when you switch tabs",
+                              symbol: "pip.exit", color: .blue, isOn: $pip)
+                SettingToggle(title: "…and when you switch to another app or minimise the window", isOn: $pipAway)
+                    .disabled(!pip)
+            }
+            Section("Motion and zoom") {
+                SettingToggle(title: "Reduce motion", detail: "Fewer animations, and Force Field’s saucer stays still.", isOn: $reduceMotion)
+                Picker("Page zoom", selection: $zoom) {
+                    ForEach([0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
+                }
+            }
+        }
+    }
+}
+
+/// A small picture of each layout, as Safari's Tab layout choice.
+private struct LayoutCard: View {
+    let layout: TabLayout
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.background)
+                    HStack(spacing: 0) {
+                        if layout == .side {
+                            VStack(alignment: .leading, spacing: 4) {
+                                dots
+                                ForEach(0..<3, id: \.self) { _ in Capsule().fill(.quaternary).frame(width: 30, height: 5) }
+                            }
+                            .padding(7)
+                            .frame(width: 48, alignment: .topLeading)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .background(.quaternary.opacity(0.6))
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 4) {
+                                if layout == .top { dots }
+                                Capsule().fill(.quaternary).frame(height: 6)
+                            }
+                            if layout == .top {
+                                HStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in Capsule().fill(i == 0 ? AnyShapeStyle(.tint.opacity(0.5)) : AnyShapeStyle(.quaternary)).frame(height: 5) } }
+                            }
+                            RoundedRectangle(cornerRadius: layout == .side ? 4 : 0).fill(.quaternary.opacity(0.4))
+                        }
+                        .padding(7)
+                    }
+                }
+                .frame(width: 128, height: 82)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: selected ? 3 : 1))
+                Text(layout.label).font(.callout)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(layout.label)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private var dots: some View {
+        HStack(spacing: 2.5) {
+            Circle().fill(.red).frame(width: 5)
+            Circle().fill(.yellow).frame(width: 5)
+            Circle().fill(.green).frame(width: 5)
+        }
+    }
+}
+
+// MARK: Tabs
+
+struct TabsPane: View {
+    @AppStorage(Prefs.pagesInTabs) private var pagesInTabs = "automatic"
+    @AppStorage(Prefs.commandClickTabs) private var commandClick = true
+    @AppStorage(Prefs.newTabsActive) private var newActive = false
+    @AppStorage(Prefs.commandNumberTabs) private var commandNumber = true
+
+    var body: some View {
+        SettingsPage(pane: .tabs) {
+            Section {
+                Picker("Open pages in tabs instead of windows", selection: $pagesInTabs) {
+                    Text("Never").tag("never")
+                    Text("Automatically").tag("automatic")
+                    Text("Always").tag("always")
+                }
+            } footer: {
+                Text("Automatically: a page that asks for a small window of its own (a sign-in pop-up, say) gets one; everything else opens in a tab.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                SettingToggle(title: "⌘-click opens a link in a new tab", isOn: $commandClick)
+                SettingToggle(title: "When a new tab or window opens, make it active", isOn: $newActive)
+                SettingToggle(title: "Use ⌘-1 to ⌘-9 to switch tabs", isOn: $commandNumber)
+            } header: {
+                Text("Navigation")
+            } footer: {
+                Grid(alignment: .leading, verticalSpacing: 3) {
+                    GridRow { Text("⌘-click").gridColumnAlignment(.trailing); Text("Opens a link in a new tab.") }
+                    GridRow { Text("⌘-Shift-click"); Text("Opens a link in a new tab and makes it the active tab.") }
+                    GridRow { Text("⌘-Option-click"); Text("Opens a link in a new window.") }
+                    GridRow { Text("⌘-Option-Shift-click"); Text("Opens a link in a new window and makes it the active window.") }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: Search
+
+struct SearchPane: View {
+    @AppStorage(Prefs.searchEngine) private var engine = SearchEngine.google.rawValue
+    @AppStorage(Prefs.searchSuggestions) private var suggestions = true
+    @AppStorage(Prefs.preloadPages) private var headStart = true
+
+    var body: some View {
+        SettingsPage(pane: .search) {
+            Section {
+                Picker("Search engine", selection: $engine) {
+                    ForEach(SearchEngine.allCases) { Text($0.name).tag($0.rawValue) }
+                }
+            }
+            Section("Address bar") {
+                SettingToggle(title: "Include search engine suggestions",
+                              detail: "What you type is sent to your search engine as you type, without cookies, so it can suggest searches.",
+                              symbol: "magnifyingglass", color: .blue, isOn: $suggestions)
+                SettingToggle(title: "Preload top hit in the background",
+                              detail: "Part of Head Start: the search or page you’re about to open starts loading before you press Return.",
+                              symbol: "bolt.fill", color: .orange, isOn: $headStart)
+            }
+        }
+    }
+}
+
+// MARK: Performance
+
+struct PerformancePane: View {
+    @AppStorage(Prefs.pauseBackgroundMedia) private var pauseMedia = false
+    @AppStorage(Prefs.tabSleepMinutes) private var tabSleep = 60.0
+    @AppStorage(Prefs.freeMemoryAutomatically) private var freeMemory = true
+    @AppStorage(Prefs.preloadPages) private var headStart = true
+    @AppStorage(Prefs.clearCacheOnQuit) private var clearCache = true
+    @State private var usage = MemoryUsage.now()
+
+    var body: some View {
+        SettingsPage(pane: .performance) {
+            Section("Energy") {
+                SettingToggle(title: "Pause sound and video in background tabs",
+                              detail: "When you switch tabs, the one you leave stops playing. Leave this off if you listen to music in another tab.",
+                              symbol: "pause.circle.fill", color: .green, isOn: $pauseMedia)
+            }
+            Section {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(usage.bytes.formatted(.byteCount(style: .memory))).font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                    Text("used by Ufolio and \(usage.liveTabs) open \(usage.liveTabs == 1 ? "tab" : "tabs")").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Sleep Background Tabs") {
+                        AppDelegate.shared?.sleepBackgroundTabs()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { usage = MemoryUsage.now() }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                Picker("Sleep inactive tabs", selection: $tabSleep) {
+                    Text("Never").tag(0.0)
+                    Text("After 5 minutes").tag(5.0)
+                    Text("After 15 minutes").tag(15.0)
+                    Text("After 30 minutes").tag(30.0)
+                    Text("After 1 hour").tag(60.0)
+                    Text("After 2 hours").tag(120.0)
+                }
+                SettingToggle(title: "Free up memory automatically",
+                              detail: "When your Mac runs low on memory, Ufolio puts background tabs to sleep straight away.",
+                              symbol: "memorychip.fill", color: .blue, isOn: $freeMemory)
+            } header: {
+                Text("Memory")
+            } footer: {
+                Text("Sleeping tabs free their memory and wake with the page as you left it. Tabs playing sound never sleep.")
+                    .foregroundStyle(.secondary)
+            }
+            Section("Speed") {
+                SettingToggle(title: "Head Start",
+                              detail: "When you’ve as good as chosen a page (the suggestion you’ve arrowed to, or the search you’ve paused on), Ufolio loads it in the background so it’s ready when you press Return. The site sees the visit as it loads.",
+                              symbol: "bolt.fill", color: .orange, isOn: $headStart)
+            }
+            Section {
+                SettingToggle(title: "Clear page cache when Ufolio quits",
+                              detail: "Ufolio takes almost no disk space between sessions. Sites load a little slower the first time after you open Ufolio. Sign-ins and cookies are kept.",
+                              symbol: "internaldrive.fill", color: .blue, isOn: $clearCache)
+            } header: { Text("Disk") }
+        }
+        .task {
+            while !Task.isCancelled {   // the figure stays current while the pane is open
+                usage = MemoryUsage.now()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+}
+
+/// Ufolio's memory: the app plus each page's web process, counted once each.
+struct MemoryUsage {
+    var bytes: Int64
+    var liveTabs: Int
+
+    @MainActor static func now() -> MemoryUsage {
+        let views = AppDelegate.shared?.allWindows.flatMap { Array($0.container.webViews.values) } ?? []
+        var pids = Set(views.compactMap { WebKitExtras.processID($0) }.filter { $0 > 0 })
+        pids.insert(getpid())
+        let total = pids.reduce(Int64(0)) { sum, pid in
+            var info = rusage_info_v4()
+            let ok = withUnsafeMutablePointer(to: &info) {
+                $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+            }
+            return sum + (ok == 0 ? Int64(info.ri_phys_footprint) : 0)
+        }
+        return MemoryUsage(bytes: total, liveTabs: views.count)
+    }
+}
+
+// MARK: Privacy & Security
+
+struct PrivacyPane: View {
+    @AppStorage(Prefs.blockThirdPartyCookies) private var crossSite = true
+    @AppStorage(Prefs.httpsUpgrade) private var https = true
+    @AppStorage(Prefs.cleanLinks) private var cleanLinks = true
+    @AppStorage(Prefs.debounceLinks) private var redirects = true
+    @AppStorage(Prefs.deAMP) private var amp = true
+    @AppStorage(Prefs.lookalikeWarning) private var lookalike = true
+    @AppStorage(Prefs.globalPrivacyControl) private var gpc = true
+    @AppStorage(Prefs.fraudWarning) private var fraud = true
+    @AppStorage(Prefs.warnHTTP) private var warnHTTP = false
+    @AppStorage(Prefs.javaScript) private var javaScript = true
+    @State private var showData = false
+
+    var body: some View {
+        SettingsPage(pane: .privacy) {
+            Section("Tracking protection") {
+                LabeledContent {
+                    Button("Force Field Settings…") { SettingsWindow.model.pane = .forceField }
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Ads, cookies, scripts and fingerprinting")
+                        Text("Set for every site, or one site at a time, in Force Field.").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                SettingToggle(title: "Prevent cross-site tracking", detail: "Sites can’t use cookies to follow you from one site to the next.",
+                              symbol: "eye.slash.fill", color: .indigo, isOn: $crossSite)
+                SettingToggle(title: "Upgrade connections to HTTPS", detail: "Loads the secure version of a site whenever it exists.",
+                              symbol: "lock.fill", color: .green, isOn: $https)
+                SettingToggle(title: "Clean tracking from links", detail: "Removes tags like utm_source and fbclid that follow you between sites.",
+                              symbol: "link", color: .teal, isOn: $cleanLinks)
+                SettingToggle(title: "Skip tracking redirects", detail: "Goes straight to the real page instead of through link trackers like l.facebook.com.",
+                              symbol: "arrow.uturn.right", color: .teal, isOn: $redirects)
+                SettingToggle(title: "Open original pages instead of AMP", detail: "Swaps Google’s AMP copies of articles for the publisher’s real page.",
+                              symbol: "bolt.slash.fill", color: .orange, isOn: $amp)
+                SettingToggle(title: "Ask websites not to sell or share my data", detail: "Sends the Global Privacy Control signal, which some laws require sites to honour.",
+                              symbol: "person.crop.circle.badge.xmark", color: .purple, isOn: $gpc)
+            }
+            Section("Security") {
+                SettingToggle(title: "Warn about look-alike websites", detail: "Stops fake copies of sites you use, like paypa1.com, before they load.",
+                              symbol: "exclamationmark.triangle.fill", color: .orange, isOn: $lookalike)
+                SettingToggle(title: "Warn when visiting a fraudulent website", detail: "Uses the same Safe Browsing check as Safari.",
+                              symbol: "shield.lefthalf.filled.trianglebadge.exclamationmark", color: .red, isOn: $fraud)
+                SettingToggle(title: "Warn before connecting to a website over HTTP", detail: "Plain HTTP isn’t encrypted. Your own Mac and local network are never warned about.",
+                              symbol: "lock.open.fill", color: .gray, isOn: $warnHTTP)
+                SettingToggle(title: "Enable JavaScript", detail: "Most sites need it. Turn it off for one site at a time in Force Field.",
+                              symbol: "curlybraces", color: .gray, isOn: $javaScript)
+            }
+            Section("Website data") {
+                LabeledContent("Cookies and data saved by websites") {
+                    Button("Manage Website Data…") { showData = true }
+                }
+            }
+        }
+        .sheet(isPresented: $showData) { WebsiteDataSheet() }
+    }
+}
+
+/// Sites that have stored cookies, caches or other data, and a way to remove them.
+private struct WebsiteDataSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var records: [WKWebsiteDataRecord] = []
+    @State private var selection = Set<String>()
+    @State private var filter = ""
+    @State private var loading = true
+    private let store = WKWebsiteDataStore.default()
+    private let types = WKWebsiteDataStore.allWebsiteDataTypes()
+
+    private var shown: [WKWebsiteDataRecord] {
+        filter.isEmpty ? records : records.filter { $0.displayName.localizedCaseInsensitiveContains(filter) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("These websites have stored data that can be used to track your browsing. Removing it may sign you out of them.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            List(shown, id: \.displayName, selection: $selection) { record in
+                Text(record.displayName)
+            }
+            .overlay { if loading { ProgressView() } else if shown.isEmpty { Text("No website data").foregroundStyle(.secondary) } }
+            .frame(minHeight: 280)
+            HStack {
+                Button("Remove") { remove(records.filter { selection.contains($0.displayName) }) }.disabled(selection.isEmpty)
+                Button("Remove All") { remove(records) }.disabled(records.isEmpty)
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .searchable(text: $filter)
+        .padding(20)
+        .frame(width: 480, height: 440)
+        .task { await load() }
+    }
+
+    private func load() async {
+        records = await store.dataRecords(ofTypes: types).sorted { $0.displayName < $1.displayName }
+        loading = false
+    }
+
+    private func remove(_ chosen: [WKWebsiteDataRecord]) {
+        Task {
+            await store.removeData(ofTypes: types, for: chosen)
+            selection = []
+            await load()
+        }
+    }
+}
+
+// MARK: Advanced
+
+struct AdvancedPane: View {
+    @AppStorage(Prefs.minimumFontSize) private var minimumFont = 0.0
+    @AppStorage(Prefs.tabHighlightsLinks) private var tabLinks = false
+    @AppStorage(Prefs.styleSheet) private var styleSheet = ""
+    @AppStorage(Prefs.developerFeatures) private var developer = false
+
+    var body: some View {
+        SettingsPage(pane: .advanced) {
+            Section("Accessibility") {
+                Toggle("Never use font sizes smaller than", isOn: Binding(get: { minimumFont > 0 }, set: { minimumFont = $0 ? 9 : 0 }))
+                if minimumFont > 0 {
+                    Picker("Smallest font size", selection: $minimumFont) {
+                        ForEach([9.0, 10, 11, 12, 14, 18, 24], id: \.self) { Text("\(Int($0)) pt").tag($0) }
+                    }
+                }
+                SettingToggle(title: "Press Tab to highlight each item on a web page", detail: "Option-Tab highlights each item.", isOn: $tabLinks)
+            }
+            Section {
+                LabeledContent("Style sheet") {
+                    HStack {
+                        Text(styleSheet.isEmpty ? "None Selected" : (styleSheet as NSString).lastPathComponent).foregroundStyle(.secondary)
+                        if !styleSheet.isEmpty { Button("Clear") { styleSheet = "" } }
+                        Button("Choose…") { chooseStyleSheet() }
+                    }
+                }
+                LabeledContent("Proxies") {
+                    Button("Change Settings…") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") { NSWorkspace.shared.open(url) }
+                    }
+                }
+            } footer: {
+                Text("A style sheet applies to pages opened after you choose it. Proxies are set for your whole Mac in System Settings › Network.")
+                    .foregroundStyle(.secondary)
+            }
+            Section {
+                SettingToggle(title: "Show features for web developers",
+                              detail: "Inspect Element in a page’s right-click menu opens Web Inspector.",
+                              symbol: "hammer.fill", color: .gray, isOn: $developer)
+            }
+        }
+    }
+
+    private func chooseStyleSheet() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "css")].compactMap { $0 }
+        panel.prompt = "Choose"
+        if panel.runModal() == .OK, let url = panel.url { styleSheet = url.path }
+    }
+}

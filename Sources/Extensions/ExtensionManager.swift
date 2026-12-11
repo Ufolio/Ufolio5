@@ -1,0 +1,300 @@
+import AppKit
+import WebKit
+
+/// Tells running extensions what the browser is doing. Safe to call on any macOS: before 15.4
+/// (no WebKit extension system) every call does nothing.
+@MainActor
+enum ExtensionEvents {
+    private static var active: Bool { !ExtensionStore.shared.installed.isEmpty }
+
+    static func attach(_ config: WKWebViewConfiguration) {
+        guard active, #available(macOS 15.4, *) else { return }
+        config.webExtensionController = ExtensionManager.shared.controller
+    }
+    static func launch() {
+        guard active, #available(macOS 15.4, *) else { return }
+        ExtensionManager.shared.loadAll()
+    }
+    static func windowOpened(_ window: BrowserWindowController) {
+        guard active, #available(macOS 15.4, *) else { return }
+        ExtensionManager.shared.windowOpened(window)
+    }
+    static func windowClosed(_ window: BrowserWindowController) {
+        guard active, #available(macOS 15.4, *) else { return }
+        ExtensionManager.shared.windowClosed(window)
+    }
+    static func tabOpened(_ id: TabID, in window: BrowserWindowController) {
+        guard active, #available(macOS 15.4, *) else { return }
+        ExtensionManager.shared.controller.didOpenTab(window.extensionTab(id))
+    }
+    static func tabClosed(_ id: TabID, in window: BrowserWindowController) {
+        guard active, #available(macOS 15.4, *) else { return }
+        ExtensionManager.shared.controller.didCloseTab(window.extensionTab(id), windowIsClosing: false)
+    }
+    static func tabActivated(_ id: TabID, previous: TabID?, in window: BrowserWindowController) {
+        guard active, #available(macOS 15.4, *) else { return }
+        ExtensionManager.shared.controller.didActivateTab(window.extensionTab(id), previousActiveTab: previous.map(window.extensionTab))
+    }
+    static func tabChanged(_ id: TabID, in window: BrowserWindowController) {
+        guard active, #available(macOS 15.4, *) else { return }
+        ExtensionManager.shared.controller.didChangeTabProperties([.URL, .title, .loading], for: window.extensionTab(id))
+    }
+}
+
+/// A tab as extensions see it (v5's tabs are plain values, so each gets a small stand-in object).
+@MainActor
+final class ExtensionTab: NSObject {
+    let id: TabID
+    weak var window: BrowserWindowController?
+    init(id: TabID, window: BrowserWindowController) { self.id = id; self.window = window }
+}
+
+/// Runs extensions with WebKit's own extension system (as Safari) and connects them to Ufolio's
+/// windows, tabs, toolbar and pop-ups.
+@available(macOS 15.4, *)
+@MainActor
+final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControllerDelegate {
+    static let shared = ExtensionManager()
+
+    let controller = WKWebExtensionController()
+    @Published private(set) var contexts: [String: WKWebExtensionContext] = [:]
+    private var announced: Set<ObjectIdentifier> = []
+
+    private override init() {
+        super.init()
+        controller.delegate = self
+    }
+
+    private var windows: [BrowserWindowController] { AppDelegate.shared?.allWindows ?? [] }
+    private var front: BrowserWindowController? { AppDelegate.shared?.frontWindow }
+
+    func loadAll() {
+        for ext in ExtensionStore.shared.installed where ext.enabled { Task { await load(ext) } }
+    }
+
+    func load(_ record: InstalledExtension) async {
+        guard contexts[record.id] == nil else { return }
+        do {
+            let ext: WKWebExtension
+            if let appex = record.safariBundleURL {
+                guard let bundle = Bundle(url: appex) else { throw ExtensionError("Its app is no longer installed.") }
+                ext = try await WKWebExtension(appExtensionBundle: bundle)
+            } else {
+                ext = try await WKWebExtension(resourceBaseURL: ExtensionStore.shared.directory(for: record))
+            }
+            let context = WKWebExtensionContext(for: ext)
+            context.uniqueIdentifier = record.id
+            // You saw and accepted what it asks for when you added it.
+            for permission in ext.requestedPermissions { context.setPermissionStatus(.grantedExplicitly, for: permission) }
+            for pattern in ext.allRequestedMatchPatterns { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+            try controller.load(context)
+            contexts[record.id] = context
+            for window in windows {
+                if announced.contains(ObjectIdentifier(window)) {
+                    for tab in window.tabs.tabs { controller.didOpenTab(window.extensionTab(tab.id)) }
+                } else {
+                    windowOpened(window)
+                }
+            }
+        } catch {
+            NSLog("Ufolio: couldn't load extension \(record.name): \(error)")
+        }
+    }
+
+    func unload(_ id: String) {
+        guard let context = contexts.removeValue(forKey: id) else { return }
+        try? controller.unload(context)
+    }
+
+    /// Shows what an extension wants before it's added, as Safari and Chrome do.
+    func confirmInstall(_ ext: WKWebExtension, name: String) async -> Bool {
+        var lines: [String] = []
+        let patterns = ext.allRequestedMatchPatterns.map(\.string)
+        if patterns.contains(where: { $0 == "<all_urls>" || $0.hasPrefix("*://*/") || $0.hasPrefix("http://*/") || $0.hasPrefix("https://*/") }) {
+            lines.append("Read and change all your data on all websites")
+        } else if !patterns.isEmpty {
+            let hosts = patterns.prefix(4).map { $0.replacingOccurrences(of: "*://", with: "").replacingOccurrences(of: "/*", with: "") }
+            lines.append("Read and change your data on " + hosts.joined(separator: ", ") + (patterns.count > 4 ? " and more" : ""))
+        }
+        let readable: [String: String] = [
+            "tabs": "Read your browsing activity", "history": "Read and change your browsing history",
+            "bookmarks": "Read and change your bookmarks", "cookies": "Read and change cookies",
+            "downloads": "Manage your downloads", "clipboardRead": "Read what you copy",
+            "clipboardWrite": "Change what you copy", "webNavigation": "See the pages you visit",
+            "nativeMessaging": "Talk to other apps on your Mac", "notifications": "Show notifications",
+        ]
+        for permission in ext.requestedPermissions.map(\.rawValue).sorted() {
+            if let text = readable[permission] { lines.append(text) }
+        }
+        let message = lines.isEmpty ? "This extension doesn’t ask for any special access."
+            : "It will be able to:\n" + lines.map { "• " + $0 }.joined(separator: "\n")
+        return ask(title: "Add “\(name)” to Ufolio?", message: message, yes: "Add Extension", icon: ext.icon(for: CGSize(width: 64, height: 64)))
+    }
+
+    /// A native alert (on the front window when there is one).
+    private func ask(title: String, message: String, yes: String, icon: NSImage?) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        if let icon { alert.icon = icon }
+        alert.addButton(withTitle: yes)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// The toolbar's Extensions button: the extension's pop-up, or its action.
+    func performAction(_ id: String) {
+        guard let context = contexts[id], let window = front else { return }
+        context.performAction(for: window.tabs.selectedID.map(window.extensionTab))
+    }
+
+    func windowOpened(_ window: BrowserWindowController) {
+        guard announced.insert(ObjectIdentifier(window)).inserted else { return }
+        controller.didOpenWindow(window)
+        for tab in window.tabs.tabs { controller.didOpenTab(window.extensionTab(tab.id)) }
+        if let selected = window.tabs.selectedID { controller.didActivateTab(window.extensionTab(selected), previousActiveTab: nil) }
+    }
+
+    func windowClosed(_ window: BrowserWindowController) {
+        guard announced.remove(ObjectIdentifier(window)) != nil else { return }
+        for tab in window.tabs.tabs { controller.didCloseTab(window.extensionTab(tab.id), windowIsClosing: true) }
+        controller.didCloseWindow(window)
+    }
+
+    /// The only addresses an extension may open or load: web pages and extension pages.
+    static func allowedToOpen(_ url: URL) -> Bool {
+        ["http", "https", "webkit-extension"].contains(url.scheme?.lowercased() ?? "")
+    }
+
+    // MARK: WKWebExtensionControllerDelegate
+
+    func webExtensionController(_ controller: WKWebExtensionController, openWindowsFor extensionContext: WKWebExtensionContext) -> [any WKWebExtensionWindow] {
+        let front = self.front
+        return (front.map { [$0] } ?? []) + windows.filter { $0 !== front && $0.window?.isVisible == true }
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, focusedWindowFor extensionContext: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
+        front
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, openNewTabUsing configuration: WKWebExtension.TabConfiguration,
+                                for extensionContext: WKWebExtensionContext,
+                                completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void) {
+        guard let window = front else { completionHandler(nil, nil); return }
+        let id = window.openTab(configuration.url.flatMap { Self.allowedToOpen($0) ? $0 : nil }, select: configuration.shouldBeActive)
+        completionHandler(window.extensionTab(id), nil)
+    }
+
+    /// windows.create: the pages open as tabs in the front window.
+    func webExtensionController(_ controller: WKWebExtensionController, openNewWindowUsing configuration: WKWebExtension.WindowConfiguration,
+                                for extensionContext: WKWebExtensionContext,
+                                completionHandler: @escaping ((any WKWebExtensionWindow)?, (any Error)?) -> Void) {
+        let urls = configuration.tabURLs.filter(Self.allowedToOpen).prefix(20)
+        let window = AppDelegate.shared?.openWindow(urls.isEmpty ? [nil] : Array(urls))
+        completionHandler(window, nil)
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, openOptionsPageFor extensionContext: WKWebExtensionContext,
+                                completionHandler: @escaping ((any Error)?) -> Void) {
+        if let url = extensionContext.optionsPageURL { front?.openTab(url, select: true) }
+        completionHandler(nil)
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, promptForPermissionMatchPatterns matchPatterns: Set<WKWebExtension.MatchPattern>,
+                                in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext,
+                                completionHandler: @escaping (Set<WKWebExtension.MatchPattern>, Date?) -> Void) {
+        let name = extensionContext.webExtension.displayName ?? "An extension"
+        let all = matchPatterns.contains { $0.matchesAllHosts }
+        let sites = matchPatterns.compactMap(\.host).filter { !$0.isEmpty }.sorted().prefix(5).joined(separator: ", ")
+        let yes = ask(title: "“\(name)” wants access to more sites",
+                      message: all ? "It’s asking to read and change your data on all websites." : "It’s asking for access to: \(sites)",
+                      yes: "Allow", icon: extensionContext.webExtension.icon(for: CGSize(width: 64, height: 64)))
+        completionHandler(yes ? matchPatterns : [], nil)
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, promptForPermissions permissions: Set<WKWebExtension.Permission>,
+                                in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext,
+                                completionHandler: @escaping (Set<WKWebExtension.Permission>, Date?) -> Void) {
+        let name = extensionContext.webExtension.displayName ?? "An extension"
+        let yes = ask(title: "“\(name)” wants more access",
+                      message: "It’s asking for: " + permissions.map(\.rawValue).sorted().joined(separator: ", "),
+                      yes: "Allow", icon: extensionContext.webExtension.icon(for: CGSize(width: 64, height: 64)))
+        completionHandler(yes ? permissions : [], nil)
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, promptForPermissionToAccess urls: Set<URL>,
+                                in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext,
+                                completionHandler: @escaping (Set<URL>, Date?) -> Void) {
+        let name = extensionContext.webExtension.displayName ?? "An extension"
+        let yes = ask(title: "Allow “\(name)” on this site?", message: urls.compactMap(\.host).sorted().joined(separator: ", "),
+                      yes: "Allow", icon: extensionContext.webExtension.icon(for: CGSize(width: 64, height: 64)))
+        completionHandler(yes ? urls : [], nil)
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, didUpdate action: WKWebExtension.Action,
+                                forExtensionContext context: WKWebExtensionContext) {
+        objectWillChange.send()
+    }
+
+    func webExtensionController(_ controller: WKWebExtensionController, presentActionPopup action: WKWebExtension.Action,
+                                for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        guard let popover = action.popupPopover else { completionHandler(nil); return }
+        if let anchor = front?.extensionsButtonView, anchor.window != nil {
+            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        } else if let view = front?.window?.contentView {
+            popover.show(relativeTo: NSRect(x: view.bounds.maxX - 60, y: view.bounds.maxY - 10, width: 1, height: 1), of: view, preferredEdge: .minY)
+        }
+        completionHandler(nil)
+    }
+}
+
+// MARK: Ufolio's windows and tabs, as extensions see them
+
+@available(macOS 15.4, *)
+extension BrowserWindowController: WKWebExtensionWindow {
+    func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] { tabs.tabs.map { extensionTab($0.id) } }
+    func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { tabs.selectedID.map(extensionTab) }
+    func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType { .normal }
+    func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState { .normal }
+    func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
+    func frame(for context: WKWebExtensionContext) -> CGRect { window?.frame ?? .zero }
+    func screenFrame(for context: WKWebExtensionContext) -> CGRect { window?.screen?.frame ?? .zero }
+    func focus(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        window?.makeKeyAndOrderFront(nil)
+        completionHandler(nil)
+    }
+}
+
+@available(macOS 15.4, *)
+extension ExtensionTab: WKWebExtensionTab {
+    private var state: TabState? { window?.tabs.tabs.first { $0.id == id } }
+
+    func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { window }
+    func indexInWindow(for context: WKWebExtensionContext) -> Int { window?.tabs.index(of: id) ?? 0 }
+    func webView(for context: WKWebExtensionContext) -> WKWebView? { window?.webView(for: id) }
+    func title(for context: WKWebExtensionContext) -> String? { state?.title }
+    func url(for context: WKWebExtensionContext) -> URL? { state?.url }
+    func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !(window?.webView(for: id)?.isLoading ?? false) }
+    func isSelected(for context: WKWebExtensionContext) -> Bool { window?.tabs.selectedID == id }
+    func activate(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        window?.select(id)
+        completionHandler(nil)
+    }
+    func close(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        window?.closeTab(id)
+        completionHandler(nil)
+    }
+    func loadURL(_ url: URL, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        // Web and extension pages only: a javascript: address would run in the page.
+        guard ExtensionManager.allowedToOpen(url) else {
+            completionHandler(ExtensionError("That address can’t be opened by an extension."))
+            return
+        }
+        if let window { window.select(id); window.webView(for: id)?.load(URLRequest(url: url)) }
+        completionHandler(nil)
+    }
+    func reload(fromOrigin: Bool, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        if let webView = window?.webView(for: id) { _ = fromOrigin ? webView.reloadFromOrigin() : webView.reload() } else { window?.select(id) }
+        completionHandler(nil)
+    }
+}

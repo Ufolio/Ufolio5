@@ -63,6 +63,8 @@ enum Prefs {
     static let commandNumberTabs = "commandNumberTabs"
     static let pagesInTabs = "pagesInTabs"
     static let homepage = "homepage"
+    static let newTabPage = "newTabPage"
+    static let newWindowPage = "newWindowPage"
 
     /// Ufolio2's defaults for the settings v5 still uses.
     static let defaults: [String: Any] = [
@@ -77,7 +79,7 @@ enum Prefs {
         lookalikeWarning: true, warnHTTP: false, minimumFontSize: 0, tabHighlightsLinks: false, styleSheet: "", developerFeatures: false,
         showFullAddress: false, autoPictureInPicture: true, autoPictureInPictureAway: true, preloadPages: true,
         pauseBackgroundMedia: false, freeMemoryAutomatically: true, clearCacheOnQuit: true,
-        commandClickTabs: true, newTabsActive: false, commandNumberTabs: true, pagesInTabs: "automatic", homepage: "",
+        commandClickTabs: true, newTabsActive: false, commandNumberTabs: true, pagesInTabs: "automatic", homepage: "", newTabPage: "startPage", newWindowPage: "startPage",
     ]
 
     static func register(_ store: UserDefaults = .standard) { store.register(defaults: defaults) }

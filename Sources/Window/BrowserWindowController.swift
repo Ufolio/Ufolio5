@@ -24,6 +24,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastCleaned: URL?
     /// Opens a link in a new window (⌘⌥-click); the app delegate makes the window.
     var onNewWindow: (URL, Bool) -> Void = { _, _ in }
+    /// Makes a new window for a page that asked for one (Settings › Tabs).
+    var onWindowFromPage: (WKWebViewConfiguration) -> WKWebView = { _ in WKWebView() }
+
+    /// What a new tab or window opens with: your homepage, or an empty page.
+    static func newPage(_ key: String) -> URL? {
+        guard Prefs.string(key) == "homepage" else { return nil }
+        let home = Prefs.string(Prefs.homepage)
+        return home.isEmpty ? nil : AddressInput.resolve(home, search: Prefs.searchURL(for:))
+    }
     var onClose: (BrowserWindowController) -> Void = { _ in }
 
     let addressField = AddressField()
@@ -82,7 +91,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         sleepTimer?.tolerance = 10
         window.center()
         window.setFrameAutosaveName("BrowserWindow")
+        ExtensionEvents.windowOpened(self)
     }
+
+    /// Each tab's stand-in for extensions (made when first asked for).
+    private var extensionTabs: [TabID: ExtensionTab] = [:]
+    func extensionTab(_ id: TabID) -> ExtensionTab {
+        if let tab = extensionTabs[id] { return tab }
+        let tab = ExtensionTab(id: id, window: self)
+        extensionTabs[id] = tab
+        return tab
+    }
+    /// The toolbar's Extensions button (pop-ups open under it).
+    var extensionsButtonView: NSView?
     required init?(coder: NSCoder) { fatalError() }
 
     // MARK: Tabs
@@ -90,18 +111,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func webView(for id: TabID) -> WKWebView? { container.webView(for: id) }
     var selectedWebView: WKWebView? { tabs.selectedID.flatMap(webView(for:)) }
 
-    func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil) {
+    @discardableResult
+    func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil) -> TabID {
         let id = tabs.open(url, after: tabs.selectedID, select: select, now: Date())
+        defer { ExtensionEvents.tabOpened(id, in: self) }
         if url != nil, configuration == nil,
            TabSleepPolicy.opensAsleep(selected: select, liveCount: container.webViews.count) {
             tabs.markSuspended([id])   // loads when first selected
             reloadTabBar()
-            return
+            return id
         }
         let webView = makeWebView(for: id, configuration: configuration)
         if let url { webView.load(URLRequest(url: url)) }
         if select { self.select(id) } else { reloadTabBar() }
         if url == nil && select { focusAddressField() }
+        return id
     }
 
     /// The web view for a tab created from a page (target=_blank, window.open): WebKit supplies the configuration.
@@ -109,11 +133,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let id = tabs.open(nil, after: tabs.selectedID, select: true, now: Date())
         configuration.userContentController = WKUserContentController()   // its own page rules, not the opener's
         let webView = makeWebView(for: id, configuration: configuration)
+        ExtensionEvents.tabOpened(id, in: self)
         select(id)
         return webView
     }
 
     func select(_ id: TabID) {
+        let previous = tabs.selectedID
+        defer { if previous != id { ExtensionEvents.tabActivated(id, previous: previous, in: self) } }
         if let leaving = tabs.selectedID, leaving != id, let old = container.webView(for: leaving) { leftTab(leaving, old) }
         if floatingTab == id, let back = container.webView(for: id) {   // its video comes home
             floatingTab = nil
@@ -135,6 +162,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func closeTab(_ id: TabID) {
         if floatingTab == id { floatingTab = nil }
+        ExtensionEvents.tabClosed(id, in: self)
+        extensionTabs[id] = nil
         observations[id] = nil
         container.remove(id)
         blockCounts[id] = nil
@@ -181,6 +210,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         reloadTabBar()
         if id == tabs.selectedID { refreshChrome() }
+        ExtensionEvents.tabChanged(id, in: self)
     }
 
     func reloadTabBar() {
@@ -341,6 +371,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         observations.removeAll()
         suggestions.hide()
         headStart.discard()
+        ExtensionEvents.windowClosed(self)
         for tab in tabs.tabs { container.remove(tab.id) }
         onClose(self)
     }
@@ -349,7 +380,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        openTabFromPage(configuration: configuration)
+        // Settings › Tabs › Open pages in tabs instead of windows (Automatically: a page asking
+        // for a small window of its own, like a sign-in pop-up, gets one).
+        let choice = Prefs.string(Prefs.pagesInTabs)
+        let wantsWindow = choice == "never" || (choice == "automatic" && windowFeatures.width != nil)
+        return wantsWindow ? onWindowFromPage(configuration) : openTabFromPage(configuration: configuration)
     }
 
     func webViewDidClose(_ webView: WKWebView) {

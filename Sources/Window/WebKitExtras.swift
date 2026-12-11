@@ -38,4 +38,12 @@ enum WebKitExtras {
     /// still works: it loads them again).
     static func clearBackForwardCache(_ webView: WKWebView) { call(webView, "_clearBackForwardCache") }
 
+
+    /// The page's web process (0 if it hasn't one yet).
+    static func processID(_ webView: WKWebView) -> pid_t {
+        let selector = NSSelectorFromString("_webProcessIdentifier")
+        guard webView.responds(to: selector) else { return 0 }
+        typealias Getter = @convention(c) (AnyObject, Selector) -> pid_t
+        return unsafeBitCast(webView.method(for: selector), to: Getter.self)(webView, selector)
+    }
 }

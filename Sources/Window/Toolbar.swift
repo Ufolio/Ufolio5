@@ -3,6 +3,7 @@ import AppKit
 extension NSToolbarItem.Identifier {
     static let backForward = Self("backForward")
     static let address = Self("address")
+    static let extensions = Self("extensions")
     static let shield = Self("shield")
     static let newTab = Self("newTab")
     static let share = Self("share")
@@ -37,7 +38,7 @@ extension BrowserWindowController: NSToolbarDelegate {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .share, .newTab]
+        [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield] + (ExtensionStore.shared.installed.isEmpty ? [] : [.extensions]) + [.share, .newTab]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.toggleSidebar, .sidebarTrackingSeparator]
@@ -68,6 +69,16 @@ extension BrowserWindowController: NSToolbarDelegate {
             return item
         case .shield:
             return symbolItem(id.rawValue, "shield.lefthalf.filled", "Force Field", #selector(showForceField(_:)))
+        case .extensions:
+            let item = NSToolbarItem(itemIdentifier: id)
+            let button = NSButton(image: NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: "Extensions")!,
+                                  target: self, action: #selector(showExtensionsMenu(_:)))
+            button.bezelStyle = .toolbar
+            item.view = button
+            item.label = "Extensions"
+            item.toolTip = "Extensions"
+            extensionsButtonView = button
+            return item
         case .newTab:
             return symbolItem(id.rawValue, "plus", "New Tab", #selector(newTab(_:)))
         case .share:
@@ -91,6 +102,39 @@ extension BrowserWindowController: NSToolbarDelegate {
     }
 }
 
+extension BrowserWindowController {
+    /// Your extensions in a menu under the toolbar button; choosing one opens its pop-up.
+    @objc func showExtensionsMenu(_ sender: NSButton) {
+        let menu = NSMenu()
+        if #available(macOS 15.4, *) {
+            let tab = tabs.selectedID.map(extensionTab)
+            for ext in ExtensionStore.shared.installed where ext.enabled {
+                guard let context = ExtensionManager.shared.contexts[ext.id] else { continue }
+                let item = NSMenuItem(title: ext.name, action: #selector(runExtension(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = ext.id
+                item.image = context.action(for: tab)?.icon(for: CGSize(width: 16, height: 16))
+                    ?? context.webExtension.icon(for: CGSize(width: 16, height: 16))
+                if let badge = context.action(for: tab)?.badgeText, !badge.isEmpty { item.badge = NSMenuItemBadge(string: badge) }
+                menu.addItem(item)
+            }
+        }
+        if menu.items.isEmpty { menu.addItem(withTitle: "No extensions running", action: nil, keyEquivalent: "") }
+        menu.addItem(.separator())
+        let manage = NSMenuItem(title: "Manage Extensions…", action: #selector(manageExtensions(_:)), keyEquivalent: "")
+        manage.target = self
+        menu.addItem(manage)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+    }
+
+    @objc func runExtension(_ sender: NSMenuItem) {
+        guard #available(macOS 15.4, *), let id = sender.representedObject as? String else { return }
+        ExtensionManager.shared.performAction(id)
+    }
+
+    @objc func manageExtensions(_ sender: Any?) { SettingsWindow.show(.extensions) }
+}
+
 extension BrowserWindowController: NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) { suggestions.update(addressField.stringValue) }
     func controlTextDidEndEditing(_ obj: Notification) { suggestions.hide() }
@@ -111,7 +155,7 @@ extension BrowserWindowController {
     @objc func goBack(_ sender: Any?) { selectedWebView?.goBack() }
     @objc func goForward(_ sender: Any?) { selectedWebView?.goForward() }
     @objc func reloadPage(_ sender: Any?) { selectedWebView?.reload() }
-    @objc func newTab(_ sender: Any?) { openTab(nil, select: true) }
+    @objc func newTab(_ sender: Any?) { openTab(Self.newPage(Prefs.newTabPage), select: true) }
     @objc func closeCurrentTab(_ sender: Any?) { if let id = tabs.selectedID { closeTab(id) } else { window?.close() } }
     @objc func openLocation(_ sender: Any?) { focusAddressField() }
     @objc func nextTab(_ sender: Any?) { selectTab(offset: 1) }

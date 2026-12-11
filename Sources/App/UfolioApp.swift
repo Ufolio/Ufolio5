@@ -15,6 +15,11 @@ enum UfolioApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [BrowserWindowController] = []
+    static var shared: AppDelegate? { NSApp.delegate as? AppDelegate }
+    var allWindows: [BrowserWindowController] { windows }
+    var frontWindow: BrowserWindowController? { windows.first { $0.window?.isMainWindow == true } ?? windows.last }
+    /// Settings › Performance › Sleep Background Tabs.
+    func sleepBackgroundTabs() { windows.forEach { $0.sleepTabs(keepRecent: 0, idleAfter: 0) } }
     private var launched = false
     private var pendingURLs: [URL] = []
     private var memoryWatch: DispatchSourceMemoryPressure?
@@ -41,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launched = true
         watchMemory()
         watchLeaving()
+        ExtensionEvents.launch()
         if pendingURLs.isEmpty { newWindow(nil) } else { application(NSApp, open: pendingURLs); pendingURLs = [] }
     }
 
@@ -100,12 +106,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         memoryWatch = source
     }
 
-    @objc func newWindow(_ sender: Any?) { openWindow([nil]) }
+    @objc func newWindow(_ sender: Any?) { openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)]) }
 
     @discardableResult
     func openWindow(_ urls: [URL?], inFront: Bool = true) -> BrowserWindowController {
         let controller = BrowserWindowController(open: urls)
         controller.onNewWindow = { [weak self] url, front in self?.openWindow([url], inFront: front) }
+        controller.onWindowFromPage = { [weak self] configuration in
+            self?.openWindow([]).openTabFromPage(configuration: configuration) ?? WKWebView()
+        }
         controller.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
         windows.append(controller)
         if inFront { controller.showWindow(nil) } else { controller.window?.orderBack(nil) }
