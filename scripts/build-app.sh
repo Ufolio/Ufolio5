@@ -33,7 +33,7 @@ for ARCH in $ARCHS; do
   echo "  compiling for $ARCH"
   # -dead_strip: code nothing calls is left out of the app.
   swiftc -O -parse-as-library -sdk "$SDK" -target "$ARCH-apple-macos15.0" ${TEST_FLAGS[@]+"${TEST_FLAGS[@]}"} \
-    -Xlinker -dead_strip Sources/*.swift -o "$BUILD/Hush-$ARCH"
+    -Xlinker -dead_strip $(find Sources -name "*.swift") -o "$BUILD/Hush-$ARCH"
 done
 if [ -n "$QUICK" ]; then cp "$BUILD/Hush-$ARCHS" "$BUILD/Hush"
 else lipo -create "$BUILD/Hush-x86_64" "$BUILD/Hush-arm64" -output "$BUILD/Hush"; fi
