@@ -11,6 +11,7 @@ extension NSToolbarItem.Identifier {
     /// Show or hide the tabs sidebar, and the divider the items after it line up with.
     static let tabSidebar = Self("tabSidebar")
     static let tabSidebarSeparator = Self("tabSidebarSeparator")
+    static let library = Self("library")
 }
 
 /// Safari's toolbar, from standard items only, so macOS 26 draws it in Liquid Glass.
@@ -45,7 +46,7 @@ extension BrowserWindowController: NSToolbarDelegate {
         [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .extensions, .share, .newTab]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .tabSidebarSeparator]
+        toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .library, .tabSidebarSeparator]
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
@@ -55,6 +56,11 @@ extension BrowserWindowController: NSToolbarDelegate {
             let item = symbolItem(id.rawValue, "sidebar.left", "Sidebar", #selector(toggleTabSidebar(_:)))
             item.toolTip = "Show or hide the sidebar"
             item.isNavigational = true   // at the leading edge, before Back and Forward, as the system's own
+            return item
+        case .library:
+            let item = symbolItem(id.rawValue, "book", "History and Bookmarks", #selector(toggleSidebarLibrary(_:)))
+            item.toolTip = "Show history and bookmarks in the sidebar"
+            item.isNavigational = true
             return item
         case .tabSidebarSeparator:
             return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split.splitView, dividerIndex: 0)

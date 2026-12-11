@@ -22,9 +22,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // panel of glass in a different grey. Here the tabs sit on the same frost as the rest of the
         // window, one sheet from edge to edge.
         let item = NSSplitViewItem(viewController: sidebar)
-        item.minimumThickness = 180
+        item.minimumThickness = 150
         item.maximumThickness = 420
         item.canCollapse = true
+        // Keeps its width when the window resizes (the page takes the change), as Safari's does.
+        // Without it the sidebar took the extra width as the window opened, up to the 420 maximum.
+        item.holdingPriority = NSLayoutConstraint.Priority(260)
         return item
     }()
     private var layout: TabLayout?
@@ -98,6 +101,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         tabBar.onClose = { [weak self] in self?.closeTab($0) }
         sidebar.onSelect = { [weak self] in self?.select($0) }
         sidebar.onClose = { [weak self] in self?.closeTab($0) }
+        sidebar.onOpenPage = { [weak self] url, newTab in
+            if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
+        }
         sidebar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
         // The Favourites bar first, so it sits above the tabs (as Safari's).
         favourites.onOpen = { [weak self] url, newTab in
@@ -303,21 +309,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             let hasToggle = toolbar.items.first?.itemIdentifier == .tabSidebar
             if vertical && !hasToggle {
                 toolbar.insertItem(withItemIdentifier: .tabSidebar, at: 0)
-                toolbar.insertItem(withItemIdentifier: .tabSidebarSeparator, at: 1)
+                toolbar.insertItem(withItemIdentifier: .library, at: 1)
+                toolbar.insertItem(withItemIdentifier: .tabSidebarSeparator, at: 2)
             } else if !vertical && hasToggle {
+                toolbar.removeItem(at: 2)
                 toolbar.removeItem(at: 1)
                 toolbar.removeItem(at: 0)
+                sidebar.showLibrary(false)
             }
         }
         if vertical {
             let width = CGFloat(UserDefaults.standard.double(forKey: Prefs.sideTabsWidth))
-            split.splitView.setPosition(width > 0 ? width : 250, ofDividerAt: 0)
+            split.splitView.setPosition(width > 0 ? width : 190, ofDividerAt: 0)
         }
         container.sidebarShown = vertical && !sidebarItem.isCollapsed
         reloadTabBar()
     }
 
     /// The toolbar's Sidebar button: slides the tabs away and back (no slide with Reduce Motion).
+    /// The book button: History and Bookmarks slide into the sidebar (opening it if it's hidden).
+    @objc func toggleSidebarLibrary(_ sender: Any?) {
+        guard layout == .side else { LibraryWindow.show(); return }
+        let show = !sidebar.showsLibrary || sidebarItem.isCollapsed
+        if sidebarItem.isCollapsed { toggleTabSidebar(nil) }
+        sidebar.showLibrary(show)
+        if let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .library }) {
+            item.image = NSImage(systemSymbolName: show ? "book.fill" : "book", accessibilityDescription: "History and Bookmarks")
+        }
+    }
+
     @objc func toggleTabSidebar(_ sender: Any?) {
         guard layout == .side else { return }
         let collapse = !sidebarItem.isCollapsed
@@ -530,7 +550,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard layout == .side, !sidebarItem.isCollapsed, window?.inLiveResize == false,
               NSApp.currentEvent?.type == .leftMouseDragged else { return }
         let width = Double(sidebar.view.frame.width)
-        guard width >= 180, abs(width - UserDefaults.standard.double(forKey: Prefs.sideTabsWidth)) >= 1 else { return }
+        guard width >= 150, abs(width - UserDefaults.standard.double(forKey: Prefs.sideTabsWidth)) >= 1 else { return }
         sidebarWidthSave?.invalidate()
         sidebarWidthSave = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { _ in
             UserDefaults.standard.set(width, forKey: Prefs.sideTabsWidth)

@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// The Vertical layout's tab column: a standard source-list sidebar (Liquid Glass on macOS 26).
 @MainActor
@@ -27,7 +28,64 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        view = scroll
+        tabsView = scroll
+        let holder = NSView()
+        holder.wantsLayer = true
+        holder.layer?.masksToBounds = true   // the panels slide in from the edge
+        scroll.frame = holder.bounds
+        scroll.autoresizingMask = [.width, .height]
+        holder.addSubview(scroll)
+        view = holder
+    }
+
+    // MARK: History and Bookmarks panel
+
+    private var tabsView: NSView!
+    private var libraryView: NSView?
+    private let libraryModel = LibraryModel()
+    var onOpenPage: (URL, Bool) -> Void = { _, _ in }
+    private(set) var showsLibrary = false
+
+    /// Slides History and Bookmarks in over the tabs (or back out).
+    func showLibrary(_ show: Bool) {
+        guard show != showsLibrary else { return }
+        showsLibrary = show
+        if libraryView == nil {
+            let host = NSHostingView(rootView: SidebarLibraryView(model: libraryModel) { [weak self] url, newTab in
+                self?.onOpenPage(url, newTab)
+            })
+            host.sizingOptions = []
+            host.autoresizingMask = [.width, .height]
+            libraryView = host
+        }
+        guard let library = libraryView else { return }
+        let width = view.bounds.width
+        let shown = view.bounds, offLeft = shown.offsetBy(dx: -width, dy: 0), offRight = shown.offsetBy(dx: width, dy: 0)
+        if show {
+            libraryModel.refresh()
+            library.frame = offLeft
+            view.addSubview(library)
+            library.isHidden = false
+        } else {
+            tabsView.isHidden = false
+        }
+        let finish = { [weak self] in
+            guard let self, self.showsLibrary == show else { return }
+            if show { self.tabsView.isHidden = true } else { library.removeFromSuperview() }
+        }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) {
+            library.frame = shown
+            tabsView.frame = shown
+            finish()
+            return
+        }
+        if !show { tabsView.frame = offRight }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.28
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            library.animator().frame = show ? shown : offLeft
+            tabsView.animator().frame = show ? offRight : shown
+        }, completionHandler: { MainActor.assumeIsolated { finish() } })
     }
 
     /// One tab's title or address changed: only its row.

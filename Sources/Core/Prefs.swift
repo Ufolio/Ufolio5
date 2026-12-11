@@ -72,7 +72,7 @@ enum Prefs {
     static let defaults: [String: Any] = [
         historyRetention: HistoryRetention.year.rawValue,
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
-        tabLayout: TabLayout.top.rawValue, sideTabsWidth: 250.0, tabSleepMinutes: 60, memorySaver: true, reduceMotion: false, javaScript: true,
+        tabLayout: TabLayout.top.rawValue, sideTabsWidth: 190.0, tabSleepMinutes: 60, memorySaver: true, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
