@@ -9,13 +9,17 @@ struct ForceFieldPanel: View {
     @ObservedObject var page: PageBlockCount
     let onToggle: (Bool) -> Void
     var onSiteChange: () -> Void = {}
+    /// The gear: Settings › Force Field (opened by the window; Settings isn't part of the blocker).
+    var onSettings: () -> Void = {}
     @State private var shieldsUp: Bool
     @State private var showSite = false
     @ObservedObject private var stats = BlockStats.shared
     @ObservedObject private var siteShields = ShieldSettings.shared
     @Environment(\.colorScheme) private var scheme
 
-    init(host: String?, icon: NSImage? = nil, page: PageBlockCount, onToggle: @escaping (Bool) -> Void, onSiteChange: @escaping () -> Void = {}) {
+    init(host: String?, icon: NSImage? = nil, page: PageBlockCount, onToggle: @escaping (Bool) -> Void,
+         onSiteChange: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}) {
+        self.onSettings = onSettings
         self.host = host
         self.icon = icon
         self.page = page
@@ -201,7 +205,7 @@ struct ForceFieldPanel: View {
                 Text("\(stats.week.formatted()) this week").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer()
-            Button { SettingsWindow.show(.forceField) } label: {
+            Button { onSettings() } label: {
                 Image(systemName: "gearshape").font(.system(size: 14))
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)

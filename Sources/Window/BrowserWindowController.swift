@@ -732,7 +732,10 @@ extension BrowserWindowController {
             guard let host else { return }
             ContentBlocker.shared.setShields(up, for: host)
             self?.selectedWebView?.reload()
-        }, onSiteChange: { changed = true }))
+        }, onSiteChange: { changed = true }, onSettings: { [weak self] in
+            self?.shieldPopover.performClose(nil)
+            SettingsWindow.show(.forceField)
+        }))
         // The site's switches take effect on the page once the popup closes (one reload, not one per switch).
         shieldClosed = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: shieldPopover, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
