@@ -9,6 +9,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     let container = WebContainer()
     let tabBar = TabBar()
     let split = NSSplitViewController()
+    let sidebar = SidebarController()
+    lazy var sidebarItem: NSSplitViewItem = {
+        let item = NSSplitViewItem(sidebarWithViewController: sidebar)
+        item.minimumThickness = 180
+        item.maximumThickness = 420
+        item.canCollapse = true
+        return item
+    }()
+    private var layout: TabLayout?
+    private var defaultsObserver: NSObjectProtocol?
     var onClose: (BrowserWindowController) -> Void = { _ in }
 
     let addressField = NSTextField()
@@ -34,18 +44,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
         let content = NSViewController(); content.view = container
         let contentItem = NSSplitViewItem(viewController: content)
+        split.addSplitViewItem(sidebarItem)
         split.addSplitViewItem(contentItem)
         window.contentViewController = split
         window.setContentSize(NSSize(width: 1280, height: 820))   // setting the controller shrank it to the empty view's size
 
         tabBar.onSelect = { [weak self] in self?.select($0) }
         tabBar.onClose = { [weak self] in self?.closeTab($0) }
+        sidebar.onSelect = { [weak self] in self?.select($0) }
+        sidebar.onClose = { [weak self] in self?.closeTab($0) }
+        sidebar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
         tabBarAccessory.view = tabBar
         tabBarAccessory.layoutAttribute = .bottom
         tabBar.frame.size.height = tabBar.intrinsicContentSize.height
         window.addTitlebarAccessoryViewController(tabBarAccessory)
 
         installToolbar()
+        applyLayout(TabLayout.current())
+        defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()) }
+        }
         for url in urls { openTab(url, select: true) }
         window.center()
         window.setFrameAutosaveName("BrowserWindow")
@@ -129,7 +147,33 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if id == tabs.selectedID { refreshChrome() }
     }
 
-    func reloadTabBar() { tabBar.reload(tabs.tabs, selected: tabs.selectedID) }
+    func reloadTabBar() {
+        if layout == .side { sidebar.reload(tabs.tabs, selected: tabs.selectedID) } else { tabBar.reload(tabs.tabs, selected: tabs.selectedID) }
+    }
+
+    /// Original (tabs along the top) or Vertical (tabs in the sidebar), switched live from Settings.
+    func applyLayout(_ new: TabLayout) {
+        guard new != layout else { return }
+        layout = new
+        let vertical = new == .side
+        tabBarAccessory.isHidden = vertical
+        sidebarItem.isCollapsed = !vertical
+        if let toolbar = window?.toolbar {
+            let hasToggle = toolbar.items.first?.itemIdentifier == .toggleSidebar
+            if vertical && !hasToggle {
+                toolbar.insertItem(withItemIdentifier: .toggleSidebar, at: 0)
+                toolbar.insertItem(withItemIdentifier: .sidebarTrackingSeparator, at: 1)
+            } else if !vertical && hasToggle {
+                toolbar.removeItem(at: 1)
+                toolbar.removeItem(at: 0)
+            }
+        }
+        if vertical {
+            let width = CGFloat(UserDefaults.standard.double(forKey: Prefs.sideTabsWidth))
+            split.splitView.setPosition(width > 0 ? width : 250, ofDividerAt: 0)
+        }
+        reloadTabBar()
+    }
 
     func refreshChrome() {
         let webView = selectedWebView
@@ -165,6 +209,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Window
 
     func windowWillClose(_ notification: Notification) {
+        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        if layout == .side, !sidebarItem.isCollapsed {
+            UserDefaults.standard.set(Double(sidebar.view.frame.width), forKey: Prefs.sideTabsWidth)
+        }
         for tab in tabs.tabs { container.remove(tab.id) }
         observations.removeAll()
         onClose(self)

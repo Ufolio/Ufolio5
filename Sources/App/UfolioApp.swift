@@ -50,5 +50,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.showWindow(nil)
     }
 
-    @objc func showSettings(_ sender: Any?) {}   // Task 6
+    @objc func showSettings(_ sender: Any?) { SettingsWindow.show() }
 }
