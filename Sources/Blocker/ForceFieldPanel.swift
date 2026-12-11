@@ -150,7 +150,9 @@ struct ForceFieldPanel: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(total) blocked in the last 24 hours")
             HStack {
-                Text(start.formatted(.dateTime.weekday(.abbreviated).hour()))
+                // "Yesterday, 7 pm" ("Thu, 19" read as a date).
+                Text(Calendar.current.isDateInToday(start) ? start.formatted(.dateTime.hour())
+                                                           : "Yesterday, \(start.formatted(.dateTime.hour()))")
                 Spacer()
                 Text("Now")
             }

@@ -327,6 +327,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         layout = new
         let vertical = new == .side
         tabBarAccessory.isHidden = vertical
+        tabBar.isHidden = vertical   // a hidden accessory's buttons were still there for VoiceOver
         sidebarItem.isCollapsed = !vertical
         container.isCard = vertical
         // Vertical: the toolbar sits straight on the frost (no bar of its own). Original: the
@@ -441,6 +442,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 CacheWarmer.warm(picks.dropFirst().prefix(3).map(\.url))
             }
         }
+    }
+
+    /// The selected tab shows the start page (nothing loaded or loading in it).
+    var selectedTabIsEmpty: Bool {
+        guard let id = tabs.selectedID, let tab = tabs.tabs.first(where: { $0.id == id }) else { return false }
+        return tab.url == nil && selectedWebView?.url == nil
     }
 
     /// An empty tab shows the start page (made the first time it's needed, filled again when shown).

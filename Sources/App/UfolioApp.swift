@@ -66,7 +66,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openWindow(urls)
             return
         }
-        for url in urls { front.openTab(url, select: true) }
+        // A link from another app goes into an empty New Tab rather than leaving one behind, as Safari does.
+        var rest = urls[...]
+        if let first = rest.first, ["http", "https"].contains(first.scheme?.lowercased() ?? ""), front.selectedTabIsEmpty { front.go(to: first.absoluteString); rest = rest.dropFirst() }
+        for url in rest { front.openTab(url, select: true) }
     }
 
     /// Picture in Picture when you leave Ufolio (another app, or the window minimised), and back

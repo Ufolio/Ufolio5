@@ -37,10 +37,13 @@ final class BookmarkStore: ObservableObject {
         ("Amazon", URL(string: "https://www.amazon.com")!),
     ]
 
-    func add(url: URL, title: String, folder: String? = nil) {
-        guard !items.contains(where: { Self.key($0.url) == Self.key(url) }) else { return }
+    /// False if it was a bookmark already.
+    @discardableResult
+    func add(url: URL, title: String, folder: String? = nil) -> Bool {
+        guard !items.contains(where: { Self.key($0.url) == Self.key(url) }) else { return false }
         items.append(Bookmark(title: title, url: url, folder: folder))
         save()
+        return true
     }
 
     func remove(_ bookmark: Bookmark) { remove(ids: [bookmark.id]) }

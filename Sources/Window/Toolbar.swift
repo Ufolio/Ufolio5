@@ -79,6 +79,12 @@ extension BrowserWindowController: NSToolbarDelegate {
             // macOS 26: the field sits in a glass capsule the height of the toolbar's other
             // buttons, as Safari's does. macOS 15: the standard rounded field.
             var shape: NSView = addressField
+            // macOS 15: the standard field again (it may be back from the sidebar, made plain there).
+            addressField.isBezeled = true
+            addressField.drawsBackground = true
+            addressField.focusRingType = .default
+            addressField.translatesAutoresizingMaskIntoConstraints = true
+            addressField.onEditingChange = { _ in }
             if #available(macOS 26.0, *) {
                 addressField.isBezeled = false
                 addressField.drawsBackground = false
@@ -173,11 +179,10 @@ extension BrowserWindowController: NSToolbarDelegate {
         ring.layer?.borderWidth = 3
         ring.isHidden = true
         for v in [magnifier, addressField, ring] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(v) }
-        if #available(macOS 26.0, *) {
-            addressField.isBezeled = false
-            addressField.drawsBackground = false
-            addressField.focusRingType = .none
-        }
+        // Plain text in the capsule on every macOS (15's bezel drew a second border inside it).
+        addressField.isBezeled = false
+        addressField.drawsBackground = false
+        addressField.focusRingType = .none
         addressField.onEditingChange = { [weak ring] editing in
             guard let ring else { return }
             ring.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -269,7 +274,10 @@ extension BrowserWindowController {
     /// Bookmarks › Add Bookmark (⌘D): the page goes in Favourites (move it from History & Bookmarks).
     @objc func addBookmark(_ sender: Any?) {
         guard let webView = selectedWebView, let url = webView.url, ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }
-        BookmarkStore.shared.add(url: url, title: webView.title?.isEmpty == false ? webView.title! : (url.host ?? url.absoluteString))
+        // Already a bookmark: a beep, rather than nothing happening at all.
+        if !BookmarkStore.shared.add(url: url, title: webView.title?.isEmpty == false ? webView.title! : (url.host ?? url.absoluteString)) {
+            NSSound.beep()
+        }
     }
 
     @objc func newTab(_ sender: Any?) { openTab(Self.newPage(Prefs.newTabPage), select: true) }
