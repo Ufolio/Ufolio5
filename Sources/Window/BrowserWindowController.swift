@@ -253,6 +253,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func closeTab(_ id: TabID) {
         if floatingTab == id { floatingTab = nil }
+        if let webView = container.webView(for: id), let url = webView.url {
+            RecentlyClosed.shared.add(url, title: webView.title ?? "")
+        }
         ExtensionEvents.tabClosed(id, in: self)
         extensionTabs[id] = nil
         observations[id] = nil
@@ -351,6 +354,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// The toolbar's Sidebar button: slides the tabs away and back (no slide with Reduce Motion).
+    /// History › Reopen Last Closed Tab (⇧⌘T).
+    @objc func reopenClosedTab(_ sender: Any?) {
+        guard let tab = RecentlyClosed.shared.popLatest() else { NSSound.beep(); return }
+        openTab(tab.url, select: true)
+    }
+
     /// The book button: History and Bookmarks slide into the sidebar (opening it if it's hidden).
     @objc func toggleSidebarLibrary(_ sender: Any?) {
         guard layout == .side else { LibraryWindow.show(); return }

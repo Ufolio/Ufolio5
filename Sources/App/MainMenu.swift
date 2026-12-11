@@ -59,6 +59,7 @@ enum MainMenu {
             item("Back", #selector(BrowserWindowController.goBack(_:)), "["),
             item("Forward", #selector(BrowserWindowController.goForward(_:)), "]"),
             .separator(),
+            item("Reopen Last Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "t", [.command, .shift]),
             item("Show All History", #selector(AppDelegate.showAllHistory(_:)), "y"),
         ])
         menu("Bookmarks", [

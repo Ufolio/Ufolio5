@@ -1,0 +1,50 @@
+import Foundation
+
+/// Tabs you closed, newest first (the start page's Recently Closed Tabs, and ⇧⌘T). Kept across
+/// launches; one entry per address, at most 20. Used on the main thread, as the other stores.
+final class RecentlyClosed: ObservableObject {
+    static let shared = RecentlyClosed(file: AppPaths.support.appendingPathComponent("recently-closed.json"))
+
+    struct Tab: Codable, Identifiable, Equatable {
+        var url: URL
+        var title: String
+        var closed: Date
+        var id: String { url.absoluteString }
+    }
+
+    @Published private(set) var tabs: [Tab] = []
+    private let file: URL?
+    private static let limit = 20
+
+    init(file: URL?) {
+        self.file = file
+        if let file, let saved = AppPaths.load([Tab].self, from: file) { tabs = saved }
+    }
+
+    func add(_ url: URL, title: String) {
+        guard url.scheme == "http" || url.scheme == "https" else { return }   // not start pages or blank tabs
+        var list = tabs.filter { $0.url != url }
+        list.insert(Tab(url: url, title: title.isEmpty ? (url.host ?? url.absoluteString) : title, closed: Date()), at: 0)
+        tabs = Array(list.prefix(Self.limit))
+        save()
+    }
+
+    /// The last one closed, taken off the list (to reopen it).
+    func popLatest() -> Tab? {
+        guard !tabs.isEmpty else { return nil }
+        let tab = tabs.removeFirst()
+        save()
+        return tab
+    }
+
+    func remove(_ tab: Tab) { tabs.removeAll { $0 == tab }; save() }
+    func clear() { tabs = []; save() }
+
+    private func save() {
+        guard let file else { return }
+        let snapshot = tabs
+        DispatchQueue.global(qos: .utility).async {
+            if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: file, options: .atomic) }
+        }
+    }
+}
