@@ -10,6 +10,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     private let table = NSTableView()
     private var tabs: [TabState] = []
     private var reloading = false
+    private var lastSelected: TabID?
     private static let dragType = NSPasteboard.PasteboardType("com.danxharvard.hushbrowser.tab")
 
     override func loadView() {
@@ -35,8 +36,9 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         table.reloadData()
         if let selected, let row = tabs.firstIndex(where: { $0.id == selected }) {
             table.selectRowIndexes([row], byExtendingSelection: false)
-            table.scrollRowToVisible(row)
+            if selected != lastSelected { table.scrollRowToVisible(row) }   // not when another tab's title changes
         }
+        lastSelected = selected
         reloading = false
     }
 

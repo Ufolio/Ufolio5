@@ -14,10 +14,17 @@ enum UfolioApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [BrowserWindowController] = []
+    private var launched = false
+    private var pendingURLs: [URL] = []
+    private var memoryWatch: DispatchSourceMemoryPressure?
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before anything opens: links that launch Ufolio arrive before didFinishLaunching.
         Prefs.register()
         ContentBlocker.shared.prepare()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
         HaGeZi.retireHushlist()
         ContentBlocker.shared.startListUpdates()
         YouTubeAds.startUpdates()
@@ -30,7 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         #endif
-        newWindow(nil)
+        launched = true
+        watchMemory()
+        if pendingURLs.isEmpty { newWindow(nil) } else { application(NSApp, open: pendingURLs); pendingURLs = [] }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -40,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Links opened from other apps (and `open -a Ufolio url`) open in a new tab of the front window.
     func application(_ application: NSApplication, open urls: [URL]) {
+        guard launched else { pendingURLs += urls; return }   // opened once launch has finished
         guard let front = windows.first(where: { $0.window?.isMainWindow == true }) ?? windows.last else {
             let controller = BrowserWindowController(open: urls)
             controller.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
@@ -48,6 +58,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         for url in urls { front.openTab(url, select: true) }
+    }
+
+    /// Short of memory: every window keeps only its last few tabs awake.
+    private func watchMemory() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                let critical = source.data.contains(.critical)
+                self?.windows.forEach { $0.memoryPressure(critical: critical) }
+            }
+        }
+        source.resume()
+        memoryWatch = source
     }
 
     @objc func newWindow(_ sender: Any?) {

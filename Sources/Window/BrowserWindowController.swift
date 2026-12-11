@@ -83,6 +83,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil) {
         let id = tabs.open(url, after: tabs.selectedID, select: select, now: Date())
+        if url != nil, configuration == nil,
+           TabSleepPolicy.opensAsleep(selected: select, liveCount: container.webViews.count) {
+            tabs.markSuspended([id])   // loads when first selected
+            reloadTabBar()
+            return
+        }
         let webView = makeWebView(for: id, configuration: configuration)
         if let url { webView.load(URLRequest(url: url)) }
         if select { self.select(id) } else { reloadTabBar() }
@@ -220,22 +226,32 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Lets go of the web views of tabs nobody has looked at for a while (Settings › Memory Saver
     /// and its minutes, as in Ufolio2). The tab keeps its place, title and scroll position.
     func sleepIdleTabs() {
-        guard UserDefaults.standard.bool(forKey: Prefs.memorySaver) else { return }
-        let minutes = max(1, UserDefaults.standard.double(forKey: Prefs.tabSleepMinutes))
-        let ids = tabs.suspendCandidates(now: Date(), keepRecent: 10, idleAfter: minutes * 60)
-        for id in ids {
-            guard let webView = container.webView(for: id) else { continue }
+        guard let idle = TabSleepPolicy.idleAfter(minutes: UserDefaults.standard.double(forKey: Prefs.tabSleepMinutes)) else { return }
+        sleepTabs(keepRecent: TabSleepPolicy.keepRecent, idleAfter: idle)
+    }
+
+    /// The Mac is short of memory: only the last few tabs stay awake (as Ufolio2 did).
+    func memoryPressure(critical: Bool) {
+        let rule = TabSleepPolicy.underPressure(critical: critical)
+        sleepTabs(keepRecent: rule.keepRecent, idleAfter: rule.idleAfter)
+    }
+
+    func sleepTabs(keepRecent: Int, idleAfter: TimeInterval) {
+        for id in tabs.suspendCandidates(now: Date(), keepRecent: keepRecent, idleAfter: idleAfter) {
+            guard let webView = container.webView(for: id) else { tabs.markSuspended([id]); continue }
             if (webView.value(forKey: "_isPlayingAudio") as? Bool) == true { continue }   // keep music playing
             webView.evaluateJavaScript("window.scrollY") { [weak self] y, _ in
-                MainActor.assumeIsolated {
-                    guard let self, self.tabs.selectedID != id else { return }
-                    self.tabs.update(id) { $0.scrollY = (y as? Double) ?? 0 }
-                    self.tabs.markSuspended([id])
-                    self.observations[id] = nil
-                    self.container.remove(id)
-                }
+                MainActor.assumeIsolated { self?.putToSleep(id, scrollY: (y as? Double) ?? 0) }
             }
         }
+    }
+
+    private func putToSleep(_ id: TabID, scrollY: Double) {
+        guard tabs.selectedID != id, container.webView(for: id) != nil else { return }
+        tabs.update(id) { $0.scrollY = scrollY }
+        tabs.markSuspended([id])
+        observations[id] = nil
+        container.remove(id)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -260,7 +276,12 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if let id = container.webViews.first(where: { $0.value === webView })?.key { closeTab(id) }
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+    /// A page's process ended (often macOS reclaiming memory): the tab in front reloads; a background
+    /// tab goes to sleep instead, so memory pressure doesn't bring every page straight back.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard let id = tabID(of: webView), id != tabs.selectedID else { webView.reload(); return }
+        putToSleep(id, scrollY: tabs.tabs.first { $0.id == id }?.scrollY ?? 0)
+    }
 
     func tabID(of webView: WKWebView) -> TabID? { container.webViews.first { $0.value === webView }?.key }
 

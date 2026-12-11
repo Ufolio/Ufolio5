@@ -12,6 +12,7 @@ final class TabBar: NSView {
     private let strip = FlippedView()
     private var buttons: [TabID: TabButton] = [:]
     private var order: [TabID] = []
+    private var lastSelected: TabID?
     private let minWidth: CGFloat = 120, maxWidth: CGFloat = 260, height: CGFloat = 30
 
     override init(frame: NSRect) {
@@ -30,8 +31,8 @@ final class TabBar: NSView {
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: height + 6) }
 
     func reload(_ tabs: [TabState], selected: TabID?) {
-        let ids = tabs.map(\.id)
-        for (id, button) in buttons where !ids.contains(id) { button.removeFromSuperview(); buttons[id] = nil }
+        let ids = tabs.map(\.id), idSet = Set(ids)
+        for (id, button) in buttons where !idSet.contains(id) { button.removeFromSuperview(); buttons[id] = nil }
         for tab in tabs {
             let button = buttons[tab.id] ?? {
                 let b = TabButton(id: tab.id)
@@ -44,9 +45,15 @@ final class TabBar: NSView {
             button.update(title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title,
                           selected: tab.id == selected)
         }
+        let orderChanged = order != ids
         order = ids
-        needsLayout = true
-        if let selected, let b = buttons[selected] { layoutSubtreeIfNeeded(); strip.scrollToVisible(b.frame) }
+        if orderChanged { needsLayout = true }
+        // Only when the selection moves: a title changing in another tab mustn't pull the strip back.
+        if selected != lastSelected, let selected, let b = buttons[selected] {
+            if orderChanged { layoutSubtreeIfNeeded() }
+            strip.scrollToVisible(b.frame)
+        }
+        lastSelected = selected
     }
 
     override func layout() {
