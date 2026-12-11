@@ -240,7 +240,9 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func preload(_ target: URL?, size: NSSize) {
         guard Self.enabled, let target, ["http", "https"].contains(target.scheme?.lowercased() ?? ""),
-              !PageRules.hasSideEffects(target) else { discard(); return }
+              !PageRules.hasSideEffects(target),
+              // Never ahead of a warning you'd be shown: look-alike sites and plain HTTP.
+              target.scheme?.lowercased() == "https", Lookalike.check(host: target.host ?? "") == nil else { discard(); return }
         if let url, PageRules.same(url, target) { return }
         discard()
         let webView = WebViewFactory.make()

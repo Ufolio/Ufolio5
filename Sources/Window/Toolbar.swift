@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 extension NSToolbarItem.Identifier {
     static let backForward = Self("backForward")
@@ -38,7 +39,7 @@ extension BrowserWindowController: NSToolbarDelegate {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield] + (ExtensionStore.shared.installed.isEmpty ? [] : [.extensions]) + [.share, .newTab]
+        [.backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .extensions, .share, .newTab]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.toggleSidebar, .sidebarTrackingSeparator]
@@ -78,6 +79,10 @@ extension BrowserWindowController: NSToolbarDelegate {
             item.label = "Extensions"
             item.toolTip = "Extensions"
             extensionsButtonView = button
+            // Shown once you have an extension (straight away when you add your first).
+            item.isHidden = ExtensionStore.shared.installed.isEmpty
+            extensionsWatch = ExtensionStore.shared.$installed.receive(on: DispatchQueue.main)
+                .sink { [weak item] list in item?.isHidden = list.isEmpty }
             return item
         case .newTab:
             return symbolItem(id.rawValue, "plus", "New Tab", #selector(newTab(_:)))

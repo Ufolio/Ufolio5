@@ -90,6 +90,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
             try controller.load(context)
             contexts[record.id] = context
             for window in windows {
+                window.rebuildForExtensions()
                 if announced.contains(ObjectIdentifier(window)) {
                     for tab in window.tabs.tabs { controller.didOpenTab(window.extensionTab(tab.id)) }
                 } else {
@@ -290,7 +291,11 @@ extension ExtensionTab: WKWebExtensionTab {
             completionHandler(ExtensionError("That address can’t be opened by an extension."))
             return
         }
-        if let window { window.select(id); window.webView(for: id)?.load(URLRequest(url: url)) }
+        // tabs.update loads in place; only a sleeping tab is woken (selected) to load.
+        if let window {
+            if window.webView(for: id) == nil { window.select(id) }
+            window.webView(for: id)?.load(URLRequest(url: url))
+        }
         completionHandler(nil)
     }
     func reload(fromOrigin: Bool, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {

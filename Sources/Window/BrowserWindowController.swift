@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import WebKit
 
@@ -102,8 +103,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         extensionTabs[id] = tab
         return tab
     }
+    /// Pages made before your first extension can't run extensions (WebKit fixes that when a
+    /// page is made): background tabs go to sleep and wake ready, the tab in front reloads.
+    func rebuildForExtensions() {
+        guard #available(macOS 15.4, *) else { return }
+        for (id, webView) in container.webViews where webView.configuration.webExtensionController == nil {
+            if id != tabs.selectedID {
+                if floatingTab != id { putToSleep(id, scrollY: 0) }
+                continue
+            }
+            let url = webView.url
+            observations[id] = nil
+            container.remove(id)
+            let fresh = makeWebView(for: id, configuration: nil)
+            if let url { fresh.load(URLRequest(url: url)) }
+            container.show(id)
+        }
+    }
     /// The toolbar's Extensions button (pop-ups open under it).
     var extensionsButtonView: NSView?
+    var extensionsWatch: AnyCancellable?
     required init?(coder: NSCoder) { fatalError() }
 
     // MARK: Tabs
@@ -114,14 +133,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil) -> TabID {
         let id = tabs.open(url, after: tabs.selectedID, select: select, now: Date())
-        defer { ExtensionEvents.tabOpened(id, in: self) }
         if url != nil, configuration == nil,
            TabSleepPolicy.opensAsleep(selected: select, liveCount: container.webViews.count) {
             tabs.markSuspended([id])   // loads when first selected
+            ExtensionEvents.tabOpened(id, in: self)
             reloadTabBar()
             return id
         }
         let webView = makeWebView(for: id, configuration: configuration)
+        ExtensionEvents.tabOpened(id, in: self)
         if let url { webView.load(URLRequest(url: url)) }
         if select { self.select(id) } else { reloadTabBar() }
         if url == nil && select { focusAddressField() }
@@ -266,7 +286,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func go(to text: String) {
         suggestions.hide()
         guard let url = AddressInput.resolve(text, search: Prefs.searchURL(for:)) else { return }
-        if let id = tabs.selectedID, let ready = headStart.take(url) {   // Head Start already loaded it
+        // Head Start already loaded it: it takes the place of an empty tab. A tab showing a page
+        // loads it itself (so Back still works), from the cache Head Start just filled.
+        let ready = (selectedWebView?.url == nil || selectedWebView?.backForwardList.currentItem == nil) ? headStart.take(url) : nil
+        if ready == nil { headStart.discard() }
+        if let id = tabs.selectedID, let ready {
             adopt(ready, for: id)
             window?.makeFirstResponder(ready)
         } else if let webView = selectedWebView {
@@ -298,16 +322,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// You switched away from a tab: its video floats (Picture in Picture), or its sound and
     /// video pause, as Settings say.
     private func leftTab(_ id: TabID, _ webView: WKWebView) {
-        if Prefs.bool(Prefs.autoPictureInPicture) { floatIfPlaying(id, webView) }
-        if Prefs.bool(Prefs.pauseBackgroundMedia), floatingTab != id { webView.pauseAllMediaPlayback(completionHandler: nil) }
+        let pause = Prefs.bool(Prefs.pauseBackgroundMedia)
+        let pauseNow = { [weak webView] in if pause { webView?.pauseAllMediaPlayback(completionHandler: nil) } }
+        // Pausing waits for the Picture in Picture check: a paused video would float frozen.
+        if Prefs.bool(Prefs.autoPictureInPicture) { floatIfPlaying(id, webView, otherwise: pauseNow) } else { pauseNow() }
     }
 
-    func floatIfPlaying(_ id: TabID, _ webView: WKWebView) {
-        guard WebKitExtras.canPictureInPicture(webView), !WebKitExtras.isPictureInPictureActive(webView) else { return }
+    func floatIfPlaying(_ id: TabID, _ webView: WKWebView, otherwise: @escaping @MainActor () -> Void = {}) {
+        guard WebKitExtras.canPictureInPicture(webView), !WebKitExtras.isPictureInPictureActive(webView) else {
+            if !WebKitExtras.isPictureInPictureActive(webView) { otherwise() }
+            return
+        }
         let playing = "return Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && v.readyState > 2 && v.offsetWidth > 150);"
         webView.callAsyncJavaScript(playing, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
             MainActor.assumeIsolated {
-                guard let self, let webView, case .success(let value) = result, (value as? Bool) == true else { return }
+                guard let self, let webView, case .success(let value) = result, (value as? Bool) == true else { otherwise(); return }
                 WebKitExtras.togglePictureInPicture(webView)
                 self.floatingTab = id
             }
@@ -355,7 +384,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func putToSleep(_ id: TabID, scrollY: Double) {
-        guard tabs.selectedID != id, container.webView(for: id) != nil else { return }
+        guard tabs.selectedID != id, floatingTab != id, container.webView(for: id) != nil else { return }
         tabs.update(id) { $0.scrollY = scrollY }
         tabs.markSuspended([id])
         observations[id] = nil
@@ -430,7 +459,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                      remember: { Lookalike.allow(site) })
                 return
             }
-            if scheme == "http", Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site), !AddressInput.isLocal(url.host ?? "") {
+            let upgraded = Prefs.bool(Prefs.httpsUpgrade) && !ContentBlocker.shared.isInsecureAllowed(url.host ?? "")
+            if scheme == "http", !upgraded, Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site), !AddressInput.isLocal(url.host ?? "") {
                 decisionHandler(.cancel, preferences)
                 warn(webView, url: url, site: site, title: "This website isn’t secure",
                      detail: "\(url.host ?? site) doesn’t use an encrypted connection, so others on your network could see or change what you send it.", remember: nil)
