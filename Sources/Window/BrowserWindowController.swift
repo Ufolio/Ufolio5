@@ -19,6 +19,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }()
     private var layout: TabLayout?
     private var defaultsObserver: NSObjectProtocol?
+    private var sleepTimer: Timer?
+    private var pendingScroll: [TabID: Double] = [:]
     var onClose: (BrowserWindowController) -> Void = { _ in }
 
     let addressField = NSTextField()
@@ -65,6 +67,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()) }
         }
         for url in urls { openTab(url, select: true) }
+        sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.sleepIdleTabs() }
+        }
+        sleepTimer?.tolerance = 10
         window.center()
         window.setFrameAutosaveName("BrowserWindow")
     }
@@ -94,9 +100,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func select(_ id: TabID) {
         tabs.select(id, now: Date())
-        if container.webView(for: id) == nil {   // a suspended tab comes back
+        if container.webView(for: id) == nil {   // a sleeping tab wakes
             let webView = makeWebView(for: id, configuration: nil)
-            if let url = tabs.tabs.first(where: { $0.id == id })?.url { webView.load(URLRequest(url: url)) }
+            if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
+                if tab.scrollY > 0 { pendingScroll[id] = tab.scrollY }
+                webView.load(URLRequest(url: url))
+            }
         }
         container.show(id)
         reloadTabBar()
@@ -105,8 +114,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func closeTab(_ id: TabID) {
-        container.remove(id)
         observations[id] = nil
+        container.remove(id)
         blockCounts[id] = nil
         if let next = tabs.close(id) { select(next) } else { window?.close() }
     }
@@ -208,13 +217,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Window
 
+    /// Lets go of the web views of tabs nobody has looked at for a while (Settings › Memory Saver
+    /// and its minutes, as in Ufolio2). The tab keeps its place, title and scroll position.
+    func sleepIdleTabs() {
+        guard UserDefaults.standard.bool(forKey: Prefs.memorySaver) else { return }
+        let minutes = max(1, UserDefaults.standard.double(forKey: Prefs.tabSleepMinutes))
+        let ids = tabs.suspendCandidates(now: Date(), keepRecent: 10, idleAfter: minutes * 60)
+        for id in ids {
+            guard let webView = container.webView(for: id) else { continue }
+            if (webView.value(forKey: "_isPlayingAudio") as? Bool) == true { continue }   // keep music playing
+            webView.evaluateJavaScript("window.scrollY") { [weak self] y, _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.tabs.selectedID != id else { return }
+                    self.tabs.update(id) { $0.scrollY = (y as? Double) ?? 0 }
+                    self.tabs.markSuspended([id])
+                    self.observations[id] = nil
+                    self.container.remove(id)
+                }
+            }
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        sleepTimer?.invalidate()
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if layout == .side, !sidebarItem.isCollapsed {
             UserDefaults.standard.set(Double(sidebar.view.frame.width), forKey: Prefs.sideTabsWidth)
         }
-        for tab in tabs.tabs { container.remove(tab.id) }
         observations.removeAll()
+        for tab in tabs.tabs { container.remove(tab.id) }
         onClose(self)
     }
 }
@@ -246,6 +277,12 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         let scriptsBlocked = siteOn && ShieldSettings.shared.effective(for: scriptHost).scripts == .blockAll
         preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !scriptsBlocked
         decisionHandler(.allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let id = tabID(of: webView), let y = pendingScroll.removeValue(forKey: id) {
+            webView.evaluateJavaScript("window.scrollTo(0, \(y))") { _, _ in }
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

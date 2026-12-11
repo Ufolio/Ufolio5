@@ -11,6 +11,8 @@ struct TabState: Codable, Equatable {
     var title: String
     var lastSelected: Date
     var isSuspended: Bool
+    /// Where the page was scrolled to when it was put to sleep, to put it back on waking.
+    var scrollY: Double = 0
 }
 
 /// The tabs of one window, in order, and which one is selected. No views: the window reads it.

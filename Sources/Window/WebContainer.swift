@@ -27,7 +27,13 @@ final class WebContainer: NSView {
     func remove(_ id: TabID) {
         guard let webView = webViews.removeValue(forKey: id) else { return }
         if webView === shown { shown = nil }
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
         webView.stopLoading()
         webView.removeFromSuperview()
+        // End the page now, as Safari does when a tab closes, so WebKit never keeps a page whose
+        // view has gone (with 250 tabs, a GPU restart then crashed resetting such a page).
+        let close = NSSelectorFromString("_close")
+        if webView.responds(to: close) { webView.perform(close) }
     }
 }

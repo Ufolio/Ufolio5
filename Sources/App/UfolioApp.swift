@@ -23,6 +23,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         YouTubeAds.startUpdates()
         RemoteRules.shared.startUpdates()   // Force Field's rules pack from GitHub
         NSApp.mainMenu = MainMenu.make()
+        #if UFOLIO_TESTS
+        if let i = CommandLine.arguments.firstIndex(of: "--measure-scroll"), i + 1 < CommandLine.arguments.count,
+           let url = URL(string: CommandLine.arguments[i + 1]) {
+            measureScroll(url)
+            return
+        }
+        #endif
         newWindow(nil)
     }
 
@@ -51,4 +58,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showSettings(_ sender: Any?) { SettingsWindow.show() }
+
+    #if UFOLIO_TESTS
+    /// For scripts/measure-scroll.sh: loads the page in a visible window, scrolls it smoothly
+    /// down and back for 20 seconds (as a trackpad would, one step a frame), then quits.
+    private func measureScroll(_ url: URL) {
+        let controller = BrowserWindowController(open: [url])
+        windows.append(controller)
+        controller.showWindow(nil)
+        NSApp.activate()
+        let scroller = """
+            (() => { let dir = 1; const step = () => {
+              window.scrollBy(0, 8 * dir);
+              if (window.scrollY + innerHeight >= document.body.scrollHeight - 2) dir = -1;
+              if (window.scrollY <= 0) dir = 1;
+              requestAnimationFrame(step); }; requestAnimationFrame(step); })();
+            """
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            controller.selectedWebView?.evaluateJavaScript(scroller) { _, _ in }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 26) { NSApp.terminate(nil) }
+    }
+    #endif
 }
