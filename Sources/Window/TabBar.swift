@@ -30,6 +30,11 @@ final class TabBar: NSView {
 
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: height + 6) }
 
+    /// One tab's title or address changed: only its button.
+    func refresh(_ tab: TabState, selected: Bool) {
+        buttons[tab.id]?.update(title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, selected: selected)
+    }
+
     func reload(_ tabs: [TabState], selected: TabID?) {
         let ids = tabs.map(\.id), idSet = Set(ids)
         for (id, button) in buttons where !idSet.contains(id) { button.removeFromSuperview(); buttons[id] = nil }
@@ -97,8 +102,10 @@ final class TabButton: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     func update(title: String, selected: Bool) {
-        button.title = title
-        button.toolTip = title
+        if button.title != title {   // setting the same title still redrew the button
+            button.title = title
+            button.toolTip = title
+        }
         guard selected != self.selected || button.bezelStyle == .rounded else { return }
         self.selected = selected
         if selected {

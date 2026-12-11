@@ -105,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 let critical = source.data.contains(.critical)
                 self?.windows.forEach { $0.memoryPressure(critical: critical) }
+                // Critical: WebKit's in-memory cache of images and files goes too (pages reload them from disk).
+                if critical { WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) {} }
             }
         }
         source.resume()

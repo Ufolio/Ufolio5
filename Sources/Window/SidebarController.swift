@@ -30,6 +30,14 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         view = scroll
     }
 
+    /// One tab's title or address changed: only its row.
+    func refresh(_ tab: TabState) {
+        guard let row = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs[row] = tab
+        (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow)?
+            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title)
+    }
+
     func reload(_ tabs: [TabState], selected: TabID?) {
         self.tabs = tabs
         reloading = true
@@ -107,6 +115,7 @@ final class TabRow: NSTableCellView {
 
     func configure(id: TabID, title: String) {
         self.id = id
+        guard self.title.stringValue != title else { return }
         self.title.stringValue = title
         toolTip = title
     }

@@ -218,18 +218,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         observations[id] = [
             webView.observe(\.title) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
             webView.observe(\.url) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
-            webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshChrome() } },
-            webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { self?.refreshChrome() } },
+            // Back and Forward only follow the tab in front.
+            webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
+            webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
         ]
     }
 
     private func pageChanged(_ id: TabID, _ webView: WKWebView) {
         if let url = webView.url, let title = webView.title { HistoryStore.shared.updateTitle(url, title: title) }
+        let before = tabs.tabs.first { $0.id == id }
         tabs.update(id) {
             if let url = webView.url { $0.url = url }
             $0.title = webView.title ?? ""
         }
-        reloadTabBar()
+        let after = tabs.tabs.first { $0.id == id }
+        guard after?.title != before?.title || after?.url != before?.url else { return }   // KVO fires with nothing new
+        // Only this tab's button or row is redrawn (redrawing all of them for one title cost
+        // real CPU with hundreds of tabs and a chat site changing its title every few seconds).
+        if let after { if layout == .side { sidebar.refresh(after) } else { tabBar.refresh(after, selected: id == tabs.selectedID) } }
         if id == tabs.selectedID { refreshChrome() }
         ExtensionEvents.tabChanged(id, in: self)
     }
@@ -374,6 +380,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// The Mac is short of memory: only the last few tabs stay awake (as Ufolio2 did).
     func memoryPressure(critical: Bool) {
+        headStart.discard()   // a page loaded ahead is the first thing to go
         guard Prefs.bool(Prefs.freeMemoryAutomatically) else { return }
         let rule = TabSleepPolicy.underPressure(critical: critical)
         sleepTabs(keepRecent: rule.keepRecent, idleAfter: rule.idleAfter)
