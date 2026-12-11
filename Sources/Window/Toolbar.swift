@@ -59,12 +59,33 @@ extension BrowserWindowController: NSToolbarDelegate {
             return group
         case .address:
             let item = NSToolbarItem(itemIdentifier: id)
-            item.view = addressField
+            // macOS 26: the field sits in a glass capsule the height of the toolbar's other
+            // buttons, as Safari's does. macOS 15: the standard rounded field.
+            var shape: NSView = addressField
+            if #available(macOS 26.0, *) {
+                addressField.isBezeled = false
+                addressField.drawsBackground = false
+                addressField.translatesAutoresizingMaskIntoConstraints = false
+                let holder = NSView()
+                holder.addSubview(addressField)
+                let glass = NSGlassEffectView()
+                glass.contentView = holder
+                glass.cornerRadius = 17
+                NSLayoutConstraint.activate([
+                    addressField.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 14),
+                    addressField.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -14),
+                    addressField.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+                    glass.heightAnchor.constraint(equalToConstant: 34),
+                ])
+                shape = glass
+            }
+            suggestions.anchor = shape
+            item.view = shape
             item.label = "Address"
             item.visibilityPriority = .high
-            addressField.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
-            addressField.widthAnchor.constraint(lessThanOrEqualToConstant: 720).isActive = true
-            let preferred = addressField.widthAnchor.constraint(equalToConstant: 560)
+            shape.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
+            shape.widthAnchor.constraint(lessThanOrEqualToConstant: 720).isActive = true
+            let preferred = shape.widthAnchor.constraint(equalToConstant: 560)
             preferred.priority = .defaultLow
             preferred.isActive = true
             return item

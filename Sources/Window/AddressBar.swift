@@ -55,6 +55,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     private var typed = ""
     private var fetch: Task<Void, Never>?
     private weak var field: NSTextField?
+    /// What the list lines up under (the field's capsule).
+    weak var anchor: NSView?
     /// Opens what was picked (the controller resolves it like typed text).
     var onPick: (String) -> Void = { _ in }
     /// Head Start: load this page ahead, or nil to stop.
@@ -168,8 +170,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         items = list
         table.reloadData()
         if let picked, let row = items.firstIndex(of: picked) { table.selectRowIndexes([row], byExtendingSelection: false) }
-        guard let field, let window = field.window else { return }
-        let rect = window.convertToScreen(field.convert(field.bounds, to: nil))
+        guard let shape = anchor ?? field, let window = shape.window else { return }
+        let rect = window.convertToScreen(shape.convert(shape.bounds, to: nil))
         let height = CGFloat(items.count) * (table.rowHeight + 2) + 8
         panel.setFrame(NSRect(x: rect.minX, y: rect.minY - height - 6, width: rect.width, height: height), display: true)
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }

@@ -1,0 +1,86 @@
+import AppKit
+import WebKit
+
+/// Site icons for tabs: one small picture per site, kept in memory only (a few KB each, at most
+/// 300 sites), fetched without cookies so a site can't use its icon to follow you.
+@MainActor
+final class Favicons {
+    static let shared = Favicons()
+
+    private let cache = NSCache<NSString, NSImage>()
+    private var missing: Set<String> = []
+    private var loading: Set<String> = []
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.timeoutIntervalForRequest = 8
+        return URLSession(configuration: config)
+    }()
+
+    private init() { cache.countLimit = 300 }
+
+    /// The placeholder: a plain globe, as Safari shows for a site without an icon.
+    static let placeholder: NSImage = {
+        let image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)!
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))!
+        image.isTemplate = true
+        return image
+    }()
+
+    private static func key(_ url: URL?) -> String? {
+        guard let host = url?.host?.lowercased(), ["http", "https"].contains(url?.scheme?.lowercased() ?? "") else { return nil }
+        return host
+    }
+
+    func icon(for url: URL?) -> NSImage? { Self.key(url).flatMap { cache.object(forKey: $0 as NSString) } }
+
+    /// After a page loads: its icon, if this site's isn't known yet. `done` runs when one arrives.
+    func load(from webView: WKWebView, done: @escaping @MainActor () -> Void) {
+        guard let pageURL = webView.url, let key = Self.key(pageURL), cache.object(forKey: key as NSString) == nil,
+              !missing.contains(key), loading.insert(key).inserted else { return }
+        // The page's own icon (the one nearest 32 pixels), else the site's /favicon.ico.
+        let script = """
+        // Only icons meant for now (sites give separate light and dark icons with media queries).
+        const links = [...document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]')]
+            .filter(l => !l.media || matchMedia(l.media).matches);
+        const size = l => { const m = (l.sizes && l.sizes.value || '').match(/(\\d+)x/); return m ? +m[1] : (l.rel.includes('apple') ? 180 : 16); };
+        const svg = l => (l.type || '').includes('svg') || /\\.svg(\\?|$)/.test(l.href);
+        links.sort((a, b) => Math.abs(size(a) - 32) - Math.abs(size(b) - 32));
+        const best = links.find(l => !svg(l)) || links[0];
+        return best ? best.href : null;
+        """
+        webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let href = (try? result.get()) as? String
+                let fallback = URL(string: "/favicon.ico", relativeTo: pageURL)?.absoluteURL
+                guard let target = href.flatMap(URL.init(string:)) ?? fallback,
+                      ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { self.loading.remove(key); return }
+                Task { @MainActor in
+                    let image = await self.fetch(target)
+                    self.loading.remove(key)
+                    if let image { self.cache.setObject(image, forKey: key as NSString); done() } else { self.missing.insert(key) }
+                }
+            }
+        }
+    }
+
+    /// Downloads and shrinks it to 32×32 pixels (16 points at 2x), so hundreds of tabs cost almost nothing.
+    private func fetch(_ url: URL) async -> NSImage? {
+        guard let (data, response) = try? await session.data(from: url), data.count < 1_000_000,
+              (response as? HTTPURLResponse)?.statusCode == 200, let source = NSImage(data: data), source.isValid else { return nil }
+        let side = 32
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSGraphicsContext.current?.imageInterpolation = .high
+        source.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: NSSize(width: 16, height: 16))
+        image.addRepresentation(rep)
+        return image
+    }
+}

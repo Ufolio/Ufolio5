@@ -35,7 +35,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         guard let row = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs[row] = tab
         (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow)?
-            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title)
+            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url))
     }
 
     func reload(_ tabs: [TabState], selected: TabID?) {
@@ -55,7 +55,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: .init("TabRow"), owner: nil) as? TabRow ?? TabRow()
         let tab = tabs[row]
-        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title)
+        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url))
         cell.onClose = { [weak self] in self?.onClose($0) }
         return cell
     }
@@ -89,6 +89,7 @@ final class TabRow: NSTableCellView {
     var onClose: (TabID) -> Void = { _ in }
     private var id: TabID?
     private let title = NSTextField(labelWithString: "")
+    private let icon = NSImageView()
     private let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab")!, target: nil, action: nil)
     private var tracking: NSTrackingArea?
 
@@ -100,10 +101,18 @@ final class TabRow: NSTableCellView {
         close.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
         close.target = self; close.action = #selector(closeTab)
         close.isHidden = true
-        for v in [title, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.contentTintColor = .secondaryLabelColor
+        for v in [icon, title, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         textField = title
+        imageView = icon
+        // As Finder's sidebar: a 16-point icon, 6 points before the name.
         NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             close.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
             close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
@@ -113,8 +122,10 @@ final class TabRow: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(id: TabID, title: String) {
+    func configure(id: TabID, title: String, icon image: NSImage?) {
         self.id = id
+        let shown = image ?? Favicons.placeholder
+        if icon.image !== shown { icon.image = shown }
         guard self.title.stringValue != title else { return }
         self.title.stringValue = title
         toolTip = title

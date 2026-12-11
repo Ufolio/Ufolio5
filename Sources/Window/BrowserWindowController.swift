@@ -252,6 +252,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         tabBarAccessory.isHidden = vertical
         sidebarItem.isCollapsed = !vertical
         container.isCard = vertical
+        // The card makes its own edge: no line under the toolbar across the sidebar.
+        window?.titlebarSeparatorStyle = vertical ? .none : .automatic
         if let toolbar = window?.toolbar {
             let hasToggle = toolbar.items.first?.itemIdentifier == .toggleSidebar
             if vertical && !hasToggle {
@@ -521,6 +523,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Favicons.shared.load(from: webView) { [weak self, weak webView] in   // its tab shows it once it arrives
+            guard let self, let webView, let id = self.tabID(of: webView), let tab = self.tabs.tabs.first(where: { $0.id == id }) else { return }
+            if self.layout == .side { self.sidebar.refresh(tab) } else { self.tabBar.refresh(tab, selected: id == self.tabs.selectedID) }
+        }
         if let id = tabID(of: webView), let y = pendingScroll.removeValue(forKey: id) {
             webView.evaluateJavaScript("window.scrollTo(0, \(y))") { _, _ in }
         }

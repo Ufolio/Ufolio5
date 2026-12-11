@@ -23,8 +23,24 @@ final class WebContainer: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// The card's corners follow the window's (concentric, as Apple's own inset content does):
+    /// the window's radius less the margin between them.
+    static let margin: CGFloat = 8
+    private var cardRadius: CGFloat {
+        var windowRadius: CGFloat = 10   // macOS 15
+        if #available(macOS 26.0, *) { windowRadius = 26 }
+        if let window, window.responds(to: NSSelectorFromString("_cornerRadius")),
+           let r = window.value(forKey: "_cornerRadius") as? CGFloat, r > 0 { windowRadius = r }
+        return max(windowRadius - Self.margin, 6)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        styleFrame()
+    }
+
     private func styleFrame() {
-        frameView.layer?.cornerRadius = isCard ? 12 : 0
+        frameView.layer?.cornerRadius = isCard ? cardRadius : 0
         frameView.layer?.borderWidth = isCard ? 1 : 0
         frameView.layer?.borderColor = NSColor.separatorColor.cgColor
     }
@@ -38,7 +54,7 @@ final class WebContainer: NSView {
         super.layout()
         // Card: below the toolbar, a small margin on the other sides (the window shows round it).
         frameView.frame = isCard
-            ? NSRect(x: 0, y: 8, width: bounds.width - 8, height: bounds.height - safeAreaInsets.top - 8)
+            ? NSRect(x: 0, y: Self.margin, width: bounds.width - Self.margin, height: bounds.height - safeAreaInsets.top - Self.margin)
             : bounds
     }
 

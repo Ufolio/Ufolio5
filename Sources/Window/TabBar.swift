@@ -32,7 +32,8 @@ final class TabBar: NSView {
 
     /// One tab's title or address changed: only its button.
     func refresh(_ tab: TabState, selected: Bool) {
-        buttons[tab.id]?.update(title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, selected: selected)
+        buttons[tab.id]?.update(title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, selected: selected,
+                                icon: Favicons.shared.icon(for: tab.url))
     }
 
     func reload(_ tabs: [TabState], selected: TabID?) {
@@ -48,7 +49,7 @@ final class TabBar: NSView {
                 return b
             }()
             button.update(title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title,
-                          selected: tab.id == selected)
+                          selected: tab.id == selected, icon: Favicons.shared.icon(for: tab.url))
         }
         let orderChanged = order != ids
         order = ids
@@ -92,6 +93,8 @@ final class TabButton: NSView {
         button.lineBreakMode = .byTruncatingTail
         button.font = .systemFont(ofSize: NSFont.smallSystemFontSize + 1)
         button.setButtonType(.momentaryChange)
+        button.imagePosition = .imageLeading
+        button.imageHugsTitle = true
         close.target = self; close.action = #selector(closeTab)
         close.isBordered = false
         close.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
@@ -101,7 +104,9 @@ final class TabButton: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(title: String, selected: Bool) {
+    func update(title: String, selected: Bool, icon: NSImage?) {
+        let shown = icon ?? Favicons.placeholder
+        if button.image !== shown { button.image = shown }
         if button.title != title {   // setting the same title still redrew the button
             button.title = title
             button.toolTip = title
