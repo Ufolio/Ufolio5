@@ -153,6 +153,11 @@ final class HistoryStore: ObservableObject {
         scheduleSave()
     }
 
+    /// Clear History for a time span (the last hour, today…): pages last visited since then.
+    func clear(since start: Date) {
+        remove(ids: Set(entries.values.filter { $0.lastVisit >= start }.map(\.id)))
+    }
+
     func clear() {
         clearedAt = Date()
         removals = [:]

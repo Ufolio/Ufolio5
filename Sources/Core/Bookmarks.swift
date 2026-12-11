@@ -31,9 +31,10 @@ final class BookmarkStore: ObservableObject {
     /// The bookmarks a new Ufolio starts with (as Ufolio2: Sync leaves them out when joining).
     static let starters: [(title: String, url: URL)] = [
         ("Google", URL(string: "https://www.google.com")!),
-        ("YouTube", URL(string: "https://www.youtube.com")!),
         ("Wikipedia", URL(string: "https://www.wikipedia.org")!),
         ("GitHub", URL(string: "https://github.com")!),
+        ("X", URL(string: "https://x.com")!),
+        ("Amazon", URL(string: "https://www.amazon.com")!),
     ]
 
     func add(url: URL, title: String, folder: String? = nil) {
@@ -42,8 +43,74 @@ final class BookmarkStore: ObservableObject {
         save()
     }
 
-    func remove(_ bookmark: Bookmark) {
-        items.removeAll { $0.id == bookmark.id }
+    func remove(_ bookmark: Bookmark) { remove(ids: [bookmark.id]) }
+
+    func remove(ids: Set<UUID>) {
+        items.removeAll { ids.contains($0.id) }
+        save()
+    }
+
+    // MARK: Editing (the History & Bookmarks window)
+
+    func update(_ id: UUID, title: String, url: URL) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        items[i].title = title
+        items[i].url = url
+        save()
+    }
+
+    func move(_ ids: Set<UUID>, toFolder folder: String?) {
+        for i in items.indices where ids.contains(items[i].id) { items[i].folder = folder }
+        if let folder { emptyFolders.removeAll { $0 == folder } }
+        save()
+    }
+
+    /// Drag to reorder within one folder (nil: not in a folder); the rest keep their places.
+    func reorder(in folder: String?, from source: IndexSet, to destination: Int) {
+        let slots = items.indices.filter { items[$0].folder == folder }
+        var group = slots.map { items[$0] }
+        let moving = source.sorted().map { group[$0] }
+        let before = source.filter { $0 < destination }.count
+        for index in source.sorted(by: >) { group.remove(at: index) }
+        group.insert(contentsOf: moving, at: min(destination - before, group.count))
+        for (slot, bookmark) in zip(slots, group) { items[slot] = bookmark }
+        save()
+    }
+
+    /// Folders, in the order they first appear, then empty ones you made.
+    var folders: [String] {
+        var seen: Set<String> = [], list: [String] = []
+        for f in items.compactMap(\.folder) + emptyFolders where seen.insert(f).inserted { list.append(f) }
+        return list
+    }
+
+    /// Folders with nothing in them yet: the bookmarks file (Ufolio2's) only knows folders through
+    /// the bookmarks in them, so these are kept beside it.
+    private(set) var emptyFolders: [String] {
+        get { file == nil ? memoryFolders : (UserDefaults.standard.stringArray(forKey: "bookmarks.emptyFolders") ?? []) }
+        set {
+            if file == nil { memoryFolders = newValue } else { UserDefaults.standard.set(newValue, forKey: "bookmarks.emptyFolders") }
+            objectWillChange.send()
+        }
+    }
+    private var memoryFolders: [String] = []
+
+    func addFolder(_ name: String) {
+        guard !name.isEmpty, !folders.contains(name) else { return }
+        emptyFolders.append(name)
+    }
+
+    func renameFolder(_ old: String, to new: String) {
+        guard !new.isEmpty, old != new else { return }
+        for i in items.indices where items[i].folder == old { items[i].folder = new }
+        emptyFolders = emptyFolders.map { $0 == old ? new : $0 }
+        save()
+    }
+
+    /// Removes the folder and the bookmarks in it.
+    func deleteFolder(_ name: String) {
+        items.removeAll { $0.folder == name }
+        emptyFolders.removeAll { $0 == name }
         save()
     }
 

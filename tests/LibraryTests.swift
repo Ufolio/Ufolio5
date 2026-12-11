@@ -1,0 +1,46 @@
+import Foundation
+
+func registerLibraryTests() {
+    func store(_ marks: [(String, String, String?)]) -> BookmarkStore {
+        let s = BookmarkStore(file: nil)
+        for (title, url, folder) in marks { s.add(url: URL(string: url)!, title: title, folder: folder) }
+        return s
+    }
+
+    test("bookmarks: edit a title and address") {
+        let s = store([("A", "https://a.com", nil)])
+        let id = s.items[0].id
+        s.update(id, title: "Alpha", url: URL(string: "https://alpha.com")!)
+        expect(s.items[0].title == "Alpha" && s.items[0].url.host == "alpha.com", "edited")
+    }
+    test("bookmarks: move to a folder and back") {
+        let s = store([("A", "https://a.com", nil), ("B", "https://b.com", nil)])
+        s.move([s.items[0].id], toFolder: "Work")
+        expect(s.items.first { $0.title == "A" }?.folder == "Work", "in Work")
+        expect(s.folders == ["Work"], "folders (\(s.folders))")
+        s.move([s.items.first { $0.title == "A" }!.id], toFolder: nil)
+        expect(s.items.allSatisfy { $0.folder == nil }, "back out")
+    }
+    test("bookmarks: reorder within a folder leaves others in place") {
+        let s = store([("A", "https://a.com", "F"), ("X", "https://x.com", nil), ("B", "https://b.com", "F"), ("C", "https://c.com", "F")])
+        s.reorder(in: "F", from: IndexSet(integer: 2), to: 0)   // C to the top of F
+        expect(s.items.filter { $0.folder == "F" }.map(\.title) == ["C", "A", "B"], "F order (\(s.items.map(\.title)))")
+        expect(s.items.filter { $0.folder == nil }.map(\.title) == ["X"], "X untouched")
+    }
+    test("bookmarks: new, renamed and deleted folders") {
+        let s = store([("A", "https://a.com", "Old")])
+        s.addFolder("Empty")
+        expect(s.folders.contains("Empty"), "empty folder listed")
+        s.renameFolder("Old", to: "New")
+        expect(s.items[0].folder == "New" && s.folders.contains("New") && !s.folders.contains("Old"), "renamed")
+        s.deleteFolder("New")
+        expect(s.items.isEmpty && !s.folders.contains("New"), "folder and its bookmarks gone")
+    }
+    test("history: clear the last hour only") {
+        let h = HistoryStore(file: nil)
+        h.record(URL(string: "https://old.com")!, title: "Old", at: Date(timeIntervalSinceNow: -7200))
+        h.record(URL(string: "https://new.com")!, title: "New", at: Date())
+        h.clear(since: Date(timeIntervalSinceNow: -3600))
+        expect(h.entries.values.map(\.title) == ["Old"], "only the old page left (\(h.entries.values.map(\.title)))")
+    }
+}

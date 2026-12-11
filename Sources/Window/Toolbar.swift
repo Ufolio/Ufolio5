@@ -77,8 +77,25 @@ extension BrowserWindowController: NSToolbarDelegate {
                 addressField.isBezeled = false
                 addressField.drawsBackground = false
                 addressField.translatesAutoresizingMaskIntoConstraints = false
+                addressField.focusRingType = .none   // the capsule shows the focus instead, as Safari's
                 let holder = NSView()
                 holder.addSubview(addressField)
+                // Focus: a soft accent ring round the whole capsule, not a box round the text.
+                let ring = NSView()
+                ring.wantsLayer = true
+                ring.layer?.cornerRadius = 17
+                ring.layer?.cornerCurve = .continuous
+                ring.layer?.borderWidth = 3
+                ring.isHidden = true
+                ring.translatesAutoresizingMaskIntoConstraints = false
+                holder.addSubview(ring)
+                addressField.onEditingChange = { [weak ring] editing in
+                    guard let ring else { return }
+                    ring.effectiveAppearance.performAsCurrentDrawingAppearance {
+                        ring.layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+                    }
+                    ring.isHidden = !editing
+                }
                 let glass = NSGlassEffectView()
                 glass.contentView = holder
                 glass.cornerRadius = 17
@@ -87,6 +104,10 @@ extension BrowserWindowController: NSToolbarDelegate {
                     addressField.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -14),
                     addressField.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
                     glass.heightAnchor.constraint(equalToConstant: 34),
+                    ring.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+                    ring.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+                    ring.topAnchor.constraint(equalTo: holder.topAnchor),
+                    ring.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
                 ])
                 shape = glass
             }

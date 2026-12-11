@@ -6,7 +6,9 @@ import WebKit
 final class AddressField: NSTextField {
     /// The page's full address (shown while editing).
     var fullAddress = "" { didSet { if !isEditing { showResting() } } }
-    private(set) var isEditing = false
+    private(set) var isEditing = false { didSet { if isEditing != oldValue { onEditingChange(isEditing) } } }
+    /// Typing starts or ends (the capsule shows its focus ring).
+    var onEditingChange: (Bool) -> Void = { _ in }
 
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
@@ -14,9 +16,18 @@ final class AddressField: NSTextField {
             isEditing = true
             alignment = .natural
             stringValue = fullAddress
-            currentEditor()?.selectAll(nil)
+            selectWholeAddress()
+            // Again once the click that focused the field has finished: the click put the caret
+            // where it landed, centred, instead of selecting the whole address on the left.
+            DispatchQueue.main.async { [weak self] in self?.selectWholeAddress() }
         }
         return ok
+    }
+
+    private func selectWholeAddress() {
+        guard let editor = currentEditor() as? NSTextView else { return }
+        editor.alignment = .natural
+        editor.selectAll(nil)
     }
 
     override func textDidEndEditing(_ notification: Notification) {
