@@ -115,6 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         memoryWatch = source
     }
 
+    @objc func showAllHistory(_ sender: Any?) { LibraryWindow.show(.history) }
+    @objc func showAllBookmarks(_ sender: Any?) { LibraryWindow.show(.favourites) }
     @objc func newWindow(_ sender: Any?) { openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)]) }
 
     @discardableResult

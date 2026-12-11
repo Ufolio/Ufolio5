@@ -213,6 +213,12 @@ extension BrowserWindowController {
     @objc func goBack(_ sender: Any?) { selectedWebView?.goBack() }
     @objc func goForward(_ sender: Any?) { selectedWebView?.goForward() }
     @objc func reloadPage(_ sender: Any?) { selectedWebView?.reload() }
+    /// Bookmarks › Add Bookmark (⌘D): the page goes in Favourites (move it from History & Bookmarks).
+    @objc func addBookmark(_ sender: Any?) {
+        guard let webView = selectedWebView, let url = webView.url, ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }
+        BookmarkStore.shared.add(url: url, title: webView.title?.isEmpty == false ? webView.title! : (url.host ?? url.absoluteString))
+    }
+
     @objc func newTab(_ sender: Any?) { openTab(Self.newPage(Prefs.newTabPage), select: true) }
     @objc func closeCurrentTab(_ sender: Any?) { if let id = tabs.selectedID { closeTab(id) } else { window?.close() } }
     @objc func openLocation(_ sender: Any?) { focusAddressField() }

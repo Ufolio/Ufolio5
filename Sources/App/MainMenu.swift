@@ -56,6 +56,13 @@ enum MainMenu {
         menu("History", [
             item("Back", #selector(BrowserWindowController.goBack(_:)), "["),
             item("Forward", #selector(BrowserWindowController.goForward(_:)), "]"),
+            .separator(),
+            item("Show All History", #selector(AppDelegate.showAllHistory(_:)), "y"),
+        ])
+        menu("Bookmarks", [
+            item("Add Bookmark", #selector(BrowserWindowController.addBookmark(_:)), "d"),
+            .separator(),
+            item("Show All Bookmarks", #selector(AppDelegate.showAllBookmarks(_:)), "b", [.command, .option]),
         ])
         var windowItems: [NSMenuItem] = [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
