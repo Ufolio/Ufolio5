@@ -74,7 +74,7 @@ final class ContentBlocker: ObservableObject {
          Prefs.autofillPasswords, Prefs.autofillCards, Prefs.autofillContact,
          Prefs.blockThirdPartyCookies, Prefs.httpsUpgrade, Prefs.globalPrivacyControl, Prefs.sessionTrackingGuard, Prefs.smoothText,
          Prefs.fingerprintProtection, Prefs.deAMP, Prefs.blockAnnoyances, Prefs.blockChatWidgets,
-         Prefs.blockPopups, Prefs.fraudWarning, Prefs.memorySaver]
+         Prefs.blockPopups, Prefs.fraudWarning]
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + Prefs.string(Prefs.blockingMode)
             + Prefs.string(Prefs.scriptPolicy) + Prefs.string(Prefs.fingerprintMode) + Prefs.string(Prefs.cookiePolicy)
             + Prefs.string(ShieldSettings.sitesKey) + Prefs.string(Prefs.styleSheet)

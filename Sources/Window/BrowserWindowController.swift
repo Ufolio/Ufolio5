@@ -33,6 +33,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var layout: TabLayout?
     private var defaultsObserver: NSObjectProtocol?
     private var sleepTimer: Timer?
+    /// When Light Sleep last freed each tab's memory (again only after you've been back to it).
+    private var lightSlept: [TabID: Date] = [:]
     private var pendingScroll: [TabID: Double] = [:]
     /// The last address each page was cleaned to, and when: a server sending you straight back to
     /// the tagged address isn't cleaned again (that would loop), but a later visit is.
@@ -771,8 +773,50 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// and its minutes, as in Ufolio2). The tab keeps its place, title and scroll position.
     func sleepIdleTabs() {
         closeUnseenTabs()
+        lightSleepIdleTabs()
         guard let idle = TabSleepPolicy.idleAfter(minutes: UserDefaults.standard.double(forKey: Prefs.tabSleepMinutes)) else { return }
         sleepTabs(keepRecent: TabSleepPolicy.keepRecent, idleAfter: idle)
+    }
+
+    /// Light Sleep (see LightSleep), checked each minute with tab sleeping.
+    private func lightSleepIdleTabs() {
+        guard Prefs.bool(Prefs.freeMemoryAutomatically) else { return }
+        let now = Date()
+        let candidates: [LightSleep.Tab<TabID>] = tabs.tabs.compactMap { tab in
+            guard !tab.isSuspended, let webView = container.webView(for: tab.id) else { return nil }
+            let busy = tab.id == tabs.selectedID || tab.id == floatingTab || webView.isLoading
+                || WebKitExtras.isPlayingAudio(webView) || WebKitExtras.isPictureInPictureActive(webView)
+            return .init(id: tab.id, idle: now.timeIntervalSince(tab.lastSelected), pid: WebKitExtras.processID(webView), busy: busy,
+                         releasedThisSpell: lightSlept[tab.id].map { $0 > tab.lastSelected } ?? false)
+        }
+        lightSlept = lightSlept.filter { id, _ in tabs.index(of: id) != nil }   // closed tabs forgotten
+        for id in LightSleep.due(candidates) {
+            guard let webView = container.webView(for: id) else { continue }
+            lightSlept[id] = now
+            WebKitExtras.releaseMemory(webView)
+        }
+    }
+
+    /// Memory Saver over its limit: this window's tabs that may sleep, with their page processes
+    /// and how long they've been idle. Never the tab in front, your few most recent tabs, the
+    /// floating one, or one playing sound or in Picture in Picture.
+    func memorySaverCandidates() -> [(id: TabID, pid: pid_t, idle: TimeInterval)] {
+        let now = Date()
+        return tabs.suspendCandidates(now: now, keepRecent: 3, idleAfter: 0).compactMap { id in
+            guard id != floatingTab, let webView = container.webView(for: id), let tab = tabs.tabs.first(where: { $0.id == id }),
+                  !WebKitExtras.isPlayingAudio(webView), !WebKitExtras.isPictureInPictureActive(webView) else { return nil }
+            return (id, WebKitExtras.processID(webView), now.timeIntervalSince(tab.lastSelected))
+        }
+    }
+
+    /// Puts these tabs to sleep now, each keeping its place on the page.
+    func sleepNow(_ ids: [TabID]) {
+        for id in ids {
+            guard let webView = container.webView(for: id) else { tabs.markSuspended([id]); continue }
+            webView.evaluateJavaScript("window.scrollY") { [weak self] y, _ in
+                MainActor.assumeIsolated { self?.putToSleep(id, scrollY: (y as? Double) ?? 0) }
+            }
+        }
     }
 
     /// Settings › Tabs › Automatically close tabs (checked each minute, with tab sleeping).
@@ -794,13 +838,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func sleepTabs(keepRecent: Int, idleAfter: TimeInterval) {
-        for id in tabs.suspendCandidates(now: Date(), keepRecent: keepRecent, idleAfter: idleAfter) {
-            guard let webView = container.webView(for: id) else { tabs.markSuspended([id]); continue }
-            if WebKitExtras.isPlayingAudio(webView) { continue }   // keep music playing
-            webView.evaluateJavaScript("window.scrollY") { [weak self] y, _ in
-                MainActor.assumeIsolated { self?.putToSleep(id, scrollY: (y as? Double) ?? 0) }
-            }
-        }
+        sleepNow(tabs.suspendCandidates(now: Date(), keepRecent: keepRecent, idleAfter: idleAfter).filter { id in
+            container.webView(for: id).map { !WebKitExtras.isPlayingAudio($0) } ?? true   // keep music playing
+        })
     }
 
     private func putToSleep(_ id: TabID, scrollY: Double) {

@@ -331,6 +331,8 @@ struct PerformancePane: View {
     @AppStorage(Prefs.pauseBackgroundMedia) private var pauseMedia = false
     @AppStorage(Prefs.tabSleepMinutes) private var tabSleep = 60.0
     @AppStorage(Prefs.freeMemoryAutomatically) private var freeMemory = true
+    @AppStorage(Prefs.memorySaver) private var memorySaver = true
+    @AppStorage(Prefs.memoryLimitGB) private var memoryLimit = 0.0
     @AppStorage(Prefs.preloadPages) private var headStart = true
     @AppStorage(Prefs.headStartNotices) private var headStartNotices = true
     @AppStorage(Prefs.clearCacheOnQuit) private var clearCache = true
@@ -362,8 +364,17 @@ struct PerformancePane: View {
                     Text("After 1 hour").tag(60.0)
                     Text("After 2 hours").tag(120.0)
                 }
+                SettingToggle(title: "Memory Saver",
+                              detail: "Ufolio keeps itself under a memory limit: past it, the background tabs you've used least go to sleep.",
+                              symbol: "gauge.with.dots.needle.33percent", color: .purple, isOn: $memorySaver)
+                if memorySaver {
+                    Picker("Memory limit", selection: $memoryLimit) {
+                        Text("Automatic (\(MemoryLimit.bytes(chosenGB: 0, installed: ProcessInfo.processInfo.physicalMemory).formatted(.byteCount(style: .memory))))").tag(0.0)
+                        ForEach([1.0, 2, 4, 8, 16], id: \.self) { Text("\(Int($0)) GB").tag($0) }
+                    }
+                }
                 SettingToggle(title: "Free up memory automatically",
-                              detail: "When your Mac runs low on memory, Ufolio puts background tabs to sleep straight away.",
+                              detail: "Background tabs left alone for half an hour give back the memory they can rebuild and stay as they were. When your Mac runs low on memory, they go to sleep straight away.",
                               symbol: "memorychip.fill", color: .blue, isOn: $freeMemory)
             } header: {
                 Text("Memory")
@@ -404,14 +415,16 @@ struct MemoryUsage {
         let views = AppDelegate.shared?.allWindows.flatMap { Array($0.container.webViews.values) } ?? []
         var pids = Set(views.compactMap { WebKitExtras.processID($0) }.filter { $0 > 0 })
         pids.insert(getpid())
-        let total = pids.reduce(Int64(0)) { sum, pid in
-            var info = rusage_info_v4()
-            let ok = withUnsafeMutablePointer(to: &info) {
-                $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
-            }
-            return sum + (ok == 0 ? Int64(info.ri_phys_footprint) : 0)
+        return MemoryUsage(bytes: pids.reduce(Int64(0)) { $0 + footprint($1) }, liveTabs: views.count)
+    }
+
+    /// A process's memory as Activity Monitor counts it (0 if it's gone).
+    static func footprint(_ pid: pid_t) -> Int64 {
+        var info = rusage_info_v4()
+        let ok = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
         }
-        return MemoryUsage(bytes: total, liveTabs: views.count)
+        return ok == 0 ? Int64(info.ri_phys_footprint) : 0
     }
 }
 

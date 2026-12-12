@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launched = false
     private var pendingURLs: [URL] = []
     private var memoryWatch: DispatchSourceMemoryPressure?
+    private var memoryLimitTimer: Timer?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before anything opens: links that launch Ufolio arrive before didFinishLaunching.
@@ -183,6 +184,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         source.resume()
         memoryWatch = source
+        memoryLimitTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keepWithinMemoryLimit() }
+        }
+        memoryLimitTimer?.tolerance = 10
+    }
+
+    /// Memory Saver, every 30 seconds: over the limit, background tabs sleep until Ufolio is back
+    /// under it (see MemoryLimit). A tab sharing its page process with others counts a share of it.
+    private func keepWithinMemoryLimit() {
+        guard Prefs.bool(Prefs.memorySaver) else { return }
+        let limit = MemoryLimit.bytes(chosenGB: Prefs.double(Prefs.memoryLimitGB), installed: ProcessInfo.processInfo.physicalMemory)
+        let total = UInt64(max(0, MemoryUsage.now().bytes))
+        guard total > limit else { return }
+        windows.forEach { $0.headStart.discard() }   // a page loaded ahead is the first thing to go
+        var owner: [TabID: BrowserWindowController] = [:]
+        var entries: [(id: TabID, pid: pid_t, idle: TimeInterval)] = []
+        for window in windows {
+            for entry in window.memorySaverCandidates() { owner[entry.id] = window; entries.append(entry) }
+        }
+        var sharing: [pid_t: Int] = [:]
+        for window in windows {
+            for webView in window.container.webViews.values { sharing[WebKitExtras.processID(webView), default: 0] += 1 }
+        }
+        var footprints: [pid_t: Int64] = [:]
+        let tabs = entries.map { entry -> (id: TabID, bytes: UInt64, idle: TimeInterval) in
+            let process = footprints[entry.pid] ?? MemoryUsage.footprint(entry.pid)
+            footprints[entry.pid] = process
+            return (entry.id, UInt64(max(0, process)) / UInt64(max(1, sharing[entry.pid] ?? 1)), entry.idle)
+        }
+        let chosen = MemoryLimit.toSleep(tabs, total: total, limit: limit)
+        for window in windows { window.sleepNow(chosen.filter { owner[$0] === window }) }
     }
 
     /// Show or Hide Favourites Bar, as Safari words it.

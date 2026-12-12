@@ -59,6 +59,19 @@ enum WebKitExtras {
     static func close(_ webView: WKWebView) { call(webView, "_close") }
 
 
+    /// Light Sleep: the page gives back the memory it can rebuild (caches, decoded images) and
+    /// carries on as it was. WebKit's own call for this, guarded like the others.
+    static func releaseMemory(_ webView: WKWebView) {
+        let suspend = NSSelectorFromString("_processWillSuspendForTesting:")
+        let resume = NSSelectorFromString("_processDidResumeForTesting")
+        guard webView.responds(to: suspend), webView.responds(to: resume) else { return }
+        typealias WithBlock = @convention(c) (AnyObject, Selector, Any) -> Void
+        // Held strongly until it's done: other tabs can share this page's process, so if the tab
+        // closed in between, skipping the resume would leave them paused.
+        let done: @convention(block) () -> Void = { call(webView, "_processDidResumeForTesting") }
+        unsafeBitCast(webView.method(for: suspend), to: WithBlock.self)(webView, suspend, done)
+    }
+
     /// The page's web process (0 if it hasn't one yet).
     static func processID(_ webView: WKWebView) -> pid_t {
         let selector = NSSelectorFromString("_webProcessIdentifier")

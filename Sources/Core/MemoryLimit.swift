@@ -1,0 +1,48 @@
+import Foundation
+
+/// Memory Saver (Settings › Performance): Ufolio keeps itself under a memory limit, your choice or
+/// a quarter of this Mac's memory. Over it, background tabs sleep, the biggest and longest-idle
+/// first (one sleeping web app frees more than five articles), until it's back under.
+enum MemoryLimit {
+    static let gigabyte: UInt64 = 1_073_741_824
+
+    static func bytes(chosenGB: Double, installed: UInt64) -> UInt64 {
+        if chosenGB > 0 { return UInt64(chosenGB * Double(gigabyte)) }
+        return max(gigabyte, installed / 4)
+    }
+
+    /// The tabs to put to sleep, in order, from those allowed to sleep.
+    static func toSleep<ID>(_ tabs: [(id: ID, bytes: UInt64, idle: TimeInterval)], total: UInt64, limit: UInt64) -> [ID] {
+        var over = Int64(total) - Int64(limit)
+        guard over > 0 else { return [] }
+        func cost(_ tab: (id: ID, bytes: UInt64, idle: TimeInterval)) -> Double { tab.idle * (Double(tab.bytes) / 1_048_576 + 50) }
+        var chosen: [ID] = []
+        for tab in tabs.sorted(by: { cost($0) > cost($1) }) where over > 0 {
+            chosen.append(tab.id)
+            over -= Int64(tab.bytes)
+        }
+        return chosen
+    }
+}
+
+/// Light Sleep: a background tab left alone for half an hour gives back the memory its page can
+/// rebuild (caches, decoded images), once per idle spell, while staying awake exactly as it was.
+/// Never for a tab whose page process also serves a busy one (the tab in front, one playing
+/// sound, or still loading): that would pause what you're using.
+enum LightSleep {
+    static let after: TimeInterval = 1800
+
+    struct Tab<ID> {
+        let id: ID
+        let idle: TimeInterval
+        let pid: Int32
+        let busy: Bool
+        let releasedThisSpell: Bool
+    }
+
+    static func due<ID>(_ tabs: [Tab<ID>]) -> [ID] {
+        let busyProcesses = Set(tabs.filter(\.busy).map(\.pid))
+        return tabs.filter { !$0.busy && !$0.releasedThisSpell && $0.idle >= after && $0.pid > 0 && !busyProcesses.contains($0.pid) }
+            .map(\.id)
+    }
+}

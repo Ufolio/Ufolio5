@@ -13,7 +13,10 @@ enum Prefs {
     static let tabLayout = "tabLayout"
     static let sideTabsWidth = "sideTabsWidth"
     static let tabSleepMinutes = "tabSleepMinutes"
+    /// Memory Saver: Ufolio keeps itself under a memory limit (see MemoryLimit).
     static let memorySaver = "memorySaver"
+    /// Memory Saver's limit in GB; 0 is automatic (a quarter of this Mac's memory).
+    static let memoryLimitGB = "memoryLimitGB"
     static let reduceMotion = "reduceMotion"
     static let javaScript = "javaScriptEnabled"   // Ufolio2's key
     // AutoFill
@@ -96,7 +99,7 @@ enum Prefs {
     static let defaults: [String: Any] = [
         historyRetention: HistoryRetention.year.rawValue,
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
-        tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, reduceMotion: false, javaScript: true,
+        tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, memoryLimitGB: 0.0, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
         smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, useMacAccent: false, headStartNotices: true, alwaysShowTabBar: false, compactMode: false,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
