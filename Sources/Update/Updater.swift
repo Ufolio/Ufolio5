@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import CryptoKit
 
 /// Keeps Hush up to date from the project's GitHub releases.
@@ -37,6 +38,7 @@ final class Updater: ObservableObject {
     private var signatureURL: URL?
     private var pending: (version: String, newApp: URL, workDir: URL)?
     private var timer: Timer?
+    private var startPageNotice: AnyCancellable?
 
     var currentVersion: String {
         if let fake = Self.testEnv("UFOLIO_FAKE_VERSION") { return fake }
@@ -74,10 +76,25 @@ final class Updater: ObservableObject {
         lastChecked = UserDefaults.standard.object(forKey: "updates.lastChecked") as? Date
     }
 
-    func start() {
+    @MainActor func start() {
+        // The start page's notice bar: the download filling a ring round Ufolio's icon, then
+        // ready, with Restart to install it.
+        NoticeBoard.shared.install = { Updater.shared.restartToUpdate() }
+        startPageNotice = $state.receive(on: RunLoop.main).sink { state in
+            MainActor.assumeIsolated {
+                switch state {
+                case .downloading(let version, let progress):
+                    NoticeBoard.shared.update = .init(version: version, progress: min(progress, 0.99))
+                case .ready(let version):
+                    NoticeBoard.shared.update = .init(version: version, progress: 1)
+                default:
+                    NoticeBoard.shared.update = nil
+                }
+            }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
-            self?.installOnQuit()
+                                               object: nil, queue: .main) { _ in
+            Updater.shared.installOnQuit()
         }
         Task { @MainActor in self.runTestsIfAsked() }
         if Prefs.bool(Prefs.autoCheckUpdates) {
