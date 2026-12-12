@@ -404,9 +404,11 @@ private struct BookmarkList: View {
             Divider()
             Button("Tidy Up…") { tidying = true }
         } label: {
-            Image(systemName: "ellipsis")
+            // Apple's own "more" (as Reminders and Notes), quiet grey like the + in the sidebar.
+            Image(systemName: "ellipsis.circle").font(.system(size: 17))
         }
-        .menuStyle(.button)
+        .menuStyle(.borderlessButton)
+        .tint(.secondary)   // a borderless menu draws in the tint, not the label's colour
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Import, Export and Tidy Up")
