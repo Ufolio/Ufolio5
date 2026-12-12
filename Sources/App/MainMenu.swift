@@ -31,6 +31,7 @@ enum MainMenu {
 
         menu("Ufolio Browser", [
             item("About Ufolio Browser", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:))),
             .separator(),
             item("Settings…", #selector(AppDelegate.showSettings(_:)), ","),
             .separator(),

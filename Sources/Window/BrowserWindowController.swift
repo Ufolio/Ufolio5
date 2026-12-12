@@ -138,6 +138,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window.minSize = NSSize(width: 520, height: 360)
         super.init(window: window)
         window.delegate = self
+        updateGate = UpdateGatePresenter(window: window)   // a version too old to keep using
         if isPrivate {
             window.title = "Private Browsing"
             window.appearance = NSAppearance(named: .darkAqua)   // dark and purple, so it's obvious at a glance
@@ -518,6 +519,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The site Head Start loaded for the start page, and why.
     private var startPagePick: HeadStartPicks.Pick?
     private lazy var pageNotice = PageNotice(in: container)
+    private var updateGate: UpdateGatePresenter?
     /// Tabs you muted (Window › Mute Tab, or the speaker on the tab).
     var mutedTabs: Set<TabID> = []
     /// Each tab's sound, for the speaker on it.

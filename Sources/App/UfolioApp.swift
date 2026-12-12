@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before anything opens: links that launch Ufolio arrive before didFinishLaunching.
         Prefs.register()
+        Rollback.checkAtLaunch()   // before any window: if this version failed to start twice, offer the previous one
         ContentBlocker.shared.prepare()
     }
 
@@ -55,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = HistoryStore.shared           // read in the background now, ready for Sync and suggestions
         ForgetOnClose.start()   // sites left open at the last quit are cleared first
         UfolioSync.shared.start()
+        Updater.shared.start()
+        UpdateGate.shared.start()
         ExtensionEvents.launch()
         let restored = restoreLastSession()
         if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
@@ -145,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Settings › Performance › Clear page cache when Ufolio quits (sign-ins and cookies stay).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Rollback.launchSucceeded()   // quitting normally isn't a failed launch
         BookmarkStore.shared.saveNow(waiting: true)
         HistoryStore.shared.save(waiting: true)
         saveSession()
@@ -252,6 +256,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showSettings(_ sender: Any?) { SettingsWindow.show() }
+
+    @objc func checkForUpdates(_ sender: Any?) {
+        SettingsWindow.show(.updates)
+        Task { await Updater.shared.check(userInitiated: true) }
+    }
 
     #if UFOLIO_TESTS
     /// For scripts/measure-scroll.sh: loads the page in a visible window, scrolls it smoothly

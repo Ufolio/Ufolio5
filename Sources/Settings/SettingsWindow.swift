@@ -44,7 +44,7 @@ final class SettingsModel {
 
 /// The panes, in sidebar order, with what each one is called and how it looks.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, tabs, search, profiles, sync, performance, extensions, forceField, privacy, advanced
+    case general, appearance, tabs, search, profiles, sync, performance, extensions, forceField, privacy, updates, advanced
     var id: String { rawValue }
 
     var title: String {
@@ -59,6 +59,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: "Extensions"
         case .forceField: "Force Field"
         case .privacy: "Privacy & Security"
+        case .updates: "Software Update"
         case .advanced: "Advanced"
         }
     }
@@ -74,12 +75,13 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: "puzzlepiece.extension.fill"
         case .forceField: "shield.lefthalf.filled"
         case .privacy: "hand.raised.fill"
+        case .updates: "arrow.down.circle.fill"
         case .advanced: "slider.horizontal.3"
         }
     }
     var color: Color {
         switch self {
-        case .general, .advanced: .gray
+        case .general, .updates, .advanced: .gray
         case .appearance: .indigo
         case .tabs: .teal
         case .search: .blue
@@ -96,7 +98,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general, .appearance, .tabs, .search, .profiles, .sync: ""
         case .performance, .extensions: "Browsing"
         case .forceField, .privacy: "Protection"
-        case .advanced: "Ufolio"
+        case .updates, .advanced: "Ufolio"
         }
     }
     var subtitle: String {
@@ -111,6 +113,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: "Add features to Ufolio with Safari and web extensions."
         case .forceField: "Ads, trackers and cookie pop-ups, stopped before they load."
         case .privacy: "Ufolio keeps what you do on one site from following you to the next."
+        case .updates: "Keep Ufolio up to date with the latest features and fixes."
         case .advanced: "Accessibility, style sheets, proxies and tools for web developers."
         }
     }
@@ -127,6 +130,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: "safari web extension add-on"
         case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting"
         case .privacy: "tracking https links redirects amp look-alike fraud javascript website data cookies"
+        case .updates: "update version beta channel automatic install download release notes"
         case .advanced: "font size tab highlight style sheet proxies developer inspector"
         }
     }
@@ -193,6 +197,7 @@ struct SettingsRoot: View {
         case .extensions: ExtensionsPane()
         case .forceField: ForceFieldPane()
         case .privacy: PrivacyPane()
+        case .updates: UpdatesPane()
         case .advanced: AdvancedPane()
         }
     }
