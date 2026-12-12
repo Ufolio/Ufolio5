@@ -290,6 +290,9 @@ extension BrowserWindowController {
             item.title = tabs.selectedID.map { mutedTabs.contains($0) } == true ? "Unmute Tab" : "Mute Tab"
             return hasPage
         case #selector(goHome(_:)): return !Prefs.string(Prefs.homepage).isEmpty
+        case #selector(toggleCompactMode(_:)):   // tabs along the top only
+            item.state = Prefs.bool(Prefs.compactMode) ? .on : .off
+            return TabLayout.current() == .top
         default: return nil
         }
     }

@@ -101,6 +101,7 @@ enum MainMenu {
             item("Zoom In", #selector(BrowserWindowController.zoomIn(_:)), "+"),
             item("Zoom Out", #selector(BrowserWindowController.zoomOut(_:)), "-"),
             .separator(),
+            item("Compact Mode", #selector(BrowserWindowController.toggleCompactMode(_:)), "c", [.command, .control]),
             item("Always Show Tab Bar", #selector(AppDelegate.toggleAlwaysShowTabBar(_:))),
             item("Show Favourites Bar", #selector(AppDelegate.toggleFavouritesBar(_:)), "b", [.command, .shift]),
             item("Hide an Element…", #selector(BrowserWindowController.hideElement(_:))),

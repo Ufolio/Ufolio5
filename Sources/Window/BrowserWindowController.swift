@@ -39,6 +39,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
     private var pagePrefsSignature = ""
     private var shieldClosed: NSObjectProtocol?
+    /// The ⋯ menu's filler (the menu is filled each time it opens).
+    let moreMenuFiller = MoreMenuFiller()
+    /// Compact Mode: the strip along the top that brings the chrome back, whether it's showing,
+    /// and the check that puts it away once the pointer has gone.
+    var compactEdge: NSView?
+    var compactRevealed = false
+    var compactWatch: Timer?
     /// A site switch was changed in the Force Field pop-up: the page reloads once it closes.
     var shieldSiteChanged = false
     private var startPage: (model: StartPageModel, view: NSView)?
@@ -209,12 +216,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if isPrivate { addressField.placeholderString = "Search privately or enter website name" }
         applyLayout(TabLayout.current())
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.updateTabBarVisibility(); self?.applyPagePreferences(); self?.placeFavourites(); self?.updateProfileItem() }
+            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyCompactMode(); self?.updateTabBarVisibility(); self?.applyPagePreferences(); self?.placeFavourites(); self?.updateProfileItem() }
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.placeFavourites() }
         }
         applyPagePreferences()
+        applyCompactMode()
+        for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.applyCompactMode() }
+            }
+        }
         // The sidebar's width is kept as you drag it (not only when the window closes, so a
         // crash or a new window doesn't lose it).
         NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView, queue: .main) { [weak self] _ in
@@ -401,8 +414,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// With tabs along the top, the tab bar shows once there's a second tab (as Safari's does):
     /// one tab is the page and the toolbar, nothing more. View › Always Show Tab Bar keeps it.
-    private func updateTabBarVisibility() {
-        let shown = layout != .side && (tabs.tabs.count > 1 || Prefs.bool(Prefs.alwaysShowTabBar))
+    func updateTabBarVisibility() {
+        let shown = layout != .side && !chromeHidden && (tabs.tabs.count > 1 || Prefs.bool(Prefs.alwaysShowTabBar))
         guard tabBarAccessory.isHidden == shown else { return }
         tabBar.isHidden = !shown   // a hidden accessory's buttons were still there for VoiceOver
         // Slides in or out with the window's own animation (straight away while it opens).
@@ -656,6 +669,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Address field
 
     func focusAddressField() {
+        revealChrome()   // Compact Mode: the toolbar comes back while you type
         window?.makeFirstResponder(addressField)
         addressField.currentEditor()?.selectAll(nil)
     }
@@ -801,7 +815,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// address bar, or (tabs down the side) starting under Back and Forward. After the toolbar
     /// has laid itself out for the new size.
     func placeFavourites() {
-        let shown = Prefs.bool(Prefs.showBookmarkBar)
+        let shown = Prefs.bool(Prefs.showBookmarkBar) && !chromeHidden
         if favouritesAccessory.isHidden == shown { favouritesAccessory.isHidden = !shown }
         guard shown else { return }
         DispatchQueue.main.async { [weak self] in

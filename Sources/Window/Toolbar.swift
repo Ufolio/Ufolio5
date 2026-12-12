@@ -8,7 +8,8 @@ extension NSToolbarItem.Identifier {
     static let extensions = Self("extensions")
     static let shield = Self("shield")
     static let newTab = Self("newTab")
-    static let share = Self("share")
+    /// The ⋯ button: a menu of Ufolio's features (it took the Share button's place; Share is in it).
+    static let more = Self("more")
     static let downloads = Self("downloads")
     static let sync = Self("sync")
     /// The window's profile, when Profiles is on: its icon and name, with a menu of new windows.
@@ -49,7 +50,7 @@ extension BrowserWindowController: NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // Force Field and Sync side by side in one capsule; a space starts the next group.
-        [.profile, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .share, .downloads, .newTab]
+        [.profile, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .downloads, .more, .newTab]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .library, .tabSidebarSeparator]
@@ -200,10 +201,8 @@ extension BrowserWindowController: NSToolbarDelegate {
             return item
         case .newTab:
             return symbolItem(id.rawValue, "plus", "New Tab", #selector(newTab(_:)))
-        case .share:
-            let item = NSSharingServicePickerToolbarItem(itemIdentifier: id)
-            item.delegate = self
-            return item
+        case .more:
+            return makeMoreItem()
         default:
             return nil
         }
@@ -337,7 +336,10 @@ extension BrowserWindowController {
 
     /// The downloads pop-up, under the toolbar's downloads button.
     @objc func showDownloads(_ sender: Any?) {
-        guard let anchor = (sender as? NSView) ?? window?.toolbar?.items.first(where: { $0.itemIdentifier == .downloads })?.view,
+        // Under its own button, or the ⋯ button's while there are no downloads to show one.
+        let items = window?.toolbar?.items ?? []
+        let downloadsButton = items.first(where: { $0.itemIdentifier == .downloads }).flatMap { $0.isHidden ? nil : $0.view }
+        guard let anchor = (sender as? NSView) ?? downloadsButton ?? items.first(where: { $0.itemIdentifier == .more }).flatMap({ window?.drawnView(of: $0) }),
               anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor else { return }
         if downloadsPopover.closeIfOpen() { return }
         if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList()) }   // it follows the downloads by itself
@@ -384,9 +386,16 @@ extension BrowserWindowController: NSTextFieldDelegate {
     }
 }
 
-extension BrowserWindowController: NSSharingServicePickerToolbarItemDelegate {
-    func items(for pickerToolbarItem: NSSharingServicePickerToolbarItem) -> [Any] {
-        selectedWebView?.url.map { [$0] } ?? []
+extension NSWindow {
+    /// The view AppKit drew for a toolbar item (items made from a symbol have no view of their own).
+    func drawnView(of item: NSToolbarItem) -> NSView? {
+        let itemSelector = NSSelectorFromString("item")
+        var stack = [contentView?.superview].compactMap { $0 }
+        while let view = stack.popLast() {
+            if view.responds(to: itemSelector), (view.perform(itemSelector)?.takeUnretainedValue() as? NSToolbarItem) === item { return view }
+            stack.append(contentsOf: view.subviews)
+        }
+        return nil
     }
 }
 

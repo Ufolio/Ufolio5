@@ -13,7 +13,7 @@ enum ForceFieldBeam {
     static func play(in window: NSWindow, under item: NSToolbarItem) {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !Prefs.bool(Prefs.reduceMotion),
               Date().timeIntervalSince(lastPlayed[ObjectIdentifier(window)] ?? .distantPast) > 4,
-              let frame = window.contentView?.superview, let button = view(of: item, in: frame),
+              let frame = window.contentView?.superview, let button = window.drawnView(of: item),
               !button.isHiddenOrHasHiddenAncestor else { return }
         lastPlayed[ObjectIdentifier(window)] = Date()
         let rect = button.convert(button.bounds, to: frame)
@@ -23,17 +23,6 @@ enum ForceFieldBeam {
                             width: size.width, height: size.height)
         frame.addSubview(beam)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { beam.removeFromSuperview() }
-    }
-
-    /// The view AppKit drew for the toolbar item (it has no view of its own).
-    private static func view(of item: NSToolbarItem, in root: NSView) -> NSView? {
-        let itemSelector = NSSelectorFromString("item")
-        var stack = [root]
-        while let view = stack.popLast() {
-            if view.responds(to: itemSelector), (view.perform(itemSelector)?.takeUnretainedValue() as? NSToolbarItem) === item { return view }
-            stack.append(contentsOf: view.subviews)
-        }
-        return nil
     }
 }
 
