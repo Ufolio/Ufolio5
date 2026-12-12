@@ -375,7 +375,7 @@ struct SiteSwitches: View {
             }
         }
         .toggleStyle(.switch)
-        .controlSize(.mini)
+        .controlSize(.small)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
     }
@@ -450,7 +450,7 @@ private struct SiteToolsRow: View {
                 }
             }
             .toggleStyle(.switch)
-            .controlSize(.mini)
+            .controlSize(.small)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -474,7 +474,7 @@ private struct SiteToolsRow: View {
                 .help("Clears \(site)’s cookies and website data, signing you out, and loads its pages again")
             }
             .buttonStyle(.bordered)
-            .controlSize(.mini)
+            .controlSize(.small)
             let count = hidden.selectors(for: site).count
             if count > 0 {
                 Button(count == 1 ? "Show 1 Hidden Item" : "Show \(count) Hidden Items") {

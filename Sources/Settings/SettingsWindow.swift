@@ -326,7 +326,7 @@ struct SettingToggle: View {
             }
         }
         .toggleStyle(.switch)
-        .controlSize(.mini)   // System Settings' own switch: 36 × 16
+        .controlSize(.small)   // a touch larger than System Settings' own (owner's choice)
     }
 }
 

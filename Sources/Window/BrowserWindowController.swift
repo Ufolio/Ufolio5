@@ -182,7 +182,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if isPrivate { addressField.placeholderString = "Search privately or enter website name" }
         applyLayout(TabLayout.current())
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyPagePreferences(); self?.placeFavourites(); self?.updateProfileItem() }
+            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.updateTabBarVisibility(); self?.applyPagePreferences(); self?.placeFavourites(); self?.updateProfileItem() }
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.placeFavourites() }
@@ -362,6 +362,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func reloadTabBar() {
         if layout == .side { sidebar.reload(tabs.tabs, selected: tabs.selectedID) } else { tabBar.reload(tabs.tabs, selected: tabs.selectedID) }
+        updateTabBarVisibility()
+    }
+
+    /// With tabs along the top, the tab bar shows once there's a second tab (as Safari's does):
+    /// one tab is the page and the toolbar, nothing more. View › Always Show Tab Bar keeps it.
+    private func updateTabBarVisibility() {
+        let shown = layout != .side && (tabs.tabs.count > 1 || Prefs.bool(Prefs.alwaysShowTabBar))
+        guard tabBarAccessory.isHidden == shown else { return }
+        tabBar.isHidden = !shown   // a hidden accessory's buttons were still there for VoiceOver
+        // Slides in or out with the window's own animation (straight away while it opens).
+        if window?.isVisible == true { tabBarAccessory.animator().isHidden = !shown } else { tabBarAccessory.isHidden = !shown }
     }
 
     /// Original (tabs along the top) or Vertical (tabs in the sidebar), switched live from Settings.
@@ -369,8 +380,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard new != layout else { return }
         layout = new
         let vertical = new == .side
-        tabBarAccessory.isHidden = vertical
-        tabBar.isHidden = vertical   // a hidden accessory's buttons were still there for VoiceOver
+        updateTabBarVisibility()
         sidebarItem.isCollapsed = !vertical
         container.isCard = vertical
         // Vertical: the toolbar sits straight on the frost (no bar of its own). Original: the

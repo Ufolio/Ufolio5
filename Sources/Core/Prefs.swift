@@ -63,6 +63,8 @@ enum Prefs {
     /// Off: Ufolio's alien green. On: the Mac's accent colour.
     static let useMacAccent = "useMacAccent"
     static let headStartNotices = "headStartNotices"
+    /// Off: with tabs along the top, the tab bar shows only once there are two tabs.
+    static let alwaysShowTabBar = "alwaysShowTabBar"
     static let tabHighlightsLinks = "tabHighlightsLinks"
     static let styleSheet = "styleSheet"
     static let developerFeatures = "developerFeatures"
@@ -89,7 +91,7 @@ enum Prefs {
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
         tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
-        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, useMacAccent: false, headStartNotices: true,
+        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, useMacAccent: false, headStartNotices: true, alwaysShowTabBar: false,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,

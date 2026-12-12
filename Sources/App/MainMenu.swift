@@ -71,6 +71,7 @@ enum MainMenu {
         menu("View", [
             item("Reload Page", #selector(BrowserWindowController.reloadPage(_:)), "r"),
             .separator(),
+            item("Always Show Tab Bar", #selector(AppDelegate.toggleAlwaysShowTabBar(_:))),
             item("Show Favourites Bar", #selector(AppDelegate.toggleFavouritesBar(_:)), "b", [.command, .shift]),
             item("Hide an Element…", #selector(BrowserWindowController.hideElement(_:))),
             .separator(),

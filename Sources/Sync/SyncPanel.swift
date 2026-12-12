@@ -329,7 +329,7 @@ private struct KindRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 6)
-            Toggle("", isOn: $isOn).toggleStyle(.switch).controlSize(.mini).labelsHidden()
+            Toggle("", isOn: $isOn).toggleStyle(.switch).controlSize(.small).labelsHidden()
                 .accessibilityLabel(title)
         }
         .padding(.horizontal, 12).padding(.vertical, 6)

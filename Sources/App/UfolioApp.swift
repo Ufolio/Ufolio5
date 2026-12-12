@@ -135,10 +135,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Show or Hide Favourites Bar, as Safari words it.
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleAlwaysShowTabBar(_:)) {
+            item.state = Prefs.bool(Prefs.alwaysShowTabBar) ? .on : .off
+            return TabLayout.current() != .side   // tabs down the side have no tab bar
+        }
         if item.action == #selector(toggleFavouritesBar(_:)) {
             item.title = Prefs.bool(Prefs.showBookmarkBar) ? "Hide Favourites Bar" : "Show Favourites Bar"
         }
         return true
+    }
+    @objc func toggleAlwaysShowTabBar(_ sender: Any?) {
+        UserDefaults.standard.set(!Prefs.bool(Prefs.alwaysShowTabBar), forKey: Prefs.alwaysShowTabBar)
     }
     @objc func toggleFavouritesBar(_ sender: Any?) {
         UserDefaults.standard.set(!Prefs.bool(Prefs.showBookmarkBar), forKey: Prefs.showBookmarkBar)
