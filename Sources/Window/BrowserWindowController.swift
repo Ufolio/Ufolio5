@@ -993,6 +993,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
         if let id = tabID(of: webView), id == tabs.selectedID, (blockCounts[id]?.count ?? 0) > 0 { celebrateBlocking() }
+        // Ad slots can be left empty with nothing blocked (a site that loads no ads once its cookie
+        // pop-up is refused): on a page the Force Field protects, they close up too.
+        if Prefs.bool(Prefs.collapseAdSpace), let host = webView.url?.host, !ContentBlocker.shared.isShieldsDown(host) {
+            webView.evaluateJavaScript("window.__hushEmptySlots && window.__hushEmptySlots();", in: nil, in: .defaultClient) { _ in }
+        }
         Favicons.shared.load(from: webView) { [weak self, weak webView] in   // its tab shows it once it arrives
             guard let self, let webView, let host = webView.url?.host else { return }
             // Every tab on that site gets the icon, not only the one that fetched it.

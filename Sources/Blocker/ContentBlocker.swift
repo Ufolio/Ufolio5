@@ -923,6 +923,15 @@ enum UserScripts {
         }
         idle(function () { sweep(); sweepDeadSlots(); });
       };
+      // The page has finished loading on a site the Force Field protects: if it has ad slots (a
+      // quick look for the markers ad code leaves), the empty ones close up even though nothing
+      // was blocked. A page without any pays for one lookup.
+      var SLOT_MARKERS = '[data-ad-slot], [data-ad], [data-adunit], [data-google-query-id], [id^="div-gpt-ad"], ' +
+        '[id^="google_ads"], .adsbygoogle, [class*="ad-slot"], [class*="adslot"], [class*="ad-container"], [class*="advert"]';
+      window.__hushEmptySlots = function () {
+        if (active || !document.querySelector(SLOT_MARKERS)) return;
+        window.__hushSweep();
+      };
       function start() {
         if (!document.body) return;
         new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
