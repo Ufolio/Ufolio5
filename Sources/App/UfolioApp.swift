@@ -29,10 +29,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingURLs: [URL] = []
     private var memoryWatch: DispatchSourceMemoryPressure?
     private var memoryLimitTimer: Timer?
+    private var appearanceWatch: NSObjectProtocol?
+
+    /// Settings › Appearance: Automatic, Light or Dark, for the whole app and the websites in it
+    /// (pages see it as their light or dark colour scheme). Private windows stay dark regardless.
+    private func applyAppearance() {
+        let wanted: NSAppearance? = switch Prefs.string(Prefs.appearance) {
+        case "light": NSAppearance(named: .aqua)
+        case "dark": NSAppearance(named: .darkAqua)
+        default: nil
+        }
+        if NSApp.appearance?.name != wanted?.name { NSApp.appearance = wanted }
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before anything opens: links that launch Ufolio arrive before didFinishLaunching.
         Prefs.register()
+        applyAppearance()
+        appearanceWatch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyAppearance() }
+        }
         Rollback.checkAtLaunch()   // before any window: if this version failed to start twice, offer the previous one
         ContentBlocker.shared.prepare()
     }
@@ -257,6 +273,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)], profile: profile)
     }
     @objc func newPrivateWindow(_ sender: Any?) { openWindow([nil], isPrivate: true) }
+    /// ⌘T from a window that isn't a browser window (Settings, the Library): the tab opens in the
+    /// frontmost browser window, which comes forward, as in Safari. With none open, a new window.
+    @objc func newTab(_ sender: Any?) {
+        let front = NSApp.orderedWindows.lazy.compactMap { window in self.windows.first { $0.window === window } }.first
+        guard let front else { newWindow(sender); return }
+        front.newTab(sender)
+    }
     /// File › New Window in Profile, and the profile button's menu.
     @objc func newProfileWindow(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID else { return }

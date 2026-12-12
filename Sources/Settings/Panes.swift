@@ -81,7 +81,9 @@ enum DefaultBrowser {
 // MARK: Appearance
 
 struct AppearancePane: View {
+    @AppStorage(Prefs.appearance) private var appearance = "automatic"
     @AppStorage(Prefs.tabLayout) private var layout = TabLayout.top.rawValue
+    @AppStorage(Prefs.compactMode) private var compact = false
     @AppStorage(Prefs.showFullAddress) private var fullAddress = false
     @AppStorage(Prefs.showWebsiteColor) private var websiteColor = false
     @AppStorage(Prefs.useMacAccent) private var useMacAccent = false
@@ -92,10 +94,24 @@ struct AppearancePane: View {
 
     var body: some View {
         SettingsPage(pane: .appearance) {
+            Section {
+                Picker("Appearance", selection: $appearance) {
+                    Text("Automatic").tag("automatic")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }
+            } footer: {
+                Text(appearance == "automatic" ? "Ufolio follows your Mac. Websites with a light and a dark look follow too."
+                     : "Websites with a light and a dark look follow Ufolio. Private windows are always dark.")
+                    .foregroundStyle(.secondary)
+            }
             Section("Tab layout") {
                 HStack(spacing: 18) {
-                    ForEach(TabLayout.allCases, id: \.self) { option in
-                        LayoutCard(layout: option, selected: layout == option.rawValue) { layout = option.rawValue }
+                    ForEach(LayoutChoice.allCases, id: \.self) { option in
+                        LayoutCard(choice: option, selected: option == LayoutChoice(layout: layout, compact: compact)) {
+                            layout = option.layout.rawValue
+                            compact = option == .compact
+                        }
                     }
                     Spacer()
                 }
@@ -125,8 +141,26 @@ struct AppearancePane: View {
 }
 
 /// A small picture of each layout, as Safari's Tab layout choice.
+/// Settings › Appearance › Tab layout: tabs along the top, the same with the chrome tucked away
+/// (Compact Mode), or down the side.
+private enum LayoutChoice: CaseIterable {
+    case original, compact, vertical
+
+    init(layout: String, compact: Bool) {
+        self = TabLayout(rawValue: layout) == .side ? .vertical : compact ? .compact : .original
+    }
+    var layout: TabLayout { self == .vertical ? .side : .top }
+    var label: String {
+        switch self {
+        case .original: "Original"
+        case .compact: "Compact"
+        case .vertical: "Vertical"
+        }
+    }
+}
+
 private struct LayoutCard: View {
-    let layout: TabLayout
+    let choice: LayoutChoice
     let selected: Bool
     let action: () -> Void
 
@@ -136,7 +170,7 @@ private struct LayoutCard: View {
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.background)
                     HStack(spacing: 0) {
-                        if layout == .side {
+                        if choice == .vertical {
                             VStack(alignment: .leading, spacing: 4) {
                                 dots
                                 ForEach(0..<3, id: \.self) { _ in Capsule().fill(.quaternary).frame(width: 30, height: 5) }
@@ -147,14 +181,19 @@ private struct LayoutCard: View {
                             .background(.quaternary.opacity(0.6))
                         }
                         VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 4) {
-                                if layout == .top { dots }
-                                Capsule().fill(.quaternary).frame(height: 6)
+                            if choice == .compact {
+                                // The page has the whole window; a hint of the chrome waits at the top edge.
+                                Capsule().fill(.tint.opacity(0.5)).frame(width: 26, height: 3).frame(maxWidth: .infinity)
+                            } else {
+                                HStack(spacing: 4) {
+                                    if choice == .original { dots }
+                                    Capsule().fill(.quaternary).frame(height: 6)
+                                }
                             }
-                            if layout == .top {
+                            if choice == .original {
                                 HStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in Capsule().fill(i == 0 ? AnyShapeStyle(.tint.opacity(0.5)) : AnyShapeStyle(.quaternary)).frame(height: 5) } }
                             }
-                            RoundedRectangle(cornerRadius: layout == .side ? 4 : 0).fill(.quaternary.opacity(0.4))
+                            RoundedRectangle(cornerRadius: choice == .vertical ? 4 : 0).fill(.quaternary.opacity(0.4))
                         }
                         .padding(7)
                     }
@@ -163,11 +202,11 @@ private struct LayoutCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: selected ? 3 : 1))
-                Text(layout.label).font(.callout)
+                Text(choice.label).font(.callout)
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(layout.label)
+        .accessibilityLabel(choice.label)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
@@ -338,29 +377,42 @@ struct PerformancePane: View {
     @AppStorage(Prefs.headStartNotices) private var headStartNotices = true
     @AppStorage(Prefs.clearCacheOnQuit) private var clearCache = true
     @State private var usage = MemoryUsage.now()
+    private static func color(_ mode: PerformanceMode) -> Color {
+        switch mode {
+        case .warp: .orange
+        case .cruise: .blue
+        case .glide: .green
+        }
+    }
+    private var gliding: Bool { PerformanceMode.effective(chosen: mode, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) == .glide }
 
     var body: some View {
         SettingsPage(pane: .performance) {
             Section {
-                Picker("Performance mode", selection: $mode) {
-                    ForEach(PerformanceMode.allCases) { mode in
-                        Label(mode.title, systemImage: mode.symbol).tag(mode.rawValue)
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(PerformanceMode.allCases) { option in
+                        ChoiceCard(title: option.title, detail: option.tagline, symbol: option.symbol, color: Self.color(option),
+                                   points: option.expectations, selected: (PerformanceMode(rawValue: mode) ?? .cruise) == option) {
+                            mode = option.rawValue
+                        }
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
+            } header: {
+                Text("Performance mode")
             } footer: {
-                Group {
-                    if ProcessInfo.processInfo.isLowPowerModeEnabled {
-                        Text("Low Power Mode is on, so Ufolio is in Glide while it’s on.")
-                    } else {
-                        Text(PerformanceMode(rawValue: mode)?.summary ?? PerformanceMode.cruise.summary)
-                    }
+                if ProcessInfo.processInfo.isLowPowerModeEnabled {
+                    Text("Your Mac is in Low Power Mode, so Ufolio glides until it’s off.").foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.secondary)
             }
             Section("Energy") {
+                // Glide always pauses them: the switch shows that rather than your own choice.
                 SettingToggle(title: "Pause sound and video in background tabs",
-                              detail: "When you switch tabs, the one you leave stops playing. Leave this off if you listen to music in another tab.",
-                              symbol: "pause.circle.fill", color: .green, isOn: $pauseMedia)
+                              detail: gliding ? "Glide pauses them to save battery."
+                                  : "When you switch tabs, the one you leave stops playing. Leave this off if you listen to music in another tab.",
+                              symbol: "pause.circle.fill", color: .green, isOn: gliding ? .constant(true) : $pauseMedia)
+                    .disabled(gliding)
             }
             Section {
                 HStack(alignment: .firstTextBaseline) {
@@ -391,12 +443,13 @@ struct PerformancePane: View {
                     }
                 }
                 SettingToggle(title: "Free up memory automatically",
-                              detail: "Background tabs left alone for half an hour give back the memory they can rebuild and stay as they were. When your Mac runs low on memory, they go to sleep straight away.",
+                              detail: "Background tabs you leave alone a while give back the memory they can rebuild and stay as they were. When your Mac runs low on memory, they go to sleep straight away.",
                               symbol: "memorychip.fill", color: .blue, isOn: $freeMemory)
             } header: {
                 Text("Memory")
             } footer: {
-                Text("Sleeping tabs free their memory and wake with the page as you left it. Tabs playing sound never sleep.")
+                Text("Sleeping tabs free their memory and wake with the page as you left it. Tabs playing sound never sleep."
+                     + (gliding && tabSleep > 15 ? " In Glide, tabs sleep after 15 minutes at most." : ""))
                     .foregroundStyle(.secondary)
             }
             Section("Speed") {

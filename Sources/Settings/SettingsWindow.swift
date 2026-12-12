@@ -104,7 +104,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .general: "How Ufolio starts, and the pages new windows and tabs open with."
-        case .appearance: "How tabs are laid out and how the toolbar looks."
+        case .appearance: "Light or dark, how tabs are laid out, and how the toolbar looks."
         case .tabs: "How links open, and the shortcuts for moving between tabs."
         case .search: "Where your searches go, and the suggestions as you type."
         case .profiles: "Keep work, school and personal browsing apart, each in its own windows."
@@ -341,6 +341,8 @@ struct ChoiceCard: View {
     let detail: String
     let symbol: String
     let color: Color
+    /// What you can expect, ticked in the card's colour (Performance modes).
+    var points: [String] = []
     let selected: Bool
     let action: () -> Void
 
@@ -357,6 +359,16 @@ struct ChoiceCard: View {
                 Text(title).font(.headline)
                 Text(detail).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                if !points.isEmpty {
+                    Divider().padding(.vertical, 2)
+                    ForEach(points, id: \.self) { point in
+                        Label {
+                            Text(point).font(.callout).fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(color)
+                        }
+                    }
+                }
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

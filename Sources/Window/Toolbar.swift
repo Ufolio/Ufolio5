@@ -23,7 +23,9 @@ extension NSToolbarItem.Identifier {
 /// Safari's toolbar, from standard items only, so macOS 26 draws it in Liquid Glass.
 extension BrowserWindowController: NSToolbarDelegate {
     func installToolbar() {
-        let toolbar = NSToolbar(identifier: "BrowserToolbar")
+        // Its own name: macOS keeps toolbars of the same name in step across windows, so moving the
+        // address field into one window's sidebar (Vertical) took it out of every other window too.
+        let toolbar = NSToolbar(identifier: "BrowserToolbar-\(UUID().uuidString)")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
@@ -50,7 +52,7 @@ extension BrowserWindowController: NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // Force Field and Sync side by side in one capsule; a space starts the next group.
-        [.profile, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .downloads, .more, .newTab]
+        [.profile, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .downloads, .newTab, .more]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .library, .tabSidebarSeparator]
@@ -414,7 +416,13 @@ extension BrowserWindowController {
         }
     }
 
-    @objc func newTab(_ sender: Any?) { openTab(Self.newPage(Prefs.newTabPage), select: true) }
+    /// A new tab is ready to type in, whatever it opens with (the homepage's address is selected,
+    /// so typing replaces it).
+    @objc func newTab(_ sender: Any?) {
+        window?.makeKeyAndOrderFront(nil)   // typing goes here, not to the window that was in front
+        openTab(Self.newPage(Prefs.newTabPage), select: true)
+        focusAddressField()
+    }
     @objc func closeCurrentTab(_ sender: Any?) { if let id = tabs.selectedID { closeTabByUser(id) } else { window?.close() } }
     @objc func openLocation(_ sender: Any?) { focusAddressField() }
     @objc func nextTab(_ sender: Any?) { selectTab(offset: 1) }

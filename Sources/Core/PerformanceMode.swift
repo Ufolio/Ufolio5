@@ -29,18 +29,26 @@ enum PerformanceMode: String, CaseIterable, Identifiable {
         case .glide: "Glide"
         }
     }
+    /// Settings › Performance shows each mode as a card: its symbol, a one-word promise and what to expect.
     var symbol: String {
         switch self {
         case .warp: "bolt.fill"
-        case .cruise: "gauge.with.dots.needle.50percent"
+        case .cruise: "gauge.with.dots.needle.67percent"
         case .glide: "leaf.fill"
         }
     }
-    var summary: String {
+    var tagline: String {
         switch self {
-        case .warp: "The fastest pages and smoothest scrolling, with more tabs kept ready."
-        case .cruise: "Fast and light. Ufolio’s everyday balance."
-        case .glide: "The longest battery life and a cooler, quieter Mac."
+        case .warp: "Fastest"
+        case .cruise: "Balanced"
+        case .glide: "Longest battery"
+        }
+    }
+    var expectations: [String] {
+        switch self {
+        case .warp: ["Scrolling at up to 120 Hz", "20 tabs kept ready", "Uses more battery and memory"]
+        case .cruise: ["Pages start loading early", "10 tabs kept ready", "Fast, and light on battery"]
+        case .glide: ["Tabs rest after 15 minutes", "Background media pauses", "A cooler, quieter Mac"]
         }
     }
 

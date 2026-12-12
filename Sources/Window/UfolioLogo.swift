@@ -285,24 +285,31 @@ private struct ZapperCanvas: View {
 }
 
 /// "Ufolio" in goofy alien lettering: chunky rounded letters in alien green, each tilted and
-/// bobbing at its own angle, with a soft glow.
+/// bobbing at its own angle, with a soft glow. On a light background the green is deeper and the
+/// glow a faint shadow, or the pale letters washed out into it.
 struct AlienTitle: View {
     var text = "Ufolio"
     var size: CGFloat = 50
+    @Environment(\.colorScheme) private var scheme
+
+    private var colors: [Color] {
+        scheme == .dark ? [Color(red: 0.70, green: 1.0, blue: 0.45), Color(red: 0.25, green: 0.80, blue: 0.45)]
+                        : [Color(red: 0.35, green: 0.78, blue: 0.22), Color(red: 0.10, green: 0.58, blue: 0.30)]
+    }
 
     var body: some View {
         HStack(spacing: size * 0.02) {
             ForEach(Array(text.enumerated()), id: \.offset) { i, letter in
                 Text(String(letter))
                     .font(.system(size: size, weight: .black, design: .rounded))
-                    .foregroundStyle(LinearGradient(colors: [Color(red: 0.70, green: 1.0, blue: 0.45), Color(red: 0.25, green: 0.80, blue: 0.45)],
-                                                    startPoint: .top, endPoint: .bottom))
+                    .foregroundStyle(LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
                     .rotationEffect(.degrees([-8.0, 6, -5, 9, -7, 5][i % 6]))
                     .offset(y: CGFloat([2.0, -4, 3, -2, 4, -3][i % 6]) * size / 50)
                     .scaleEffect([1.0, 0.92, 1.06, 0.95, 1.04, 0.97][i % 6])
             }
         }
-        .shadow(color: Color(red: 0.4, green: 1.0, blue: 0.5).opacity(0.45), radius: size * 0.14)
+        .shadow(color: scheme == .dark ? Color(red: 0.4, green: 1.0, blue: 0.5).opacity(0.45) : Color(red: 0.05, green: 0.35, blue: 0.15).opacity(0.18),
+                radius: scheme == .dark ? size * 0.14 : size * 0.06, y: scheme == .dark ? 0 : size * 0.03)
         .accessibilityLabel(text)
     }
 }

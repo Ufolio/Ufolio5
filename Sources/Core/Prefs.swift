@@ -65,6 +65,8 @@ enum Prefs {
     static let quickWebsiteSearch = "quickWebsiteSearch"
     static let profilesEnabled = "profilesEnabled"
     static let showWebsiteColor = "showWebsiteColor"
+    /// Settings › Appearance: "automatic" (as the Mac), "light" or "dark". Websites follow it too.
+    static let appearance = "appearance"
     /// Off: Ufolio's alien green. On: the Mac's accent colour.
     static let useMacAccent = "useMacAccent"
     static let headStartNotices = "headStartNotices"
@@ -103,7 +105,7 @@ enum Prefs {
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
         tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, memoryLimitGB: 0.0, performanceMode: PerformanceMode.cruise.rawValue, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
-        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, useMacAccent: false, headStartNotices: true, alwaysShowTabBar: false, compactMode: false,
+        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, appearance: "automatic", useMacAccent: false, headStartNotices: true, alwaysShowTabBar: false, compactMode: false,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,
@@ -135,7 +137,6 @@ enum Prefs {
 enum TabLayout: String, CaseIterable, Identifiable {
     case top, side
     var id: String { rawValue }
-    var label: String { self == .top ? "Original" : "Vertical" }
     static func current(_ store: UserDefaults = .standard) -> TabLayout {
         TabLayout(rawValue: store.string(forKey: Prefs.tabLayout) ?? "") ?? .top
     }
