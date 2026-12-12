@@ -112,7 +112,7 @@ extension BrowserWindowController: NSToolbarDelegate {
                 addressField.onEditingChange = { [weak self, weak ring] editing in
                     guard let ring else { return }
                     ring.effectiveAppearance.performAsCurrentDrawingAppearance {
-                        ring.layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+                        ring.layer?.borderColor = Brand.focusRing.cgColor
                     }
                     ring.isHidden = !editing
                     self?.updateReloadButton()
@@ -236,7 +236,7 @@ extension BrowserWindowController: NSToolbarDelegate {
         addressField.onEditingChange = { [weak self, weak ring] editing in
             guard let ring else { return }
             ring.effectiveAppearance.performAsCurrentDrawingAppearance {
-                ring.layer?.borderColor = NSColor.keyboardFocusIndicatorColor.cgColor
+                ring.layer?.borderColor = Brand.focusRing.cgColor
             }
             ring.isHidden = !editing
             self?.updateReloadButton()
@@ -453,7 +453,7 @@ extension NSPopover {
     /// button and hung in mid-air. Later changes in size (a section opening) still follow, from the
     /// right place, because the pop-up tracks the content's preferred size.
     func setSwiftUI<Content: View>(_ view: Content) {
-        let host = NSHostingController(rootView: view)
+        let host = NSHostingController(rootView: view.brandTint())
         host.sizingOptions = [.preferredContentSize]
         let size = host.view.fittingSize
         if size.width > 0, size.height > 0 { contentSize = size }

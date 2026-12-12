@@ -238,7 +238,7 @@ private struct RecentlyClosedSection: View {
                 Label("Clear All", systemImage: "xmark.circle.fill").font(.system(size: 12.5, weight: .medium))
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(.tint)
         } content: {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
                 ForEach(tabs) { tab in ClosedTabPill(tab: tab, model: model) }

@@ -62,6 +62,8 @@ enum DefaultBrowser {
 struct AppearancePane: View {
     @AppStorage(Prefs.tabLayout) private var layout = TabLayout.top.rawValue
     @AppStorage(Prefs.showFullAddress) private var fullAddress = false
+    @AppStorage(Prefs.showWebsiteColor) private var websiteColor = false
+    @AppStorage(Prefs.useMacAccent) private var useMacAccent = false
     @AppStorage(Prefs.autoPictureInPicture) private var pip = true
     @AppStorage(Prefs.autoPictureInPictureAway) private var pipAway = true
     @AppStorage(Prefs.reduceMotion) private var reduceMotion = false
@@ -80,6 +82,12 @@ struct AppearancePane: View {
             }
             Section("Toolbar and tabs") {
                 SettingToggle(title: "Show full website address", isOn: $fullAddress)
+                SettingToggle(title: "Show website colour in toolbar",
+                              detail: "With tabs along the top, a site’s own colour fills the toolbar behind its glass.",
+                              isOn: $websiteColor)
+                SettingToggle(title: "Use your Mac’s accent colour",
+                              detail: "Off: buttons, switches and selections are Ufolio’s alien green.",
+                              isOn: $useMacAccent)
                 SettingToggle(title: "Pop playing videos out into Picture in Picture when you switch tabs",
                               symbol: "pip.exit", color: .blue, isOn: $pip)
                 SettingToggle(title: "…and when you switch to another app or minimise the window", isOn: $pipAway)
@@ -303,6 +311,7 @@ struct PerformancePane: View {
     @AppStorage(Prefs.tabSleepMinutes) private var tabSleep = 60.0
     @AppStorage(Prefs.freeMemoryAutomatically) private var freeMemory = true
     @AppStorage(Prefs.preloadPages) private var headStart = true
+    @AppStorage(Prefs.headStartNotices) private var headStartNotices = true
     @AppStorage(Prefs.clearCacheOnQuit) private var clearCache = true
     @State private var usage = MemoryUsage.now()
 
@@ -345,6 +354,10 @@ struct PerformancePane: View {
                 SettingToggle(title: "Head Start",
                               detail: "When you’ve as good as chosen a page (the suggestion you’ve arrowed to, or the search you’ve paused on), Ufolio loads it in the background so it’s ready when you press Return. The site sees the visit as it loads.",
                               symbol: "bolt.fill", color: .orange, isOn: $headStart)
+                SettingToggle(title: "Head Start notices",
+                              detail: "Every sixth time a site opens instantly, a notice says Head Start did it.",
+                              isOn: $headStartNotices)
+                    .disabled(!headStart)
             }
             Section {
                 SettingToggle(title: "Clear page cache when Ufolio quits",

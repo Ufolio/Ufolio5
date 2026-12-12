@@ -323,19 +323,6 @@ final class ExtensionStore: ObservableObject {
         }
     }
 
-    /// Extensions with their own button next to Hush Guard: the first three running ones.
-    func inToolbar(_ ext: InstalledExtension) -> Bool {
-        installed.filter(\.enabled).prefix(3).contains { $0.id == ext.id }
-    }
-
-    /// Moves an extension to the front, so it gets one of the three toolbar buttons.
-    @MainActor
-    func showInToolbar(_ ext: InstalledExtension) {
-        guard let i = installed.firstIndex(where: { $0.id == ext.id }), i > 0 else { return }
-        installed.insert(installed.remove(at: i), at: 0)
-        save()
-    }
-
     @MainActor
     func remove(_ ext: InstalledExtension) {
         if #available(macOS 15.4, *) { ExtensionManager.shared.unload(ext.id) }

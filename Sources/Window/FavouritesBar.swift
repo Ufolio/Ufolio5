@@ -18,7 +18,7 @@ enum FavouritesBar {
     static let height: CGFloat = 30
 
     static func makeView(_ model: FavouritesBarModel, store: BookmarkStore) -> NSView {
-        let host = NSHostingView(rootView: FavouritesBarView(model: model, store: store))
+        let host = NSHostingView(rootView: FavouritesBarView(model: model, store: store).brandTint())
         host.sizingOptions = []
         host.frame.size.height = height
         return host

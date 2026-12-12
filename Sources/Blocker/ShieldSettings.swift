@@ -132,18 +132,6 @@ final class ShieldSettings: ObservableObject {
         save()
     }
 
-    /// "Scripts: Block all · Cookies: Allow all" for the Settings list.
-    func summary(for site: String) -> String {
-        guard let o = sites[site] else { return "" }
-        var parts: [String] = []
-        if let v = o.blocking.flatMap(BlockingMode.init(rawValue:)) { parts.append("Ads & trackers: \(v.label)") }
-        if let v = o.scripts.flatMap(ScriptPolicy.init(rawValue:)) { parts.append("Scripts: \(v.label)") }
-        if let v = o.fingerprinting.flatMap(FingerprintLevel.init(rawValue:)) { parts.append("Fingerprinting: \(v.label)") }
-        if let v = o.cookies.flatMap(CookiePolicy.init(rawValue:)) { parts.append("Cookies: \(v.label)") }
-        if let v = o.forgetOnClose { parts.append("Forget when closed: \(v == "on" ? "On" : "Off")") }
-        return parts.joined(separator: " · ")
-    }
-
     private func save() {
         // Saved as text: Hush Guard watches this setting and re-applies rules when it changes.
         let text = (try? JSONEncoder().encode(sites)).flatMap { String(data: $0, encoding: .utf8) } ?? ""

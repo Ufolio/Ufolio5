@@ -332,6 +332,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         if blockCounts[id] == nil { blockCounts[id] = PageBlockCount() }
+        WebsiteColorPainter.paint(webView)   // a page loaded ahead arrives with its colour already known
         observations[id] = [
             webView.observe(\.title) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
             webView.observe(\.url) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
@@ -339,6 +340,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
             webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.updateReloadButton() } } },
+            webView.observe(\.themeColor) { wv, _ in MainActor.assumeIsolated { WebsiteColorPainter.paint(wv) } },
         ]
     }
 
@@ -475,8 +477,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastStartPageHeadStart = Date.distantPast
     /// The site Head Start loaded for the start page, and why.
     private var startPagePick: HeadStartPicks.Pick?
-    /// Sites whose Head Start notice has been shown since launch (once each, so it never nags).
-    private static var headStartNoticed: Set<String> = []
     private lazy var pageNotice = PageNotice(in: container)
 
     /// Head Start on the start page: your likeliest site loads ahead in full (kept three minutes
@@ -529,15 +529,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard let pick = startPagePick, PageRules.same(url, pick.url) || TileIcons.host(url) == TileIcons.host(pick.url) else { return }
         startPagePick = nil
         let host = TileIcons.host(pick.url)
-        guard Self.headStartNoticed.insert(host).inserted else { return }
+        guard Prefs.bool(Prefs.headStartNotices), HeadStartNotices.recordOpen(host) else { return }
         let name = pick.title.isEmpty ? host : pick.title
         pageNotice.show(StartNotice(
             id: "headStart:\(pick.url.absoluteString)", kind: .headStart(pick.url),
             title: "Opened instantly with Head Start",
             detail: pick.frequent
-                ? "You visit \(name) a lot, so Head Start loaded it ahead of time for an instant open."
-                : "\(name) is first in your Favourites, so Head Start loaded it ahead of time for an instant open.",
-            action: nil))
+                ? "You visit \(name) a lot, so Head Start preloaded it ahead of time for an instant open."
+                : "\(name) is first in your Favourites, so Head Start preloaded it ahead of time for an instant open.",
+            action: "Turn Off")) { UserDefaults.standard.set(false, forKey: Prefs.headStartNotices) }
     }
 
     /// A search typed in the address field: a site's own (Quick Website Search, "wikipedia mac"),
@@ -560,7 +560,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                     guard let self else { return }
                     if newTab { self.openTab(url, select: Prefs.bool(Prefs.newTabsActive)) } else { self.go(to: url.absoluteString) }
                 }
-                startPage = (model, NSHostingView(rootView: StartPageView(model: model, closed: space.recentlyClosed)))
+                startPage = (model, NSHostingView(rootView: StartPageView(model: model, closed: space.recentlyClosed).brandTint()))
             }
             if container.overlayShown == false { startPage?.model.reload() }
             startPage?.model.isShown = true
@@ -618,7 +618,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Settings that apply to open pages, applied only when one of them changed (any setting
     /// written anywhere calls this, and going through hundreds of tabs each time would stutter).
     func applyPagePreferences() {
-        let signature = [Prefs.fraudWarning, Prefs.tabHighlightsLinks, Prefs.blockPopups, Prefs.developerFeatures]
+        let signature = [Prefs.fraudWarning, Prefs.tabHighlightsLinks, Prefs.blockPopups, Prefs.developerFeatures, Prefs.showWebsiteColor]
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + "\(Prefs.double(Prefs.minimumFontSize))"
         guard signature != pagePrefsSignature else { return }
         let first = pagePrefsSignature.isEmpty
@@ -628,6 +628,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         for webView in container.webViews.values {
             WebViewFactory.apply(webView.configuration.preferences)
             if webView.isInspectable != inspectable { webView.isInspectable = inspectable }
+            WebsiteColorPainter.paint(webView)
         }
     }
 
@@ -689,7 +690,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func closeUnseenTabs() {
         guard let after = TabAutoClose.after(Prefs.string(Prefs.autoCloseTabs)) else { return }
         for id in tabs.unseenTabs(now: Date(), after: after) where id != floatingTab {
-            if let webView = container.webView(for: id), (webView.value(forKey: "_isPlayingAudio") as? Bool) == true { continue }
+            if let webView = container.webView(for: id), WebKitExtras.isPlayingAudio(webView) { continue }
             closeTab(id)
         }
     }
@@ -705,7 +706,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func sleepTabs(keepRecent: Int, idleAfter: TimeInterval) {
         for id in tabs.suspendCandidates(now: Date(), keepRecent: keepRecent, idleAfter: idleAfter) {
             guard let webView = container.webView(for: id) else { tabs.markSuspended([id]); continue }
-            if (webView.value(forKey: "_isPlayingAudio") as? Bool) == true { continue }   // keep music playing
+            if WebKitExtras.isPlayingAudio(webView) { continue }   // keep music playing
             webView.evaluateJavaScript("window.scrollY") { [weak self] y, _ in
                 MainActor.assumeIsolated { self?.putToSleep(id, scrollY: (y as? Double) ?? 0) }
             }

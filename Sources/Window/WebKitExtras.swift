@@ -34,9 +34,6 @@ enum WebKitExtras {
     /// Ends the page straight away (what Safari does when a tab closes): its memory and web
     /// process are given back even if something still holds on to the web view.
     static func close(_ webView: WKWebView) { call(webView, "_close") }
-    /// Lets go of the earlier pages this tab keeps whole in memory for an instant Back (Back
-    /// still works: it loads them again).
-    static func clearBackForwardCache(_ webView: WKWebView) { call(webView, "_clearBackForwardCache") }
 
 
     /// The page's web process (0 if it hasn't one yet).

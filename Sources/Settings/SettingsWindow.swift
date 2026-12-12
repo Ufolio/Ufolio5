@@ -173,7 +173,7 @@ struct SettingsRoot: View {
                 .scrollContentBackground(.hidden)
         }
         .background { Frost(material: .sidebar).ignoresSafeArea() }
-        .tint(.purple)
+        .brandTint()
         .onChange(of: model.search) { _, query in
             if !model.pane.matches(query), let first = SettingsPane.allCases.first(where: { $0.matches(query) }) {
                 model.pane = first
@@ -326,6 +326,7 @@ struct SettingToggle: View {
             }
         }
         .toggleStyle(.switch)
+        .controlSize(.mini)   // System Settings' own switch: 36 × 16
     }
 }
 

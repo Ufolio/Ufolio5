@@ -209,7 +209,9 @@ struct StartNoticeBar: View {
     var onDismiss: () -> Void
 
     @State private var arrived = false
-    @State private var glow: Double = 0
+    /// When the light's lap round the rim begins (nil: no lap running, nothing drawn or ticking).
+    @State private var lapStart: Date?
+    private static let lap: TimeInterval = 1.6
     @State private var hoveringClose = false
     @Environment(\.colorScheme) private var scheme
     private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
@@ -270,16 +272,22 @@ struct StartNoticeBar: View {
                 .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.12 : 0.08), lineWidth: 0.5)
         }
         .overlay {
-            // A band of light running round the edge, once, as it arrives (and again when an
-            // update becomes ready).
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(AngularGradient(stops: [
-                    .init(color: .clear, location: 0), .init(color: .clear, location: 0.62),
-                    .init(color: tint.opacity(0.9), location: 0.8), .init(color: .white.opacity(0.9), location: 0.86),
-                    .init(color: .clear, location: 1),
-                ], center: .center, angle: .degrees(glow * 360)), lineWidth: 1.5)
-                .opacity(glow > 0 && glow < 1 ? 1 : 0)
+            // A band of light shooting round the edge, once, as it arrives (and again when an
+            // update becomes ready). Drawn from the frame clock only while the lap runs.
+            if let lapStart {
+                TimelineView(.animation) { context in
+                    let t = context.date.timeIntervalSince(lapStart) / Self.lap
+                    let eased = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2   // ease in and out
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(AngularGradient(stops: [
+                            .init(color: .clear, location: 0), .init(color: .clear, location: 0.62),
+                            .init(color: tint.opacity(0.9), location: 0.8), .init(color: .white.opacity(0.9), location: 0.86),
+                            .init(color: .clear, location: 1),
+                        ], center: .center, angle: .degrees(eased * 360)), lineWidth: 1.5)
+                        .opacity(t > 0 && t < 1 ? 1 : 0)
+                }
                 .allowsHitTesting(false)
+            }
         }
         .scaleEffect(arrived || still ? 1 : 0.97, anchor: .top)
         .onAppear {
@@ -293,15 +301,17 @@ struct StartNoticeBar: View {
         .accessibilityLabel("\(notice.title). \(notice.detail)")
     }
 
-    private var tint: Color {
-        if case .update = notice.kind { return .accentColor }
-        return Color(red: 0.25, green: 0.6, blue: 1)
-    }
+    /// The light running round the rim: Ufolio's colour.
+    private var tint: Color { Color(nsColor: Brand.accent) }
 
+    /// The light sets off once the bar has settled (it slides in over about half a second), so
+    /// the whole lap is seen, on the start page and over a page alike.
     private func runGlow() {
-        glow = 0.001
-        withAnimation(.easeInOut(duration: 1.6).delay(0.15)) { glow = 0.999 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.9) { glow = 1 }
+        let start = Date().addingTimeInterval(0.45)
+        lapStart = start
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45 + Self.lap + 0.1) {
+            if lapStart == start { lapStart = nil }   // the clock stops with the lap
+        }
     }
 }
 
@@ -318,7 +328,7 @@ private struct NoticeIcon: View {
                 HushLogoTile(size: 40)
                 Circle()
                     .trim(from: 0, to: progress)
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .stroke(Color(nsColor: Brand.accent), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .frame(width: 50, height: 50)
                     .opacity(progress < 1 ? 1 : 0)
@@ -374,7 +384,7 @@ private struct NoticeButtonStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(prominent ? Color.white : Color.primary)
             .background(
-                Capsule().fill(prominent ? AnyShapeStyle(Color.accentColor.gradient) : AnyShapeStyle(Color.primary.opacity(hovering ? 0.14 : 0.09)))
+                Capsule().fill(prominent ? AnyShapeStyle(Color(nsColor: Brand.accent).gradient) : AnyShapeStyle(Color.primary.opacity(hovering ? 0.14 : 0.09)))
             )
             .overlay(Capsule().fill(Color.white.opacity(prominent && hovering ? 0.12 : 0)))
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
@@ -394,15 +404,20 @@ final class PageNotice {
     private var host: NSView?
     private var hide: DispatchWorkItem?
     private let model = Model()
+    private var onAction: (() -> Void)?
 
     final class Model: ObservableObject { @Published var notice: StartNotice? }
 
     init(in container: NSView) { self.container = container }
 
-    func show(_ notice: StartNotice) {
+    /// Shows `notice`; its button (if it has one) runs `onAction` and puts the notice away.
+    func show(_ notice: StartNotice, onAction: (() -> Void)? = nil) {
         guard let container else { return }
+        self.onAction = onAction
         if host == nil {
-            let view = NSHostingView(rootView: PageNoticeView(model: model) { [weak self] in self?.dismiss() })
+            let view = NSHostingView(rootView: PageNoticeView(model: model,
+                                                              onAction: { [weak self] in self?.onAction?(); self?.dismiss() },
+                                                              onDismiss: { [weak self] in self?.dismiss() }).brandTint())
             view.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(view)
             let wide = view.widthAnchor.constraint(equalTo: container.widthAnchor, constant: -48)
@@ -437,13 +452,14 @@ final class PageNotice {
 
 private struct PageNoticeView: View {
     @ObservedObject var model: PageNotice.Model
+    let onAction: () -> Void
     let onDismiss: () -> Void
     private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
 
     var body: some View {
         ZStack {
             if let notice = model.notice {
-                StartNoticeBar(notice: notice, onAction: {}, onDismiss: onDismiss)
+                StartNoticeBar(notice: notice, onAction: onAction, onDismiss: onDismiss)
                     .id(notice.id)
                     .transition(still ? .opacity : .asymmetric(
                         insertion: .move(edge: .top).combined(with: .opacity),

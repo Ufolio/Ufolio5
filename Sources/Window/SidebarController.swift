@@ -117,7 +117,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         if libraryView == nil {
             let host = NSHostingView(rootView: SidebarLibraryView(model: libraryModel) { [weak self] url, newTab in
                 self?.onOpenPage(url, newTab)
-            })
+            }.brandTint())
             host.sizingOptions = []
             host.autoresizingMask = [.width, .height]
             libraryView = host

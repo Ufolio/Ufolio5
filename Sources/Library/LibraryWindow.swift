@@ -12,7 +12,7 @@ enum LibraryWindow {
     static func show(_ place: LibraryModel.Place? = nil) {
         if let place { model.place = place }
         if controller == nil {
-            let hosting = NSHostingController(rootView: LibraryRoot(model: model))
+            let hosting = NSHostingController(rootView: LibraryRoot(model: model).brandTint())
             hosting.sizingOptions = []
             let window = NSWindow(contentViewController: hosting)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]

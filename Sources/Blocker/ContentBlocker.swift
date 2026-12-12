@@ -417,9 +417,6 @@ final class ContentBlocker: ObservableObject {
         }
     }
 
-    /// A HaGeZi block list is in use (see Blocklists.swift; it replaced Hushlist).
-    var usesHaGeZi: Bool { lists.contains { HaGeZi.isHaGeZi($0) } }
-
     func importFromWeb(_ address: URL, name: String? = nil) {
         // Always over HTTPS: a list fetched in the clear could be swapped on the way to switch
         // blocking off (or hide parts of pages).
@@ -601,8 +598,6 @@ final class ContentBlocker: ObservableObject {
 
     /// Drops lists still waiting to download (a HaGeZi level you've since changed your mind about).
     func cancelWaiting(where unwanted: (URL) -> Bool) { waiting.removeAll { unwanted($0.url) } }
-    /// The list downloading right now, if any.
-    var downloadingURL: URL? { downloading }
     /// The web list being set up right now, if any.
     private var downloading: URL?
 
@@ -808,21 +803,6 @@ enum BuiltInRules: String, CaseIterable {
         ".advertisement", "[aria-label='Advertisement']", ".taboola", "[id^='taboola-']",
         ".OUTBRAIN", "[data-widget-id^='outbrain']", ".sponsored-content",
     ]
-
-    /// Every domain Force Field's built-in lists block, for a quick check before Ufolio itself
-    /// contacts a site (connecting ahead or preloading). Built once.
-    private static let blockedDomains: Set<String> = Set(adDomains + trackerDomains + strictDomains + annoyanceDomains + chatDomains)
-
-    /// Whether Force Field blocks this host (or a domain it belongs to): a few set lookups.
-    static func isBlocked(_ host: String?) -> Bool {
-        guard var h = host?.lowercased(), !h.isEmpty else { return false }
-        while true {
-            if blockedDomains.contains(h) { return true }
-            guard let dot = h.firstIndex(of: ".") else { return false }
-            h = String(h[h.index(after: dot)...])
-            if !h.contains(".") { return false }
-        }
-    }
 
     /// What a blocked request counts as in the statistics.
     enum Category { case ads, trackers, lists, other }

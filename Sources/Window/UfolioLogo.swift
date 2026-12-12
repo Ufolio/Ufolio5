@@ -201,15 +201,6 @@ struct HushLogoTile: View {
     }
 }
 
-/// The logo with its eclipse complete (it used to play the eclipse as it appeared).
-struct AnimatedHushLogo: View {
-    var size: CGFloat
-
-    var body: some View {
-        HushLogoTile(size: size, eclipse: 1)
-    }
-}
-
 /// The saucer flying about and zapping ads with its beams (the setup guide's welcome).
 /// Drawn from the clock at up to 60 frames a second (30 looked steppy); still when Reduce Motion is on.
 struct UFOZapperScene: View {

@@ -119,9 +119,9 @@ private struct ProfileEditor: View {
                                 .font(.system(size: 14, weight: .medium))
                                 .frame(width: 34, height: 34)
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(profile.symbol == symbol ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06)))
+                                    .fill(profile.symbol == symbol ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(Color.primary.opacity(0.06))))
                                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(profile.symbol == symbol ? Color.accentColor : .clear, lineWidth: 1.5))
+                                    .strokeBorder(profile.symbol == symbol ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1.5))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
