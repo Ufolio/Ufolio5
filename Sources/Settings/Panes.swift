@@ -8,6 +8,7 @@ struct GeneralPane: View {
     @AppStorage(Prefs.opensWith) private var opensWith = "lastSession"
     @AppStorage(Prefs.newWindowPage) private var newWindowPage = "startPage"
     @AppStorage(Prefs.newTabPage) private var newTabPage = "startPage"
+    @AppStorage(Prefs.lastTabPage) private var lastTabPage = "startPage"
     @AppStorage(Prefs.homepage) private var homepage = ""
     @State private var isDefault = DefaultBrowser.isDefault
 
@@ -33,10 +34,25 @@ struct GeneralPane: View {
                     Text("Start Page").tag("startPage")
                     Text("Homepage").tag("homepage")
                 }
+                Picker("Closing the last tab shows", selection: $lastTabPage) {
+                    Text("Start Page").tag("startPage")
+                    Text("Homepage").tag("homepage")
+                }
                 TextField("Homepage", text: $homepage, prompt: Text("apple.com"))
                 LabeledContent("") {
-                    Button("Set to Current Page") {
-                        if let url = AppDelegate.shared?.frontWindow?.selectedWebView?.url { homepage = url.absoluteString }
+                    HStack {
+                        Button("Set to Current Page") {
+                            if let url = AppDelegate.shared?.frontWindow?.selectedWebView?.url { homepage = url.absoluteString }
+                        }
+                        Menu("Choose Bookmark") {
+                            ForEach(BookmarkStore.shared.items) { mark in
+                                Button(mark.title.isEmpty ? (mark.url.host ?? mark.url.absoluteString) : mark.title) {
+                                    homepage = mark.url.absoluteString
+                                }
+                            }
+                        }
+                        .fixedSize()
+                        .disabled(BookmarkStore.shared.items.isEmpty)
                     }
                 }
             }

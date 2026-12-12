@@ -188,6 +188,17 @@ extension BrowserWindowController {
         closeTab(id)
     }
 
+    /// You closed a tab. The last one goes back to your page (Settings › General › Closing the
+    /// last tab shows: the start page or your homepage) and the window stays; closing that page
+    /// then closes the window.
+    func closeTabByUser(_ id: TabID) {
+        guard tabs.tabs.count == 1, let current = pageURL(id) else { closeTab(id); return }
+        let page = Self.newPage(Prefs.lastTabPage)
+        if let page, PageRules.same(page, current) { closeTab(id); return }   // already there
+        _ = openTab(page, select: true)
+        closeTab(id)
+    }
+
     /// A tab's right-click menu (along the top or in the sidebar).
     func tabMenu(_ id: TabID) -> NSMenu {
         let menu = NSMenu()
@@ -206,7 +217,7 @@ extension BrowserWindowController {
         menu.addItem(.separator())
         add("Move Tab to New Window", enabled: hasPage && many) { [weak self] in self?.moveToNewWindow(id) }
         menu.addItem(.separator())
-        add("Close Tab") { [weak self] in self?.closeTab(id) }
+        add("Close Tab") { [weak self] in self?.closeTabByUser(id) }
         add("Close Other Tabs", enabled: many) { [weak self] in
             guard let self else { return }
             if self.tabs.selectedID != id { self.select(id) }

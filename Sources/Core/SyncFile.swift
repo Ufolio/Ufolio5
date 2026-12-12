@@ -155,7 +155,7 @@ enum SyncEngine {
         Prefs.cleanLinks, Prefs.lookalikeWarning, Prefs.httpsUpgrade, Prefs.globalPrivacyControl,
         Prefs.hideCookieBanners, Prefs.autoRejectCookies, Prefs.collapseAdSpace, Prefs.historyRetention,
         Prefs.warnHTTP, Prefs.fraudWarning, Prefs.blockPopups, Prefs.deAMP, Prefs.debounceLinks,
-        Prefs.preloadPages, Prefs.autoPictureInPicture, Prefs.homepage, Prefs.newTabPage, Prefs.newWindowPage, Prefs.opensWith,
+        Prefs.preloadPages, Prefs.autoPictureInPicture, Prefs.homepage, Prefs.newTabPage, Prefs.newWindowPage, Prefs.lastTabPage, Prefs.opensWith,
         Prefs.smoothText, Prefs.privateSearchEngine, Prefs.privateSearchSame, Prefs.autoCloseTabs, Prefs.quickWebsiteSearch, Prefs.showWebsiteColor, Prefs.useMacAccent, Prefs.headStartNotices, Prefs.alwaysShowTabBar,
     ]
 

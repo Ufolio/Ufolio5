@@ -163,13 +163,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window.setContentSize(NSSize(width: 1280, height: 820))   // setting the controller shrank it to the empty view's size
 
         tabBar.onSelect = { [weak self] in self?.select($0) }
-        tabBar.onClose = { [weak self] in self?.closeTab($0) }
+        tabBar.onClose = { [weak self] in self?.closeTabByUser($0) }
         tabBar.onMute = { [weak self] in self?.toggleMute($0) }
         tabBar.menuFor = { [weak self] in self?.tabMenu($0) }
         tabBar.onNewTab = { [weak self] in self?.newTab(nil) }
         tabBar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
         sidebar.onSelect = { [weak self] in self?.select($0) }
-        sidebar.onClose = { [weak self] in self?.closeTab($0) }
+        sidebar.onClose = { [weak self] in self?.closeTabByUser($0) }
         sidebar.onMute = { [weak self] in self?.toggleMute($0) }
         sidebar.menuFor = { [weak self] in self?.tabMenu($0) }
         sidebar.onOpenPage = { [weak self] url, newTab in
