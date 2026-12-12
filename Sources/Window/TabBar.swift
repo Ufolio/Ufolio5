@@ -14,6 +14,7 @@ final class TabBar: NSView {
     var onNewTab: () -> Void = {}
     var onMove: (TabID, Int) -> Void = { _, _ in }
     var onMute: (TabID) -> Void = { _ in }
+    var menuFor: (TabID) -> NSMenu? = { _ in nil }
 
     private let scroll = NSScrollView()
     private let strip = FlippedView()
@@ -64,6 +65,7 @@ final class TabBar: NSView {
                 b.onSelect = { [weak self] in self?.onSelect($0) }
                 b.onClose = { [weak self] in self?.onClose($0) }
                 b.onMute = { [weak self] in self?.onMute($0) }
+                b.menuFor = { [weak self] in self?.menuFor($0) }
                 b.onHover = { [weak self] _ in self?.updateDividers() }
                 b.onDrag = { [weak self] id, phase, x in self?.drag(id, phase, x) }
                 strip.addSubview(b)
@@ -187,6 +189,7 @@ final class TabButton: NSView {
     var onSelect: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
     var onMute: (TabID) -> Void = { _ in }
+    var menuFor: (TabID) -> NSMenu? = { _ in nil }
     var onHover: (Bool) -> Void = { _ in }
     var onDrag: (TabID, DragPhase, CGFloat) -> Void = { _, _, _ in }
 
@@ -342,6 +345,8 @@ final class TabButton: NSView {
     }
 
     // MARK: Pointer
+
+    override func menu(for event: NSEvent) -> NSMenu? { menuFor(id) }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

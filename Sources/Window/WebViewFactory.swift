@@ -29,7 +29,7 @@ enum WebViewFactory {
         ContentBlocker.shared.attach(config.userContentController)
         // Extensions stay out of Private Browsing (as in Safari) and, for now, run in Personal only.
         if #available(macOS 15.4, *), !isPrivate, store == nil { if config.webExtensionController == nil { ExtensionEvents.attach(config) } }
-        let webView = WKWebView(frame: .zero, configuration: config)
+        let webView = BrowserWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.isInspectable = Prefs.bool(Prefs.developerFeatures)

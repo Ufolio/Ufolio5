@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 final class SidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     var onSelect: (TabID) -> Void = { _ in }
+    var menuFor: (TabID) -> NSMenu? = { _ in nil }
     var onMute: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
     var onMove: (TabID, Int) -> Void = { _, _ in }
@@ -186,6 +187,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
         cell.onClose = { [weak self] in self?.onClose($0) }
         cell.onMute = { [weak self] in self?.onMute($0) }
+        cell.menuFor = { [weak self] in self?.menuFor($0) }
         return cell
     }
 
@@ -216,6 +218,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 @MainActor
 final class TabRow: NSTableCellView {
     var onClose: (TabID) -> Void = { _ in }
+    var menuFor: (TabID) -> NSMenu? = { _ in nil }
     var onMute: (TabID) -> Void = { _ in }
     /// Shown while the tab plays sound (crossed out when muted): click to mute.
     private let speaker = NSButton(image: NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: "Mute Tab")!, target: nil, action: nil)
@@ -298,6 +301,7 @@ final class TabRow: NSTableCellView {
     }
     @objc private func closeTab() { if let id { onClose(id) } }
     @objc private func muteTab() { if let id { onMute(id) } }
+    override func menu(for event: NSEvent) -> NSMenu? { id.flatMap(menuFor) }
 }
 
 /// A tab's row: a soft rounded highlight when selected (a fainter one under the pointer), never

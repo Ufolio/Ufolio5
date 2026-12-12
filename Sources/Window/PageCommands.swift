@@ -150,7 +150,14 @@ extension BrowserWindowController {
 
     /// Window › Duplicate Tab: the same page in a new tab next to it.
     @objc func duplicateTab(_ sender: Any?) {
-        guard let url = selectedWebView?.url else { NSSound.beep(); return }
+        if let id = tabs.selectedID { duplicate(id) }
+    }
+
+    private func pageURL(_ id: TabID) -> URL? { webView(for: id)?.url ?? tabs.tabs.first { $0.id == id }?.url }
+
+    private func duplicate(_ id: TabID) {
+        guard let url = pageURL(id) else { NSSound.beep(); return }
+        if tabs.selectedID != id { select(id) }   // the copy goes next to it
         _ = openTab(url, select: true)
     }
 
@@ -172,9 +179,45 @@ extension BrowserWindowController {
 
     /// Window › Move Tab to New Window.
     @objc func moveTabToNewWindow(_ sender: Any?) {
-        guard tabs.tabs.count > 1, let id = tabs.selectedID, let url = selectedWebView?.url else { NSSound.beep(); return }
+        if let id = tabs.selectedID { moveToNewWindow(id) }
+    }
+
+    private func moveToNewWindow(_ id: TabID) {
+        guard tabs.tabs.count > 1, let url = pageURL(id) else { NSSound.beep(); return }
         onNewWindow(url, true)
         closeTab(id)
+    }
+
+    /// A tab's right-click menu (along the top or in the sidebar).
+    func tabMenu(_ id: TabID) -> NSMenu {
+        let menu = NSMenu()
+        let hasPage = pageURL(id) != nil, many = tabs.tabs.count > 1
+        func add(_ title: String, enabled: Bool = true, _ run: @escaping () -> Void) {
+            let item = ActionMenuItem(title: title, run: run)
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+        add("Reload Tab", enabled: hasPage) { [weak self] in
+            guard let self else { return }
+            if let webView = self.webView(for: id) { webView.reload() } else { self.select(id) }   // a sleeping tab wakes
+        }
+        add("Duplicate Tab", enabled: hasPage) { [weak self] in self?.duplicate(id) }
+        add(mutedTabs.contains(id) ? "Unmute Tab" : "Mute Tab") { [weak self] in self?.toggleMute(id) }
+        menu.addItem(.separator())
+        add("Move Tab to New Window", enabled: hasPage && many) { [weak self] in self?.moveToNewWindow(id) }
+        menu.addItem(.separator())
+        add("Close Tab") { [weak self] in self?.closeTab(id) }
+        add("Close Other Tabs", enabled: many) { [weak self] in
+            guard let self else { return }
+            if self.tabs.selectedID != id { self.select(id) }
+            for other in self.tabs.tabs.map(\.id) where other != id { self.closeTab(other) }
+        }
+        let right = tabs.index(of: id).map { tabs.tabs.count - 1 - $0 } ?? 0
+        add("Close Tabs to the Right", enabled: right > 0) { [weak self] in
+            guard let self, let i = self.tabs.index(of: id) else { return }
+            for other in self.tabs.tabs[(i + 1)...].map(\.id) { self.closeTab(other) }
+        }
+        return menu
     }
 
     /// Develop (Settings › Advanced › Show features for web developers): Web Inspector (⌥⌘I).
@@ -239,4 +282,16 @@ extension BrowserWindowController {
         default: return nil
         }
     }
+}
+
+/// A menu item that runs a closure (no target to keep alive elsewhere).
+final class ActionMenuItem: NSMenuItem {
+    private let run: () -> Void
+    init(title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(runAction), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func runAction() { run() }
 }

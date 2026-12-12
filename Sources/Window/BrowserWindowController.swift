@@ -165,11 +165,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         tabBar.onSelect = { [weak self] in self?.select($0) }
         tabBar.onClose = { [weak self] in self?.closeTab($0) }
         tabBar.onMute = { [weak self] in self?.toggleMute($0) }
+        tabBar.menuFor = { [weak self] in self?.tabMenu($0) }
         tabBar.onNewTab = { [weak self] in self?.newTab(nil) }
         tabBar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
         sidebar.onSelect = { [weak self] in self?.select($0) }
         sidebar.onClose = { [weak self] in self?.closeTab($0) }
         sidebar.onMute = { [weak self] in self?.toggleMute($0) }
+        sidebar.menuFor = { [weak self] in self?.tabMenu($0) }
         sidebar.onOpenPage = { [weak self] url, newTab in
             if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
         }
@@ -279,13 +281,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// The web view for a tab created from a page (target=_blank, window.open): WebKit supplies the configuration.
-    func openTabFromPage(configuration: WKWebViewConfiguration) -> WKWebView {
-        let id = tabs.open(nil, after: tabs.selectedID, select: true, now: Date())
+    func openTabFromPage(configuration: WKWebViewConfiguration, select: Bool = true) -> WKWebView {
+        let id = tabs.open(nil, after: tabs.selectedID, select: select, now: Date())
         configuration.userContentController = WKUserContentController()   // its own page rules, not the opener's
         let webView = makeWebView(for: id, configuration: configuration)
         openedByPage.insert(id)
         ExtensionEvents.tabOpened(id, in: self)
-        select(id)
+        if select { self.select(id) } else { reloadTabBar() }
         return webView
     }
 
@@ -836,6 +838,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // Settings › Tabs › Open pages in tabs instead of windows (Automatically: a page asking
         // for a small window of its own, like a sign-in pop-up, gets one).
+        // The right-click menu's Open Link in New Tab / New Window (BrowserWebView).
+        if let opening = (webView as? BrowserWebView)?.takeMenuOpening() {
+            return opening == .window ? onWindowFromPage(configuration)
+                                      : openTabFromPage(configuration: configuration, select: Prefs.bool(Prefs.newTabsActive))
+        }
         let choice = Prefs.string(Prefs.pagesInTabs)
         let wantsWindow = choice == "never" || (choice == "automatic" && windowFeatures.width != nil)
         return wantsWindow ? onWindowFromPage(configuration) : openTabFromPage(configuration: configuration)
