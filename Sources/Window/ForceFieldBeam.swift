@@ -15,7 +15,9 @@ enum ForceFieldBeam {
               Date().timeIntervalSince(lastPlayed[ObjectIdentifier(window)] ?? .distantPast) > 4,
               let frame = window.contentView?.superview, let button = window.drawnView(of: item),
               !button.isHiddenOrHasHiddenAncestor else { return }
-        lastPlayed[ObjectIdentifier(window)] = Date()
+        let now = Date()
+        lastPlayed = lastPlayed.filter { now.timeIntervalSince($0.value) <= 4 }   // closed windows aren't remembered for ever
+        lastPlayed[ObjectIdentifier(window)] = now
         let rect = button.convert(button.bounds, to: frame)
         let beam = ClickThroughHostingView(rootView: BeamFlash())
         beam.frame = NSRect(x: rect.midX - size.width / 2,

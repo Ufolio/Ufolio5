@@ -108,6 +108,7 @@ final class Updater: ObservableObject {
             guard Prefs.bool(Prefs.autoCheckUpdates) else { return }
             Task { @MainActor in await Updater.shared.check(userInitiated: false) }
         }
+        timer?.tolerance = 600   // the Mac can fold it into another wake-up
     }
 
     // MARK: Checking

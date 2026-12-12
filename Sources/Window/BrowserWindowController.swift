@@ -33,6 +33,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var layout: TabLayout?
     private var defaultsObserver: NSObjectProtocol?
     private var sleepTimer: Timer?
+    private var settingsCatchUpQueued = false
     /// When Light Sleep last freed each tab's memory (again only after you've been back to it).
     private var lightSlept: [TabID: Date] = [:]
     private var pendingScroll: [TabID: Double] = [:]
@@ -217,8 +218,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         installToolbar()
         if isPrivate { addressField.placeholderString = "Search privately or enter website name" }
         applyLayout(TabLayout.current())
+        // Settings are written in bursts (the Force Field's counters save seven at once, every few
+        // seconds while ads are blocked): the window catches up once per burst, not once per write.
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyLayout(TabLayout.current()); self?.applyCompactMode(); self?.updateTabBarVisibility(); self?.applyPagePreferences(); self?.placeFavourites(); self?.updateProfileItem() }
+            MainActor.assumeIsolated {
+                guard let self, !self.settingsCatchUpQueued else { return }
+                self.settingsCatchUpQueued = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.settingsCatchUpQueued = false
+                    self.applyLayout(TabLayout.current()); self.applyCompactMode(); self.updateTabBarVisibility()
+                    self.applyPagePreferences(); self.placeFavourites(); self.updateProfileItem()
+                }
+            }
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.placeFavourites() }
