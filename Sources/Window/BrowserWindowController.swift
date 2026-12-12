@@ -506,7 +506,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 // The cache warmer loads with Personal's website data, so only for Personal windows.
                 guard self?.startPage?.model.isShown == true, self?.space.isPersonal == true else { return }
-                CacheWarmer.warm(picks.dropFirst().prefix(3).map(\.url))
+                CacheWarmer.warm(picks.dropFirst().map(\.url))
             }
         }
     }
@@ -598,7 +598,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func go(to text: String) {
         suggestions.hide()
         guard let url = AddressInput.resolve(text, search: searchURL(for:)) else { return }
-        CacheWarmer.stop()   // you're browsing now: the network is yours
         // Head Start already loaded it: it takes the place of an empty tab. A tab showing a page
         // loads it itself (so Back still works), from the cache Head Start just filled.
         let ready = (selectedWebView?.url == nil || selectedWebView?.backForwardList.currentItem == nil) ? headStart.take(url) : nil
@@ -874,7 +873,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                      remember: { Lookalike.allow(site) })
                 return
             }
-            let upgraded = Prefs.bool(Prefs.httpsUpgrade) && !ContentBlocker.shared.isInsecureAllowed(url.host ?? "")
+            // Upgraded to https by Force Field (WebKit opens the plain page itself if the site has no secure one).
+            let upgraded = Prefs.bool(Prefs.httpsUpgrade)
             if scheme == "http", !upgraded, Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site), !AddressInput.isLocal(url.host ?? "") {
                 decisionHandler(.cancel, preferences)
                 let host = url.host ?? site
@@ -926,6 +926,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
         Favicons.shared.load(from: webView) { [weak self, weak webView] in   // its tab shows it once it arrives
             guard let self, let webView, let host = webView.url?.host else { return }
             // Every tab on that site gets the icon, not only the one that fetched it.
@@ -939,6 +940,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        CacheWarmer.pause()   // the network is yours until this page has loaded
         if let id = tabID(of: webView) { blockCounts[id]?.reset() }
     }
 

@@ -73,6 +73,14 @@ enum HeadStartPicks {
         let frequent: Bool
     }
 
+    /// The sites CacheWarmer fetches when Ufolio opens (see HeadStartPlan).
+    @MainActor static func warmList(space: ProfileSpace) -> [URL] {
+        let frequent = space.history.entries.values
+            .filter { $0.url.scheme?.lowercased() == "https" }
+            .map { ($0.url, $0.score) }
+        return HeadStartPlan.warmList(favourites: space.bookmarks.favourites.map(\.url), frequent: frequent)
+    }
+
     @MainActor static func likely(limit: Int = 6, space given: ProfileSpace? = nil) -> [Pick] {
         let space = given ?? .personal
         var visits: [String: Double] = [:]
@@ -116,33 +124,81 @@ enum HeadStartPicks {
 
 /// Loads pages out of sight, one at a time, only so their files land in the cache: each is let go
 /// as soon as it has loaded (or after 8 seconds), so at most one extra page is ever in memory.
-/// Muted, with no pop-ups, downloads or dialogs, and your blocking rules applied. Stops the
-/// moment you open something.
+/// Muted, with no pop-ups, downloads or dialogs, and your blocking rules applied. Steps aside
+/// while you open a page (the network is yours) and carries on once it has loaded.
 @MainActor
 final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
-    private static var current: CacheWarmer?
-    private var queue: [URL]
+    private static let shared = CacheWarmer()
+    /// When each site was last fetched ahead: not again within half an hour.
+    private static var warmed: [String: Date] = [:]
+    private var queue: [URL] = []
     private var view: WKWebView?
     private var timeout: DispatchWorkItem?
+    private var paused = false
+    private var resumeWork: DispatchWorkItem?
 
-    private init(_ urls: [URL]) { queue = urls }
-
+    /// Adds `urls` to the list (sites already listed, or fetched in the last half hour, are skipped).
     static func warm(_ urls: [URL]) {
-        guard current == nil, !urls.isEmpty else { return }
-        let warmer = CacheWarmer(urls)
-        current = warmer
-        warmer.next()
+        let w = shared
+        for url in urls {
+            let site = Domains.site(url.host ?? "")
+            guard !site.isEmpty, Date().timeIntervalSince(warmed[site] ?? .distantPast) > 1800,
+                  !w.queue.contains(where: { Domains.site($0.host ?? "") == site }) else { continue }
+            w.queue.append(url)
+        }
+        if w.view == nil, !w.paused { w.next() }
     }
 
+    /// When Ufolio opens: Favourites and most-visited sites (HeadStartPlan), shortly after the
+    /// first window is up, on a fast unmetered connection only.
+    static func warmAtLaunch() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard HeadStart.enabled else { return }
+            HeadStartPicks.onFastConnection { warm(HeadStartPicks.warmList(space: .personal)) }
+        }
+    }
+
+    /// You're opening a page: the one being fetched is let go, the rest wait (for resume(), or
+    /// 15 seconds if your page never finishes).
+    static func pause() {
+        let w = shared
+        guard !w.queue.isEmpty || w.view != nil else { return }   // nothing to wait
+        if let current = w.view?.url { w.queue.insert(current, at: 0) }
+        w.paused = true
+        w.close()
+        w.carryOn(after: 15)
+    }
+
+    /// Your page has loaded: carry on a moment later (unless you open another first).
+    static func resume() {
+        guard shared.paused else { return }
+        shared.carryOn(after: 2)
+    }
+
+    private func carryOn(after delay: TimeInterval) {
+        resumeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.paused = false
+            if self.view == nil { self.next() }
+        }
+        resumeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Shred Site Data: nothing more is fetched.
     static func stop() {
-        current?.finish()
-        current = nil
+        shared.resumeWork?.cancel()
+        shared.paused = false
+        shared.finish()
     }
 
     private func next() {
         close()
-        guard HeadStart.enabled, !ProcessInfo.processInfo.isLowPowerModeEnabled, !queue.isEmpty else { Self.stop(); return }
+        guard !paused else { return }   // the list waits for resume()
+        guard HeadStart.enabled, !ProcessInfo.processInfo.isLowPowerModeEnabled, !queue.isEmpty else { queue.removeAll(); return }
         let url = queue.removeFirst()
+        Self.warmed[Domains.site(url.host ?? "")] = Date()
         let webView = WebViewFactory.make()
         webView.frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
         webView.navigationDelegate = self

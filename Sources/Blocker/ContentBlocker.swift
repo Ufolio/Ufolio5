@@ -207,19 +207,21 @@ final class ContentBlocker: ObservableObject {
         // main thread, before the page could start). "No site" is judged the way configure()
         // judges it: shields up, your defaults, https upgrades on, no YouTube script.
         func down(_ h: String?) -> Bool { h.map(isShieldsDown) ?? false }
-        func insecure(_ h: String?) -> Bool { h.map(isInsecureAllowed) ?? false }
         if down(old) != down(host) || shields.effective(for: old) != shields.effective(for: host)
-            || insecure(old) != insecure(host)
             || YouTubeAds.applies(to: old) != YouTubeAds.applies(to: host) {
             configure(controller)
         }
     }
 
-    #if SNAPSHOT
-    #endif
-
     func refresh() {
         for controller in controllers.allObjects { configure(controller) }
+    }
+
+    /// Sets up again the tabs whose current page passes `test` (a page script that changed, say).
+    func reconfigure(where test: (String?) -> Bool) {
+        for controller in controllers.allObjects where test(hostOf.object(forKey: controller) as String?) {
+            configure(controller)
+        }
     }
 
     /// The rule lists a page gets with these protections.
@@ -310,7 +312,7 @@ final class ContentBlocker: ObservableObject {
             }
         }
         // Secure connections are a privacy setting of their own, kept even when Hush Guard is off.
-        if Prefs.bool(Prefs.httpsUpgrade), !(host.map(isInsecureAllowed) ?? false),
+        if Prefs.bool(Prefs.httpsUpgrade),
            let list = compiled[BuiltInRules.httpsUpgrade.identifier] { controller.add(list) }
         if Prefs.bool(Prefs.globalPrivacyControl) { controller.addUserScript(UserScripts.globalPrivacyControl) }
         if CleanLinks.deAMPEnabled { controller.addUserScript(CleanLinks.deAMPScript) }
@@ -320,27 +322,6 @@ final class ContentBlocker: ObservableObject {
         MainActor.assumeIsolated {
             if Prefs.bool(Prefs.smoothText) { controller.addUserScript(UserStyleSheet.smoothText) }
             if let sheet = UserStyleSheet.script() { controller.addUserScript(sheet) }
-        }
-    }
-
-    // MARK: Sites without https
-
-    /// Sites you chose to open without https (a site that has none), until Ufolio quits.
-    private var insecureAllowed: Set<String> = []
-    func isInsecureAllowed(_ host: String) -> Bool { insecureAllowed.contains(Domains.site(host)) }
-    func allowInsecure(_ host: String) {
-        let site = Domains.site(host)
-        guard insecureAllowed.insert(site).inserted else { return }
-        // Pages already on that site get their rules without the upgrade straight away.
-        for controller in controllers.allObjects {
-            if let current = hostOf.object(forKey: controller) as String?, Domains.site(current) == site { configure(controller) }
-        }
-    }
-
-    /// Sets up again the tabs whose current page passes `test` (a page script that changed, say).
-    func reconfigure(where test: (String?) -> Bool) {
-        for controller in controllers.allObjects where test(hostOf.object(forKey: controller) as String?) {
-            configure(controller)
         }
     }
 

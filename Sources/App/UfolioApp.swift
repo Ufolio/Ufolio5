@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UfolioSync.shared.start()
         ExtensionEvents.launch()
         if pendingURLs.isEmpty { newWindow(nil) } else { application(NSApp, open: pendingURLs); pendingURLs = [] }
+        CacheWarmer.warmAtLaunch()   // Head Start: Favourites and most-visited sites into the cache
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
