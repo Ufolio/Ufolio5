@@ -84,13 +84,24 @@ enum BookmarkImport {
         return (tag as NSString).substring(with: match.range(at: 1))
     }
 
+    /// HTML's character codes in a title or address, named (&amp;) or numbered (&#8217; &#x2019;),
+    /// read in one pass so an escaped "&amp;#39;" stays as written.
     static func decode(_ s: String) -> String {
-        var out = s
-        for (entity, char) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
-            out = out.replacingOccurrences(of: entity, with: char)
+        guard s.contains("&") else { return s }
+        let named = ["lt": "<", "gt": ">", "quot": "\"", "apos": "'", "amp": "&", "nbsp": " "]
+        let ns = s as NSString
+        var out = "", last = 0
+        for match in entity.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            let code = ns.substring(with: match.range(at: 1))
+            let number: UInt32? = code.hasPrefix("#x") || code.hasPrefix("#X") ? UInt32(code.dropFirst(2), radix: 16)
+                : code.hasPrefix("#") ? UInt32(code.dropFirst()) : nil
+            guard let char = number.flatMap(Unicode.Scalar.init).map(String.init) ?? named[code.lowercased()] else { continue }
+            out += ns.substring(with: NSRange(location: last, length: match.range.location - last)) + char
+            last = match.range.location + match.range.length
         }
-        return out
+        return out + ns.substring(from: last)
     }
+    private static let entity = try! NSRegularExpression(pattern: "&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]{2,8});")
 }
 
 enum BookmarkExport {

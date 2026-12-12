@@ -1,6 +1,10 @@
 import Foundation
 
 func registerLibraryToolsTests() {
+    test("imported titles read numbered characters as well as named ones") {
+        expect(BookmarkImport.decode("Don&#8217;t &amp; won&#x2019;t &#39;go&#39;") == "Don\u{2019}t & won\u{2019}t 'go'", BookmarkImport.decode("Don&#8217;t &amp; won&#x2019;t &#39;go&#39;"))
+        expect(BookmarkImport.decode("&amp;#8217;") == "&#8217;", "an escaped ampersand stays text")
+    }
     func emptyStore() -> BookmarkStore {
         let store = BookmarkStore(file: nil)
         store.remove(ids: Set(store.items.map(\.id)))
