@@ -88,6 +88,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var syncWatch: AnyCancellable?
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
     private let favouritesAccessory = NSTitlebarAccessoryViewController()
+    /// Edit › Find's bar, under the tabs (made the first time you find).
+    private var madeFindAccessory: NSTitlebarAccessoryViewController?
+    var findAccessory: NSTitlebarAccessoryViewController {
+        if let madeFindAccessory { return madeFindAccessory }
+        let accessory = NSTitlebarAccessoryViewController()
+        let bar = FindBar()
+        bar.webView = { [weak self] in self?.selectedWebView }
+        bar.onClose = { [weak self] in self?.hideFindBar() }
+        accessory.view = bar
+        accessory.layoutAttribute = .bottom
+        accessory.isHidden = true
+        window?.addTitlebarAccessoryViewController(accessory)
+        madeFindAccessory = accessory
+        return accessory
+    }
+    var findBar: FindBar? { findAccessory.view as? FindBar }
+    /// The find bar is up.
+    var isFinding: Bool { madeFindAccessory?.isHidden == false }
     private let favourites = FavouritesBarModel()
     private var warmTimer: Timer?
 
@@ -270,6 +288,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func select(_ id: TabID) {
         let previous = tabs.selectedID
+        if previous != id { hideFindBar() }   // the matches were the other tab's
         defer { if previous != id { ExtensionEvents.tabActivated(id, previous: previous, in: self) } }
         if let leaving = tabs.selectedID, leaving != id, let old = container.webView(for: leaving) { leftTab(leaving, old) }
         if floatingTab == id, let back = container.webView(for: id) {   // its video comes home
@@ -291,6 +310,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func closeTab(_ id: TabID) {
+        mutedTabs.remove(id)
         if floatingTab == id { floatingTab = nil }
         // A sleeping tab has no page, only its saved address and title.
         let state = tabs.tabs.first { $0.id == id }
@@ -488,6 +508,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The site Head Start loaded for the start page, and why.
     private var startPagePick: HeadStartPicks.Pick?
     private lazy var pageNotice = PageNotice(in: container)
+    /// Tabs you muted (Window › Mute Tab).
+    var mutedTabs: Set<TabID> = []
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool { validatePageCommand(item) ?? true }
 
     /// Head Start on the start page: your likeliest site loads ahead in full (kept three minutes
     /// while the start page waits), and a few seconds later the next three are fetched into the
@@ -917,6 +941,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     /// A page arrived: it goes in History (titles follow as they change).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        applySiteZoom(webView)
         if !isPrivate, let url = webView.url { space.history.record(url, title: webView.title ?? "") }
         ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
         ElementHider.apply(in: webView)   // things you've hidden on this site

@@ -152,6 +152,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(!Prefs.bool(Prefs.showBookmarkBar), forKey: Prefs.showBookmarkBar)
     }
     @objc func showAllHistory(_ sender: Any?) { LibraryWindow.show(.history) }
+    /// History › Clear History…: the Library's History with its Clear sheet open.
+    @objc func clearHistory(_ sender: Any?) {
+        LibraryWindow.show(.history)
+        LibraryWindow.model.clearingHistory = true
+    }
+    /// Window › Merge All Windows: every tab of the other windows (same kind: private with
+    /// private, same profile) moves into the front one.
+    @objc func mergeAllWindows(_ sender: Any?) {
+        guard let front = frontWindow else { return }
+        for other in windows where other !== front && other.isPrivate == front.isPrivate && other.space.id == front.space.id {
+            for url in other.openTabURLs { _ = front.openTab(url, select: false) }
+            other.window?.close()
+        }
+    }
     @objc func showAllBookmarks(_ sender: Any?) { LibraryWindow.show(.favourites) }
     /// A new window is in the front window's profile (Personal when Profiles is off).
     @objc func newWindow(_ sender: Any?) {

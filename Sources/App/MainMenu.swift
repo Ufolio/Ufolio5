@@ -54,10 +54,16 @@ enum MainMenu {
                 return item
             }(),
             item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t"),
+            item("Open File…", #selector(BrowserWindowController.openFile(_:)), "o"),
             item("Open Location…", #selector(BrowserWindowController.openLocation(_:)), "l"),
             .separator(),
             item("Close Tab", #selector(BrowserWindowController.closeCurrentTab(_:)), "w"),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
+            .separator(),
+            item("Save As…", #selector(BrowserWindowController.savePage(_:)), "s"),
+            item("Export as PDF…", #selector(BrowserWindowController.exportPDF(_:))),
+            .separator(),
+            item("Print…", #selector(BrowserWindowController.printPage(_:)), "p"),
         ])
         menu("Edit", [
             item("Undo", Selector(("undo:")), "z"),
@@ -66,24 +72,51 @@ enum MainMenu {
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Paste and Go", #selector(BrowserWindowController.pasteAndGo(_:)), "v", [.command, .shift, .option]),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            {
+                let item = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
+                let sub = NSMenu(title: "Find")
+                let find = #selector(BrowserWindowController.performFindAction(_:))
+                for (title, key, mods, action) in [("Find…", "f", NSEvent.ModifierFlags.command, NSTextFinder.Action.showFindInterface),
+                                                   ("Find Next", "g", .command, .nextMatch),
+                                                   ("Find Previous", "g", [.command, .shift], .previousMatch),
+                                                   ("Use Selection for Find", "e", .command, .setSearchString)] {
+                    let i = NSMenuItem(title: title, action: find, keyEquivalent: key)
+                    i.keyEquivalentModifierMask = mods
+                    i.tag = action.rawValue
+                    sub.addItem(i)
+                }
+                item.submenu = sub
+                return item
+            }(),
         ])
         menu("View", [
+            item("Stop", #selector(BrowserWindowController.stopLoading(_:)), "."),
             item("Reload Page", #selector(BrowserWindowController.reloadPage(_:)), "r"),
+            .separator(),
+            item("Actual Size", #selector(BrowserWindowController.actualSize(_:)), "0"),
+            item("Zoom In", #selector(BrowserWindowController.zoomIn(_:)), "+"),
+            item("Zoom Out", #selector(BrowserWindowController.zoomOut(_:)), "-"),
             .separator(),
             item("Always Show Tab Bar", #selector(AppDelegate.toggleAlwaysShowTabBar(_:))),
             item("Show Favourites Bar", #selector(AppDelegate.toggleFavouritesBar(_:)), "b", [.command, .shift]),
             item("Hide an Element…", #selector(BrowserWindowController.hideElement(_:))),
+            item("Show Downloads", #selector(BrowserWindowController.showDownloads(_:)), "l", [.command, .option]),
+            item("Show Web Inspector", #selector(BrowserWindowController.showWebInspector(_:)), "i", [.command, .option]),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
         menu("History", [
             item("Back", #selector(BrowserWindowController.goBack(_:)), "["),
             item("Forward", #selector(BrowserWindowController.goForward(_:)), "]"),
+            item("Home", #selector(BrowserWindowController.goHome(_:)), "h", [.command, .shift]),
             .separator(),
             item("Reopen Last Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "t", [.command, .shift]),
             item("Shred Site Data…", #selector(BrowserWindowController.shredSiteData(_:)), "\u{8}", [.command, .shift]),
             item("Show All History", #selector(AppDelegate.showAllHistory(_:)), "y"),
+            item("Clear History…", #selector(AppDelegate.clearHistory(_:))),
         ])
         menu("Bookmarks", [
             item("Add Bookmark", #selector(BrowserWindowController.addBookmark(_:)), "d"),
@@ -96,11 +129,16 @@ enum MainMenu {
             .separator(),
             item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "[", [.command, .shift]),
             item("Show Next Tab", #selector(BrowserWindowController.nextTab(_:)), "]", [.command, .shift]),
+            item("Duplicate Tab", #selector(BrowserWindowController.duplicateTab(_:))),
+            item("Mute Tab", #selector(BrowserWindowController.toggleMuteTab(_:))),
+            item("Move Tab to New Window", #selector(BrowserWindowController.moveTabToNewWindow(_:))),
+            item("Merge All Windows", #selector(AppDelegate.mergeAllWindows(_:))),
             .separator(),
         ]
         for n in 1...9 {
             windowItems.append(item(n == 9 ? "Last Tab" : "Tab \(n)", #selector(BrowserWindowController.selectTabByNumber(_:)), "\(n)", tag: n))
         }
+        windowItems += [.separator(), item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))]
         menu("Window", windowItems)
         NSApp.windowsMenu = main.items.last?.submenu
         return main

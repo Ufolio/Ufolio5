@@ -1,0 +1,203 @@
+import AppKit
+import UniformTypeIdentifiers
+import WebKit
+
+/// The everyday page and tab commands every browser has (menus in MainMenu.swift).
+extension BrowserWindowController {
+    // MARK: Find
+
+    /// Edit › Find (⌘F, ⌘G, ⇧⌘G, ⌘E): the find bar under the tabs (FindBar). The menu item's
+    /// tag is the NSTextFinder.Action it stands for.
+    @objc func performFindAction(_ sender: NSMenuItem) {
+        guard selectedWebView?.url != nil, let bar = findBar else { NSSound.beep(); return }
+        switch NSTextFinder.Action(rawValue: sender.tag) {
+        case .nextMatch?, .previousMatch?:
+            if findAccessory.isHidden { showFindBar() }
+            bar.find(backwards: sender.tag == NSTextFinder.Action.previousMatch.rawValue)
+        case .setSearchString?:
+            showFindBar()
+            bar.useSelection()
+        default:
+            showFindBar()
+            bar.field.selectText(nil)
+        }
+    }
+
+    func showFindBar() {
+        findAccessory.isHidden = false
+        window?.makeFirstResponder(findBar?.field)
+    }
+
+    /// Done, Esc, or another tab: the highlight goes and the page has the keys again.
+    func hideFindBar() {
+        guard isFinding else { return }
+        findAccessory.isHidden = true
+        selectedWebView?.evaluateJavaScript("window.getSelection().removeAllRanges()")
+        if let webView = selectedWebView { window?.makeFirstResponder(webView) }
+    }
+
+    // MARK: Zoom
+
+    /// View › Zoom In / Zoom Out (⌘+ / ⌘−) and Actual Size (⌘0), remembered for the site.
+    @objc func zoomIn(_ sender: Any?) { changeZoom(by: 1) }
+    @objc func zoomOut(_ sender: Any?) { changeZoom(by: -1) }
+    @objc func actualSize(_ sender: Any?) { changeZoom(by: 0) }
+
+    private func changeZoom(by direction: Int) {
+        guard let webView = selectedWebView else { return }
+        let zoom = direction == 0 ? 1 : SiteZoom.step(webView.pageZoom, by: direction)
+        webView.pageZoom = zoom
+        if let host = webView.url?.host { SiteZoom.set(zoom, for: host) }
+    }
+
+    /// A page arrived: the zoom you chose for its site (or Settings' default).
+    func applySiteZoom(_ webView: WKWebView) {
+        guard let host = webView.url?.host else { return }
+        let fallback = Prefs.double(Prefs.defaultZoom)
+        let zoom = SiteZoom.zoom(for: host) ?? (fallback > 0 ? fallback : 1)
+        if abs(webView.pageZoom - zoom) > 0.001 { webView.pageZoom = zoom }
+    }
+
+    // MARK: Print, PDF, Save
+
+    /// File › Print… (⌘P).
+    @objc func printPage(_ sender: Any?) {
+        guard let webView = selectedWebView, webView.url != nil, let window else { NSSound.beep(); return }
+        let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+        info.isHorizontallyCentered = true
+        info.isVerticallyCentered = false
+        let operation = webView.printOperation(with: info)
+        operation.view?.frame = webView.bounds   // WebKit's print view starts empty-sized
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+
+    /// File › Export as PDF…: the whole page as one PDF.
+    @objc func exportPDF(_ sender: Any?) {
+        guard let webView = selectedWebView, webView.url != nil else { NSSound.beep(); return }
+        webView.createPDF { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let data = try? result.get() else { NSSound.beep(); return }
+                self?.save(data, name: self?.suggestedName(for: webView) ?? "Page", type: .pdf)
+            }
+        }
+    }
+
+    /// File › Save As… (⌘S): the page and everything it shows, as a web archive.
+    @objc func savePage(_ sender: Any?) {
+        guard let webView = selectedWebView, webView.url != nil else { NSSound.beep(); return }
+        webView.createWebArchiveData { [weak self] result in
+            MainActor.assumeIsolated {
+                guard let data = try? result.get() else { NSSound.beep(); return }
+                self?.save(data, name: self?.suggestedName(for: webView) ?? "Page", type: .webArchive)
+            }
+        }
+    }
+
+    private func suggestedName(for webView: WKWebView) -> String {
+        let title = (webView.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = title.isEmpty ? (webView.url?.host ?? "Page") : title
+        return String(name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").prefix(120))
+    }
+
+    private func save(_ data: Data, name: String, type: UTType) {
+        guard let window else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [type]
+        panel.nameFieldStringValue = name
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url else { return }
+            do { try data.write(to: url, options: .atomic) } catch { NSAlert(error: error).runModal() }
+        }
+    }
+
+    // MARK: Open, Stop, Home, Paste and Go
+
+    /// File › Open File… (⌘O): a page, PDF, picture or web archive from your Mac, in a new tab.
+    @objc func openFile(_ sender: Any?) {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.html, .pdf, .image, .plainText, .webArchive, .svg]
+        panel.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                guard response == .OK, let url = panel.url, let self else { return }
+                let id = self.openTab(nil, select: true)
+                // Only that file's folder can be read by the page.
+                self.webView(for: id)?.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+            }
+        }
+    }
+
+    /// View › Stop (⌘.).
+    @objc func stopLoading(_ sender: Any?) { selectedWebView?.stopLoading() }
+
+    /// History › Home (⇧⌘H): your homepage (Settings › General).
+    @objc func goHome(_ sender: Any?) {
+        let home = Prefs.string(Prefs.homepage)
+        guard !home.isEmpty else { NSSound.beep(); return }
+        go(to: home)
+    }
+
+    /// Edit › Paste and Go: opens the address (or searches for the words) on the clipboard.
+    @objc func pasteAndGo(_ sender: Any?) {
+        guard let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { NSSound.beep(); return }
+        go(to: String(text.prefix(4000)))
+    }
+
+    // MARK: Tabs
+
+    /// Window › Duplicate Tab: the same page in a new tab next to it.
+    @objc func duplicateTab(_ sender: Any?) {
+        guard let url = selectedWebView?.url else { NSSound.beep(); return }
+        _ = openTab(url, select: true)
+    }
+
+    /// Window › Mute Tab / Unmute Tab.
+    @objc func toggleMuteTab(_ sender: Any?) {
+        guard let id = tabs.selectedID, let webView = selectedWebView else { return }
+        let mute = !mutedTabs.contains(id)
+        if mute { mutedTabs.insert(id) } else { mutedTabs.remove(id) }
+        WebKitExtras.setMuted(mute, webView)
+    }
+
+    /// Each tab's page, in order (Window › Merge All Windows); empty tabs are left out.
+    var openTabURLs: [URL] { tabs.tabs.compactMap { webView(for: $0.id)?.url ?? $0.url } }
+
+    /// Window › Move Tab to New Window.
+    @objc func moveTabToNewWindow(_ sender: Any?) {
+        guard tabs.tabs.count > 1, let id = tabs.selectedID, let url = selectedWebView?.url else { NSSound.beep(); return }
+        onNewWindow(url, true)
+        closeTab(id)
+    }
+
+    /// Develop (Settings › Advanced › Show features for web developers): Web Inspector (⌥⌘I).
+    @objc func showWebInspector(_ sender: Any?) {
+        guard Prefs.bool(Prefs.developerFeatures), let webView = selectedWebView else { NSSound.beep(); return }
+        let get = NSSelectorFromString("_inspector")
+        guard webView.responds(to: get), let inspector = webView.perform(get)?.takeUnretainedValue() as? NSObject,
+              inspector.responds(to: NSSelectorFromString("show")) else { NSSound.beep(); return }
+        inspector.perform(NSSelectorFromString("show"))
+    }
+
+    // MARK: Menus
+
+    /// Greys out what doesn't apply, and names the mute item for the tab.
+    func validatePageCommand(_ item: NSMenuItem) -> Bool? {
+        let hasPage = selectedWebView?.url != nil
+        switch item.action {
+        case #selector(performFindAction(_:)), #selector(printPage(_:)), #selector(exportPDF(_:)), #selector(savePage(_:)),
+             #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)), #selector(duplicateTab(_:)):
+            return hasPage
+        case #selector(stopLoading(_:)): return selectedWebView?.isLoading == true
+        case #selector(moveTabToNewWindow(_:)): return hasPage && tabs.tabs.count > 1
+        case #selector(showWebInspector(_:)):
+            item.isHidden = !Prefs.bool(Prefs.developerFeatures)
+            return hasPage
+        case #selector(toggleMuteTab(_:)):
+            item.title = tabs.selectedID.map { mutedTabs.contains($0) } == true ? "Unmute Tab" : "Mute Tab"
+            return hasPage
+        case #selector(goHome(_:)): return !Prefs.string(Prefs.homepage).isEmpty
+        default: return nil
+        }
+    }
+}

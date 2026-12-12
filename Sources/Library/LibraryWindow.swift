@@ -60,6 +60,8 @@ final class LibraryModel: ObservableObject {
         var entries: [HistoryEntry]
     }
 
+    /// History's Clear sheet (also opened by History › Clear History…).
+    @Published var clearingHistory = false
     @Published var place: Place = .favourites { didSet { if place != oldValue { selection = []; historySelection = []; refresh() } } }
     @Published var search = "" { didSet { if search != oldValue { refreshSoon() } } }
     @Published var selection: Set<UUID> = []
@@ -331,14 +333,13 @@ private struct EditBookmark: View {
 
 private struct HistoryList: View {
     @ObservedObject var model: LibraryModel
-    @State private var clearing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(model.search.isEmpty ? "History" : "Search Results").font(.title2.weight(.bold))
                 Spacer()
-                Button("Clear History…") { clearing = true }
+                Button("Clear History…") { model.clearingHistory = true }
             }
             .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 8)
             if model.days.isEmpty {
@@ -376,7 +377,7 @@ private struct HistoryList: View {
                 .onDeleteCommand { model.historyStore.remove(ids: model.historySelection) }
             }
         }
-        .confirmationDialog("Clear History", isPresented: $clearing) {
+        .confirmationDialog("Clear History", isPresented: $model.clearingHistory) {
             Button("The Last Hour") { clearHistory(since: Date(timeIntervalSinceNow: -3600), in: model) }
             Button("Today") { clearHistory(since: Calendar.current.startOfDay(for: Date()), in: model) }
             Button("Today and Yesterday") {
