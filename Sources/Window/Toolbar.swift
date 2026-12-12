@@ -104,7 +104,7 @@ extension BrowserWindowController: NSToolbarDelegate {
                 let holder = NSView()
                 holder.addSubview(addressField)
                 // Focus: a soft accent ring round the whole capsule, not a box round the text.
-                let ring = NSView()
+                let ring = FocusRing()
                 ring.wantsLayer = true
                 ring.layer?.cornerRadius = 17
                 ring.layer?.cornerCurve = .continuous
@@ -221,7 +221,7 @@ extension BrowserWindowController: NSToolbarDelegate {
         let magnifier = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)!)
         magnifier.symbolConfiguration = .init(pointSize: 12, weight: .medium)
         magnifier.contentTintColor = .secondaryLabelColor
-        let ring = NSView()
+        let ring = FocusRing()
         ring.wantsLayer = true
         ring.layer?.cornerRadius = 18
         ring.layer?.cornerCurve = .continuous
@@ -458,6 +458,13 @@ final class AddressCapsule: NSView {
 
 extension BrowserWindowController {
     static func addressCapsule() -> AddressCapsule { AddressCapsule() }
+}
+
+/// The accent ring round the address capsule while you type. Only drawn: clicks go through it to
+/// the field underneath (it lay on top and took them, so a right-click gave the toolbar's menu
+/// instead of Cut, Copy, Paste and Paste and Go).
+final class FocusRing: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// A toolbar button's pop-up. A transient pop-up closes itself as the mouse goes down outside it,

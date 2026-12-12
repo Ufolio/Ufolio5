@@ -29,7 +29,8 @@ final class AddressField: NSTextField {
 
     /// The right-click menu while typing: Paste and Go after Paste, as in Safari ("Paste and
     /// Search" when the clipboard holds words rather than an address). The window carries it out.
-    @objc func textView(_ textView: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
+    @objc(textView:menu:forEvent:atIndex:)
+    func textView(_ textView: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
         guard let paste = menu.items.firstIndex(where: { $0.action == #selector(NSText.paste(_:)) }) else { return menu }
         let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let item = NSMenuItem(title: AddressInput.isAddress(text) || text.isEmpty ? "Paste and Go" : "Paste and Search",
