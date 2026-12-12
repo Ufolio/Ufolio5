@@ -519,6 +519,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The site Head Start loaded for the start page, and why.
     private var startPagePick: HeadStartPicks.Pick?
     private lazy var pageNotice = PageNotice(in: container)
+    private lazy var headStartToast = HeadStartToast(in: container)
     private var updateGate: UpdateGatePresenter?
     /// Tabs you muted (Window › Mute Tab, or the speaker on the tab).
     var mutedTabs: Set<TabID> = []
@@ -602,13 +603,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let host = TileIcons.host(pick.url)
         guard Prefs.bool(Prefs.headStartNotices), HeadStartNotices.recordOpen(host) else { return }
         let name = pick.title.isEmpty ? host : pick.title
-        pageNotice.show(StartNotice(
+        headStartToast.show(StartNotice(
             id: "headStart:\(pick.url.absoluteString)", kind: .headStart(pick.url),
             title: "Opened instantly with Head Start",
             detail: pick.frequent
                 ? "You visit \(name) a lot, so Head Start preloaded it ahead of time for an instant open."
                 : "\(name) is first in your Favourites, so Head Start preloaded it ahead of time for an instant open.",
-            action: "Turn Off")) { UserDefaults.standard.set(false, forKey: Prefs.headStartNotices) }
+            action: nil),
+            onMute: { HeadStartNotices.mute(host) },
+            onTurnOff: { UserDefaults.standard.set(false, forKey: Prefs.headStartNotices) })
     }
 
     /// A search typed in the address field: a site's own (Quick Website Search, "wikipedia mac"),

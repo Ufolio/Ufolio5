@@ -375,7 +375,7 @@ struct StartNoticeBar: View {
 
 /// The bar's icon: Ufolio's own tile with the download ring for an update; the site's icon with a
 /// little lightning badge for Head Start.
-private struct NoticeIcon: View {
+struct NoticeIcon: View {
     let notice: StartNotice
     @State private var bounce = 0
 

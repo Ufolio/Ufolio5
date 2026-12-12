@@ -376,7 +376,7 @@ struct PerformancePane: View {
                               detail: "When you’ve as good as chosen a page (the suggestion you’ve arrowed to, or the search you’ve paused on), Ufolio loads it in the background so it’s ready when you press Return. The site sees the visit as it loads.",
                               symbol: "bolt.fill", color: .orange, isOn: $headStart)
                 SettingToggle(title: "Head Start notices",
-                              detail: "Every sixth time a site opens instantly, a notice says Head Start did it.",
+                              detail: "Every second time a site opens instantly, a notice in the corner says Head Start did it. Mute it for a site from the notice.",
                               isOn: $headStartNotices)
                     .disabled(!headStart)
             }
