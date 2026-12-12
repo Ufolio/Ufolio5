@@ -811,20 +811,49 @@ enum UserScripts {
         "#hs-eu-cookie-confirmation", ".evidon-banner", "#gdpr-consent-tool-wrapper", "#cookie-banner", ".cookie-banner",
     ]
 
-    /// Closes up the gaps blocked ads leave behind: empty ad slots that keep their
-    /// reserved height, and "Advertisement" / "Sponsored" captions left on their own.
-    /// Only touches elements that are clearly ads (by name) or that contain nothing but
-    /// an ad label — never anything with real content in it.
+    /// Closes up the gaps blocked ads leave behind, so the page lays out as if the ad was never
+    /// there: empty ad slots that keep their reserved height, "Advertisement" captions and "Hide
+    /// ad" links left on their own, and the wrappers (padding, grey backgrounds) left empty
+    /// around them. Only touches elements that are clearly ads (by name) or hold nothing but ad
+    /// labels — never anything with real content in it.
     static let collapseAdSpace = WKUserScript(source: #"""
     (function () {
       if (window.__hushCollapse) return; window.__hushCollapse = true;
       var AD_NAME = /(^|[\s_-])(ad|ads|advert|adverts|advertisement|advertising|adslot|adunit|adbox|adsbox|adcontainer|adwrapper|adholder|adspace|adzone|adblock-placeholder|banner-ad)([\s_-]|\d|$)/i;
+      // What ad slots say around the ad itself: labels, and links to hide, report or remove it.
+      var AD_CHROME = /advertisements?|advertising|sponsored( content)?|promoted|\b(hide|close|report|remove)( this)?( ad(vert(isement)?)?s?)?\b|ad ?feedback|why this ad\??|ads? by \w+|\bads?\b|skip/gi;
       var LABEL = /^\s*(advertisement|advertisements|advertising|ad|ads|sponsored|sponsored content|promoted|paid content|anzeige|werbung|publicit[ée]|publicidad|pubblicit[àa]|reclame|advertentie)\s*$/i;
 
+      // The page's main structure is never hidden, however empty it looks.
+      var KEEP = /^(BODY|HTML|MAIN|ARTICLE|HEADER|NAV|FOOTER|FORM|UL|OL|TABLE)$/;
       function hide(el) {
-        if (!el || el === document.body || el === document.documentElement || el.dataset.hushCollapsed) return;
+        if (!el || KEEP.test(el.tagName) || el.dataset.hushCollapsed) return;
         el.dataset.hushCollapsed = '1';
         el.style.setProperty('display', 'none', 'important');
+        closeUpAround(el);
+      }
+      // The wrapper an ad sat in, left with only padding or a grey background: it goes too
+      // (up to three levels), once nothing in it shows any more.
+      function closeUpAround(el) {
+        var node = el.parentElement;
+        for (var depth = 0; depth < 3 && node && !KEEP.test(node.tagName); depth++, node = node.parentElement) {
+          if (node.dataset.hushCollapsed) return;
+          var kids = node.children, shown = false;
+          for (var i = 0; i < kids.length; i++) {
+            var k = kids[i];
+            if (k.dataset.hushCollapsed || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|LINK|META)$/.test(k.tagName)) continue;
+            var r = k.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && hasRealContent(k)) { shown = true; break; }
+          }
+          if (shown || hasRealContent(node) || hasPicture(node)) return;
+          node.dataset.hushCollapsed = '1';
+          node.style.setProperty('display', 'none', 'important');
+        }
+      }
+      // A CSS background picture (a hero banner, say) is content, unless the box is named as an ad.
+      function hasPicture(el) {
+        var bg = getComputedStyle(el).backgroundImage;
+        return bg && bg !== 'none' && bg.indexOf('url(') >= 0 && !isAdNamed(el);
       }
       // textContent, not innerText: innerText makes the page lay itself out again.
       function ownText(el) {
@@ -835,7 +864,7 @@ enum UserScripts {
         var text = ownText(el);
         if (text && !LABEL.test(text) && text.length > 0) {
           if (text.length > 160) return true;
-          var stripped = text.replace(/advertisement|advertising|sponsored|ads?\b|close|report( this)? ad|skip/gi, '').trim();
+          var stripped = text.replace(AD_CHROME, '').replace(/[\s·|•×✕-]+/g, '').trim();
           if (stripped.length > 2) return true;
         }
         var media = el.querySelectorAll('img, video, picture, canvas');
@@ -852,14 +881,28 @@ enum UserScripts {
                (el.id || '').indexOf('google_ads') === 0 || (el.id || '').indexOf('div-gpt-ad') === 0;
       }
 
-      // Standard ad-slot heights (IAB sizes). An empty box reserving exactly one of these,
-      // on a page where Hush blocked ads, is almost certainly a dead ad slot.
+      // Standard ad-slot heights (IAB sizes). An empty box reserving one of these (or one plus
+      // room for an "Advertisement" label above it), on a page where ads were blocked, is
+      // almost certainly a dead ad slot.
       var AD_HEIGHTS = [50, 60, 90, 100, 250, 280, 600];
+      function reservesAdHeight(h) {
+        for (var i = 0; i < AD_HEIGHTS.length; i++) if (h >= AD_HEIGHTS[i] - 2 && h <= AD_HEIGHTS[i] + 44) return true;
+        return false;
+      }
+      // Links and buttons that are only the slot's own "Hide ad" / "Report ad" don't count.
+      function hasControls(el) {
+        var all = el.querySelectorAll('a[href], button, input, select, textarea, video, canvas, svg');
+        for (var i = 0; i < all.length; i++) {
+          var t = (all[i].textContent || '').replace(AD_CHROME, '').replace(/[\s·|•×✕-]+/g, '');
+          if (t.length > 0 || /^(INPUT|SELECT|TEXTAREA|VIDEO|CANVAS)$/.test(all[i].tagName)) return true;
+        }
+        return false;
+      }
       function isDeadSlot(el) {
         var cs = getComputedStyle(el);
-        var reserved = Math.round(parseFloat(cs.minHeight) || 0);
-        if (AD_HEIGHTS.indexOf(reserved) < 0) return false;
-        if (el.querySelector('a[href], button, input, select, textarea, video, canvas, svg')) return false;
+        var reserved = Math.max(parseFloat(cs.minHeight) || 0, /px$/.test(el.style.height) ? parseFloat(el.style.height) : 0);
+        if (!reservesAdHeight(Math.round(reserved))) return false;
+        if (hasControls(el) || hasPicture(el)) return false;
         return !hasRealContent(el);
       }
       function sweepDeadSlots() {
