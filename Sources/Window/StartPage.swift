@@ -123,14 +123,20 @@ struct StartPageView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.automatic)
-        // Frosted glass, the desktop showing softly through, as the rest of the window.
-        .background { Frost(material: .underWindowBackground).ignoresSafeArea() }
+        // Frosted glass, the desktop showing softly through, as the rest of the window; on World
+        // UFO Day, a night sky.
+        .background {
+            if ufoDay { UFODaySky(still: still).ignoresSafeArea() } else { Frost(material: .underWindowBackground).ignoresSafeArea() }
+        }
+        .modifier(NightSky(on: ufoDay))
         .animation(.smooth(duration: 0.26), value: closed.tabs.count)
         .animation(still ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.82), value: shownNotice?.id)
         .onAppear { board.showSampleIfAsked() }
     }
 
     private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+    /// 2 July (or UFOLIO_UFO_DAY=1 when testing).
+    private var ufoDay: Bool { UFODay.isToday() || ProcessInfo.processInfo.environment["UFOLIO_UFO_DAY"] == "1" }
 
     /// An update that's downloading or ready comes first, then Head Start's news.
     private var shownNotice: StartNotice? {
@@ -150,13 +156,14 @@ struct StartPageView: View {
         switch notice.kind {
         case .update: board.install()
         case .headStart(let url): model.notice = nil; model.onOpen(url, false)
+        case .milestone: model.notice = nil
         }
     }
 
     private func dismiss(_ notice: StartNotice) {
         switch notice.kind {
         case .update: board.dismissUpdate()
-        case .headStart: model.notice = nil
+        case .headStart, .milestone: model.notice = nil
         }
     }
 
@@ -178,7 +185,8 @@ struct StartPageView: View {
     }
 
     private var greeting: String {
-        switch Calendar.current.component(.hour, from: Date()) {
+        if ufoDay { return "Happy World UFO Day" }
+        return switch Calendar.current.component(.hour, from: Date()) {
         case 5..<12: "Good morning"
         case 12..<18: "Good afternoon"
         default: "Good evening"
@@ -500,5 +508,65 @@ private struct OtherMacTabs: View {
             }
         }
         .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+// MARK: World UFO Day
+
+/// The start page in night colours on World UFO Day.
+private struct NightSky: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.environment(\.colorScheme, .dark) } else { content }
+    }
+}
+
+/// A deep-blue night with a fixed field of stars (drawn once), and the saucer drifting across it
+/// the first time the start page shows that day.
+private struct UFODaySky: View {
+    let still: Bool
+    @State private var flying = false
+    @State private var flown = false
+    private static let flightKey = "ufoDayFlight"
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                LinearGradient(colors: [Color(red: 0.05, green: 0.07, blue: 0.20), Color(red: 0.02, green: 0.02, blue: 0.07)],
+                               startPoint: .top, endPoint: .bottom)
+                Canvas { context, size in
+                    var seed: UInt64 = 0x5EED_2026
+                    func next() -> Double {
+                        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                        return Double(seed >> 11) / Double(1 << 53)
+                    }
+                    for _ in 0..<160 {
+                        let point = CGPoint(x: next() * size.width, y: next() * size.height)
+                        let r = 0.4 + next() * 0.9
+                        context.fill(Path(ellipseIn: CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)),
+                                     with: .color(.white.opacity(0.25 + next() * 0.6)))
+                    }
+                }
+                .drawingGroup()
+                SaucerArt(beam: 0.6)
+                    .frame(width: 58, height: 58)
+                    .rotationEffect(.degrees(flown ? 4 : -6))
+                    .offset(x: flown ? geo.size.width + 80 : -90, y: flown ? 80 : 130)
+                    .opacity(flying ? 1 : 0)
+            }
+        }
+        .accessibilityHidden(true)
+        .onAppear(perform: fly)
+    }
+
+    /// Once a day, and not at all with Reduce Motion.
+    private func fly() {
+        let today = Date().formatted(.iso8601.year().month().day())
+        let forced = ProcessInfo.processInfo.environment["UFOLIO_UFO_DAY"] == "1"
+        guard !still, forced || UserDefaults.standard.string(forKey: Self.flightKey) != today else { return }
+        UserDefaults.standard.set(today, forKey: Self.flightKey)
+        flying = true
+        withAnimation(.easeInOut(duration: 9)) { flown = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 9.1) { flying = false }
     }
 }

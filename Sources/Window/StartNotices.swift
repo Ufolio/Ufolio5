@@ -14,6 +14,8 @@ struct StartNotice: Identifiable, Equatable {
         case update(version: String, progress: Double)
         /// A page loaded ahead and ready to open.
         case headStart(URL)
+        /// Force Field passed 1,000 (10,000…) ads and trackers blocked.
+        case milestone(Int)
     }
     let id: String
     var kind: Kind
@@ -428,6 +430,9 @@ private struct NoticeIcon: View {
             }
             .frame(width: 50, height: 50)
             .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { bounce += 1 } }
+        case .milestone:
+            HushLogoTile(size: 40)
+                .frame(width: 50, height: 50)
         }
     }
 }

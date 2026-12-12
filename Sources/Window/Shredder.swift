@@ -75,7 +75,7 @@ enum Shredder {
         alert.accessoryView = close
         let run: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .alertFirstButtonReturn else { return }
-            shredAll(closeTabs: close.state == .on) { NSSound(named: "Purr")?.play() }
+            shredAll(closeTabs: close.state == .on) { ShredZap.play(in: window ?? NSApp.keyWindow) }
         }
         if let window { alert.beginSheetModal(for: window, completionHandler: run) } else { run(alert.runModal()) }
     }

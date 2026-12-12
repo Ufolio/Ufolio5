@@ -274,11 +274,26 @@ extension BrowserWindowController: NSToolbarDelegate {
 }
 
 extension BrowserWindowController {
-    /// The profile button: shown while Profiles is on (not in Private Browsing), remade only when
-    /// the profiles or this window's profile changed (settings are written often).
+    /// The profile button: shown while Profiles is on, remade only when the profiles or this
+    /// window's profile changed (settings are written often). In Private Browsing its place says
+    /// the window is cloaked.
     func updateProfileItem() {
         MainMenu.refreshProfileItem()
         guard let item = profileItem else { return }
+        if isPrivate {
+            guard profileSignature != "cloaked" else { return }
+            profileSignature = "cloaked"
+            item.isHidden = false
+            item.title = "Cloaked"
+            item.label = "Cloaked"
+            item.toolTip = "Private Browsing: this window is cloaked. Nothing you do here is remembered."
+            item.image = PrivateChrome.cloakedMark
+            let menu = NSMenu(title: "Private Browsing")
+            menu.addItem(withTitle: "New Private Window", action: #selector(AppDelegate.newPrivateWindow(_:)), keyEquivalent: "n")
+                .keyEquivalentModifierMask = [.command, .shift]
+            item.menu = menu
+            return
+        }
         let on = Prefs.bool(Prefs.profilesEnabled) && !isPrivate
         let profile = space.profile
         let signature = on ? "\(profile.name)|\(profile.symbol)|\(profile.color.rawValue)|" + Profiles.all().map { "\($0.id)\($0.name)\($0.symbol)\($0.color.rawValue)" }.joined() : "off"

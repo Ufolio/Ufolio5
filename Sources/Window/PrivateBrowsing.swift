@@ -6,6 +6,15 @@ import SwiftUI
 enum PrivateChrome {
     static let tint = NSColor(srgbRed: 0.36, green: 0.22, blue: 0.80, alpha: 0.26)
     static let lavender = Color(red: 0.78, green: 0.70, blue: 1.0)
+
+    /// The toolbar's mark in a private window: the Ufolio saucer, greyed out.
+    @MainActor static let cloakedMark: NSImage? = {
+        let renderer = ImageRenderer(content: SaucerArt(beam: 0).saturation(0).opacity(0.75).frame(width: 18, height: 18))
+        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        let image = renderer.nsImage
+        image?.accessibilityDescription = "Cloaked"
+        return image
+    }()
 }
 
 /// What an empty tab shows in a private window: what Private Browsing does and doesn't do.

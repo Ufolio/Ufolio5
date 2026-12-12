@@ -159,7 +159,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         guard let row = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs[row] = tab
         (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow)?
-            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
+            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, asleep: tab.isSuspended)
     }
 
     func reload(_ tabs: [TabState], selected: TabID?) {
@@ -184,7 +184,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: .init("TabRow"), owner: nil) as? TabRow ?? TabRow()
         let tab = tabs[row]
-        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
+        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, asleep: tab.isSuspended)
         cell.onClose = { [weak self] in self?.onClose($0) }
         cell.onMute = { [weak self] in self?.onMute($0) }
         cell.menuFor = { [weak self] in self?.menuFor($0) }
@@ -243,7 +243,8 @@ final class TabRow: NSTableCellView {
         speaker.isHidden = true
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.contentTintColor = .secondaryLabelColor
-        for v in [icon, title, speaker, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        parked.isHidden = true
+        for v in [icon, title, speaker, close, parked] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         textField = title
         imageView = icon
         title.font = .systemFont(ofSize: 13)
@@ -254,6 +255,10 @@ final class TabRow: NSTableCellView {
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 16),
             icon.heightAnchor.constraint(equalToConstant: 16),
+            parked.trailingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
+            parked.bottomAnchor.constraint(equalTo: icon.bottomAnchor, constant: 4),
+            parked.widthAnchor.constraint(equalToConstant: 11),
+            parked.heightAnchor.constraint(equalToConstant: 11),
             title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             speaker.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
@@ -267,8 +272,9 @@ final class TabRow: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio) {
+    func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio, asleep: Bool) {
         self.id = id
+        if isAsleep != asleep { isAsleep = asleep; update() }
         speaker.isHidden = audio == .silent
         let muted = audio == .muted
         speaker.image = NSImage(systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
@@ -286,9 +292,15 @@ final class TabRow: NSTableCellView {
         addTrackingArea(tracking!)
     }
     private var hovering = false
+    private var isAsleep = false
+    private let parked = NSImageView(image: SleepingTab.parkedSaucer ?? NSImage())
     var isSelectedTab = false { didSet { if isSelectedTab != oldValue { update() } } }
     private func update() {
         close.isHidden = !(hovering || isSelectedTab)
+        let showParked = isAsleep && hovering
+        parked.isHidden = !showParked
+        icon.alphaValue = showParked ? 0.45 : 1
+        setAccessibilityHelp(isAsleep ? "Asleep to save memory" : nil)
         title.font = .systemFont(ofSize: 13, weight: isSelectedTab ? .semibold : .regular)
     }
     override func mouseEntered(with event: NSEvent) {

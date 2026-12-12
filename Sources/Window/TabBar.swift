@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Safari-style tabs along the top, under the toolbar, in the window's own titlebar.
 ///
@@ -51,6 +52,7 @@ final class TabBar: NSView {
     /// One tab's title or address changed: only its button.
     func refresh(_ tab: TabState, selected: Bool) {
         buttons[tab.id]?.update(title: Self.title(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
+        buttons[tab.id]?.isAsleep = tab.isSuspended
     }
 
     private static func title(_ tab: TabState) -> String { tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title }
@@ -74,6 +76,7 @@ final class TabBar: NSView {
                 return b
             }()
             button.update(title: Self.title(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
+            button.isAsleep = tab.isSuspended
             button.isSelected = tab.id == selected
         }
         selectedID = selected
@@ -215,6 +218,9 @@ final class TabButton: NSView {
     /// At the trailing edge while the tab plays sound (crossed out when muted): click to mute.
     private let speaker = HoverIconButton(symbol: "speaker.wave.2.fill", label: "Mute Tab", pointSize: 10, weight: .medium, size: 18)
     private var audio = TabAudio.silent
+    /// Asleep to save memory: under the pointer its icon dims and the saucer is parked beside it.
+    var isAsleep = false { didSet { if isAsleep != oldValue { updateParked() } } }
+    private let parked = NSImageView()
     private var tracking: NSTrackingArea?
     private var pressAt: NSPoint?
     private var isDragging = false
@@ -238,7 +244,10 @@ final class TabButton: NSView {
         close.isHidden = true
         speaker.action = { [weak self] in guard let self else { return }; self.onMute(self.id) }
         speaker.isHidden = true
-        for v in [icon, title, close, speaker] as [NSView] { addSubview(v) }
+        parked.image = SleepingTab.parkedSaucer
+        parked.isHidden = true
+        parked.setAccessibilityElement(false)
+        for v in [icon, title, close, speaker, parked] as [NSView] { addSubview(v) }
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
         updateColours()
@@ -262,6 +271,15 @@ final class TabButton: NSView {
         toolTip = text
         setAccessibilityLabel(text)
         needsLayout = true
+    }
+
+    private func updateParked() {
+        let show = isAsleep && isHovered
+        parked.isHidden = !show
+        icon.alphaValue = show ? 0.45 : (isKeyWindow || isSelected ? 1 : 0.6)
+        let text = title.stringValue
+        toolTip = isAsleep ? "\(text)\nAsleep to save memory" : text
+        setAccessibilityHelp(isAsleep ? "Asleep to save memory" : nil)
     }
 
     // MARK: Drawing
@@ -340,6 +358,7 @@ final class TabButton: NSView {
         let group = iconSize + spacing + textWidth
         let start = side + max(0, (room - group) / 2)
         icon.frame = NSRect(x: start, y: (h - iconSize) / 2, width: iconSize, height: iconSize)
+        parked.frame = NSRect(x: start + iconSize - 6, y: (h - iconSize) / 2 - 4, width: 11, height: 11)
         let textHeight = ceil(title.intrinsicContentSize.height)
         title.frame = NSRect(x: start + iconSize + spacing, y: (h - textHeight) / 2, width: textWidth, height: textHeight)
     }
@@ -360,6 +379,7 @@ final class TabButton: NSView {
         guard on != isHovered else { return }
         isHovered = on
         close.isHidden = !on
+        updateParked()
         needsDisplay = true
         onHover(on)
     }
@@ -446,4 +466,15 @@ final class HoverIconButton: NSView {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }
     override func accessibilityPerformPress() -> Bool { action(); return true }
+}
+
+/// Tabs asleep to save memory.
+@MainActor
+enum SleepingTab {
+    /// The little saucer parked beside a sleeping tab's icon.
+    static let parkedSaucer: NSImage? = {
+        let renderer = ImageRenderer(content: SaucerArt(beam: 0).frame(width: 11, height: 11))
+        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        return renderer.nsImage
+    }()
 }

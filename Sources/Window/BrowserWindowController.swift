@@ -582,6 +582,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// The page you opened was Head Start's: a word about it over the page, once per site per launch.
+    /// The page in front had ads or trackers blocked: the saucer's beam pulls them up into the
+    /// Force Field button, and the milestone notice shows when Force Field passes 1,000, 10,000…
+    /// (once each, in the window you're using).
+    private func celebrateBlocking() {
+        guard let window, window.isMainWindow else { return }
+        if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == .shield }) { ForceFieldBeam.play(in: window, under: item) }
+        guard let milestone = AbductionMilestones.check(total: BlockStats.shared.total) else { return }
+        let message = AbductionMilestones.message(milestone)
+        pageNotice.show(StartNotice(id: "milestone:\(milestone)", kind: .milestone(milestone),
+                                    title: message.title, detail: message.detail, action: nil))
+    }
+
     private func announceHeadStart(_ url: URL) {
         guard let pick = startPagePick, PageRules.same(url, pick.url) || TileIcons.host(url) == TileIcons.host(pick.url) else { return }
         startPagePick = nil
@@ -980,6 +992,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
+        if let id = tabID(of: webView), id == tabs.selectedID, (blockCounts[id]?.count ?? 0) > 0 { celebrateBlocking() }
         Favicons.shared.load(from: webView) { [weak self, weak webView] in   // its tab shows it once it arrives
             guard let self, let webView, let host = webView.url?.host else { return }
             // Every tab on that site gets the icon, not only the one that fetched it.
@@ -1041,7 +1054,7 @@ extension BrowserWindowController {
             self?.hideElement(nil)
         }, shred: { done in
             guard let host else { done(); return }
-            Shredder.shred(site: Domains.site(host), then: done)
+            Shredder.shred(site: Domains.site(host)) { [weak self] in done(); ShredZap.play(in: self?.window) }
         })))
         // The site's switches take effect on the page once the popup closes (one reload, not one per switch).
         shieldClosed = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: shieldPopover, queue: .main) { [weak self] _ in
