@@ -13,5 +13,9 @@ func registerSiteZoomTests() {
         expect(SiteZoom.zoom(for: "apple.com", store: store) == nil, "other sites untouched")
         SiteZoom.set(1.0, for: "bbc.co.uk", store: store)
         expect(SiteZoom.zoom(for: "bbc.co.uk", store: store) == nil, "back to normal")
+        SiteZoom.set(1.0, for: "apple.com", normal: 1.25, store: store)
+        expect(SiteZoom.zoom(for: "apple.com", store: store) == 1.0, "100% kept when your normal size is bigger")
+        SiteZoom.set(1.25, for: "apple.com", normal: 1.25, store: store)
+        expect(SiteZoom.zoom(for: "apple.com", store: store) == nil, "your normal size isn't stored")
     }
 }

@@ -5,6 +5,7 @@ import WebKit
 // MARK: General
 
 struct GeneralPane: View {
+    @AppStorage(Prefs.opensWith) private var opensWith = "lastSession"
     @AppStorage(Prefs.newWindowPage) private var newWindowPage = "startPage"
     @AppStorage(Prefs.newTabPage) private var newTabPage = "startPage"
     @AppStorage(Prefs.homepage) private var homepage = ""
@@ -20,6 +21,10 @@ struct GeneralPane: View {
                 }
             }
             Section {
+                Picker("Ufolio opens with", selection: $opensWith) {
+                    Text("A new window").tag("newWindow")
+                    Text("All windows from last session").tag("lastSession")
+                }
                 Picker("New windows open with", selection: $newWindowPage) {
                     Text("Start Page").tag("startPage")
                     Text("Homepage").tag("homepage")

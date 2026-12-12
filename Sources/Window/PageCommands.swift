@@ -38,23 +38,25 @@ extension BrowserWindowController {
 
     // MARK: Zoom
 
-    /// View › Zoom In / Zoom Out (⌘+ / ⌘−) and Actual Size (⌘0), remembered for the site.
+    /// View › Zoom In / Zoom Out (⌘+ / ⌘−) and Actual Size (⌘0: your normal size, Settings ›
+    /// Page zoom), remembered for the site.
     @objc func zoomIn(_ sender: Any?) { changeZoom(by: 1) }
     @objc func zoomOut(_ sender: Any?) { changeZoom(by: -1) }
     @objc func actualSize(_ sender: Any?) { changeZoom(by: 0) }
 
     private func changeZoom(by direction: Int) {
         guard let webView = selectedWebView else { return }
-        let zoom = direction == 0 ? 1 : SiteZoom.step(webView.pageZoom, by: direction)
+        let zoom = direction == 0 ? normalZoom : SiteZoom.step(webView.pageZoom, by: direction)
         webView.pageZoom = zoom
-        if let host = webView.url?.host { SiteZoom.set(zoom, for: host) }
+        if let host = webView.url?.host { SiteZoom.set(zoom, for: host, normal: normalZoom) }
     }
+
+    private var normalZoom: Double { Prefs.double(Prefs.defaultZoom) > 0 ? Prefs.double(Prefs.defaultZoom) : 1 }
 
     /// A page arrived: the zoom you chose for its site (or Settings' default).
     func applySiteZoom(_ webView: WKWebView) {
         guard let host = webView.url?.host else { return }
-        let fallback = Prefs.double(Prefs.defaultZoom)
-        let zoom = SiteZoom.zoom(for: host) ?? (fallback > 0 ? fallback : 1)
+        let zoom = SiteZoom.zoom(for: host) ?? normalZoom
         if abs(webView.pageZoom - zoom) > 0.001 { webView.pageZoom = zoom }
     }
 
@@ -179,6 +181,35 @@ extension BrowserWindowController {
         inspector.perform(NSSelectorFromString("show"))
     }
 
+    // MARK: Last session
+
+    /// This window's tabs for the next launch (nil for a private window, or one with no pages).
+    var savedWindow: SavedSession.Window? {
+        guard !isPrivate, let window else { return nil }
+        let pages = tabs.tabs.map { tab -> (URL?, String) in
+            let live = webView(for: tab.id)
+            return (live?.url ?? tab.url, live?.title ?? tab.title)
+        }
+        let selected = tabs.selectedID.flatMap(tabs.index(of:)) ?? 0
+        return SavedSession.window(profile: space.id, tabs: pages, selected: selected, frame: window.frameDescriptor)
+    }
+
+    /// Puts back a window from last session: every tab asleep (no page loaded, so launch stays
+    /// quick) but the one you were on.
+    func restore(_ saved: SavedSession.Window) {
+        var ids: [TabID] = []
+        for page in saved.tabs {
+            let id = tabs.open(page.url, after: ids.last, select: false, now: Date())
+            tabs.update(id) { $0.title = page.title }
+            ids.append(id)
+            ExtensionEvents.tabOpened(id, in: self)
+        }
+        guard !ids.isEmpty else { return }
+        tabs.markSuspended(ids)
+        if !saved.frame.isEmpty { window?.setFrame(from: saved.frame) }
+        select(ids[min(max(saved.selected, 0), ids.count - 1)])
+    }
+
     // MARK: Menus
 
     /// Greys out what doesn't apply, and names the mute item for the tab.
@@ -186,8 +217,11 @@ extension BrowserWindowController {
         let hasPage = selectedWebView?.url != nil
         switch item.action {
         case #selector(performFindAction(_:)), #selector(printPage(_:)), #selector(exportPDF(_:)), #selector(savePage(_:)),
-             #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)), #selector(duplicateTab(_:)):
+             #selector(duplicateTab(_:)):
             return hasPage
+        case #selector(zoomIn(_:)): return hasPage && (selectedWebView?.pageZoom ?? 3) < SiteZoom.levels.last! - 0.001
+        case #selector(zoomOut(_:)): return hasPage && (selectedWebView?.pageZoom ?? 0) > SiteZoom.levels.first! + 0.001
+        case #selector(actualSize(_:)): return hasPage && abs((selectedWebView.map { Double($0.pageZoom) } ?? normalZoom) - normalZoom) > 0.001
         case #selector(stopLoading(_:)): return selectedWebView?.isLoading == true
         case #selector(moveTabToNewWindow(_:)): return hasPage && tabs.tabs.count > 1
         case #selector(showWebInspector(_:)):

@@ -109,15 +109,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private let favourites = FavouritesBarModel()
     private var warmTimer: Timer?
 
-    /// Opens connections (name lookup and secure handshake) to the first six Favourites ahead of
-    /// a click, through WebKit's own network session: a page then starts loading straight away.
-    /// Only connections, not the pages: six loaded pages would hold hundreds of megabytes.
+    /// Opens connections (name lookup and secure handshake) to Head Start's sites (the first six
+    /// Favourites and the ones you visit most) ahead of a click, through WebKit's own network
+    /// session: a page then starts loading straight away. Only connections, not the pages.
     func warmFavourites() {
-        guard Prefs.bool(Prefs.preloadPages), let webView = selectedWebView ?? container.webViews.values.first else { return }
+        guard HeadStart.enabled, let webView = selectedWebView ?? container.webViews.values.first else { return }
         let selector = NSSelectorFromString("_preconnectToServer:")
         guard webView.responds(to: selector) else { return }
-        for mark in space.bookmarks.favourites.prefix(6) {
-            webView.perform(selector, with: mark.url as NSURL)
+        // Head Start's list: the first six Favourites and the sites you visit most.
+        for url in HeadStartPicks.warmList(space: space) {
+            webView.perform(selector, with: url as NSURL)
         }
     }
 

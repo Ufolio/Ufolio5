@@ -56,7 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ForgetOnClose.start()   // sites left open at the last quit are cleared first
         UfolioSync.shared.start()
         ExtensionEvents.launch()
-        if pendingURLs.isEmpty { newWindow(nil) } else { application(NSApp, open: pendingURLs); pendingURLs = [] }
+        let restored = restoreLastSession()
+        if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
+        keepSessionSaved()
         CacheWarmer.warmAtLaunch()   // Head Start: Favourites and most-visited sites into the cache
     }
 
@@ -81,6 +83,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Picture in Picture when you leave Ufolio (another app, or the window minimised), and back
     /// when you return.
+    // MARK: Last session
+
+    private var savedSession: SavedSession?
+    private var sessionTimer: Timer?
+
+    /// Settings › General › Ufolio opens with: All windows from last session.
+    private func restoreLastSession() -> Bool {
+        guard Prefs.string(Prefs.opensWith) == "lastSession", !Prefs.bool(Prefs.autoShredOnQuit),
+              let session = SavedSession.load(), !session.windows.isEmpty else { return false }
+        savedSession = session
+        for saved in session.windows {
+            let profile = Prefs.bool(Prefs.profilesEnabled) ? saved.profile : Profiles.personalID
+            openWindow([], profile: profile).restore(saved)
+        }
+        return true
+    }
+
+    /// Your windows and tabs, written when they change (checked every half minute, and when you
+    /// leave Ufolio), so even a crash loses little. Never while Shred on Quit is on.
+    private func keepSessionSaved() {
+        sessionTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveSession() }
+        }
+        sessionTimer?.tolerance = 10
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveSession() }
+        }
+    }
+
+    private func saveSession() {
+        guard launched else { return }
+        if Prefs.bool(Prefs.autoShredOnQuit) {
+            if savedSession != nil || FileManager.default.fileExists(atPath: SavedSession.file.path) {
+                try? FileManager.default.removeItem(at: SavedSession.file)
+                savedSession = nil
+            }
+            return
+        }
+        let session = SavedSession(windows: windows.compactMap(\.savedWindow))
+        guard session != savedSession else { return }
+        savedSession = session
+        session.save()
+    }
+
     private func watchLeaving() {
         let center = NotificationCenter.default
         center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -101,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         BookmarkStore.shared.saveNow(waiting: true)
         HistoryStore.shared.save(waiting: true)
+        saveSession()
         PrivacyLog.shared.saveNow(waiting: true)
         let shred = Prefs.bool(Prefs.autoShredOnQuit), clearCache = Prefs.bool(Prefs.clearCacheOnQuit)
         guard shred || clearCache else { return .terminateNow }

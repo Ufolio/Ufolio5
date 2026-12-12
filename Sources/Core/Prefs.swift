@@ -83,6 +83,8 @@ enum Prefs {
     static let homepage = "homepage"
     static let newTabPage = "newTabPage"
     static let newWindowPage = "newWindowPage"
+    /// "lastSession" (all windows from last session) or "newWindow".
+    static let opensWith = "opensWith"
     static let showBookmarkBar = "showBookmarkBar"   // Ufolio2's key
 
     /// Ufolio2's defaults for the settings v5 still uses.
@@ -100,7 +102,7 @@ enum Prefs {
         lookalikeWarning: true, warnHTTP: false, minimumFontSize: 0, tabHighlightsLinks: false, styleSheet: "", developerFeatures: false,
         showFullAddress: false, autoPictureInPicture: true, autoPictureInPictureAway: true, preloadPages: true,
         pauseBackgroundMedia: false, freeMemoryAutomatically: true, clearCacheOnQuit: true,
-        commandClickTabs: true, newTabsActive: false, commandNumberTabs: true, pagesInTabs: "automatic", homepage: "", newTabPage: "startPage", newWindowPage: "startPage",
+        commandClickTabs: true, newTabsActive: false, commandNumberTabs: true, pagesInTabs: "automatic", homepage: "", newTabPage: "startPage", newWindowPage: "startPage", opensWith: "lastSession",
         showBookmarkBar: true,
     ]
 
