@@ -194,7 +194,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// under it (see MemoryLimit). A tab sharing its page process with others counts a share of it.
     private func keepWithinMemoryLimit() {
         guard Prefs.bool(Prefs.memorySaver) else { return }
-        let limit = MemoryLimit.bytes(chosenGB: Prefs.double(Prefs.memoryLimitGB), installed: ProcessInfo.processInfo.physicalMemory)
+        let limit = MemoryLimit.bytes(chosenGB: Prefs.double(Prefs.memoryLimitGB), installed: ProcessInfo.processInfo.physicalMemory,
+                                      share: PerformanceMode.current.memoryShare)
         let total = UInt64(max(0, MemoryUsage.now().bytes))
         guard total > limit else { return }
         windows.forEach { $0.headStart.discard() }   // a page loaded ahead is the first thing to go

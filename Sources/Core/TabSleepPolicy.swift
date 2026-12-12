@@ -4,7 +4,8 @@ import Foundation
 /// (0 = Never), and only your last few tabs stay awake when the Mac is short of memory.
 enum TabSleepPolicy {
     /// Tabs kept awake before background tabs open asleep (PushQuick tuning `sleep.keepAwake`).
-    static var keepRecent: Int { Int(Live.number("sleep.keepAwake", 10, 3...40)) }
+    /// The Performance mode's number unless PushQuick tunes it.
+    static var keepRecent: Int { Int(Live.number("sleep.keepAwake", Double(PerformanceMode.current.keepAwake), 3...40)) }
 
     /// Seconds idle before a tab sleeps; nil when the user chose Never.
     static func idleAfter(minutes: Double) -> TimeInterval? { minutes > 0 ? minutes * 60 : nil }

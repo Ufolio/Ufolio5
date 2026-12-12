@@ -72,6 +72,25 @@ enum WebKitExtras {
         unsafeBitCast(webView.method(for: suspend), to: WithBlock.self)(webView, suspend, done)
     }
 
+    /// One of WebKit's own feature switches (the ones Safari's Develop menu shows), if it has it.
+    static func setFeature(_ key: String, _ enabled: Bool, in preferences: WKPreferences) {
+        let selector = NSSelectorFromString("_setEnabled:forFeature:")
+        guard let feature = features[key], preferences.responds(to: selector) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
+        unsafeBitCast(preferences.method(for: selector), to: Setter.self)(preferences, selector, enabled, feature)
+    }
+
+    private static let features: [String: NSObject] = {
+        let selector = NSSelectorFromString("_features")
+        guard WKPreferences.responds(to: selector),
+              let list = WKPreferences.perform(selector)?.takeUnretainedValue() as? [NSObject] else { return [:] }
+        var byKey: [String: NSObject] = [:]
+        for feature in list where feature.responds(to: NSSelectorFromString("key")) {
+            if let key = feature.value(forKey: "key") as? String { byKey[key] = feature }
+        }
+        return byKey
+    }()
+
     /// The page's web process (0 if it hasn't one yet).
     static func processID(_ webView: WKWebView) -> pid_t {
         let selector = NSSelectorFromString("_webProcessIdentifier")

@@ -328,6 +328,7 @@ private struct SiteIcon: View {
 // MARK: Performance
 
 struct PerformancePane: View {
+    @AppStorage(Prefs.performanceMode) private var mode = PerformanceMode.cruise.rawValue
     @AppStorage(Prefs.pauseBackgroundMedia) private var pauseMedia = false
     @AppStorage(Prefs.tabSleepMinutes) private var tabSleep = 60.0
     @AppStorage(Prefs.freeMemoryAutomatically) private var freeMemory = true
@@ -340,6 +341,22 @@ struct PerformancePane: View {
 
     var body: some View {
         SettingsPage(pane: .performance) {
+            Section {
+                Picker("Performance mode", selection: $mode) {
+                    ForEach(PerformanceMode.allCases) { mode in
+                        Label(mode.title, systemImage: mode.symbol).tag(mode.rawValue)
+                    }
+                }
+            } footer: {
+                Group {
+                    if ProcessInfo.processInfo.isLowPowerModeEnabled {
+                        Text("Low Power Mode is on, so Ufolio is in Glide while it’s on.")
+                    } else {
+                        Text(PerformanceMode(rawValue: mode)?.summary ?? PerformanceMode.cruise.summary)
+                    }
+                }
+                .foregroundStyle(.secondary)
+            }
             Section("Energy") {
                 SettingToggle(title: "Pause sound and video in background tabs",
                               detail: "When you switch tabs, the one you leave stops playing. Leave this off if you listen to music in another tab.",

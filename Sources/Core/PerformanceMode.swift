@@ -1,0 +1,79 @@
+import Foundation
+
+/// Settings › Performance: how Ufolio balances speed against battery and memory. Three modes,
+/// each a set of choices the rest of Ufolio reads. Whenever the Mac's Low Power Mode is on,
+/// Ufolio glides.
+enum PerformanceMode: String, CaseIterable, Identifiable {
+    /// The fastest: pages draw at up to 120 Hz, more tabs stay awake, more memory is used.
+    case warp
+    /// The everyday balance.
+    case cruise
+    /// The longest battery life and a cooler, quieter Mac.
+    case glide
+
+    var id: String { rawValue }
+
+    static func effective(chosen: String, lowPower: Bool) -> PerformanceMode {
+        lowPower ? .glide : PerformanceMode(rawValue: chosen) ?? .cruise
+    }
+
+    /// The mode in effect now (your choice, or Glide in Low Power Mode).
+    static var current: PerformanceMode {
+        effective(chosen: Prefs.string(Prefs.performanceMode), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+    }
+
+    var title: String {
+        switch self {
+        case .warp: "Warp"
+        case .cruise: "Cruise"
+        case .glide: "Glide"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .warp: "bolt.fill"
+        case .cruise: "gauge.with.dots.needle.50percent"
+        case .glide: "leaf.fill"
+        }
+    }
+    var summary: String {
+        switch self {
+        case .warp: "The fastest pages and smoothest scrolling, with more tabs kept ready."
+        case .cruise: "Fast and light. Ufolio’s everyday balance."
+        case .glide: "The longest battery life and a cooler, quieter Mac."
+        }
+    }
+
+    // MARK: What each mode chooses
+
+    /// Your most recent tabs kept awake before others sleep or open asleep.
+    var keepAwake: Int {
+        switch self { case .warp: 20; case .cruise: 10; case .glide: 4 }
+    }
+    /// Light Sleep: how long a background tab is left alone before it gives back memory.
+    var lightSleepAfter: TimeInterval {
+        switch self { case .warp: 3600; case .cruise: 1800; case .glide: 600 }
+    }
+    /// The automatic memory limit is this Mac's memory divided by this.
+    var memoryShare: UInt64 {
+        switch self { case .warp: 3; case .cruise: 4; case .glide: 5 }
+    }
+    /// Head Start loads pages ahead (and warms your usual sites at launch).
+    var headStart: Bool { self != .glide }
+    /// Sound and video stop when you leave their tab.
+    var pausesBackgroundMedia: Bool { self == .glide }
+    /// Pages may draw at up to 120 Hz on ProMotion displays (WebKit's usual is 60).
+    var fullFrameRate: Bool { self == .warp }
+    /// Link addresses are looked up, and pages fetch what they say comes next, before you click.
+    var prefetches: Bool { self != .glide }
+    /// 3D graphics on the energy-saving graphics chip, and background pages' timers slowing the
+    /// longer they're hidden.
+    var savesEnergy: Bool { self == .glide }
+    /// How often Ufolio's own animations draw (the Force Field scene).
+    var animationRate: Double { self == .glide ? 30 : 60 }
+
+    /// Minutes before a background tab sleeps: your choice, sooner in Glide (Never stays never).
+    func sleepAfter(minutes: Double) -> Double {
+        self == .glide && minutes > 0 ? min(minutes, 15) : minutes
+    }
+}

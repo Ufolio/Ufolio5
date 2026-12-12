@@ -51,5 +51,12 @@ enum WebViewFactory {
         preferences.minimumFontSize = CGFloat(Prefs.double(Prefs.minimumFontSize))
         preferences.tabFocusesLinks = Prefs.bool(Prefs.tabHighlightsLinks)
         preferences.javaScriptCanOpenWindowsAutomatically = !Prefs.bool(Prefs.blockPopups)
+        // The Performance mode's page settings.
+        let mode = PerformanceMode.current
+        WebKitExtras.setFeature("PreferPageRenderingUpdatesNear60FPSEnabled", !mode.fullFrameRate, in: preferences)
+        WebKitExtras.setFeature("DNSPrefetchingEnabled", mode.prefetches, in: preferences)
+        WebKitExtras.setFeature("LinkPrefetchEnabled", mode.prefetches, in: preferences)
+        WebKitExtras.setFeature("ForceWebGLUsesLowPower", mode.savesEnergy, in: preferences)
+        WebKitExtras.setFeature("HiddenPageDOMTimerThrottlingAutoIncreases", mode.savesEnergy, in: preferences)
     }
 }

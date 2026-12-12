@@ -326,7 +326,7 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// It was opened or let go.
     var onGone: () -> Void = {}
 
-    static var enabled: Bool { Prefs.bool(Prefs.preloadPages) && Live.isOn("headStart") }
+    static var enabled: Bool { Prefs.bool(Prefs.preloadPages) && PerformanceMode.current.headStart && Live.isOn("headStart") }
 
     /// Off in private windows: a page loaded ahead would use the normal website data.
     var isOff = false

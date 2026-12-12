@@ -19,7 +19,7 @@ struct GuardIllustration: View {
     @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion || activeState == .inactive)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / PerformanceMode.current.animationRate, paused: reduceMotion || activeState == .inactive)) { context in
             let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
             GeometryReader { geo in
                 GuardScene(on: on, blocked: blocked, t: t, size: geo.size)

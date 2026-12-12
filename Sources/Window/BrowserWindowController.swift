@@ -32,6 +32,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }()
     private var layout: TabLayout?
     private var defaultsObserver: NSObjectProtocol?
+    private var powerObserver: NSObjectProtocol?
     private var sleepTimer: Timer?
     private var settingsCatchUpQueued = false
     /// When Light Sleep last freed each tab's memory (again only after you've been back to it).
@@ -220,6 +221,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         applyLayout(TabLayout.current())
         // Settings are written in bursts (the Force Field's counters save seven at once, every few
         // seconds while ads are blocked): the window catches up once per burst, not once per write.
+        // Low Power Mode switches the Performance mode to Glide: new page settings from now on.
+        powerObserver = NotificationCenter.default.addObserver(forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyPagePreferences() }
+        }
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.settingsCatchUpQueued else { return }
@@ -723,7 +728,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// written anywhere calls this, and going through hundreds of tabs each time would stutter).
     func applyPagePreferences() {
         let signature = [Prefs.fraudWarning, Prefs.tabHighlightsLinks, Prefs.blockPopups, Prefs.developerFeatures, Prefs.showWebsiteColor]
-            .map { Prefs.bool($0) ? "1" : "0" }.joined() + "\(Prefs.double(Prefs.minimumFontSize))"
+            .map { Prefs.bool($0) ? "1" : "0" }.joined() + "\(Prefs.double(Prefs.minimumFontSize))" + PerformanceMode.current.rawValue
         guard signature != pagePrefsSignature else { return }
         let first = pagePrefsSignature.isEmpty
         pagePrefsSignature = signature
@@ -739,7 +744,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// You switched away from a tab: its video floats (Picture in Picture), or its sound and
     /// video pause, as Settings say.
     private func leftTab(_ id: TabID, _ webView: WKWebView) {
-        let pause = Prefs.bool(Prefs.pauseBackgroundMedia)
+        let pause = Prefs.bool(Prefs.pauseBackgroundMedia) || PerformanceMode.current.pausesBackgroundMedia
         let pauseNow = { [weak webView] in if pause { webView?.pauseAllMediaPlayback(completionHandler: nil) } }
         // Pausing waits for the Picture in Picture check: a paused video would float frozen.
         if Self.autoPiP(webView) { floatIfPlaying(id, webView, otherwise: pauseNow) } else { pauseNow() }
@@ -786,7 +791,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func sleepIdleTabs() {
         closeUnseenTabs()
         lightSleepIdleTabs()
-        guard let idle = TabSleepPolicy.idleAfter(minutes: UserDefaults.standard.double(forKey: Prefs.tabSleepMinutes)) else { return }
+        let minutes = PerformanceMode.current.sleepAfter(minutes: UserDefaults.standard.double(forKey: Prefs.tabSleepMinutes))
+        guard let idle = TabSleepPolicy.idleAfter(minutes: minutes) else { return }
         sleepTabs(keepRecent: TabSleepPolicy.keepRecent, idleAfter: idle)
     }
 
@@ -802,7 +808,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                          releasedThisSpell: lightSlept[tab.id].map { $0 > tab.lastSelected } ?? false)
         }
         lightSlept = lightSlept.filter { id, _ in tabs.index(of: id) != nil }   // closed tabs forgotten
-        for id in LightSleep.due(candidates) {
+        for id in LightSleep.due(candidates, after: PerformanceMode.current.lightSleepAfter) {
             guard let webView = container.webView(for: id) else { continue }
             lightSlept[id] = now
             WebKitExtras.releaseMemory(webView)
@@ -905,6 +911,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         sleepTimer?.invalidate()
         warmTimer?.invalidate()
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        if let powerObserver { NotificationCenter.default.removeObserver(powerObserver) }
         if layout == .side, !sidebarItem.isCollapsed {
             UserDefaults.standard.set(Double(sidebar.view.frame.width), forKey: Prefs.sideTabsWidth)
         }

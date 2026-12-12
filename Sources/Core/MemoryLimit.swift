@@ -6,9 +6,10 @@ import Foundation
 enum MemoryLimit {
     static let gigabyte: UInt64 = 1_073_741_824
 
-    static func bytes(chosenGB: Double, installed: UInt64) -> UInt64 {
+    /// Your limit, or this Mac's memory divided by the Performance mode's share (at least 1 GB).
+    static func bytes(chosenGB: Double, installed: UInt64, share: UInt64 = 4) -> UInt64 {
         if chosenGB > 0 { return UInt64(chosenGB * Double(gigabyte)) }
-        return max(gigabyte, installed / 4)
+        return max(gigabyte, installed / max(1, share))
     }
 
     /// The tabs to put to sleep, in order, from those allowed to sleep.
@@ -30,8 +31,6 @@ enum MemoryLimit {
 /// Never for a tab whose page process also serves a busy one (the tab in front, one playing
 /// sound, or still loading): that would pause what you're using.
 enum LightSleep {
-    static let after: TimeInterval = 1800
-
     struct Tab<ID> {
         let id: ID
         let idle: TimeInterval
@@ -40,7 +39,8 @@ enum LightSleep {
         let releasedThisSpell: Bool
     }
 
-    static func due<ID>(_ tabs: [Tab<ID>]) -> [ID] {
+    /// Tabs idle at least `after` (the Performance mode's time) are due.
+    static func due<ID>(_ tabs: [Tab<ID>], after: TimeInterval = PerformanceMode.cruise.lightSleepAfter) -> [ID] {
         let busyProcesses = Set(tabs.filter(\.busy).map(\.pid))
         return tabs.filter { !$0.busy && !$0.releasedThisSpell && $0.idle >= after && $0.pid > 0 && !busyProcesses.contains($0.pid) }
             .map(\.id)
