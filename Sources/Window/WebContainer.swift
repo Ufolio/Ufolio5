@@ -89,11 +89,18 @@ final class WebContainer: NSView {
         if wasShown { show(id) }
     }
 
+    /// Compact Mode: the page on screen keeps its place as the toolbar comes and goes.
+    var pageUnderToolbar = false {
+        didSet { if pageUnderToolbar != oldValue, let shown { WebKitExtras.keepPageUnderToolbar(shown, pageUnderToolbar) } }
+    }
+
     func show(_ id: TabID?) {
         let next = id.flatMap { webViews[$0] }
         guard next !== shown else { return }
         shown?.removeFromSuperview()
+        if let shown, pageUnderToolbar { WebKitExtras.keepPageUnderToolbar(shown, false) }
         if let next {
+            if pageUnderToolbar { WebKitExtras.keepPageUnderToolbar(next, true) }
             next.frame = frameView.bounds
             next.autoresizingMask = [.width, .height]
             if let overlay { frameView.addSubview(next, positioned: .below, relativeTo: overlay) } else { frameView.addSubview(next) }

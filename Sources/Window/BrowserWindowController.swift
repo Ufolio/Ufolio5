@@ -48,6 +48,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Compact Mode: the strip along the top that brings the chrome back, whether it's showing,
     /// and the check that puts it away once the pointer has gone.
     var compactEdge: NSView?
+    var compactBackdrop: NSVisualEffectView?
     var compactRevealed = false
     var compactWatch: Timer?
     /// A site switch was changed in the Force Field pop-up: the page reloads once it closes.

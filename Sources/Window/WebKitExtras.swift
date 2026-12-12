@@ -34,6 +34,18 @@ enum WebKitExtras {
         return unsafeBitCast(webView.method(for: selector), to: Getter.self)(webView, selector)
     }
 
+    /// Compact Mode: the page stays where it is, under the toolbar, instead of WebKit moving it
+    /// down whenever the toolbar comes back (as Safari's page does in full screen).
+    static func keepPageUnderToolbar(_ webView: WKWebView, _ keep: Bool) {
+        let automatic = NSSelectorFromString("_setAutomaticallyAdjustsContentInsets:")
+        let top = NSSelectorFromString("_setTopContentInset:")
+        guard webView.responds(to: automatic), webView.responds(to: top) else { return }
+        typealias SetBool = @convention(c) (AnyObject, Selector, Bool) -> Void
+        typealias SetFloat = @convention(c) (AnyObject, Selector, CGFloat) -> Void
+        unsafeBitCast(webView.method(for: automatic), to: SetBool.self)(webView, automatic, !keep)
+        if keep { unsafeBitCast(webView.method(for: top), to: SetFloat.self)(webView, top, 0) }
+    }
+
     private static func call(_ webView: WKWebView, _ name: String) {
         let selector = NSSelectorFromString(name)
         guard webView.responds(to: selector) else { return }

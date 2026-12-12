@@ -32,6 +32,8 @@ extension BrowserWindowController {
             return item
         }
 
+        // A toolbar menu button takes the first item as its own and never shows it in the menu.
+        menu.addItem(NSMenuItem())
         _ = add("New Private Window", "eyeglasses", #selector(AppDelegate.newPrivateWindow(_:)), app, key: "n", modifiers: [.command, .shift])
         menu.addItem(.separator())
 
@@ -101,12 +103,15 @@ private final class ZoomRow: NSView {
         let controls = NSStackView(views: [out, percent, into])
         controls.spacing = 2
         let row = NSStackView(views: [icon, label, NSView(), controls])
+        // Lined up with the menu's own icon and title columns (measured against Print… below).
         row.spacing = 6
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 12)
+        row.setCustomSpacing(9.5, after: icon)
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 15, bottom: 0, right: 12)
         row.frame = bounds
         row.autoresizingMask = [.width, .height]
         addSubview(row)
         percent.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         update()
     }
     required init?(coder: NSCoder) { fatalError() }

@@ -19,12 +19,14 @@ extension BrowserWindowController {
     /// Brings the window in line with the setting (cheap when nothing changed: settings are written often).
     func applyCompactMode() {
         guard let window else { return }
-        if isCompact, compactEdge == nil, let frame = window.contentView?.superview {
+        // In the content view, which runs to the window's top edge and resizes its subviews
+        // (the window's frame view doesn't always, which left the strip a couple of points thin).
+        if isCompact, compactEdge == nil, let content = window.contentView {
             CompactMenus.start()
-            let edge = CompactEdge(frame: NSRect(x: 0, y: frame.bounds.height - 6, width: frame.bounds.width, height: 6))
+            let edge = CompactEdge(frame: NSRect(x: 0, y: content.bounds.height - 6, width: content.bounds.width, height: 6))
             edge.autoresizingMask = [.width, .minYMargin]
             edge.onEnter = { [weak self] in self?.revealChrome() }
-            frame.addSubview(edge, positioned: .above, relativeTo: nil)
+            content.addSubview(edge, positioned: .above, relativeTo: nil)
             compactEdge = edge
         } else if !isCompact, let edge = compactEdge {
             edge.removeFromSuperview()
@@ -33,6 +35,7 @@ extension BrowserWindowController {
             compactWatch?.invalidate()
             compactWatch = nil
         }
+        container.pageUnderToolbar = isCompact
         showChrome(!chromeHidden)
     }
 
@@ -73,13 +76,44 @@ extension BrowserWindowController {
     }
 
     private func showChrome(_ shown: Bool) {
-        guard let window, let toolbar = window.toolbar, toolbar.isVisible != shown else { return }
-        toolbar.isVisible = shown
-        for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-            window.standardWindowButton(type)?.isHidden = !shown
+        guard let window, let toolbar = window.toolbar else { return }
+        if toolbar.isVisible != shown {
+            toolbar.isVisible = shown
+            for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                window.standardWindowButton(type)?.isHidden = !shown
+            }
+            updateTabBarVisibility()
+            placeFavourites()
         }
-        updateTabBarVisibility()
-        placeFavourites()
+        // Also when Compact Mode is turned off with the chrome out: the backing goes.
+        if (compactBackdrop != nil) != (shown && isCompact) { frostChrome(shown && isCompact) }
+    }
+
+    /// The page doesn't move as the chrome comes back over it, so the chrome brings its own
+    /// frosted backing and hairline, like Safari's toolbar sliding down in full screen.
+    private func frostChrome(_ on: Bool) {
+        guard on, let window, let content = window.contentView else {
+            compactBackdrop?.removeFromSuperview()
+            compactBackdrop = nil
+            return
+        }
+        let height = window.frame.height - window.contentLayoutRect.height
+        let backdrop = compactBackdrop ?? {
+            let view = NSVisualEffectView()
+            view.material = .titlebar
+            view.blendingMode = .withinWindow
+            view.state = .followsWindowActiveState
+            view.autoresizingMask = [.width, .minYMargin]
+            let line = NSBox()
+            line.boxType = .separator
+            line.autoresizingMask = [.width, .maxYMargin]
+            view.addSubview(line)
+            content.addSubview(view, positioned: .above, relativeTo: nil)
+            compactBackdrop = view
+            return view
+        }()
+        backdrop.frame = NSRect(x: 0, y: content.bounds.height - height, width: content.bounds.width, height: height)
+        backdrop.subviews.first?.frame = NSRect(x: 0, y: 0, width: backdrop.bounds.width, height: 1)
     }
 }
 
