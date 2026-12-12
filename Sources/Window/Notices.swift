@@ -103,7 +103,7 @@ private struct WindowNoticesView: View {
     let onButton: (Notice, NoticeButton) -> Void
     let onClose: (WindowNotices.Model.Entry) -> Void
     let onHover: (Bool) -> Void
-    private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+    private var still: Bool { Motion.reduced }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {

@@ -256,7 +256,6 @@ struct SyncPanel: View {
 /// something needs you.
 private struct SyncBadge: View {
     let status: UfolioSync.Status
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -264,7 +263,7 @@ private struct SyncBadge: View {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
-                .symbolEffect(.rotate, options: .repeat(.continuous), isActive: status == .syncing && !reduceMotion)
+                .symbolEffect(.rotate, options: .repeat(.continuous), isActive: status == .syncing && !Motion.reduced)
                 .contentTransition(.symbolEffect(.replace))
         }
         .frame(width: 34, height: 34)

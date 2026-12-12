@@ -139,7 +139,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
             guard let self, self.showsLibrary == show else { return }
             if show { self.tabsView.isHidden = true } else { library.removeFromSuperview() }
         }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) {
+        if Motion.reduced {
             library.frame = shown
             tabsView.frame = shown
             finish()

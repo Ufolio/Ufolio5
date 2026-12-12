@@ -1,6 +1,13 @@
 import Foundation
 
 func registerProfilesTests() {
+    test("every profile icon has a name VoiceOver can read") {
+        for symbol in Profiles.symbols {
+            let name = Profiles.symbolName(symbol)
+            expect(!name.contains(".") && name.first?.isUppercase == true, "\(symbol) reads as \(name)")
+        }
+        expect(Profiles.symbolName("graduationcap.fill") == "Graduation Cap", Profiles.symbolName("graduationcap.fill"))
+    }
     func fresh() -> UserDefaults {
         let d = UserDefaults(suiteName: "profiles.tests")!
         d.removePersistentDomain(forName: "profiles.tests")

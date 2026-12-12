@@ -518,7 +518,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard layout == .side else { return }
         let collapse = !sidebarItem.isCollapsed
         container.sidebarShown = !collapse
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) {
+        if Motion.reduced {
             sidebarItem.isCollapsed = collapse
         } else {
             NSAnimationContext.runAnimationGroup { context in

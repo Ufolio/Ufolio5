@@ -109,7 +109,7 @@ final class TabBar: NSView {
         arrange(animated: false)
     }
 
-    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+    private var reduceMotion: Bool { Motion.reduced }
 
     /// Puts each tab in its place (gliding there, unless it's being dragged or motion is reduced).
     private func arrange(animated: Bool) {

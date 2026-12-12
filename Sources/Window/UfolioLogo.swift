@@ -204,7 +204,9 @@ struct HushLogoTile: View {
 /// The saucer flying about and zapping ads with its beams (the setup guide's welcome).
 /// Drawn from the clock at up to 60 frames a second (30 looked steppy); still when Reduce Motion is on.
 struct UFOZapperScene: View {
-    @AppStorage(Prefs.reduceMotion) private var reduceMotion = false
+    @AppStorage(Prefs.reduceMotion) private var ufolioStill = false
+    @Environment(\.accessibilityReduceMotion) private var macStill
+    private var reduceMotion: Bool { ufolioStill || macStill }
     /// Paused while its window isn't the one you're using (Settings left open behind the browser
     /// kept drawing 30 frames a second for nobody). Only the window you're typing in is "key":
     /// one behind the browser in Ufolio itself is "active", not "inactive", and kept drawing.

@@ -11,7 +11,7 @@ enum ForceFieldBeam {
     private static let size = NSSize(width: 64, height: 78)
 
     static func play(in window: NSWindow, under item: NSToolbarItem) {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !Prefs.bool(Prefs.reduceMotion),
+        guard !Motion.reduced,
               Date().timeIntervalSince(lastPlayed[ObjectIdentifier(window)] ?? .distantPast) > 4,
               let frame = window.contentView?.superview, let button = window.drawnView(of: item),
               !button.isHiddenOrHasHiddenAncestor else { return }

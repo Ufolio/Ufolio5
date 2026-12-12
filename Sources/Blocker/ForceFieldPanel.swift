@@ -44,8 +44,8 @@ struct ForceFieldPanel: View {
         }
         .padding(14)
         .frame(width: 372)
-        .animation(.smooth(duration: 0.26), value: shieldsUp)
-        .animation(.smooth(duration: 0.26), value: showSite)
+        .animation(Motion.reduced ? nil : .smooth(duration: 0.26), value: shieldsUp)
+        .animation(Motion.reduced ? nil : .smooth(duration: 0.26), value: showSite)
         .onAppear { stats.rollHours() }
     }
 
@@ -462,7 +462,7 @@ private struct SiteToolsRow: View {
                     shredding = true
                     tools.shred {
                         shredding = false
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { shredded = true }
+                        withAnimation(Motion.reduced ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.7)) { shredded = true }
                     }
                 } label: {
                     Label(shredded ? "Shredded" : "Shred Site", systemImage: shredded ? "checkmark" : "flame")

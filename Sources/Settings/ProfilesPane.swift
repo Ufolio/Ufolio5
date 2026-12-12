@@ -125,7 +125,7 @@ private struct ProfileEditor: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(symbol.replacingOccurrences(of: ".fill", with: "").replacingOccurrences(of: ".", with: " "))
+                        .accessibilityLabel(Profiles.symbolName(symbol))
                         .accessibilityAddTraits(profile.symbol == symbol ? .isSelected : [])
                     }
                 }

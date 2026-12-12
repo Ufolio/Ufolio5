@@ -14,7 +14,9 @@ enum GuardPalette {
 struct GuardIllustration: View {
     let on: Bool
     let blocked: Int
-    @AppStorage(Prefs.reduceMotion) private var reduceMotion = false
+    @AppStorage(Prefs.reduceMotion) private var ufolioStill = false
+    @Environment(\.accessibilityReduceMotion) private var macStill
+    private var reduceMotion: Bool { ufolioStill || macStill }
     /// Still once the panel's window is behind another, rather than drawing on unseen.
     @Environment(\.controlActiveState) private var activeState
 

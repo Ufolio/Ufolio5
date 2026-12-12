@@ -21,6 +21,24 @@ enum Profiles {
     static let personalID = UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!
     static let personal = Profile(id: personalID, name: "Personal", symbol: "person.fill", color: .blue)
     static let key = "profiles.list"
+    /// What VoiceOver says for each icon.
+    static func symbolName(_ symbol: String) -> String {
+        switch symbol {
+        case "person.fill": "Person"
+        case "briefcase.fill": "Briefcase"
+        case "graduationcap.fill": "Graduation Cap"
+        case "house.fill": "House"
+        case "building.2.fill": "Office"
+        case "laptopcomputer": "Laptop"
+        case "gamecontroller.fill": "Game Controller"
+        case "heart.fill": "Heart"
+        case "star.fill": "Star"
+        case "leaf.fill": "Leaf"
+        case "airplane": "Aeroplane"
+        case "paintbrush.fill": "Paintbrush"
+        default: symbol.replacingOccurrences(of: ".fill", with: "").replacingOccurrences(of: ".", with: " ").capitalized
+        }
+    }
     static let symbols = ["person.fill", "briefcase.fill", "graduationcap.fill", "house.fill", "building.2.fill",
                           "laptopcomputer", "gamecontroller.fill", "heart.fill", "star.fill", "leaf.fill",
                           "airplane", "paintbrush.fill"]

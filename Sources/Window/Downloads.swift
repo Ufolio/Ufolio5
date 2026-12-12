@@ -228,7 +228,7 @@ final class DownloadsButton: NSButton {
     private let ring = CAShapeLayer()
     private var watches: Set<AnyCancellable> = []
     private var lastFinished = DownloadCenter.shared.finished
-    private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+    private var still: Bool { Motion.reduced }
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 32, height: 28))

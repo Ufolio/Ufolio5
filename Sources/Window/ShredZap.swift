@@ -8,8 +8,7 @@ import SwiftUI
 enum ShredZap {
     static func play(in window: NSWindow?) {
         NSSound(named: "Purr")?.play()
-        guard let content = window?.contentView, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              !Prefs.bool(Prefs.reduceMotion) else { return }
+        guard let content = window?.contentView, !Motion.reduced else { return }
         let zap = ClickThroughView(rootView: ZapScene())
         zap.frame = content.bounds
         zap.autoresizingMask = [.width, .height]

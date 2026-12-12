@@ -121,7 +121,7 @@ struct StartPageView: View {
         .animation(.smooth(duration: 0.26), value: closed.tabs.count)
     }
 
-    private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+    private var still: Bool { Motion.reduced }
     /// 2 July (or UFOLIO_UFO_DAY=1 when testing).
     private var ufoDay: Bool { UFODay.isToday() || ProcessInfo.processInfo.environment["UFOLIO_UFO_DAY"] == "1" }
 
@@ -427,7 +427,7 @@ private struct RiseIn: ViewModifier {
     @State private var shown = false
 
     func body(content: Content) -> some View {
-        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion)
+        let still = Motion.reduced
         content
             .opacity(shown || still ? 1 : 0)
             .offset(y: shown || still ? 0 : 14)

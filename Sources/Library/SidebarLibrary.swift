@@ -107,7 +107,7 @@ private struct SidebarLibraryRow: View {
 private struct LibrarySwitch: View {
     @Binding var showingHistory: Bool
     @Namespace private var pill
-    private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+    private var still: Bool { Motion.reduced }
 
     var body: some View {
         HStack(spacing: 0) {
