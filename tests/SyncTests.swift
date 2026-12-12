@@ -44,6 +44,19 @@ func registerSyncTests() {
         SyncEngine.merge([a], into: &b, kinds: [.history])
         expect(SyncEngine.history(from: b, now: Date()).isEmpty, "cleared")
     }
+    test("a page put back with Undo after Sync saw it removed stays, here and on the other Mac") {
+        var a = SyncFile(), b = SyncFile()
+        let url = URL(string: "https://example.com/")!, id = url.absoluteString
+        let page = HistoryEntry(url: url, title: "T", visits: 1, lastVisit: Date(timeIntervalSinceNow: -3600))
+        SyncEngine.collectHistory([id: page], removals: [:], clearedAt: nil, into: &a, now: Date())
+        SyncEngine.collectHistory([:], removals: [id: Date(timeIntervalSinceNow: -60)], clearedAt: nil, into: &a, now: Date())
+        SyncEngine.merge([a], into: &b, kinds: [.history])
+        expect(SyncEngine.history(from: b, now: Date()).isEmpty, "removed on B first")
+        SyncEngine.collectHistory([id: page], removals: [:], restorations: [id: Date()], clearedAt: nil, into: &a, now: Date())
+        expect(SyncEngine.history(from: a, now: Date())[id] != nil, "kept here")
+        SyncEngine.merge([a], into: &b, kinds: [.history])
+        expect(SyncEngine.history(from: b, now: Date())[id] != nil, "back on B")
+    }
     test("a setting you chose beats one never touched on a new Mac") {
         let one = UserDefaults(suiteName: "ufolio.test.sync1")!, two = UserDefaults(suiteName: "ufolio.test.sync2")!
         one.set("duckduckgo", forKey: Prefs.searchEngine); two.set("google", forKey: Prefs.searchEngine)

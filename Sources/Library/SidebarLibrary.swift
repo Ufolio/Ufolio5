@@ -6,6 +6,7 @@ import SwiftUI
 struct SidebarLibraryView: View {
     @ObservedObject var model: LibraryModel
     let open: (URL, Bool) -> Void
+    @FocusState private var searchFocused: Bool
 
     private var showingHistory: Binding<Bool> {
         Binding(get: { model.place == .history }, set: { model.place = $0 ? .history : .favourites })
@@ -13,18 +14,14 @@ struct SidebarLibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // One column: the switch and the search field the same width, on the same edges as
-            // the rows below, as in Finder's and Music's sidebars.
+            // Capsules in the address field's own material, on its edges: one column of controls.
             VStack(spacing: 8) {
-                FullWidthSegments(labels: ["Bookmarks", "History"],
-                                  selection: Binding(get: { showingHistory.wrappedValue ? 1 : 0 },
-                                                     set: { showingHistory.wrappedValue = $0 == 1 }))
-                    .frame(height: 24)
-                SidebarSearchField(text: $model.search)
-                    .frame(height: 28)
+                LibrarySwitch(showingHistory: showingHistory)
+                LibrarySearchField(text: $model.search, prompt: model.place == .history ? "Search History" : "Search Bookmarks",
+                                   focused: $searchFocused)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.horizontal, TabRowView.inset + 2)
+            .padding(.top, 4)
             .padding(.bottom, 6)
             List {
                 if model.place == .history { history } else { bookmarks }
@@ -106,31 +103,88 @@ private struct SidebarLibraryRow: View {
     }
 }
 
-/// The system segmented control with equal segments across the full width (SwiftUI's segmented
-/// picker keeps to its content's width).
-private struct FullWidthSegments: NSViewRepresentable {
-    let labels: [String]
-    @Binding var selection: Int
+/// Bookmarks or History: a capsule with a pill that slides to the side you pick.
+private struct LibrarySwitch: View {
+    @Binding var showingHistory: Bool
+    @Namespace private var pill
+    private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
 
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: context.coordinator,
-                                         action: #selector(Coordinator.changed(_:)))
-        control.segmentDistribution = .fillEqually
-        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return control
+    var body: some View {
+        HStack(spacing: 0) {
+            side("Bookmarks", symbol: "book", history: false)
+            side("History", symbol: "clock", history: true)
+        }
+        .padding(3)
+        .frame(height: 32)
+        .modifier(AddressMaterial())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Show")
     }
 
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        context.coordinator.selection = $selection
-        if control.selectedSegment != selection { control.selectedSegment = selection }
+    private func side(_ title: String, symbol: String, history: Bool) -> some View {
+        let selected = showingHistory == history
+        return Button {
+            withAnimation(still ? nil : .spring(response: 0.32, dampingFraction: 0.86)) { showingHistory = history }
+        } label: {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? .primary : .secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    if selected {
+                        Capsule().fill(Color.primary.opacity(0.12)).matchedGeometryEffect(id: "pill", in: pill)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
+}
 
-    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+/// Search for bookmarks and history: a capsule like the address field, with its focus ring and
+/// a clear button (the sidebar's and the History & Bookmarks window's).
+struct LibrarySearchField: View {
+    @Binding var text: String
+    let prompt: String
+    var focused: FocusState<Bool>.Binding
 
-    @MainActor final class Coordinator: NSObject {
-        var selection: Binding<Int>
-        init(selection: Binding<Int>) { self.selection = selection }
-        @objc func changed(_ sender: NSSegmentedControl) { selection.wrappedValue = sender.selectedSegment }
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .focused(focused)
+                .onExitCommand { text = "" }
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("Clear")
+                .accessibilityLabel("Clear")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .modifier(AddressMaterial())
+        .overlay(Capsule().strokeBorder(Color(nsColor: Brand.focusRing), lineWidth: 3).opacity(focused.wrappedValue ? 1 : 0))
+        .animation(.easeOut(duration: 0.15), value: focused.wrappedValue)
+        .contentShape(Capsule())
+        .onTapGesture { focused.wrappedValue = true }
+    }
+}
+
+/// The address field's capsule: Liquid Glass on macOS 26, a soft fill before it (AddressCapsule).
+private struct AddressMaterial: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: Capsule())
+        } else {
+            content.background(Capsule().fill(Color(nsColor: NSColor.quaternaryLabelColor.withAlphaComponent(0.12))))
+        }
     }
 }

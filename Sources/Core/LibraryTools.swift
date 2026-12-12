@@ -1,0 +1,159 @@
+import Foundation
+
+// MARK: Bringing bookmarks in, and taking them out
+
+/// A bookmark read from another browser, before it's added (only if it's new).
+struct ImportedBookmark: Equatable {
+    var title: String
+    var url: URL
+    /// The folder it was in (nil: the browser's own bar, or no folder: Favourites here).
+    var folder: String?
+}
+
+enum BookmarkImport {
+    /// The bookmarks file every browser exports (Safari: File › Export › Bookmarks; Firefox,
+    /// Chrome, Edge, Arc alike). Ufolio's folders don't nest, so each bookmark keeps the folder
+    /// it was directly in; the browser's bar becomes Favourites. Only web pages: bookmarklets
+    /// and the like are left out.
+    static func html(_ text: String) -> [ImportedBookmark] {
+        var marks: [ImportedBookmark] = []
+        var folders: [String?] = []      // one per open <DL>
+        var pendingFolder: String?? = nil   // the <H3> just read, for the <DL> that follows
+        let pattern = #"<H3([^>]*)>(.*?)</H3>|<DL>|</DL>|<A\s+([^>]*)>(.*?)</A>"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return [] }
+        let ns = text as NSString
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            let whole = ns.substring(with: match.range).uppercased()
+            func group(_ i: Int) -> String { match.range(at: i).location == NSNotFound ? "" : ns.substring(with: match.range(at: i)) }
+            if whole.hasPrefix("<H3") {
+                let isBar = group(1).uppercased().contains("PERSONAL_TOOLBAR_FOLDER")
+                let name = decode(group(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                pendingFolder = .some(isBar || BookmarkStore.isFavouritesFolder(name) ? nil : name)
+            } else if whole == "<DL>" {
+                let folder: String? = if let pending = pendingFolder { pending } else { folders.last ?? nil }
+                folders.append(folder)
+                pendingFolder = nil
+            } else if whole == "</DL>" {
+                if !folders.isEmpty { folders.removeLast() }
+            } else if let href = attribute("HREF", in: group(3)), let url = URL(string: decode(href)),
+                      ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                let title = decode(group(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+                marks.append(ImportedBookmark(title: title.isEmpty ? (url.host ?? url.absoluteString) : title,
+                                              url: url, folder: folders.last ?? nil))
+            }
+        }
+        return marks
+    }
+
+    /// Chrome's own bookmarks file (also Edge's, Brave's, Arc's), read straight from its profile.
+    static func chrome(_ data: Data) -> [ImportedBookmark] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let roots = json["roots"] as? [String: Any] else { return [] }
+        var marks: [ImportedBookmark] = []
+        func walk(_ node: [String: Any], folder: String?) {
+            let name = (node["name"] as? String) ?? ""
+            if node["type"] as? String == "url" {
+                if let s = node["url"] as? String, let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                    marks.append(ImportedBookmark(title: name.isEmpty ? (url.host ?? s) : name, url: url, folder: folder))
+                }
+            } else {
+                for child in (node["children"] as? [[String: Any]]) ?? [] {
+                    walk(child, folder: child["type"] as? String == "folder" ? (child["name"] as? String) : folder)
+                }
+            }
+        }
+        for key in ["bookmark_bar", "other", "synced"] {
+            guard let root = roots[key] as? [String: Any] else { continue }
+            walk(root, folder: key == "bookmark_bar" ? nil : root["name"] as? String)
+        }
+        return marks
+    }
+
+    /// Where Chrome-like browsers keep their bookmarks on this Mac, with their names.
+    static var chromeLikeFiles: [(browser: String, file: URL)] {
+        let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        return [("Google Chrome", "Google/Chrome"), ("Microsoft Edge", "Microsoft Edge"), ("Brave", "BraveSoftware/Brave-Browser"),
+                ("Arc", "Arc/User Data")]
+            .map { ($0.0, support.appendingPathComponent($0.1).appendingPathComponent("Default/Bookmarks")) }
+            .filter { FileManager.default.isReadableFile(atPath: $0.1.path) }
+    }
+
+    private static func attribute(_ name: String, in tag: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: name + #"\s*=\s*"([^"]*)""#, options: .caseInsensitive),
+              let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)) else { return nil }
+        return (tag as NSString).substring(with: match.range(at: 1))
+    }
+
+    static func decode(_ s: String) -> String {
+        var out = s
+        for (entity, char) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
+            out = out.replacingOccurrences(of: entity, with: char)
+        }
+        return out
+    }
+}
+
+enum BookmarkExport {
+    /// Every bookmark in the standard bookmarks file, which every browser can import: Favourites
+    /// in the bar, then each folder.
+    static func html(_ items: [Bookmark]) -> String {
+        func escape(_ s: String) -> String {
+            s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+        }
+        func links(_ marks: [Bookmark], indent: String) -> String {
+            marks.map { "\(indent)<DT><A HREF=\"\(escape($0.url.absoluteString))\">\(escape($0.title))</A>\n" }.joined()
+        }
+        var out = """
+        <!DOCTYPE NETSCAPE-Bookmark-file-1>
+        <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+        <TITLE>Bookmarks</TITLE>
+        <H1>Bookmarks</H1>
+        <DL><p>
+            <DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Favourites</H3>
+            <DL><p>
+
+        """
+        out += links(items.filter { BookmarkStore.isFavouritesFolder($0.folder) }, indent: "        ")
+        out += "    </DL><p>\n"
+        var seen = Set<String>()
+        for folder in items.compactMap(\.folder) where !BookmarkStore.isFavouritesFolder(folder) && seen.insert(folder).inserted {
+            out += "    <DT><H3>\(escape(folder))</H3>\n    <DL><p>\n"
+            out += links(items.filter { $0.folder == folder }, indent: "        ")
+            out += "    </DL><p>\n"
+        }
+        return out + "</DL><p>\n"
+    }
+}
+
+// MARK: History, a site at a time
+
+/// History's pages from one site (bbc.co.uk: its news, sport, www…), shown as one row you open.
+struct HistoryGroup: Identifiable {
+    let site: String
+    let entries: [HistoryEntry]
+    var id: String { site }
+
+    /// Most recent site first, each site's pages in the order given.
+    static func bySite(_ entries: [HistoryEntry]) -> [HistoryGroup] {
+        var order: [String] = [], pages: [String: [HistoryEntry]] = [:]
+        for entry in entries {
+            let site = Domains.site(entry.url.host ?? entry.url.absoluteString)
+            if pages[site] == nil { order.append(site) }
+            pages[site, default: []].append(entry)
+        }
+        return order.map { HistoryGroup(site: $0, entries: pages[$0] ?? []) }
+    }
+}
+
+// MARK: Tidy Up
+
+/// Whether a bookmark's page is gone for good: its site no longer exists, or the page says it's
+/// gone. A page that's slow, turns robots away or wants you signed in is still alive.
+enum LinkHealth {
+    static func isDead(status: Int?, errorCode: Int?) -> Bool {
+        if let status { return status == 404 || status == 410 }
+        guard let errorCode else { return false }
+        return [NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed].contains(errorCode)
+    }
+}

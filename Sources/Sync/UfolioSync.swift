@@ -365,7 +365,7 @@ final class UfolioSync: ObservableObject {
         if syncs(.bookmarks) { SyncEngine.collectBookmarks(BookmarkStore.shared.items, into: &mine, now: now, joining: joining) }
         if syncs(.history), HistoryStore.shared.isLoaded {
             let store = HistoryStore.shared
-            SyncEngine.collectHistory(store.entries, removals: store.takeRemovals(), clearedAt: store.clearedAt, into: &mine, now: now)
+            SyncEngine.collectHistory(store.entries, removals: store.takeRemovals(), restorations: store.takeRestorations(), clearedAt: store.clearedAt, into: &mine, now: now)
         }
         if syncs(.settings) {
             let chosen = mine.settings == nil

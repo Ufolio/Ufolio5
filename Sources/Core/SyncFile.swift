@@ -48,7 +48,7 @@ struct SyncFile: Codable {
         file.bookmarkOrderModified = bookmarkOrderModified.map(fix)
         file.historyCleared = historyCleared.map(fix)
         file.bookmarks = bookmarks?.mapValues { var r = $0; r.modified = fix(r.modified); return r }
-        file.history = history?.mapValues { var r = $0; r.last = fix(r.last); r.deleted = r.deleted.map(fix); return r }
+        file.history = history?.mapValues { var r = $0; r.last = fix(r.last); r.deleted = r.deleted.map(fix); r.restored = r.restored.map(fix); return r }
         file.settings = settings?.mapValues { var r = $0; r.modified = fix(r.modified); return r }
         return file
     }
@@ -74,12 +74,17 @@ struct SyncFile: Codable {
         var last: Date
         /// When it was removed (a visit after that brings it back).
         var deleted: Date?
+        /// When Undo put it back after it was removed: that beats the removal, as a visit would.
+        var restored: Date? = nil
+
+        /// When it last changed: removed, visited or put back.
+        var changed: Date { deleted ?? max(last, restored ?? .distantPast) }
 
         static func newer(_ a: HistoryRecord, _ b: HistoryRecord) -> HistoryRecord {
-            let aTime = a.deleted ?? a.last, bTime = b.deleted ?? b.last
-            if a.deleted != nil || b.deleted != nil { return aTime >= bTime ? a : b }
+            if a.deleted != nil || b.deleted != nil { return a.changed >= b.changed ? a : b }
             var merged = a.last >= b.last ? a : b
             merged.visits = max(a.visits, b.visits)
+            merged.restored = [a.restored, b.restored].compactMap { $0 }.max()
             return merged
         }
     }
@@ -191,7 +196,7 @@ enum SyncEngine {
         }
     }
 
-    static func collectHistory(_ local: [String: HistoryEntry], removals: [String: Date], clearedAt: Date?,
+    static func collectHistory(_ local: [String: HistoryEntry], removals: [String: Date], restorations: [String: Date] = [:], clearedAt: Date?,
                                into mine: inout SyncFile, now: Date) {
         var records = mine.history ?? [:]
         if let cleared = clearedAt, cleared > (mine.historyCleared ?? .distantPast) {
@@ -201,8 +206,9 @@ enum SyncEngine {
         for (id, entry) in local {
             let last = SyncFile.repaired(entry.lastVisit, now: now)
             if let r = records[id], r.deleted == nil, r.last == last, r.title == entry.title, r.visits == entry.visits { continue }
-            if let r = records[id], let gone = r.deleted, last <= gone { continue }   // removed elsewhere since
-            records[id] = .init(url: entry.url, title: entry.title, visits: entry.visits, last: last, deleted: nil)
+            let back = [restorations[id], records[id]?.restored].compactMap { $0 }.max()
+            if let r = records[id], let gone = r.deleted, max(last, back ?? .distantPast) <= gone { continue }   // removed elsewhere since
+            records[id] = .init(url: entry.url, title: entry.title, visits: entry.visits, last: last, deleted: nil, restored: back)
         }
         for (id, when) in removals where local[id] == nil {
             if let r = records[id], r.deleted == nil { records[id]?.deleted = max(when, r.last) }

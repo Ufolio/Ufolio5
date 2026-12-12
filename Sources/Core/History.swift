@@ -59,6 +59,7 @@ final class HistoryStore: ObservableObject {
     private var lastPrune = Date()
     /// Ufolio2's keys for what Sync still has to send (kept so nothing is lost across the update).
     private let removalsKey = "hiddenFrequentHosts.syncRemovals", clearedKey = "hiddenFrequentHosts.syncClearedAt"
+    private let restorationsKey = "history.syncRestorations"
 
     /// `file` nil: in memory only, loaded at once (tests).
     init(file: URL?) {
@@ -125,13 +126,22 @@ final class HistoryStore: ObservableObject {
     // MARK: Removing (noted for Sync, so a page removed here goes from your other Macs too)
 
     private(set) var removals: [String: Date] {
-        get { (UserDefaults.standard.dictionary(forKey: removalsKey) as? [String: Date]) ?? [:] }
-        set {
-            let keep = UserDefaults.standard.bool(forKey: "sync.on") ? newValue : [:]   // nobody to tell otherwise
-            let trimmed = keep.count > 5_000
-                ? Dictionary(uniqueKeysWithValues: keep.sorted { $0.value > $1.value }.prefix(5_000).map { ($0.key, $0.value) }) : keep
-            UserDefaults.standard.set(trimmed.isEmpty ? nil : trimmed, forKey: removalsKey)
-        }
+        get { Self.forSync(removalsKey) }
+        set { Self.setForSync(newValue, removalsKey) }
+    }
+    /// Pages Undo put back, so Sync brings them back on your other Macs too.
+    private(set) var restorations: [String: Date] {
+        get { Self.forSync(restorationsKey) }
+        set { Self.setForSync(newValue, restorationsKey) }
+    }
+    private static func forSync(_ key: String) -> [String: Date] {
+        (UserDefaults.standard.dictionary(forKey: key) as? [String: Date]) ?? [:]
+    }
+    private static func setForSync(_ value: [String: Date], _ key: String) {
+        let keep = UserDefaults.standard.bool(forKey: "sync.on") ? value : [:]   // nobody to tell otherwise
+        let trimmed = keep.count > 5_000
+            ? Dictionary(uniqueKeysWithValues: keep.sorted { $0.value > $1.value }.prefix(5_000).map { ($0.key, $0.value) }) : keep
+        UserDefaults.standard.set(trimmed.isEmpty ? nil : trimmed, forKey: key)
     }
     private(set) var clearedAt: Date? {
         get { UserDefaults.standard.object(forKey: clearedKey) as? Date }
@@ -142,15 +152,39 @@ final class HistoryStore: ObservableObject {
         if !taken.isEmpty { removals = [:] }
         return taken
     }
+    func takeRestorations() -> [String: Date] {
+        let taken = restorations
+        if !taken.isEmpty { restorations = [:] }
+        return taken
+    }
 
     func remove(ids: Set<String>) {
         guard !ids.isEmpty else { return }
         let now = Date()
-        var gone = removals, kept = entries
-        for id in ids where kept.removeValue(forKey: id) != nil { gone[id] = now }
+        var gone = removals, back = restorations, kept = entries
+        for id in ids where kept.removeValue(forKey: id) != nil { gone[id] = now; back[id] = nil }
         removals = gone
+        restorations = back
         entries = kept
         scheduleSave()
+    }
+
+    /// Undo: puts removed pages back, here and on your other Macs.
+    func restore(_ restored: [HistoryEntry]) {
+        guard !restored.isEmpty else { return }
+        let now = Date()
+        var gone = removals, back = restorations, kept = entries
+        for entry in restored { kept[entry.id] = entry; gone[entry.id] = nil; back[entry.id] = now }
+        removals = gone
+        restorations = back
+        entries = kept
+        scheduleSave()
+    }
+
+    /// Every page of a site, its subdomains included (Forget This Site).
+    func ids(forSite host: String) -> Set<String> {
+        let site = Domains.site(host)
+        return Set(entries.values.filter { $0.url.host.map(Domains.site) == site }.map(\.id))
     }
 
     /// Clear History for a time span (the last hour, today…): pages last visited since then.
@@ -160,7 +194,7 @@ final class HistoryStore: ObservableObject {
 
     func clear() {
         clearedAt = Date()
-        removals = [:]
+        removals = [:]; restorations = [:]
         entries = [:]
         save()
     }

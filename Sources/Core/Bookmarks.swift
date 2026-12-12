@@ -132,6 +132,37 @@ final class BookmarkStore: ObservableObject {
         save()
     }
 
+    // MARK: Undo, importing, tidying
+
+    /// Everything as it is now, to put back with Undo.
+    struct Snapshot {
+        var items: [Bookmark]
+        var emptyFolders: [String]
+    }
+    var snapshot: Snapshot { Snapshot(items: items, emptyFolders: emptyFolders) }
+
+    func restore(_ snapshot: Snapshot) {
+        items = snapshot.items
+        emptyFolders = snapshot.emptyFolders
+        save()
+    }
+
+    /// Adds the pages that aren't bookmarks yet, in their folders. How many were new.
+    @discardableResult
+    func importing(_ marks: [ImportedBookmark]) -> Int {
+        var known = Set(items.map { Self.key($0.url) })
+        let new = marks.filter { known.insert(Self.key($0.url)).inserted }
+        items += new.map { Bookmark(title: $0.title, url: $0.url, folder: $0.folder) }
+        if !new.isEmpty { save() }
+        return new.count
+    }
+
+    /// Bookmarks of a page bookmarked already, higher up: the ones Tidy Up removes.
+    var duplicateIDs: Set<UUID> {
+        var seen = Set<String>()
+        return Set(items.filter { !seen.insert(Self.key($0.url)).inserted }.map(\.id))
+    }
+
     /// Ufolio Sync: puts the merged bookmarks in place.
     func replaceFromSync(_ new: [Bookmark]) {
         items = new
