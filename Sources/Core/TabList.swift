@@ -5,6 +5,9 @@ struct TabID: Hashable, Codable {
     init() { raw = UUID() }
 }
 
+/// Whether a tab is making sound, for the speaker on its tab.
+enum TabAudio: String, Codable { case silent, playing, muted }
+
 struct TabState: Codable, Equatable {
     var id: TabID
     var url: URL?
@@ -13,6 +16,7 @@ struct TabState: Codable, Equatable {
     var isSuspended: Bool
     /// Where the page was scrolled to when it was put to sleep, to put it back on waking.
     var scrollY: Double = 0
+    var audio: TabAudio = .silent
 }
 
 /// The tabs of one window, in order, and which one is selected. No views: the window reads it.

@@ -164,10 +164,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
         tabBar.onSelect = { [weak self] in self?.select($0) }
         tabBar.onClose = { [weak self] in self?.closeTab($0) }
+        tabBar.onMute = { [weak self] in self?.toggleMute($0) }
         tabBar.onNewTab = { [weak self] in self?.newTab(nil) }
         tabBar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
         sidebar.onSelect = { [weak self] in self?.select($0) }
         sidebar.onClose = { [weak self] in self?.closeTab($0) }
+        sidebar.onMute = { [weak self] in self?.toggleMute($0) }
         sidebar.onOpenPage = { [weak self] url, newTab in
             if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
         }
@@ -241,7 +243,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 continue
             }
             let url = webView.url
-            observations[id] = nil
+            observations[id] = nil; audioWatchers[id] = nil
             container.remove(id)
             let fresh = makeWebView(for: id, configuration: nil)
             if let url { fresh.load(URLRequest(url: url)) }
@@ -321,7 +323,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         ExtensionEvents.tabClosed(id, in: self)
         extensionTabs[id] = nil
         openedByPage.remove(id)
-        observations[id] = nil
+        observations[id] = nil; audioWatchers[id] = nil
         container.remove(id)
         blockCounts[id] = nil
         if let next = tabs.close(id) { select(next) } else { window?.close() }
@@ -363,6 +365,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.updateReloadButton() } } },
             webView.observe(\.themeColor) { wv, _ in MainActor.assumeIsolated { WebsiteColorPainter.paint(wv) } },
         ]
+        if mutedTabs.contains(id) { WebKitExtras.setMuted(true, webView) }   // still muted after sleeping
+        audioWatchers[id] = KeyWatcher(webView, key: "_isPlayingAudio") { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.updateAudio(id) } }
+        }
+        updateAudio(id)
     }
 
     private func pageChanged(_ id: TabID, _ webView: WKWebView) {
@@ -509,8 +516,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The site Head Start loaded for the start page, and why.
     private var startPagePick: HeadStartPicks.Pick?
     private lazy var pageNotice = PageNotice(in: container)
-    /// Tabs you muted (Window › Mute Tab).
+    /// Tabs you muted (Window › Mute Tab, or the speaker on the tab).
     var mutedTabs: Set<TabID> = []
+    /// Each tab's sound, for the speaker on it.
+    private var audioWatchers: [TabID: KeyWatcher] = [:]
+
+    /// The speaker on a tab: shown while it plays sound, crossed out while muted.
+    func updateAudio(_ id: TabID) {
+        let playing = container.webView(for: id).map(WebKitExtras.isPlayingAudio) ?? false
+        let audio: TabAudio = mutedTabs.contains(id) ? .muted : playing ? .playing : .silent
+        guard let tab = tabs.tabs.first(where: { $0.id == id }), tab.audio != audio else { return }
+        tabs.update(id) { $0.audio = audio }
+        if let after = tabs.tabs.first(where: { $0.id == id }) {
+            if layout == .side { sidebar.refresh(after) } else { tabBar.refresh(after, selected: id == tabs.selectedID) }
+        }
+    }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool { validatePageCommand(item) ?? true }
 
@@ -641,7 +661,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Puts a page loaded ahead in a tab's place, as if it had loaded there.
     private func adopt(_ webView: WKWebView, for id: TabID) {
-        observations[id] = nil
+        observations[id] = nil; audioWatchers[id] = nil
         container.replace(id, with: webView)
         attach(webView, for: id)
         pageChanged(id, webView)
@@ -751,7 +771,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard tabs.selectedID != id, floatingTab != id, container.webView(for: id) != nil else { return }
         tabs.update(id) { $0.scrollY = scrollY }
         tabs.markSuspended([id])
-        observations[id] = nil
+        observations[id] = nil; audioWatchers[id] = nil
         container.remove(id)
     }
 

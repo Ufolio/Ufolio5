@@ -156,10 +156,15 @@ extension BrowserWindowController {
 
     /// Window › Mute Tab / Unmute Tab.
     @objc func toggleMuteTab(_ sender: Any?) {
-        guard let id = tabs.selectedID, let webView = selectedWebView else { return }
+        if let id = tabs.selectedID { toggleMute(id) }
+    }
+
+    /// Mutes or unmutes one tab (the speaker on it, or Window › Mute Tab).
+    func toggleMute(_ id: TabID) {
         let mute = !mutedTabs.contains(id)
         if mute { mutedTabs.insert(id) } else { mutedTabs.remove(id) }
-        WebKitExtras.setMuted(mute, webView)
+        if let webView = webView(for: id) { WebKitExtras.setMuted(mute, webView) }
+        updateAudio(id)
     }
 
     /// Each tab's page, in order (Window › Merge All Windows); empty tabs are left out.

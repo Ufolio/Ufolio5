@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 final class SidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     var onSelect: (TabID) -> Void = { _ in }
+    var onMute: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
     var onMove: (TabID, Int) -> Void = { _, _ in }
     var onNewTab: () -> Void = {}
@@ -157,7 +158,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         guard let row = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs[row] = tab
         (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow)?
-            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url))
+            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
     }
 
     func reload(_ tabs: [TabState], selected: TabID?) {
@@ -182,8 +183,9 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: .init("TabRow"), owner: nil) as? TabRow ?? TabRow()
         let tab = tabs[row]
-        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url))
+        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
         cell.onClose = { [weak self] in self?.onClose($0) }
+        cell.onMute = { [weak self] in self?.onMute($0) }
         return cell
     }
 
@@ -214,6 +216,9 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 @MainActor
 final class TabRow: NSTableCellView {
     var onClose: (TabID) -> Void = { _ in }
+    var onMute: (TabID) -> Void = { _ in }
+    /// Shown while the tab plays sound (crossed out when muted): click to mute.
+    private let speaker = NSButton(image: NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: "Mute Tab")!, target: nil, action: nil)
     private var id: TabID?
     private let title = NSTextField(labelWithString: "")
     private let icon = NSImageView()
@@ -228,9 +233,14 @@ final class TabRow: NSTableCellView {
         close.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
         close.target = self; close.action = #selector(closeTab)
         close.isHidden = true
+        speaker.isBordered = false
+        speaker.symbolConfiguration = .init(pointSize: 10, weight: .medium)
+        speaker.contentTintColor = .secondaryLabelColor
+        speaker.target = self; speaker.action = #selector(muteTab)
+        speaker.isHidden = true
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.contentTintColor = .secondaryLabelColor
-        for v in [icon, title, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [icon, title, speaker, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         textField = title
         imageView = icon
         title.font = .systemFont(ofSize: 13)
@@ -243,7 +253,10 @@ final class TabRow: NSTableCellView {
             icon.heightAnchor.constraint(equalToConstant: 16),
             title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
-            close.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
+            speaker.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
+            speaker.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -4),
+            speaker.centerYAnchor.constraint(equalTo: centerYAnchor),
+            speaker.widthAnchor.constraint(equalToConstant: 16),
             close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(TabRowView.inset + 10)),
             close.centerYAnchor.constraint(equalTo: centerYAnchor),
             close.widthAnchor.constraint(equalToConstant: 16),
@@ -251,8 +264,13 @@ final class TabRow: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(id: TabID, title: String, icon image: NSImage?) {
+    func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio) {
         self.id = id
+        speaker.isHidden = audio == .silent
+        let muted = audio == .muted
+        speaker.image = NSImage(systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                accessibilityDescription: muted ? "Unmute Tab" : "Mute Tab")
+        speaker.toolTip = muted ? "Unmute Tab" : "Mute Tab"
         let shown = image ?? Favicons.placeholder
         if icon.image !== shown { icon.image = shown }
         guard self.title.stringValue != title else { return }
@@ -279,6 +297,7 @@ final class TabRow: NSTableCellView {
         (superview as? TabRowView)?.hovering = false
     }
     @objc private func closeTab() { if let id { onClose(id) } }
+    @objc private func muteTab() { if let id { onMute(id) } }
 }
 
 /// A tab's row: a soft rounded highlight when selected (a fainter one under the pointer), never

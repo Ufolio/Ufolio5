@@ -3,6 +3,29 @@ import WebKit
 /// Small WebKit switches that Safari uses but that aren't in the public API. Every call
 /// checks the method exists first, so if a future macOS removes one, the feature simply
 /// stops working instead of crashing.
+/// Watches a WebKit property that has no Swift key path (`_isPlayingAudio`); nil if this macOS
+/// hasn't got it.
+final class KeyWatcher: NSObject {
+    private weak var object: NSObject?
+    private let key: String
+    private let onChange: () -> Void
+
+    init?(_ object: NSObject, key: String, onChange: @escaping () -> Void) {
+        guard object.responds(to: NSSelectorFromString(key)) else { return nil }
+        self.object = object
+        self.key = key
+        self.onChange = onChange
+        super.init()
+        object.addObserver(self, forKeyPath: key, options: [], context: nil)
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        onChange()
+    }
+
+    deinit { object?.removeObserver(self, forKeyPath: key) }
+}
+
 enum WebKitExtras {
     private static func bool(_ webView: WKWebView, _ name: String) -> Bool {
         let selector = NSSelectorFromString(name)

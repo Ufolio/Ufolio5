@@ -13,6 +13,7 @@ final class TabBar: NSView {
     var onClose: (TabID) -> Void = { _ in }
     var onNewTab: () -> Void = {}
     var onMove: (TabID, Int) -> Void = { _, _ in }
+    var onMute: (TabID) -> Void = { _ in }
 
     private let scroll = NSScrollView()
     private let strip = FlippedView()
@@ -48,7 +49,7 @@ final class TabBar: NSView {
 
     /// One tab's title or address changed: only its button.
     func refresh(_ tab: TabState, selected: Bool) {
-        buttons[tab.id]?.update(title: Self.title(tab), icon: Favicons.shared.icon(for: tab.url))
+        buttons[tab.id]?.update(title: Self.title(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
     }
 
     private static func title(_ tab: TabState) -> String { tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title }
@@ -62,6 +63,7 @@ final class TabBar: NSView {
                 let b = TabButton(id: tab.id)
                 b.onSelect = { [weak self] in self?.onSelect($0) }
                 b.onClose = { [weak self] in self?.onClose($0) }
+                b.onMute = { [weak self] in self?.onMute($0) }
                 b.onHover = { [weak self] _ in self?.updateDividers() }
                 b.onDrag = { [weak self] id, phase, x in self?.drag(id, phase, x) }
                 strip.addSubview(b)
@@ -69,7 +71,7 @@ final class TabBar: NSView {
                 added = true
                 return b
             }()
-            button.update(title: Self.title(tab), icon: Favicons.shared.icon(for: tab.url))
+            button.update(title: Self.title(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
             button.isSelected = tab.id == selected
         }
         selectedID = selected
@@ -184,6 +186,7 @@ final class TabButton: NSView {
     let id: TabID
     var onSelect: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
+    var onMute: (TabID) -> Void = { _ in }
     var onHover: (Bool) -> Void = { _ in }
     var onDrag: (TabID, DragPhase, CGFloat) -> Void = { _, _, _ in }
 
@@ -206,6 +209,9 @@ final class TabButton: NSView {
     private let icon = NSImageView()
     private let title = NSTextField(labelWithString: "")
     private let close = HoverIconButton(symbol: "xmark", label: "Close Tab", pointSize: 9, weight: .bold, size: 18)
+    /// At the trailing edge while the tab plays sound (crossed out when muted): click to mute.
+    private let speaker = HoverIconButton(symbol: "speaker.wave.2.fill", label: "Mute Tab", pointSize: 10, weight: .medium, size: 18)
+    private var audio = TabAudio.silent
     private var tracking: NSTrackingArea?
     private var pressAt: NSPoint?
     private var isDragging = false
@@ -227,14 +233,22 @@ final class TabButton: NSView {
         title.cell?.truncatesLastVisibleLine = true
         close.action = { [weak self] in guard let self else { return }; self.onClose(self.id) }
         close.isHidden = true
-        for v in [icon, title, close] as [NSView] { addSubview(v) }
+        speaker.action = { [weak self] in guard let self else { return }; self.onMute(self.id) }
+        speaker.isHidden = true
+        for v in [icon, title, close, speaker] as [NSView] { addSubview(v) }
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
         updateColours()
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(title text: String, icon image: NSImage?) {
+    func update(title text: String, icon image: NSImage?, audio: TabAudio) {
+        if audio != self.audio {
+            self.audio = audio
+            speaker.isHidden = audio == .silent
+            if audio == .muted { speaker.setSymbol("speaker.slash.fill", label: "Unmute Tab") }
+            if audio == .playing { speaker.setSymbol("speaker.wave.2.fill", label: "Mute Tab") }
+        }
         let shown = image ?? Favicons.placeholder
         if icon.image !== shown {
             icon.image = shown
@@ -310,6 +324,7 @@ final class TabButton: NSView {
         super.layout()
         let h = bounds.height
         close.frame = NSRect(x: 6, y: (h - 18) / 2, width: 18, height: 18)
+        speaker.frame = NSRect(x: bounds.width - 24, y: (h - 18) / 2, width: 18, height: 18)
         let hairline = 1 / (window?.backingScaleFactor ?? 2)
         divider.frame = NSRect(x: bounds.maxX + 1 - hairline / 2, y: (h - 16) / 2, width: hairline, height: 16)
         // Icon and title centred together, clear of the close button on both sides.
