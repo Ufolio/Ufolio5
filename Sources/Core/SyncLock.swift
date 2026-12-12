@@ -126,6 +126,32 @@ enum SyncLock {
         return true
     }
 
+    // MARK: Starting over
+
+    /// When each of your other Macs last synced (newest first), from its file's date: its name is
+    /// sealed, so it shows once this Mac is paired.
+    static func macs(in folder: URL, except me: String) -> [Date] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return files.compactMap { url -> Date? in
+            var name = url.lastPathComponent
+            if name.hasPrefix("."), name.hasSuffix(".icloud") { name = String(name.dropFirst().dropLast(7)) }   // not downloaded yet
+            guard name.hasSuffix(".json"), name != "pairing.json", name != me + ".json" else { return nil }
+            return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+        .sorted(by: >)
+    }
+
+    /// Set Up New Sync: the old pairing and every Mac's sealed file go, and this Mac gets a new
+    /// code (the next sync round seals with it). Your other Macs then ask for the new code.
+    static func startOver(in folder: URL, codeFile: URL = codeFile) {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for url in files where url.lastPathComponent.hasSuffix(".json") || url.lastPathComponent.hasSuffix(".json.icloud") {
+            try? FileManager.default.removeItem(at: url)
+        }
+        try? Data(newCode().utf8).write(to: codeFile, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: codeFile.path)
+    }
+
     // MARK: Files
 
     static func seal(_ data: Data, with key: SymmetricKey) throws -> Data {

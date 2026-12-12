@@ -26,6 +26,8 @@ final class UfolioSync: ObservableObject {
 
     @Published private(set) var status: Status = .off
     @Published private(set) var devices: [Device] = []
+    /// While this Mac needs the code: when each Mac already syncing last did (newest first).
+    @Published private(set) var macsInCloud: [Date] = []
     @Published private(set) var lastSynced: Date?
 
     private enum Key {
@@ -136,6 +138,17 @@ final class UfolioSync: ObservableObject {
         return true
     }
 
+    /// Set Up New Sync, instead of pairing: starts afresh with a new code; your other Macs
+    /// then need the new one.
+    func startOver() async {
+        guard let folder = Self.folder else { return }
+        SyncLock.startOver(in: folder)
+        others = [:]
+        macsInCloud = []
+        localChanged = true
+        await sync()
+    }
+
     func forget(_ device: Device) {
         guard !device.isThisMac, let folder = Self.folder else { return }
         try? FileManager.default.removeItem(at: folder.appendingPathComponent(device.id + ".json"))
@@ -223,7 +236,10 @@ final class UfolioSync: ObservableObject {
             let key: SymmetricKey
             switch SyncLock.state(in: folder) {
             case .ready(let k): key = k
-            case .needsCode: status = .needsCode; return
+            case .needsCode:
+                macsInCloud = SyncLock.macs(in: folder, except: deviceID)
+                status = .needsCode
+                return
             case .waiting: syncSoon(after: 5); return
             }
             let me = deviceID

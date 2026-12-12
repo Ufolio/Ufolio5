@@ -25,6 +25,7 @@ registerHeadStartNoticeTests()
 registerHeadStartPlanTests()
 registerSiteZoomTests()
 registerSavedSessionTests()
+registerSyncStartOverTests()
 
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

@@ -68,3 +68,33 @@ func registerSyncTests() {
         expect(SyncLock.normalized("short") == nil, "wrong length")
     }
 }
+
+func registerSyncStartOverTests() {
+    func folder() -> URL {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent("sync-\(UUID())", isDirectory: true)
+        try? FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+        return f
+    }
+    test("The Macs already syncing are listed, newest first, without this Mac or the pairing file") {
+        let f = folder()
+        for (name, age) in [("A", 3600.0), ("B", 60.0), ("ME", 10.0)] {
+            let url = f.appendingPathComponent(name + ".json")
+            try? Data("x".utf8).write(to: url)
+            try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: url.path)
+        }
+        try? Data("{}".utf8).write(to: f.appendingPathComponent("pairing.json"))
+        let macs = SyncLock.macs(in: f, except: "ME")
+        expect(macs.count == 2, "two other Macs")
+        expect(macs.first.map { $0 > Date(timeIntervalSinceNow: -120) } == true, "the newest first")
+    }
+    test("Setting up a new Sync clears the old sealed files and makes a new code") {
+        let f = folder()
+        let codeFile = f.appendingPathComponent("code")
+        try? Data("OLD".utf8).write(to: codeFile)
+        for name in ["pairing.json", "A.json", "B.json"] { try? Data("x".utf8).write(to: f.appendingPathComponent(name)) }
+        SyncLock.startOver(in: f, codeFile: codeFile)
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: f.path)) ?? []
+        expect(left == ["code"], "only the new code is left: \(left)")
+        expect((try? String(contentsOf: codeFile, encoding: .utf8)).flatMap(SyncLock.normalized) != nil, "a new code")
+    }
+}

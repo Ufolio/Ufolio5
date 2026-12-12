@@ -11,6 +11,7 @@ struct SyncPanel: View {
     @State private var typedCode = ""
     @State private var wrongCode = false
     @State private var turningOn = false
+    @State private var confirmingStartOver = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -115,10 +116,33 @@ struct SyncPanel: View {
 
     // MARK: Needs a code or iCloud
 
-    private var pairing: some View {
+    /// This Mac found Sync already set up in your iCloud Drive: join it with the code, or start a
+    /// new Sync, or turn Sync off here.
+    @ViewBuilder private var pairing: some View {
+        if !sync.macsInCloud.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionTitle(sync.macsInCloud.count == 1 ? "1 Mac already syncs" : "\(sync.macsInCloud.count) Macs already sync")
+                ForEach(Array(sync.macsInCloud.prefix(5).enumerated()), id: \.offset) { _, seen in
+                    HStack(spacing: 10) {
+                        Image(systemName: "desktopcomputer").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 28)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Mac").font(.system(size: 13, weight: .medium))
+                            Text("Synced \(seen.formatted(.relative(presentation: .named)))").font(.system(size: 11)).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .accessibilityElement(children: .combine)
+                }
+                Text("Their names show once this Mac is paired.")
+                    .font(.system(size: 11)).foregroundStyle(.tertiary)
+                    .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 10)
+            }
+            .guardCard()
+        }
         VStack(alignment: .leading, spacing: 8) {
             Label("Pair this Mac", systemImage: "key.fill").font(.system(size: 13, weight: .semibold))
-            Text("Your other Macs already sync. Enter the pairing code shown in Ufolio Sync on one of them.")
+            Text("Enter the pairing code shown in Ufolio Sync on one of your other Macs.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -135,6 +159,19 @@ struct SyncPanel: View {
         }
         .padding(12)
         .guardCard()
+        HStack {
+            Button("Set Up New Sync…") { confirmingStartOver = true }
+            Spacer()
+            Button("Turn Off Sync") { sync.turnOff(removeThisMac: false) }
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 4)
+        .alert("Set up a new Sync?", isPresented: $confirmingStartOver) {
+            Button("Set Up New Sync", role: .destructive) { Task { await sync.startOver() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Ufolio starts Sync afresh from this Mac with a new pairing code. Your other Macs keep everything they have, and sync again once you enter the new code on them.")
+        }
     }
 
     private func pair() {
