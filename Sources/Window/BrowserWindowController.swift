@@ -39,6 +39,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
     private var pagePrefsSignature = ""
     private var shieldClosed: NSObjectProtocol?
+    /// A site switch was changed in the Force Field pop-up: the page reloads once it closes.
+    var shieldSiteChanged = false
     private var startPage: (model: StartPageModel, view: NSView)?
     /// A private window's start page (it shows nothing of your history or Favourites).
     private lazy var privateStartPage: NSView = NSHostingView(rootView: PrivateStartPage())
@@ -139,6 +141,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         updateGate = UpdateGatePresenter(window: window)   // a version too old to keep using
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.prepareToolbarPanels() }
         if isPrivate {
             window.title = "Private Browsing"
             window.appearance = NSAppearance(named: .darkAqua)   // dark and purple, so it's obvious at a glance
@@ -1047,16 +1050,33 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 extension BrowserWindowController {
     @objc func showForceField(_ sender: Any?) {
         if shieldPopover.closeIfOpen() { return }
-        guard let id = tabs.selectedID, let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .shield }) else { return }
+        guard let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .shield }), prepareForceField() else { return }
+        shieldSiteChanged = false
+        if let token = shieldClosed { NotificationCenter.default.removeObserver(token) }
+        // The site's switches take effect on the page once the popup closes (one reload, not one per switch).
+        shieldClosed = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: shieldPopover, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let token = self.shieldClosed { NotificationCenter.default.removeObserver(token); self.shieldClosed = nil }
+                if self.shieldSiteChanged { self.selectedWebView?.reload() }
+            }
+        }
+        shieldPopover.show(relativeTo: item)
+    }
+
+    /// The Force Field pop-up for the tab in front: its views are made once, then brought up to
+    /// date for each click (a different site starts its own, so its switches show that site).
+    @discardableResult
+    func prepareForceField() -> Bool {
+        guard let id = tabs.selectedID else { return false }
         let host = selectedWebView?.url?.host
         let page = blockCounts[id] ?? PageBlockCount()
-        var changed = false
-        if let token = shieldClosed { NotificationCenter.default.removeObserver(token) }
+        let shieldsDown = host.map(ContentBlocker.shared.isShieldsDown) ?? false
         shieldPopover.setSwiftUI(ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, onToggle: { [weak self] up in
             guard let host else { return }
             ContentBlocker.shared.setShields(up, for: host)
             self?.selectedWebView?.reload()
-        }, onSiteChange: { changed = true }, onSettings: { [weak self] in
+        }, onSiteChange: { [weak self] in self?.shieldSiteChanged = true }, onSettings: { [weak self] in
             self?.shieldPopover.performClose(nil)
             SettingsWindow.show(.forceField)
         }, tools: SiteTools(hideElement: { [weak self] in
@@ -1065,15 +1085,15 @@ extension BrowserWindowController {
         }, shred: { done in
             guard let host else { done(); return }
             Shredder.shred(site: Domains.site(host)) { [weak self] in done(); ShredZap.play(in: self?.window) }
-        })))
-        // The site's switches take effect on the page once the popup closes (one reload, not one per switch).
-        shieldClosed = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: shieldPopover, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if let token = self.shieldClosed { NotificationCenter.default.removeObserver(token); self.shieldClosed = nil }
-                if changed { self.selectedWebView?.reload() }
-            }
-        }
-        shieldPopover.show(relativeTo: item)
+        })).id("\(host ?? "")|\(shieldsDown)"))
+        return true
+    }
+
+    /// A few seconds after the window opens, while it's idle: the toolbar's pop-ups are made
+    /// ahead, so even the first click on Force Field or Sync opens at once.
+    func prepareToolbarPanels() {
+        guard window?.isVisible == true else { return }
+        if shieldPopover.contentViewController == nil { prepareForceField() }
+        prepareSyncPanel()
     }
 }

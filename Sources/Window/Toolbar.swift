@@ -322,11 +322,17 @@ extension BrowserWindowController {
     @objc func showSync(_ sender: Any?) {
         guard let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .sync }) else { return }
         if syncPopover.closeIfOpen() { return }
+        prepareSyncPanel()
+        syncPopover.show(relativeTo: item)
+    }
+
+    /// The Sync pop-up's views, made once (it follows Sync by itself from then on).
+    func prepareSyncPanel() {
+        guard syncPopover.contentViewController == nil else { return }
         syncPopover.setSwiftUI(SyncPanel(onSettings: { [weak self] in
             self?.syncPopover.performClose(nil)
             SettingsWindow.show(.sync)
         }))
-        syncPopover.show(relativeTo: item)
     }
 
     /// The downloads pop-up, under the toolbar's downloads button.
@@ -334,7 +340,7 @@ extension BrowserWindowController {
         guard let anchor = (sender as? NSView) ?? window?.toolbar?.items.first(where: { $0.itemIdentifier == .downloads })?.view,
               anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor else { return }
         if downloadsPopover.closeIfOpen() { return }
-        downloadsPopover.setSwiftUI(DownloadsList())
+        if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList()) }   // it follows the downloads by itself
         downloadsPopover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 
@@ -467,11 +473,22 @@ extension NSPopover {
     /// opens at: left at the standard 320 × 320 and then shrunk to fit, it shrank away from its
     /// button and hung in mid-air. Later changes in size (a section opening) still follow, from the
     /// right place, because the pop-up tracks the content's preferred size.
-    func setSwiftUI<Content: View>(_ view: Content) {
-        let host = NSHostingController(rootView: view.brandTint())
-        host.sizingOptions = [.preferredContentSize]
+    ///
+    /// The views are made once and then updated: a click on the button used to build the whole
+    /// pop-up from nothing (every view, its layout, its first drawing) before it could appear.
+    func setSwiftUI<Content: View>(_ view: Content) { install(view.brandTint()) }
+
+    private func install<Root: View>(_ root: Root) {
+        let host: NSHostingController<Root>
+        if let made = contentViewController as? NSHostingController<Root> {
+            made.rootView = root
+            host = made
+        } else {
+            host = NSHostingController(rootView: root)
+            host.sizingOptions = [.preferredContentSize]
+            contentViewController = host
+        }
         let size = host.view.fittingSize
         if size.width > 0, size.height > 0 { contentSize = size }
-        contentViewController = host
     }
 }

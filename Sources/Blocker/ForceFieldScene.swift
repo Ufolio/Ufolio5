@@ -9,7 +9,7 @@ enum GuardPalette {
 
 }
 
-/// The Force Field animation: the saucer and its pilot zapping ads, drawn up to 30 times a second while
+/// The Force Field animation: the saucer and its pilot zapping ads, drawn up to 60 times a second while
 /// the panel is open (still with Reduce Motion).
 struct GuardIllustration: View {
     let on: Bool
@@ -19,7 +19,7 @@ struct GuardIllustration: View {
     @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || activeState == .inactive)) { context in
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion || activeState == .inactive)) { context in
             let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
             GeometryReader { geo in
                 GuardScene(on: on, blocked: blocked, t: t, size: geo.size)
