@@ -32,7 +32,6 @@ extension BrowserWindowController: NSToolbarDelegate {
         toolbar.centeredItemIdentifiers = [.address]
         window?.toolbar = toolbar
 
-        addressField.placeholderString = "Search or enter website name"
         addressField.bezelStyle = .roundedBezel
         addressField.lineBreakMode = .byTruncatingTail
         addressField.usesSingleLineMode = true
@@ -104,20 +103,11 @@ extension BrowserWindowController: NSToolbarDelegate {
                 let holder = NSView()
                 holder.addSubview(addressField)
                 // Focus: a soft accent ring round the whole capsule, not a box round the text.
-                let ring = FocusRing()
-                ring.wantsLayer = true
-                ring.layer?.cornerRadius = 17
-                ring.layer?.cornerCurve = .continuous
-                ring.layer?.borderWidth = 3
-                ring.isHidden = true
+                let ring = FocusRing(cornerRadius: 17)
                 ring.translatesAutoresizingMaskIntoConstraints = false
                 holder.addSubview(ring)
                 addressField.onEditingChange = { [weak self, weak ring] editing in
-                    guard let ring else { return }
-                    ring.effectiveAppearance.performAsCurrentDrawingAppearance {
-                        ring.layer?.borderColor = Brand.focusRing.cgColor
-                    }
-                    ring.isHidden = !editing
+                    ring?.show(editing)
                     self?.updateReloadButton()
                 }
                 reloadButton.removeFromSuperview()
@@ -221,12 +211,7 @@ extension BrowserWindowController: NSToolbarDelegate {
         let magnifier = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)!)
         magnifier.symbolConfiguration = .init(pointSize: 12, weight: .medium)
         magnifier.contentTintColor = .secondaryLabelColor
-        let ring = FocusRing()
-        ring.wantsLayer = true
-        ring.layer?.cornerRadius = 18
-        ring.layer?.cornerCurve = .continuous
-        ring.layer?.borderWidth = 3
-        ring.isHidden = true
+        let ring = FocusRing(cornerRadius: 18)
         reloadButton.removeFromSuperview()
         for v in [magnifier, addressField, reloadButton, ring] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(v) }
         // Plain text in the capsule on every macOS (15's bezel drew a second border inside it).
@@ -235,11 +220,7 @@ extension BrowserWindowController: NSToolbarDelegate {
         addressField.focusRingType = .none
         addressField.capsuleDrawsFocus = true
         addressField.onEditingChange = { [weak self, weak ring] editing in
-            guard let ring else { return }
-            ring.effectiveAppearance.performAsCurrentDrawingAppearance {
-                ring.layer?.borderColor = Brand.focusRing.cgColor
-            }
-            ring.isHidden = !editing
+            ring?.show(editing)
             self?.updateReloadButton()
         }
         NSLayoutConstraint.activate([
@@ -464,7 +445,27 @@ extension BrowserWindowController {
 /// the field underneath (it lay on top and took them, so a right-click gave the toolbar's menu
 /// instead of Cut, Copy, Paste and Paste and Go).
 final class FocusRing: NSView {
+    init(cornerRadius: CGFloat) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = cornerRadius
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 3
+        alphaValue = 0
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Fades in as typing starts and out as it ends, as Safari's does, rather than snapping.
+    func show(_ shown: Bool) {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.borderColor = Brand.focusRing.cgColor }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            animator().alphaValue = shown ? 1 : 0
+        }
+    }
 }
 
 /// A toolbar button's pop-up. A transient pop-up closes itself as the mouse goes down outside it,

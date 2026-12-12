@@ -38,7 +38,7 @@ final class Updater: ObservableObject {
     private var signatureURL: URL?
     private var pending: (version: String, newApp: URL, workDir: URL)?
     private var timer: Timer?
-    private var startPageNotice: AnyCancellable?
+    private var updateNotice: AnyCancellable?
 
     var currentVersion: String {
         if let fake = Self.testEnv("UFOLIO_FAKE_VERSION") { return fake }
@@ -77,10 +77,9 @@ final class Updater: ObservableObject {
     }
 
     @MainActor func start() {
-        // The start page's notice bar: the download filling a ring round Ufolio's icon, then
-        // ready, with Restart to install it.
+        // Every window's notices: once it's downloaded and checked, Restart to Update installs it.
         NoticeBoard.shared.install = { Updater.shared.restartToUpdate() }
-        startPageNotice = $state.receive(on: RunLoop.main).sink { state in
+        updateNotice = $state.receive(on: RunLoop.main).sink { state in
             MainActor.assumeIsolated {
                 switch state {
                 case .downloading(let version, let progress):

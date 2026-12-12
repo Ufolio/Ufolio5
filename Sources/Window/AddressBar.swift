@@ -40,21 +40,37 @@ final class AddressField: NSTextField {
         return menu
     }
 
+    /// The first click only selects the whole address, as Safari's does; the next places the
+    /// caret. Passed on, that first click dropped a caret where it landed, undoing the selection,
+    /// which then had to be made again: the field flickered three times as you clicked in.
+    override func mouseDown(with event: NSEvent) {
+        if currentEditor() == nil, window?.makeFirstResponder(self) == true { return }
+        super.mouseDown(with: event)
+    }
+
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
         if ok {
             isEditing = true
+            crossFade()
             alignment = .natural
             stringValue = fullAddress
             selectWholeAddress()
-            // Again once the click that focused the field has finished: the click put the caret
-            // where it landed, centred, instead of selecting the whole address on the left.
+            // Focus given in a window that isn't key never starts typing: show the name again.
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                if self.isTyping { self.selectWholeAddress() } else { self.showResting() }
+                if let self, !self.isTyping { self.showResting() }
             }
         }
         return ok
+    }
+
+    /// The site's name gives way to the whole address (and back) with a quick fade, not a jump.
+    private func crossFade() {
+        wantsLayer = true
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.12
+        layer?.add(fade, forKey: "text")
     }
 
     private func selectWholeAddress() {
@@ -66,6 +82,7 @@ final class AddressField: NSTextField {
     override func textDidEndEditing(_ notification: Notification) {
         super.textDidEndEditing(notification)
         isEditing = false
+        crossFade()
         showResting()
     }
 

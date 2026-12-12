@@ -19,8 +19,6 @@ final class StartPageModel: ObservableObject {
     @Published private(set) var frequent: [Site] = []
     @Published private(set) var report = PrivacyLog.Report()
     @Published private(set) var otherMacs: [UfolioSync.Device] = []
-    /// Head Start's news for this window (an update, which is for every window, comes first).
-    @Published var notice: StartNotice?
     /// Bumped as icons arrive, so tiles redraw.
     @Published private(set) var icons = 0
 
@@ -70,21 +68,12 @@ final class StartPageModel: ObservableObject {
 struct StartPageView: View {
     @ObservedObject var model: StartPageModel
     @ObservedObject var closed: RecentlyClosed
-    @ObservedObject private var board = NoticeBoard.shared
     /// The suggestions grid's width, so it shows whole rows only.
     @State private var suggestionWidth: CGFloat = 0
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
-                if let notice = shownNotice {
-                    StartNoticeBar(notice: notice, onAction: { act(on: notice) }, onDismiss: { dismiss(notice) })
-                        .id(notice.id)
-                        .transition(still ? .opacity : .asymmetric(
-                            insertion: .move(edge: .top).combined(with: .opacity),
-                            removal: .scale(scale: 0.97, anchor: .top).combined(with: .opacity)))
-                        .padding(.bottom, -6)
-                }
                 header.riseIn(0)
                 if !closed.tabs.isEmpty {
                     RecentlyClosedSection(tabs: Array(closed.tabs.prefix(6)), model: model).riseIn(1)
@@ -130,42 +119,11 @@ struct StartPageView: View {
         }
         .modifier(NightSky(on: ufoDay))
         .animation(.smooth(duration: 0.26), value: closed.tabs.count)
-        .animation(still ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.82), value: shownNotice?.id)
-        .onAppear { board.showSampleIfAsked() }
     }
 
     private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
     /// 2 July (or UFOLIO_UFO_DAY=1 when testing).
     private var ufoDay: Bool { UFODay.isToday() || ProcessInfo.processInfo.environment["UFOLIO_UFO_DAY"] == "1" }
-
-    /// An update that's downloading or ready comes first, then Head Start's news.
-    private var shownNotice: StartNotice? {
-        if let update = board.update, !board.updateDismissed {
-            let ready = update.progress >= 1
-            return StartNotice(
-                id: "update:\(update.version)", kind: .update(version: update.version, progress: update.progress),
-                title: ready ? "Ufolio \(update.version) is ready to install" : "Downloading Ufolio \(update.version)…",
-                detail: ready ? "Downloaded and checked. Restart to finish: your tabs come back just as they were."
-                              : "\(Int(update.progress * 100))% · You can keep browsing while it downloads.",
-                action: "Restart to Update")
-        }
-        return model.notice
-    }
-
-    private func act(on notice: StartNotice) {
-        switch notice.kind {
-        case .update: board.install()
-        case .headStart(let url): model.notice = nil; model.onOpen(url, false)
-        case .milestone: model.notice = nil
-        }
-    }
-
-    private func dismiss(_ notice: StartNotice) {
-        switch notice.kind {
-        case .update: board.dismissUpdate()
-        case .headStart, .milestone: model.notice = nil
-        }
-    }
 
     /// The logo, the wordmark, then the greeting with how many ads Ufolio has blocked so far.
     private var header: some View {

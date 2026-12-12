@@ -153,6 +153,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         updateGate = UpdateGatePresenter(window: window)   // a version too old to keep using
+        watchForUpdate()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.prepareToolbarPanels() }
         if isPrivate {
             window.title = "Private Browsing"
@@ -218,7 +219,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window.addTitlebarAccessoryViewController(tabBarAccessory)
 
         installToolbar()
-        if isPrivate { addressField.placeholderString = "Search privately or enter website name" }
         applyLayout(TabLayout.current())
         // Settings are written in bursts (the Force Field's counters save seven at once, every few
         // seconds while ads are blocked): the window catches up once per burst, not once per write.
@@ -396,7 +396,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if blockCounts[id] == nil { blockCounts[id] = PageBlockCount() }
         WebsiteColorPainter.paint(webView)   // a page loaded ahead arrives with its colour already known
         observations[id] = [
-            webView.observe(\.title) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
+            webView.observe(\.title) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv, titleChanged: true) } },
             webView.observe(\.url) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
             // Back and Forward only follow the tab in front.
             webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
@@ -411,8 +411,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         updateAudio(id)
     }
 
-    private func pageChanged(_ id: TabID, _ webView: WKWebView) {
-        if !isPrivate, let url = webView.url, let title = webView.title { space.history.updateTitle(url, title: title) }
+    /// `titleChanged`: the title is the page's own. When only the address has changed, the title
+    /// is still the last page's: given to History then, it named pages after the one before.
+    private func pageChanged(_ id: TabID, _ webView: WKWebView, titleChanged: Bool = false) {
+        if titleChanged, !isPrivate, let url = webView.url, let title = webView.title { space.history.updateTitle(url, title: title) }
         let before = tabs.tabs.first { $0.id == id }
         tabs.update(id) {
             if let url = webView.url { $0.url = url }
@@ -447,14 +449,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard new != layout else { return }
         layout = new
         let vertical = new == .side
+        // The sidebar's field is narrower: a shorter prompt, so it's never cut off.
+        addressField.placeholderString = switch (isPrivate, vertical) {
+        case (false, false): "Search or enter website name"
+        case (false, true): "Search or enter address"
+        case (true, false): "Search privately or enter website name"
+        case (true, true): "Search privately"
+        }
         updateTabBarVisibility()
         sidebarItem.isCollapsed = !vertical
         container.isCard = vertical
         // Vertical: the toolbar sits straight on the frost (no bar of its own). Original: the
         // standard toolbar, which frosts the page scrolling under it, as Safari's does.
         window?.titlebarAppearsTransparent = vertical
-        // The card makes its own edge: no line under the toolbar across the sidebar.
-        window?.titlebarSeparatorStyle = vertical ? .none : .automatic
+        // The card makes its own edge: no line under the toolbar across the sidebar. Original:
+        // macOS 26 draws none for .automatic, which left the tabs floating over the page.
+        window?.titlebarSeparatorStyle = vertical ? .none : .line   // a hairline the tabs sit on, as Safari's
         if let toolbar = window?.toolbar {
             let hasToggle = toolbar.items.first?.itemIdentifier == .tabSidebar
             // The address field: at the top of the sidebar with tabs down the side, in the
@@ -554,8 +564,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastStartPageHeadStart = Date.distantPast
     /// The site Head Start loaded for the start page, and why.
     private var startPagePick: HeadStartPicks.Pick?
-    private lazy var pageNotice = PageNotice(in: container)
-    private lazy var headStartToast = HeadStartToast(in: container)
+    /// Every notice this window shows: the update, Head Start, milestones.
+    private lazy var notices = WindowNotices(in: container)
+    private var updateWatch: AnyCancellable?
     private var updateGate: UpdateGatePresenter?
     /// Tabs you muted (Window › Mute Tab, or the speaker on the tab).
     var mutedTabs: Set<TabID> = []
@@ -629,8 +640,25 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == .shield }) { ForceFieldBeam.play(in: window, under: item) }
         guard let milestone = AbductionMilestones.check(total: BlockStats.shared.total) else { return }
         let message = AbductionMilestones.message(milestone)
-        pageNotice.show(StartNotice(id: "milestone:\(milestone)", kind: .milestone(milestone),
-                                    title: message.title, detail: message.detail, action: nil))
+        notices.show(Notice(id: "milestone:\(milestone)", kind: .milestone(milestone), title: message.title, detail: message.detail))
+    }
+
+    /// An update downloaded and ready: a standing notice in every window until it's dismissed in
+    /// one of them, or installed.
+    private func watchForUpdate() {
+        let board = NoticeBoard.shared
+        updateWatch = board.$update.combineLatest(board.$updateDismissed)
+            .map { _, _ in board.readyUpdate?.version }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] version in
+                guard let self else { return }
+                guard let version else { self.notices.clearStanding(); return }
+                self.notices.show(.update(version: version),
+                                  buttons: [NoticeButton(title: "Restart to Update", prominent: true) { board.install() }],
+                                  standing: true, onDismiss: { board.dismissUpdate() })
+            }
+        board.showSampleIfAsked()
     }
 
     private func announceHeadStart(_ url: URL) {
@@ -639,15 +667,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let host = TileIcons.host(pick.url)
         guard Prefs.bool(Prefs.headStartNotices), HeadStartNotices.recordOpen(host) else { return }
         let name = pick.title.isEmpty ? host : pick.title
-        headStartToast.show(StartNotice(
+        notices.show(Notice(
             id: "headStart:\(pick.url.absoluteString)", kind: .headStart(pick.url),
             title: "Opened instantly with Head Start",
             detail: pick.frequent
                 ? "You visit \(name) a lot, so Head Start preloaded it ahead of time for an instant open."
-                : "\(name) is first in your Favourites, so Head Start preloaded it ahead of time for an instant open.",
-            action: nil),
-            onMute: { HeadStartNotices.mute(host) },
-            onTurnOff: { UserDefaults.standard.set(false, forKey: Prefs.headStartNotices) })
+                : "\(name) is first in your Favourites, so Head Start preloaded it ahead of time for an instant open."),
+            buttons: [NoticeButton(title: "Mute for This Site") { HeadStartNotices.mute(host) },
+                      NoticeButton(title: "Turn Off") { UserDefaults.standard.set(false, forKey: Prefs.headStartNotices) }])
     }
 
     /// A search typed in the address field: a site's own (Quick Website Search, "wikipedia mac"),
@@ -720,7 +747,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         observations[id] = nil; audioWatchers[id] = nil
         container.replace(id, with: webView)
         attach(webView, for: id)
-        pageChanged(id, webView)
+        pageChanged(id, webView, titleChanged: true)   // loaded ahead: its title is its own
         refreshChrome()
     }
 
@@ -1061,10 +1088,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// A page arrived: it goes in History (titles follow as they change).
+    /// A page arrived: it goes in History, its title following once the page has one (the title
+    /// here is still the last page's).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         applySiteZoom(webView)
-        if !isPrivate, let url = webView.url { space.history.record(url, title: webView.title ?? "") }
+        if !isPrivate, let url = webView.url { space.history.record(url, title: "") }
         ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
         ElementHider.apply(in: webView)   // things you've hidden on this site
         if let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") {
@@ -1074,6 +1102,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
+        // A page titled as the one before never changes the title, so History hears it here.
+        if !isPrivate, let url = webView.url, let title = webView.title { space.history.updateTitle(url, title: title) }
         if let id = tabID(of: webView), id == tabs.selectedID, (blockCounts[id]?.count ?? 0) > 0 { celebrateBlocking() }
         // Ad slots can be left empty with nothing blocked (a site that loads no ads once its cookie
         // pop-up is refused): on a page the Force Field protects, they close up too.
