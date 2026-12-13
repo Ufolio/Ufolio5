@@ -1209,7 +1209,21 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let attachment = (response.response as? HTTPURLResponse)?
             .value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
-        decisionHandler(attachment || !response.canShowMIMEType ? .download : .allow)
+        let download = attachment || !response.canShowMIMEType
+        // The page stays: its own site's Force Field rules go back on (they were switched for the
+        // link's site as the link was followed).
+        if download, response.isForMainFrame { restoreShields(webView) }
+        decisionHandler(download ? .download : .allow)
+    }
+
+    /// A link followed that never became a page (it failed, or was stopped): the page still
+    /// showing gets its own site's Force Field rules back.
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        restoreShields(webView)
+    }
+
+    private func restoreShields(_ webView: WKWebView) {
+        ContentBlocker.shared.update(webView.configuration.userContentController, forHost: webView.url?.host)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
