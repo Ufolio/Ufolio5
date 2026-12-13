@@ -290,7 +290,7 @@ private struct LibraryHeader<Trailing: View>: View {
             Spacer(minLength: 12)
             trailing
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)   // the list's own inset, so the title lines up with the icons below
         .padding(.top, 16)
         .padding(.bottom, 10)
     }

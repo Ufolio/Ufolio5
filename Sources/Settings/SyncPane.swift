@@ -10,7 +10,8 @@ struct SyncPane: View {
     var body: some View {
         SettingsPage(pane: .sync) {
             Section {
-                LabeledContent {
+                SettingRow(symbol: sync.status.symbol, color: sync.status.color, title: "Ufolio Sync",
+                           detail: sync.isOn ? sync.statusText : "Nothing leaves your Macs except through your own iCloud Drive, sealed with a code only your Macs have.") {
                     if sync.isOn {
                         Button("Sync Now") { Task { await sync.syncNow() } }
                             .disabled(sync.status == .syncing)
@@ -18,13 +19,8 @@ struct SyncPane: View {
                         Button("Turn On") { Task { await sync.turnOn() } }
                             .buttonStyle(.borderedProminent)
                     }
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Ufolio Sync")
-                        Text(sync.isOn ? sync.statusText : "Nothing leaves your Macs except through your own iCloud Drive, sealed with a code only your Macs have.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
                 }
+                .animation(Motion.reduced ? nil : .smooth(duration: 0.2), value: sync.status)
             } footer: {
                 if sync.isOn {
                     Button("Turn Off Sync…", role: .destructive) { confirmOff = true }
@@ -62,7 +58,7 @@ struct SyncPane: View {
 
             Section("What syncs") {
                 ForEach(SyncKind.allCases) { kind in
-                    SettingToggle(title: kind.title, detail: kind.detail, isOn: Binding(get: { sync.syncs(kind) }, set: { sync.setSyncs(kind, $0) }))
+                    SettingToggle(title: kind.title, detail: kind.detail, symbol: kind.symbol, color: kind.color, isOn: Binding(get: { sync.syncs(kind) }, set: { sync.setSyncs(kind, $0) }))
                 }
             }
 
@@ -81,14 +77,10 @@ struct SyncPane: View {
                                 .help(tab.url.absoluteString)
                             }
                         } label: {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(device.name + (device.isThisMac ? " (this Mac)" : ""))
-                                    Text(device.seen.formatted(.relative(presentation: .named))).font(.callout).foregroundStyle(.secondary)
-                                }
-                            } icon: {
-                                Image(systemName: device.laptop ? "laptopcomputer" : "desktopcomputer")
-                            }
+                            // The same tile as every other row here, as System Settings lists your devices.
+                            SettingRow(symbol: device.laptop ? "laptopcomputer" : "desktopcomputer", color: .gray,
+                                       title: device.name + (device.isThisMac ? " (this Mac)" : ""),
+                                       detail: device.seen.formatted(.relative(presentation: .named))) { EmptyView() }
                         }
                         .contextMenu {
                             if !device.isThisMac { Button("Remove “\(device.name)”", role: .destructive) { sync.forget(device) } }
@@ -109,6 +101,48 @@ struct SyncPane: View {
         Task {
             wrongCode = !(await sync.pair(with: typedCode))
             if !wrongCode { typedCode = "" }
+        }
+    }
+}
+
+/// Each kind's icon, as Settings shows it elsewhere (Tabs, General) and System Settings' iCloud list does.
+private extension SyncKind {
+    var symbol: String {
+        switch self {
+        case .bookmarks: "book.fill"
+        case .history: "clock.fill"
+        case .tabs: "square.on.square"
+        case .settings: "gearshape.fill"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .bookmarks: .blue
+        case .history: .orange
+        case .tabs: .teal
+        case .settings: .gray
+        }
+    }
+}
+
+/// Sync's state at a glance, before its words: the same tile as the rows below.
+private extension UfolioSync.Status {
+    var symbol: String {
+        switch self {
+        case .off: "icloud.slash"
+        case .syncing: "arrow.triangle.2.circlepath.icloud.fill"
+        case .upToDate: "checkmark.icloud.fill"
+        case .needsICloud, .needsCode, .paused: "exclamationmark.icloud.fill"
+        case .failed: "xmark.icloud.fill"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .off: .gray
+        case .syncing: .blue
+        case .upToDate: .green
+        case .needsICloud, .needsCode, .paused: .orange
+        case .failed: .red
         }
     }
 }

@@ -158,13 +158,11 @@ struct SettingsRoot: View {
                     AppRow()
                     ForEach(SettingsPane.groups, id: \.self) { group in
                         let panes = SettingsPane.allCases.filter { $0.group == group && $0.matches(model.search) }
-                        if !panes.isEmpty {
-                            Section(group) {
-                                ForEach(panes) { pane in
-                                    Label { Text(pane.title) } icon: { IconTile(symbol: pane.symbol, color: pane.color, size: 22) }
-                                        .tag(pane)
-                                }
-                            }
+                        if group.isEmpty {
+                            // The first panes sit just under Ufolio's row: an empty heading left a tall gap.
+                            Section { ForEach(panes, content: paneRow) }
+                        } else if !panes.isEmpty {
+                            Section(group) { ForEach(panes, content: paneRow) }
                         }
                     }
                 }
@@ -183,6 +181,11 @@ struct SettingsRoot: View {
                 model.pane = first
             }
         }
+    }
+
+    private func paneRow(_ pane: SettingsPane) -> some View {
+        Label { Text(pane.title) } icon: { IconTile(symbol: pane.symbol, color: pane.color, size: 22) }
+            .tag(pane)
     }
 
     @ViewBuilder private func pane(_ pane: SettingsPane) -> some View {
@@ -282,9 +285,6 @@ struct PaneHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             IconTile(symbol: pane.symbol, color: pane.color, size: 48).padding(.bottom, 8)
-            if !pane.group.isEmpty {
-                Text(pane.group).font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
-            }
             Text(pane.title).font(.largeTitle.weight(.bold))
             Text(pane.subtitle).font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -321,17 +321,38 @@ struct SettingToggle: View {
     @Binding var isOn: Bool
 
     var body: some View {
-        Toggle(isOn: $isOn) {
-            HStack(spacing: 10) {
-                if let symbol { IconTile(symbol: symbol, color: color, size: 26) }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                }
-            }
+        // Not Toggle(isOn:label:): a Form lines its switch up with the title's first line, so on a
+        // two-line row it sat above the icon's middle. System Settings centres it on the row.
+        SettingRow(symbol: symbol, color: color, title: title, detail: detail) {
+            Toggle(title, isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)   // a touch larger than System Settings' own (owner's choice)
+                .accessibilityHint(detail ?? "")
         }
-        .toggleStyle(.switch)
-        .controlSize(.small)   // a touch larger than System Settings' own (owner's choice)
+    }
+}
+
+/// A settings row: an optional coloured icon, a title with a grey line under it, and a control on
+/// the right, all centred on the row as System Settings draws them.
+struct SettingRow<Control: View>: View {
+    var symbol: String? = nil
+    var color: Color = .blue
+    let title: String
+    var detail: String? = nil
+    @ViewBuilder var control: Control
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let symbol { IconTile(symbol: symbol, color: color, size: 26) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 12)
+            control
+        }
     }
 }
 

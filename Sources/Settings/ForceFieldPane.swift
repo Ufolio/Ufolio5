@@ -38,8 +38,10 @@ struct ForceFieldPane: View {
                 .padding(.vertical, 4)
             }
             Section("Built-in protection") {
-                SettingToggle(title: "Block ads", isOn: $ads)
-                SettingToggle(title: "Block trackers", isOn: $trackers)
+                SettingToggle(title: "Block ads", detail: "Stops ads before they load, so pages open faster.",
+                              symbol: "megaphone.fill", color: .red, isOn: $ads)
+                SettingToggle(title: "Block trackers", detail: "Stops sites and ad companies following you from page to page.",
+                              symbol: "antenna.radiowaves.left.and.right.slash", color: .indigo, isOn: $trackers)
                 SettingToggle(title: "Collapse empty ad spaces", detail: "Closes the gaps and “Advertisement” labels blocked ads leave behind.",
                               symbol: "arrow.up.and.down.and.arrow.left.and.right", color: .purple, isOn: $collapse)
                 SettingToggle(title: "Reject cookie banners automatically", detail: "Clicks “Reject all” on cookie pop-ups for you.",
@@ -114,15 +116,10 @@ struct ForceFieldPane: View {
                 SettingToggle(title: "Shred all sites when Ufolio quits",
                               detail: "Every site forgets you each time you quit, except the sites you keep.",
                               symbol: "flame.fill", color: .red, isOn: $shredOnQuit)
-                if kept.isEmpty {
-                    Text("Keep a site signed in through shredding with “Keep data when shredding” in its Force Field settings.")
-                        .font(.callout).foregroundStyle(.secondary)
-                } else {
-                    ForEach(kept, id: \.self) { site in
-                        LabeledContent(site) {
-                            Button("Don’t Keep") { KeptSites.set(site, kept: false); kept = KeptSites.all().sorted() }
-                                .buttonStyle(.link)
-                        }
+                ForEach(kept, id: \.self) { site in
+                    LabeledContent(site) {
+                        Button("Don’t Keep") { KeptSites.set(site, kept: false); kept = KeptSites.all().sorted() }
+                            .buttonStyle(.link)
                     }
                 }
                 HStack {
@@ -132,7 +129,9 @@ struct ForceFieldPane: View {
             } header: {
                 Text("Shred")
             } footer: {
-                Text("Shredding clears cookies and website data, so sites sign you out and forget you. History and bookmarks stay. Sites listed above are kept.")
+                Text(kept.isEmpty
+                     ? "Shredding clears cookies and website data, so sites sign you out and forget you. History and bookmarks stay. To stay signed in to a site, turn on “Keep data when shredding” in its Force Field settings."
+                     : "Shredding clears cookies and website data, so sites sign you out and forget you. History and bookmarks stay, and so do the sites listed above.")
                     .foregroundStyle(.secondary)
             }
             Section {
