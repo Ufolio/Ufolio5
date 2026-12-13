@@ -12,6 +12,8 @@ struct Notice: Identifiable, Equatable {
         case headStart(URL)
         /// Force Field passed 1,000 (10,000…) ads and trackers blocked.
         case milestone(Int)
+        /// An extension's page in the Chrome Web Store: add it to Ufolio from here.
+        case extensionStore(String)
     }
     let id: String
     let kind: Kind

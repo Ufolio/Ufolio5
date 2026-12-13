@@ -1,6 +1,16 @@
 import Foundation
 
 func registerFeatureTests() {
+    test("Extensions: an extension's own Chrome Web Store page offers to add it, nothing else does") {
+        let id = "cjpalhdlnbpafiamejdnhcphjbkeiagm"
+        expect(WebStoreLink.pageID(URL(string: "https://chromewebstore.google.com/detail/ublock-origin/\(id)")!) == id, "the store's page")
+        expect(WebStoreLink.pageID(URL(string: "https://chromewebstore.google.com/detail/\(id)?hl=en")!) == id, "with a query")
+        expect(WebStoreLink.pageID(URL(string: "https://chrome.google.com/webstore/detail/x/\(id)")!) == id, "the old store")
+        expect(WebStoreLink.pageID(URL(string: "https://chromewebstore.google.com/category/extensions")!) == nil, "a list")
+        expect(WebStoreLink.pageID(URL(string: "https://example.com/detail/\(id)")!) == nil, "another site")
+        expect(WebStoreLink.pageID(URL(string: "http://chromewebstore.google.com/detail/\(id)")!) == nil, "not https")
+    }
+
     test("suggestion addresses for each search engine") {
         expect(SearchEngine.google.suggestionURL("a+b c")?.absoluteString == "https://suggestqueries.google.com/complete/search?client=firefox&q=a%2Bb%20c", "google, + encoded")
         expect(SearchEngine.duckduckgo.suggestionURL("x")?.host == "duckduckgo.com", "ddg")

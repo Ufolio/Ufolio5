@@ -225,7 +225,7 @@ private struct NoticeArt: View {
                         .frame(width: side * 0.78, height: side * 0.78)
                         .offset(y: -side * (arrived ? 0.16 : 0.12))
                 }
-            case .milestone:
+            case .milestone, .extensionStore:
                 SpaceTile(side: side) {
                     Alien()
                         .frame(width: side * 0.44, height: side * 0.46)

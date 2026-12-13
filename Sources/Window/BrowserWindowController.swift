@@ -729,6 +729,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         showMilestone(milestone)
     }
 
+    /// An extension's page in the Chrome Web Store (its own "Add to Chrome" button doesn't work
+    /// outside Chrome): a notice offers to add it to Ufolio there and then.
+    private func offerExtension(on webView: WKWebView) {
+        guard !isPrivate, let id = tabID(of: webView), id == tabs.selectedID, let url = webView.url,
+              let extensionID = WebStoreLink.pageID(url),
+              !ExtensionStore.shared.installed.contains(where: { $0.id == extensionID }) else { return }
+        let name = (webView.title ?? "").replacingOccurrences(of: " - Chrome Web Store", with: "")
+        let title = name.isEmpty ? "Add this extension to Ufolio?" : "Add “\(name)” to Ufolio?"
+        notices.show(Notice(id: "extension:\(extensionID)", kind: .extensionStore(extensionID), title: title,
+                            detail: "Chrome extensions work in Ufolio. Manage them any time in Settings › Extensions."),
+                     buttons: [NoticeButton(title: "Add to Ufolio", prominent: true) { [weak self] in
+                         Task { @MainActor in
+                             await ExtensionStore.shared.install(fromWebStore: url.absoluteString)
+                             let store = ExtensionStore.shared
+                             let added = store.installed.contains { $0.id == extensionID }
+                             self?.notices.show(Notice(id: "extension-done:\(extensionID)", kind: .extensionStore(extensionID),
+                                                       title: added ? "Added to Ufolio" : "Couldn’t add it",
+                                                       detail: store.status ?? (added ? "It’s ready in the toolbar." : "Try again from Settings › Extensions.")))
+                         }
+                     }])
+    }
+
     private func showMilestone(_ milestone: Int) {
         let message = AbductionMilestones.message(milestone)
         notices.show(Notice(id: "milestone:\(milestone)", kind: .milestone(milestone), title: message.title, detail: message.detail),
@@ -1273,6 +1295,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
+        offerExtension(on: webView)
         // A page titled as the one before never changes the title, so History hears it here.
         if !isPrivate, let url = webView.url, let title = webView.title { space.history.updateTitle(url, title: title) }
         if let id = tabID(of: webView), id == tabs.selectedID, (blockCounts[id]?.count ?? 0) > 0 { celebrateBlocking() }

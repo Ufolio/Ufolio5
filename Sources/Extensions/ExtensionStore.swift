@@ -108,15 +108,7 @@ final class ExtensionStore: ObservableObject {
         if let data = try? JSONEncoder().encode(installed) { try? data.write(to: listFile, options: .atomic) }
     }
 
-    /// The 32-letter extension ID in a Chrome Web Store link (or the ID on its own).
-    static func webStoreID(from text: String) -> String? {
-        let pattern = try! NSRegularExpression(pattern: "(?:^|[/=])([a-p]{32})(?:$|[/?#&])")
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let range = NSRange(trimmed.startIndex..., in: trimmed)
-        guard let match = pattern.firstMatch(in: trimmed, range: range),
-              let idRange = Range(match.range(at: 1), in: trimmed) else { return nil }
-        return String(trimmed[idRange])
-    }
+    static func webStoreID(from text: String) -> String? { WebStoreLink.id(from: text) }
 
     // MARK: Installing
 
