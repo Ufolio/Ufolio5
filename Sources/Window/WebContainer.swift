@@ -13,6 +13,10 @@ final class WebContainer: NSView {
     var sidebarShown = false { didSet { if sidebarShown != oldValue { needsLayout = true } } }
 
     var isCard = false { didSet { if isCard != oldValue { needsLayout = true; styleFrame() } } }
+    /// The window's content area (below the toolbar, tab bar and Favourites bar): the card's top
+    /// follows it. Showing or hiding a bar changes it without changing this view's size, which
+    /// left the card a bar's height too high (over the Favourites bar) or too low.
+    private var contentAreaWatch: NSKeyValueObservation?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -39,6 +43,9 @@ final class WebContainer: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         styleFrame()
+        contentAreaWatch = window?.observe(\.contentLayoutRect) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.needsLayout = true }
+        }
     }
 
     private func styleFrame() {
