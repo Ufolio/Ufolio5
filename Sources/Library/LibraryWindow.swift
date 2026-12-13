@@ -56,6 +56,55 @@ final class LibraryModel: ObservableObject {
             }
         }
         var isBookmarks: Bool { if case .favourites = self { true } else if case .folder = self { true } else { false } }
+        /// Its tile, in the sidebar and above its list (the same colours as Settings › Sync).
+        var symbol: String {
+            switch self {
+            case .favourites: "star.fill"
+            case .folder: "folder.fill"
+            case .history: "clock.fill"
+            case .recentlyClosed: "arrow.uturn.backward"
+            }
+        }
+        var color: Color {
+            switch self {
+            case .favourites: .yellow
+            case .folder: .blue
+            case .history: .orange
+            case .recentlyClosed: .teal   // tabs are teal in Settings too
+            }
+        }
+    }
+
+    /// How far back History looks.
+    enum Span: String, CaseIterable, Identifiable {
+        case all, today, week, month
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .all: "All Time"
+            case .today: "Today"
+            case .week: "Past 7 Days"
+            case .month: "Past 30 Days"
+            }
+        }
+        var start: Date? {
+            switch self {
+            case .all: nil
+            case .today: Calendar.current.startOfDay(for: Date())
+            case .week: Date(timeIntervalSinceNow: -7 * 86_400)
+            case .month: Date(timeIntervalSinceNow: -30 * 86_400)
+            }
+        }
+    }
+
+    /// History at a glance: your past week, and the sites you've been to most in it.
+    struct Glance: Equatable {
+        var pagesThisWeek = 0
+        var sitesThisWeek = 0
+        /// One page for each of your busiest sites this week, busiest first.
+        var topSites: [HistoryEntry] = []
+        /// Trackers Force Field kept from profiling you in the last 30 days (Personal's report).
+        var trackers = 0
     }
 
     struct Day: Identifiable {
@@ -68,6 +117,8 @@ final class LibraryModel: ObservableObject {
     @Published var clearingHistory = false
     @Published var place: Place = .favourites { didSet { if place != oldValue { selection = []; historySelection = []; refresh() } } }
     @Published var search = "" { didSet { if search != oldValue { refreshSoon() } } }
+    @Published var span: Span = .all { didSet { if span != oldValue { refresh() } } }
+    @Published private(set) var glance = Glance()
     @Published var selection: Set<UUID> = []
     @Published var historySelection: Set<String> = []
     @Published private(set) var bookmarks: [Bookmark] = []
@@ -117,7 +168,8 @@ final class LibraryModel: ObservableObject {
             days = []
         case .history:
             bookmarks = []
-            let list = historyStore.entries.values.filter { matches($0.title, $0.url) }.sorted { $0.lastVisit > $1.lastVisit }
+            let since = span.start ?? .distantPast
+            let list = historyStore.entries.values.filter { $0.lastVisit >= since && matches($0.title, $0.url) }.sorted { $0.lastVisit > $1.lastVisit }
             let calendar = Calendar.current
             var grouped: [(Date, [HistoryEntry])] = []
             for entry in list.prefix(5_000) {
@@ -125,7 +177,28 @@ final class LibraryModel: ObservableObject {
                 if grouped.last?.0 == day { grouped[grouped.count - 1].1.append(entry) } else { grouped.append((day, [entry])) }
             }
             days = grouped.map { Day(title: Self.dayTitle($0.0), entries: $0.1) }
+            glance = Self.glance(of: historyStore.entries.values)
+            if historyStore === HistoryStore.shared { glance.trackers = PrivacyLog.shared.report().trackers }
         }
+    }
+
+    private static func glance(of entries: some Sequence<HistoryEntry>) -> Glance {
+        let week = Date(timeIntervalSinceNow: -7 * 86_400)
+        var glance = Glance()
+        var sites: [String: (page: HistoryEntry, visits: Int)] = [:]
+        for entry in entries where entry.lastVisit >= week {
+            guard let host = entry.url.host, !host.isEmpty else { continue }
+            let site = Domains.site(host)
+            glance.pagesThisWeek += 1
+            if let known = sites[site] {
+                sites[site] = (known.page.visits >= entry.visits ? known.page : entry, known.visits + entry.visits)
+            } else {
+                sites[site] = (entry, entry.visits)
+            }
+        }
+        glance.sitesThisWeek = sites.count
+        glance.topSites = sites.values.sorted { $0.visits > $1.visits }.prefix(5).map(\.page)
+        return glance
     }
 
     private static func dayTitle(_ day: Date) -> String {
@@ -235,9 +308,9 @@ struct LibraryRoot: View {
                 .padding(.top, 6)
             List(selection: Binding(get: { model.place }, set: { if let p = $0 { model.place = p } })) {
                 Section {
-                    Label("Favourites", systemImage: "star").tag(LibraryModel.Place.favourites)
+                    placeRow(.favourites)
                     ForEach(model.folders.filter { !BookmarkStore.isFavouritesFolder($0) }, id: \.self) { folder in
-                        Label(folder, systemImage: "folder").tag(LibraryModel.Place.folder(folder))
+                        placeRow(.folder(folder))
                             .contextMenu {
                                 Button("Rename…") { folderName = folder; renaming = folder }
                                 Button("Delete Folder", role: .destructive) {
@@ -258,41 +331,126 @@ struct LibraryRoot: View {
                         Spacer()
                         Button { folderName = ""; newFolder = true } label: {
                             Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.plain)   // a borderless button draws in the accent colour, not grey
                         .help("New Folder")
                         .accessibilityLabel("New Folder")
                     }
                 }
                 Section("Browsing") {
-                    Label("History", systemImage: "clock").tag(LibraryModel.Place.history)
-                    Label("Recently Closed", systemImage: "arrow.uturn.backward").tag(LibraryModel.Place.recentlyClosed)
+                    placeRow(.history)
+                    placeRow(.recentlyClosed)
                 }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            BlockedBadge()
         }
+    }
+
+    private func placeRow(_ place: LibraryModel.Place) -> some View {
+        Label { Text(place.title) } icon: { IconTile(symbol: place.symbol, color: place.color, size: 22) }
+            .tag(place)
     }
 }
 
-/// The top of each list: its name, how many there are, and its buttons.
+/// Force Field's running total at the foot of the sidebar: what Ufolio has kept off your pages.
+/// On its own, so the count ticking up redraws only this.
+private struct BlockedBadge: View {
+    @ObservedObject private var stats = BlockStats.shared
+
+    var body: some View {
+        Button { SettingsWindow.show(.forceField) } label: {
+            HStack(spacing: 10) {
+                IconTile(symbol: SettingsPane.forceField.symbol, color: SettingsPane.forceField.color, size: 28)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(stats.total.formatted())
+                        .font(.headline).monospacedDigit()
+                        .contentTransition(.numericText())
+                        .animation(Motion.reduced ? nil : .smooth(duration: 0.3), value: stats.total)
+                    Text("ads and trackers blocked").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 10)
+        .help("Force Field settings")
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens Force Field settings")
+    }
+}
+
+/// The top of each list: its tile, its name, how many there are, and its buttons in glass.
 private struct LibraryHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
+    let symbol: String
+    let color: Color
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 12) {
+            IconTile(symbol: symbol, color: color, size: 36)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.title2.weight(.bold)).lineLimit(1)
                 Text(subtitle).font(.callout).foregroundStyle(.secondary).contentTransition(.numericText())
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 12)
-            trailing
+            GlassGroup { trailing }
         }
-        .padding(.horizontal, 16)   // the list's own inset, so the title lines up with the icons below
-        .padding(.top, 16)
+        .padding(.horizontal, 16)   // the list's own inset, so the tile lines up with the icons below
+        .padding(.top, 3)   // its middle level with the sidebar's search field
         .padding(.bottom, 10)
+    }
+}
+
+/// The header floats over its list on macOS 26, which scrolls up beneath it (as Safari's pages do
+/// under its toolbar); before that it sits above the list.
+private struct LibraryBar<Bar: View>: ViewModifier {
+    let bar: Bar
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.safeAreaBar(edge: .top, spacing: 0) { bar }
+        } else {
+            VStack(spacing: 0) { bar; content }
+        }
+    }
+}
+
+private extension View {
+    func libraryBar(@ViewBuilder _ bar: () -> some View) -> some View { modifier(LibraryBar(bar: bar())) }
+    /// A Liquid Glass button on macOS 26, a bordered one before.
+    func glassButton(prominent: Bool = false) -> some View { modifier(GlassButton(prominent: prominent)) }
+}
+
+private struct GlassButton: ViewModifier {
+    let prominent: Bool
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass) }
+        } else {
+            if prominent { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(.bordered) }
+        }
+    }
+}
+
+/// Glass controls side by side share one container, so they read as one surface and blend.
+private struct GlassGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 8) { HStack(spacing: 8) { content } }
+        } else {
+            HStack(spacing: 8) { content }
+        }
     }
 }
 
@@ -316,12 +474,12 @@ private struct PageRow: View {
         .help(url.absoluteString)
     }
 
+    /// The site and the page's path, without the query string's ?continue=…&dsh=… noise (the full
+    /// address is in the row's tooltip).
     static func shortAddress(_ url: URL) -> String {
         guard let host = url.host else { return url.absoluteString }
-        var rest = url.absoluteString
-        if let range = rest.range(of: host) { rest = String(rest[range.upperBound...]) }
-        if rest == "/" { rest = "" }
-        return host.strippingWWW + rest
+        let path = url.path(percentEncoded: false)
+        return host.strippingWWW + (path == "/" ? "" : path)
     }
 }
 
@@ -352,15 +510,18 @@ private struct BookmarkList: View {
     @State private var preview: URL?
     @State private var tidying = false
     @State private var message: String?
+    /// Bumped as site icons arrive, so the cards redraw with them.
+    @State private var icons = 0
+    @AppStorage("library.bookmarksGrid") private var grid = false
     @Environment(\.undoManager) private var undo
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            LibraryHeader(title: model.search.isEmpty ? model.place.title : "Search Results",
-                          subtitle: count(model.bookmarks.count, "bookmark", "bookmarks")) { moreMenu }
+        Group {
             if model.bookmarks.isEmpty {
-                ContentUnavailableView(model.search.isEmpty ? "No Bookmarks" : "No Results", systemImage: "star",
+                ContentUnavailableView(model.search.isEmpty ? "No Bookmarks" : "No Results", systemImage: model.search.isEmpty ? "star" : "magnifyingglass",
                                        description: Text(model.search.isEmpty ? "Bookmark a page with ⌘D, or drag bookmarks here." : "Try another word."))
+            } else if grid {
+                cards
             } else {
                 List(selection: $model.selection) {
                     ForEach(model.bookmarks) { mark in
@@ -383,6 +544,23 @@ private struct BookmarkList: View {
                 .onKeyPress(.space) { preview = marks(model.selection).first?.url; return preview == nil ? .ignored : .handled }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .libraryBar {
+            LibraryHeader(title: model.search.isEmpty ? model.place.title : "Search Results",
+                          subtitle: count(model.bookmarks.count, "bookmark", "bookmarks"),
+                          symbol: model.search.isEmpty ? model.place.symbol : "magnifyingglass",
+                          color: model.search.isEmpty ? model.place.color : .gray) {
+                Picker("View", selection: $grid) {
+                    Image(systemName: "list.bullet").accessibilityLabel("List").tag(false)
+                    Image(systemName: "square.grid.2x2").accessibilityLabel("Grid").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help("Show as a list or as cards")
+                moreMenu
+            }
+        }
         .sheet(item: $editing) { mark in EditBookmark(bookmark: mark, model: model) }
         .sheet(item: $preview) { url in PagePreview(url: url) }
         .sheet(isPresented: $tidying) { TidyUp(model: model) }
@@ -393,6 +571,9 @@ private struct BookmarkList: View {
 
     private var moreMenu: some View {
         Menu {
+            Button("Open All in New Tabs") { model.bookmarks.forEach { LibraryWindow.open($0.url, newTab: true) } }
+                .disabled(model.bookmarks.isEmpty)
+            Divider()
             ForEach(BookmarkImport.chromeLikeFiles, id: \.browser) { source in
                 Button("Import from \(source.browser)") {
                     guard let data = try? Data(contentsOf: source.file) else { message = "Ufolio couldn’t read \(source.browser)’s bookmarks."; return }
@@ -404,15 +585,31 @@ private struct BookmarkList: View {
             Divider()
             Button("Tidy Up…") { tidying = true }
         } label: {
-            // Apple's own "more" (as Reminders and Notes), quiet grey like the + in the sidebar.
-            Image(systemName: "ellipsis.circle").font(.system(size: 17))
+            Image(systemName: "ellipsis").foregroundStyle(.primary)   // not the accent colour
         }
-        .menuStyle(.borderlessButton)
-        .tint(.secondary)   // a borderless menu draws in the tint, not the label's colour
+        .menuStyle(.button)
+        .glassButton()   // a glass button like its neighbours
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Import, Export and Tidy Up")
         .accessibilityLabel("More")
+    }
+
+    /// The bookmarks as cards in their sites' own colours. Dragging to reorder is the list's job.
+    private var cards: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 14)], spacing: 14) {
+                ForEach(model.bookmarks) { mark in
+                    BookmarkCard(mark: mark, icons: icons) {
+                        LibraryWindow.open(mark.url, newTab: NSEvent.modifierFlags.contains(.command))
+                    }
+                    .draggable(mark.id.uuidString)
+                    .contextMenu { menu(for: [mark.id]) }
+                    .task(id: mark.url) { TileIcons.shared.load(mark.url) { icons += 1 } }
+                }
+            }
+            .padding(16)
+        }
     }
 
     private func imported(_ list: [ImportedBookmark], from source: String) {
@@ -467,6 +664,53 @@ private struct BookmarkList: View {
             Divider()
             Button("Delete", role: .destructive) { delete(ids) }
         }
+    }
+}
+
+/// A bookmark as a card: its site's colour, its icon, its name and where it goes.
+private struct BookmarkCard: View {
+    let mark: Bookmark
+    let icons: Int
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let _ = icons   // redraws as icons arrive
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 0) {
+                // On a white plate, so an icon in the card's own colour (YouTube's red) still stands out.
+                SiteArtwork(url: mark.url, title: mark.title)
+                    .frame(width: 28, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .padding(5)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                Spacer(minLength: 12)
+                Text(mark.title.isEmpty ? TileIcons.host(mark.url) : mark.title)
+                    .font(.system(size: 13, weight: .semibold)).lineLimit(2)
+                Text(TileIcons.host(mark.url)).font(.system(size: 11.5)).opacity(0.78).lineLimit(1)
+            }
+            .foregroundStyle(.white)
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(SiteArt.gradient(mark.url)))
+            .overlay(alignment: .top) {
+                // A soft sheen across the top, like light on glass (as the start page's cards).
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(LinearGradient(colors: [.white.opacity(0.14), .clear], startPoint: .top, endPoint: .center))
+                    .allowsHitTesting(false)
+            }
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+            // Lifted on hover rather than enlarged, which makes text go soft.
+            .shadow(color: .black.opacity(hovering ? 0.26 : 0.14), radius: hovering ? 10 : 3, y: hovering ? 6 : 2)
+            .offset(y: hovering ? -2 : 0)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(Motion.reduced ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: hovering)
+        .help(mark.url.absoluteString)
+        .accessibilityLabel("\(mark.title), \(TileIcons.host(mark.url))")
     }
 }
 
@@ -629,24 +873,28 @@ private struct HistoryList: View {
     @Environment(\.undoManager) private var undo
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            LibraryHeader(title: model.search.isEmpty ? "History" : "Search Results",
-                          subtitle: count(model.days.reduce(0) { $0 + $1.entries.count }, "page", "pages")) {
-                Picker("Show", selection: $bySite) {
-                    Text("Pages").tag(false)
-                    Text("Sites").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .help("Show each page, or group them by site")
-                Button("Clear History…") { model.clearingHistory = true }
-            }
+        Group {
             if model.days.isEmpty {
-                ContentUnavailableView(model.search.isEmpty ? "No History" : "No Results", systemImage: "clock",
-                                       description: Text(model.search.isEmpty ? "Pages you visit appear here." : "Try another word."))
+                if !model.search.isEmpty {
+                    ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Try another word."))
+                } else if model.span != .all {
+                    ContentUnavailableView {
+                        Label("Nothing \(model.span == .today ? "Today" : "in the \(model.span.title)")", systemImage: "clock")
+                    } description: {
+                        Text("Pages you visit appear here.")
+                    } actions: {
+                        Button("Show All History") { model.span = .all }
+                    }
+                } else {
+                    ContentUnavailableView("No History", systemImage: "clock", description: Text("Pages you visit appear here."))
+                }
             } else {
                 List(selection: $model.historySelection) {
+                    if model.search.isEmpty && model.span == .all {
+                        Section { GlanceCards(glance: model.glance) }
+                            .listRowSeparator(.hidden)
+                            .selectionDisabled()
+                    }
                     ForEach(model.days) { day in
                         Section(day.title) {
                             if bySite {
@@ -671,6 +919,37 @@ private struct HistoryList: View {
                 }
                 .onDeleteCommand { delete(model.historySelection) }
                 .onKeyPress(.space) { preview = urls(model.historySelection).first; return preview == nil ? .ignored : .handled }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .libraryBar {
+            LibraryHeader(title: model.search.isEmpty ? "History" : "Search Results",
+                          subtitle: count(model.days.reduce(0) { $0 + $1.entries.count }, "page", "pages"),
+                          symbol: model.search.isEmpty ? LibraryModel.Place.history.symbol : "magnifyingglass",
+                          color: model.search.isEmpty ? LibraryModel.Place.history.color : .gray) {
+                Picker("Show", selection: $bySite) {
+                    Text("Pages").tag(false)
+                    Text("Sites").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .help("Show each page, or group them by site")
+                Menu {
+                    Picker("Show", selection: $model.span) {
+                        ForEach(LibraryModel.Span.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    Label(model.span.title, systemImage: "calendar").symbolRenderingMode(.monochrome).foregroundStyle(.primary)
+                }
+                .menuStyle(.button)
+                .glassButton()
+                .fixedSize()
+                .help("How far back to look")
+                Button("Clear History…") { model.clearingHistory = true }
+                    .glassButton()
             }
         }
         .sheet(item: $preview) { url in PagePreview(url: url) }
@@ -737,6 +1016,107 @@ private struct HistoryList: View {
     private func urls(_ ids: Set<String>) -> [URL] { ids.compactMap { model.historyStore.entries[$0]?.url } }
 }
 
+/// History at a glance, above the days: your week, its busiest sites, and what Force Field kept
+/// away. Each card names its own time span. Content, not controls, so solid colour, not glass.
+private struct GlanceCards: View {
+    let glance: LibraryModel.Glance
+    @State private var icons = 0
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            GlanceCard(symbol: "calendar", color: Color.orange.mix(with: .red, by: 0.6, in: .device), shade: 0.22, title: "This Week",
+                       value: glance.pagesThisWeek.formatted(),
+                       caption: glance.pagesThisWeek == 0 ? "No pages yet" : "\(glance.pagesThisWeek == 1 ? "page" : "pages") on \(count(glance.sitesThisWeek, "site", "sites"))") {
+                EmptyView()
+            }
+            GlanceCard(symbol: "chart.bar.fill", color: .blue, shade: 0.12, title: "Most Visited", value: nil,
+                       caption: glance.topSites.isEmpty ? "Sites you visit most appear here" : nil) {
+                // As many icons as fit the card's width, busiest first.
+                ViewThatFits(in: .horizontal) {
+                    ForEach([5, 4, 3, 2], id: \.self) { n in
+                        HStack(spacing: 8) { ForEach(glance.topSites.prefix(n)) { TopSite(page: $0, icons: icons) } }
+                    }
+                }
+                .task(id: glance.topSites.map(\.url)) {
+                    for page in glance.topSites { TileIcons.shared.load(page.url) { icons += 1 } }
+                }
+            }
+            Button { SettingsWindow.show(.forceField) } label: {
+                GlanceCard(symbol: SettingsPane.forceField.symbol, color: .purple, shade: 0.13, title: "Force Field",
+                           value: glance.trackers.formatted(),
+                           caption: "\(glance.trackers == 1 ? "tracker" : "trackers") stopped in 30 days") {
+                    EmptyView()
+                }
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .help("Force Field settings")
+        }
+        .padding(.vertical, 6)
+    }
+}
+
+/// One of your busiest sites: its icon, lifted when you point at it, opening it in a new tab.
+private struct TopSite: View {
+    let page: HistoryEntry
+    let icons: Int
+    @State private var hovering = false
+
+    var body: some View {
+        let _ = icons   // redraws as icons arrive
+        let site = Domains.site(page.url.host ?? "")
+        Button { LibraryWindow.open(page.url, newTab: true) } label: {
+            SiteArtwork(url: page.url, title: page.title)
+                .frame(width: 30, height: 30)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .shadow(color: .black.opacity(hovering ? 0.3 : 0.2), radius: hovering ? 5 : 3, y: hovering ? 3 : 1)
+                .offset(y: hovering ? -2 : 0)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(Motion.reduced ? nil : .spring(response: 0.25, dampingFraction: 0.75), value: hovering)
+        .pointerStyle(.link)
+        .help("Open \(site)")
+        .accessibilityLabel(site)
+    }
+}
+
+private struct GlanceCard<Extra: View>: View {
+    let symbol: String
+    let color: Color
+    /// How much darker than the colour the top is: the least that keeps white text at 4.5:1 or
+    /// more (measured for each card's colour in Dark Mode). It deepens a little towards the bottom.
+    let shade: Double
+    let title: String
+    let value: String?
+    let caption: String?
+    @ViewBuilder var extra: Extra
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(title, systemImage: symbol).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 0)
+            if let value {
+                Text(value).font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit()
+                    .contentTransition(.numericText())
+                    .lineLimit(1).minimumScaleFactor(0.6)
+            }
+            extra
+            if let caption { Text(caption).font(.system(size: 11.5)).lineLimit(2) }
+        }
+        .foregroundStyle(.white)
+        .padding(12)
+        // Equal shares of the row whatever's inside: minWidth 0 stops the icons claiming more.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(LinearGradient(colors: [color.mix(with: .black, by: shade, in: .device), color.mix(with: .black, by: shade + 0.12, in: .device)],
+                                     startPoint: .top, endPoint: .bottom))
+        )
+        .accessibilityElement(children: .contain)
+    }
+}
+
 // MARK: Recently Closed
 
 private struct RecentlyClosedList: View {
@@ -746,11 +1126,8 @@ private struct RecentlyClosedList: View {
     @State private var preview: URL?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            let shown = shownTabs
-            LibraryHeader(title: model.search.isEmpty ? "Recently Closed" : "Search Results", subtitle: count(shown.count, "tab", "tabs")) {
-                Button("Reopen All") { reopen(shown) }.disabled(shown.isEmpty)
-            }
+        let shown = shownTabs
+        Group {
             if shown.isEmpty {
                 if model.search.isEmpty {
                     ContentUnavailableView("No Closed Tabs", systemImage: "arrow.uturn.backward",
@@ -778,6 +1155,16 @@ private struct RecentlyClosedList: View {
                 }
                 .onDeleteCommand { tabs(selection).forEach(closed.remove) }
                 .onKeyPress(.space) { preview = tabs(selection).first?.url; return preview == nil ? .ignored : .handled }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .libraryBar {
+            LibraryHeader(title: model.search.isEmpty ? "Recently Closed" : "Search Results", subtitle: count(shown.count, "tab", "tabs"),
+                          symbol: model.search.isEmpty ? LibraryModel.Place.recentlyClosed.symbol : "magnifyingglass",
+                          color: model.search.isEmpty ? LibraryModel.Place.recentlyClosed.color : .gray) {
+                Button("Reopen All") { reopen(shown) }
+                    .glassButton(prominent: true)
+                    .disabled(shown.isEmpty)
             }
         }
         .sheet(item: $preview) { url in PagePreview(url: url) }

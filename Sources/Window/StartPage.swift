@@ -255,13 +255,7 @@ private struct SiteTile: View {
         let _ = model.icons   // redraws as icons arrive
         Button { model.onOpen(site.url, NSEvent.modifierFlags.contains(.command)) } label: {
             VStack(spacing: 9) {
-                Group {
-                    if let image = TileIcons.shared.icon(for: site.url) {
-                        Image(nsImage: image).resizable().interpolation(.high).background(Color.white)
-                    } else {
-                        LetterTile(site: site)
-                    }
-                }
+                SiteArtwork(url: site.url, title: site.title)
                 .frame(width: 66, height: 66)
                 .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.primary.opacity(0.09)))
@@ -291,22 +285,6 @@ private struct SiteTile: View {
     }
 }
 
-private struct LetterTile: View {
-    let site: StartPageModel.Site
-    private static let colours: [Color] = [.blue, .green, .orange, .pink, .purple, .teal, .indigo, .red, .mint, .cyan]
-
-    var body: some View {
-        let host = TileIcons.host(site.url)
-        let name = site.title.first(where: \.isLetter) ?? host.first ?? "•"
-        // A colour that stays the same for the site (not Swift's hash, which changes every launch).
-        let colour = Self.colours[host.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff } % Self.colours.count]
-        ZStack {
-            Rectangle().fill(colour.gradient.opacity(0.85))
-            Text(String(name).uppercased()).font(.system(size: 30, weight: .medium, design: .rounded)).foregroundStyle(.white)
-        }
-    }
-}
-
 /// A suggestion from your history: a card tinted with the site's own colour, its icon, name,
 /// address and when you were last there.
 private struct SuggestionCard: View {
@@ -314,29 +292,11 @@ private struct SuggestionCard: View {
     @ObservedObject var model: StartPageModel
     @State private var hovering = false
 
-    /// The site's colour, kept rich but dark enough for white text: (hue, saturation, brightness).
-    private var tone: (Double, Double, Double) {
-        if let c = TileIcons.shared.icon(for: site.url).flatMap(Self.averageColour) {
-            var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            c.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
-            let saturation = sat < 0.12 ? sat * 0.5 : min(max(sat * 1.05, 0.38), 0.72)
-            return (Double(h), Double(saturation), Double(min(max(b, 0.46), 0.6)))
-        }
-        let host = TileIcons.host(site.url)
-        return (Double(host.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }) / 360, 0.5, 0.52)
-    }
-
     var body: some View {
         let _ = model.icons
         Button { model.onOpen(site.url, NSEvent.modifierFlags.contains(.command)) } label: {
             VStack(alignment: .leading, spacing: 0) {
-                Group {
-                    if let image = TileIcons.shared.icon(for: site.url) {
-                        Image(nsImage: image).resizable().interpolation(.high).background(Color.white)
-                    } else {
-                        LetterTile(site: site)
-                    }
-                }
+                SiteArtwork(url: site.url, title: site.title)
                 .frame(width: 52, height: 52)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.2), radius: 6, y: 3)
@@ -355,9 +315,7 @@ private struct SuggestionCard: View {
             .foregroundStyle(.white)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(hue: tone.0, saturation: tone.1 * 0.9, brightness: min(tone.2 + 0.1, 0.72)),
-                                                  Color(hue: tone.0, saturation: tone.1, brightness: tone.2 - 0.08)],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(SiteArt.gradient(site.url))
             )
             .overlay(alignment: .top) {
                 // A soft sheen across the top, like light on glass.
@@ -394,29 +352,6 @@ private struct SuggestionCard: View {
             return date.formatted(.dateTime.weekday(.wide))
         }
         return date.formatted(.dateTime.day().month(.abbreviated))
-    }
-
-    /// An icon's average colour, ignoring see-through pixels (kept per icon).
-    @MainActor private static var colours: [ObjectIdentifier: NSColor] = [:]
-    @MainActor static func averageColour(_ image: NSImage) -> NSColor? {
-        if let known = colours[ObjectIdentifier(image)] { return known }
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
-                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-        else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        image.draw(in: NSRect(x: 0, y: 0, width: 8, height: 8))
-        NSGraphicsContext.restoreGraphicsState()
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, n: CGFloat = 0
-        for x in 0..<8 { for y in 0..<8 {
-            guard let c = rep.colorAt(x: x, y: y), c.alphaComponent > 0.5 else { continue }
-            // Near-white pixels (an icon's background) say little about the brand's colour.
-            if c.redComponent > 0.92 && c.greenComponent > 0.92 && c.blueComponent > 0.92 { continue }
-            r += c.redComponent; g += c.greenComponent; b += c.blueComponent; n += 1
-        } }
-        let colour = n > 0 ? NSColor(deviceRed: r / n, green: g / n, blue: b / n, alpha: 1) : NSColor(white: 0.5, alpha: 1)
-        colours[ObjectIdentifier(image)] = colour
-        return colour
     }
 }
 
