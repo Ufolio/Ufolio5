@@ -45,10 +45,11 @@ enum ForgetOnClose {
         for site in closed where shouldForget(site) { clear(site) }
     }
 
-    /// Every site open in a window, sleeping tabs included.
+    /// Every site open in a window, sleeping tabs included. Private windows are left out: their
+    /// data goes with them anyway, and their sites must never be written down (as at quit).
     private static func openSites() -> Set<String> {
         var result: Set<String> = []
-        for window in AppDelegate.shared?.allWindows ?? [] {
+        for window in AppDelegate.shared?.allWindows ?? [] where !window.isPrivate {
             for tab in window.tabs.tabs {
                 guard let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host else { continue }
                 let site = Domains.site(host)

@@ -221,9 +221,10 @@ extension BrowserWindowController: NSToolbarDelegate {
             item.label = "Downloads"
             item.toolTip = "Downloads"
             // Appears with your first download, as Safari's; gone again when the list is cleared.
-            item.isHidden = DownloadCenter.shared.items.isEmpty
+            let data = websiteData
+            item.isHidden = !DownloadCenter.shared.items.contains { $0.belongs(to: data) }
             downloadsWatch = DownloadCenter.shared.$items.receive(on: DispatchQueue.main)
-                .sink { [weak item] list in item?.isHidden = list.isEmpty }
+                .sink { [weak item] list in item?.isHidden = !list.contains { $0.belongs(to: data) } }
             return item
         case .newTab:
             return symbolItem(id.rawValue, "plus", "New Tab", #selector(newTab(_:)))
@@ -367,7 +368,7 @@ extension BrowserWindowController {
         guard let anchor = (sender as? NSView) ?? downloadsButton ?? items.first(where: { $0.itemIdentifier == .more }).flatMap({ window?.drawnView(of: $0) }),
               anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor else { return }
         if downloadsPopover.closeIfOpen() { return }
-        if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList()) }   // it follows the downloads by itself
+        if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList(data: websiteData)) }   // it follows the downloads by itself
         downloadsPopover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
     }
 

@@ -98,6 +98,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var orbitSignature = ""
     /// The private window's own website data (each private window is kept apart from the others).
     private let privateStore: WKWebsiteDataStore?
+    /// The website data this window's pages use: its own in a private window, else its profile's.
+    var websiteData: WKWebsiteDataStore { privateStore ?? space.dataStore }
     private var sidebarWidthSave: Timer?
     /// Opens a link in a new window (⌘⌥-click); the app delegate makes the window.
     var onNewWindow: (URL, Bool) -> Void = { _, _ in }
@@ -1154,6 +1156,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         denyAllPendingPermissions()   // WebKit must hear back about every request, even as the window goes
+        if let privateStore { DownloadCenter.shared.clear(in: privateStore) }   // a private window's list goes with it
         sleepTimer?.invalidate()
         warmTimer?.invalidate()
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
@@ -1332,7 +1335,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if !isPrivate, let url = webView.url { space.history.record(url, title: "") }
         ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
         ElementHider.apply(in: webView)   // things you've hidden on this site
-        if let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") {
+        // A private window's sites are never counted: the report is saved on disk.
+        if !isPrivate, let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") {
             PrivacyLog.shared.visited(Domains.site(host))
         }
     }

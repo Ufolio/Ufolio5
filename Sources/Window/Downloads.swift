@@ -37,9 +37,9 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         refresh()
     }
 
-    /// Clears finished, failed and stopped downloads from the list (the files stay).
-    func clear() {
-        items.removeAll { $0.state != .running }
+    /// Clears a window's finished, failed and stopped downloads from its list (the files stay).
+    func clear(in data: WKWebsiteDataStore) {
+        items.removeAll { $0.state != .running && $0.belongs(to: data) }
         refresh()
     }
 
@@ -102,7 +102,14 @@ final class DownloadItem: ObservableObject, Identifiable {
     private weak var download: WKDownload?
     private weak var origin: WKWebView?
     /// The website data it was fetched with (its profile's, or a private window's).
-    private let store: WKWebsiteDataStore?
+    let store: WKWebsiteDataStore?
+
+    /// Shown only in windows with the same website data: a private window's downloads never
+    /// appear in a normal window, nor one profile's in another's.
+    func belongs(to data: WKWebsiteDataStore) -> Bool {
+        guard let store else { return data.isPersistent && data.identifier == nil }   // Personal
+        return store === data || (store.isPersistent && data.isPersistent && store.identifier == data.identifier)
+    }
     /// The page it came from, or once that tab has closed, another page with the same website
     /// data (same profile, private or not), so a stopped or failed download can still carry on.
     private var webView: WKWebView? {
@@ -352,34 +359,37 @@ final class DownloadsButton: NSButton {
 
 /// The downloads pop-up: each file with its progress, speed and time left; double-click opens one.
 struct DownloadsList: View {
+    /// The window's website data: only its own downloads are listed.
+    let data: WKWebsiteDataStore
     @ObservedObject var center = DownloadCenter.shared
+    private var shown: [DownloadItem] { center.items.filter { $0.belongs(to: data) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Downloads").font(.headline)
                 Spacer()
-                if center.items.contains(where: { $0.state != .running }) {
-                    Button("Clear") { withAnimation(Motion.smooth) { center.clear() } }
+                if shown.contains(where: { $0.state != .running }) {
+                    Button("Clear") { withAnimation(Motion.smooth) { center.clear(in: data) } }
                         .buttonStyle(.link)
                         .font(.callout)
                 }
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
 
-            if center.items.isEmpty {
+            if shown.isEmpty {
                 Text("No downloads")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 64)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 2) {
-                        ForEach(center.items) { DownloadRow(item: $0) }
+                        ForEach(shown) { DownloadRow(item: $0) }
                     }
                     .padding(.horizontal, 8).padding(.bottom, 8)
                 }
                 .frame(maxHeight: 360)
-                .fixedSize(horizontal: false, vertical: center.items.count < 6)
+                .fixedSize(horizontal: false, vertical: shown.count < 6)
             }
         }
         .frame(width: 340)
