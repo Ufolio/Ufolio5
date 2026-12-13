@@ -1,0 +1,226 @@
+import Combine
+import Foundation
+
+/// What a site can ask to use. Location joins later (it needs Ufolio's own provider on the Mac).
+enum PermissionKind: String, Codable, CaseIterable, Sendable {
+    case camera, microphone
+}
+
+/// Your answer for one site: Ask (nothing stored), Allow or Deny.
+enum PermissionAnswer: String, Codable, Sendable {
+    case ask, allow, deny
+}
+
+/// Who is asking: the asking frame's origin and, when an embedded frame asks, the page it's
+/// embedded in, so an Allow given inside one site doesn't follow that frame into others.
+struct PermissionRequester: Hashable, Codable, Sendable {
+    /// `scheme://host[:port]`, lowercased, without the default port.
+    let origin: String
+    /// The top-level page's origin, only when it differs from `origin`.
+    let topSite: String?
+
+    static func make(frame: URL, top: URL?) -> PermissionRequester? {
+        guard let origin = Self.origin(of: frame) else { return nil }
+        let topOrigin = top.flatMap(Self.origin(of:))
+        return PermissionRequester(origin: origin, topSite: topOrigin == origin ? nil : topOrigin)
+    }
+
+    /// An http(s) URL's origin; nil for anything else.
+    static func origin(of url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        let isDefault = url.port == nil || url.port == (scheme == "https" ? 443 : 80)
+        return "\(scheme)://\(host)" + (isDefault ? "" : ":\(url.port!)")
+    }
+
+    /// The full host, with the scheme when it isn't https (and the port when it isn't the
+    /// default); a pair reads "maps.example.com in news.example.org".
+    var displayName: String {
+        let frame = Self.display(origin)
+        return topSite.map { "\(frame) in \(Self.display($0))" } ?? frame
+    }
+
+    /// The registrable site of the asking frame, and of the page it's in.
+    var site: String { Domains.site(Self.host(origin)) }
+    var topSiteKey: String? { topSite.map { Domains.site(Self.host($0)) } }
+
+    private static func display(_ origin: String) -> String {
+        origin.hasPrefix("https://") ? String(origin.dropFirst("https://".count)) : origin
+    }
+    private static func host(_ origin: String) -> String {
+        URL(string: origin)?.host ?? origin
+    }
+}
+
+/// What to do with a request now.
+enum PermissionVerdict: Equatable, Sendable {
+    case allow, deny
+    /// Ask, for only the kinds not yet decided.
+    case ask(Set<PermissionKind>)
+}
+
+/// What `forget(site:)` removed, so Undo can put it back.
+struct PermissionSnapshot: Sendable {
+    fileprivate let removed: [PermissionKind: [PermissionRequester: PermissionAnswer]]
+}
+
+/// A profile's answers, kept in `SitePermissions.json` in its folder. A Private window gets a
+/// layer over its profile's store: it reads the profile's answers, and keeps its own in memory.
+final class SitePermissionStore: ObservableObject {
+    /// This store's own answers (a Private layer's are only its own).
+    @Published private(set) var answers: [PermissionKind: [PermissionRequester: PermissionAnswer]] = [:]
+    /// For sites you haven't answered: Ask or Deny. Missing means Ask.
+    @Published var defaults: [PermissionKind: PermissionAnswer] = [:] {
+        didSet { save() }
+    }
+
+    private let file: URL?
+    private let base: SitePermissionStore?
+
+    /// `file` nil keeps everything in memory.
+    init(file: URL?) {
+        self.file = file
+        base = nil
+        if let file, let saved = AppPaths.load(Saved.self, from: file) {
+            answers = saved.answersByKind
+            defaults = saved.defaultsByKind
+        }
+    }
+
+    /// A Private window's layer over its profile's store.
+    init(privateOver base: SitePermissionStore) {
+        file = nil
+        self.base = base
+    }
+
+    func answer(_ kind: PermissionKind, for requester: PermissionRequester) -> PermissionAnswer {
+        if let own = answers[kind]?[requester] { return own }
+        if let base { return base.answer(kind, for: requester) }
+        return defaultAnswer(kind)
+    }
+
+    private func defaultAnswer(_ kind: PermissionKind) -> PermissionAnswer {
+        defaults[kind] ?? base?.defaultAnswer(kind) ?? .ask
+    }
+
+    /// `.ask` forgets the answer.
+    func set(_ answer: PermissionAnswer, _ kind: PermissionKind, for requester: PermissionRequester) {
+        answers[kind, default: [:]][requester] = answer == .ask ? nil : answer
+        if answers[kind]?.isEmpty == true { answers[kind] = nil }
+        save()
+    }
+
+    func decide(_ kinds: Set<PermissionKind>, for requester: PermissionRequester) -> PermissionVerdict {
+        let found = kinds.map { ($0, answer($0, for: requester)) }
+        if found.contains(where: { $0.1 == .deny }) { return .deny }
+        let undecided = Set(found.filter { $0.1 == .ask }.map(\.0))
+        return undecided.isEmpty ? .allow : .ask(undecided)
+    }
+
+    /// Every answer under `site`: its subdomains, and frames embedded in it.
+    @discardableResult
+    func forget(site: String) -> PermissionSnapshot {
+        var removed: [PermissionKind: [PermissionRequester: PermissionAnswer]] = [:]
+        for (kind, byRequester) in answers {
+            let gone = byRequester.filter { $0.key.site == site || $0.key.topSiteKey == site }
+            guard !gone.isEmpty else { continue }
+            removed[kind] = gone
+            answers[kind] = byRequester.filter { gone[$0.key] == nil }
+            if answers[kind]?.isEmpty == true { answers[kind] = nil }
+        }
+        if !removed.isEmpty { save() }
+        return PermissionSnapshot(removed: removed)
+    }
+
+    func restore(_ snapshot: PermissionSnapshot) {
+        guard !snapshot.removed.isEmpty else { return }
+        for (kind, byRequester) in snapshot.removed {
+            answers[kind, default: [:]].merge(byRequester) { _, restored in restored }
+        }
+        save()
+    }
+
+    // MARK: Saving
+
+    private struct Saved: Codable {
+        struct Row: Codable {
+            let origin: String
+            let topSite: String?
+            let answer: PermissionAnswer
+        }
+        var defaults: [String: PermissionAnswer]
+        var answers: [String: [Row]]
+
+        var answersByKind: [PermissionKind: [PermissionRequester: PermissionAnswer]] {
+            var out: [PermissionKind: [PermissionRequester: PermissionAnswer]] = [:]
+            for (key, rows) in answers {
+                guard let kind = PermissionKind(rawValue: key) else { continue }
+                for row in rows where row.answer != .ask {
+                    out[kind, default: [:]][PermissionRequester(origin: row.origin, topSite: row.topSite)] = row.answer
+                }
+            }
+            return out
+        }
+        var defaultsByKind: [PermissionKind: PermissionAnswer] {
+            Dictionary(uniqueKeysWithValues: defaults.compactMap { key, value in PermissionKind(rawValue: key).map { ($0, value) } })
+        }
+    }
+
+    private func save() {
+        guard let file else { return }
+        let saved = Saved(
+            defaults: Dictionary(uniqueKeysWithValues: defaults.map { ($0.key.rawValue, $0.value) }),
+            answers: Dictionary(uniqueKeysWithValues: answers.map { kind, byRequester in
+                (kind.rawValue, byRequester.map { Saved.Row(origin: $0.key.origin, topSite: $0.key.topSite, answer: $0.value) }
+                    .sorted { ($0.origin, $0.topSite ?? "") < ($1.origin, $1.topSite ?? "") })
+            }))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(saved) else { return }
+        do { try data.write(to: file, options: .atomic) }
+        catch { NSLog("Ufolio: site permissions couldn't be saved: \(error.localizedDescription)") }
+    }
+}
+
+/// A window's waiting requests, one queue per tab: a tab shows one at a time, a repeat of what's
+/// already waiting joins it, and navigating or closing hands back everything to deny.
+final class PermissionQueue<Token> {
+    private struct Waiting {
+        let requester: PermissionRequester
+        let kinds: Set<PermissionKind>
+        var tokens: [Token]
+    }
+    private var byTab: [UUID: [Waiting]] = [:]
+
+    /// False when the same request is already waiting on that tab (`token` joins it).
+    func enqueue(tab: UUID, requester: PermissionRequester, kinds: Set<PermissionKind>, token: Token) -> Bool {
+        if let i = byTab[tab]?.firstIndex(where: { $0.requester == requester && $0.kinds == kinds }) {
+            byTab[tab]![i].tokens.append(token)
+            return false
+        }
+        byTab[tab, default: []].append(Waiting(requester: requester, kinds: kinds, tokens: [token]))
+        return true
+    }
+
+    func current(tab: UUID) -> (PermissionRequester, Set<PermissionKind>)? {
+        byTab[tab]?.first.map { ($0.requester, $0.kinds) }
+    }
+
+    /// The tabs with something waiting.
+    var tabs: Set<UUID> { Set(byTab.keys) }
+
+    /// Answers the request on show: every token waiting on it.
+    func resolve(tab: UUID) -> [Token] {
+        guard var list = byTab[tab], !list.isEmpty else { return [] }
+        let first = list.removeFirst()
+        byTab[tab] = list.isEmpty ? nil : list
+        return first.tokens
+    }
+
+    /// Everything waiting on a tab (it navigated, or closed).
+    func drain(tab: UUID) -> [Token] {
+        let all = byTab[tab]?.flatMap(\.tokens) ?? []
+        byTab[tab] = nil
+        return all
+    }
+}

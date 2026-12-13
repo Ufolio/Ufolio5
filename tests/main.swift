@@ -36,6 +36,7 @@ registerUpdateNoticeWatchTests()
 registerLibraryToolsTests()
 registerOrbitTests()
 registerArcImportTests()
+registerSitePermissionTests()
 
 print("\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
