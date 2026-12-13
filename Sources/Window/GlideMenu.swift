@@ -1,0 +1,434 @@
+import AppKit
+
+/// Ufolio's gliding menu for toolbar buttons (⋯, and others that want it): any NSMenu, shown as a
+/// frosted panel that grows out of its button with a soft spring and fades away when done.
+/// It reads the menu as built (titles, symbols, shortcuts, checkmarks, badges, submenus, rows
+/// with their own view) and runs items as a menu would. Arrow keys, Return, Esc and typing a
+/// name work; VoiceOver hears a menu. Only a fade with Reduce Motion. Right-click menus stay
+/// the system's.
+@MainActor
+final class GlideMenu: NSObject {
+    /// Opens `menu` under `anchor` (a toolbar button). Clicking the same button while it's open
+    /// closes it, as a menu button does.
+    static func show(_ menu: NSMenu, from anchor: NSView) {
+        if let open = root, open.anchor === anchor { open.closeAll(); return }
+        if let closed = lastClosed, closed.anchor === anchor, Date().timeIntervalSince(closed.at) < 0.3 { return }   // the click that closed it
+        root?.closeAll()
+        guard let window = anchor.window else { return }
+        let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        let glide = GlideMenu(menu: menu, parent: nil)
+        glide.anchor = anchor
+        root = glide
+        glide.open(below: rect, in: window)
+    }
+
+    /// The one open now (a menu at a time, as the system's).
+    private static var root: GlideMenu?
+    private static var lastClosed: (anchor: NSView?, at: Date)?
+
+    private let menu: NSMenu
+    private weak var parent: GlideMenu?
+    private var child: GlideMenu?
+    private weak var anchor: NSView?
+    private weak var owner: NSWindow?
+    private let panel: GlidePanel
+    private var rows: [GlideRow] = []
+    private var highlighted: GlideRow? { didSet { oldValue?.highlighted = false; highlighted?.highlighted = true } }
+    private var monitor: Any?
+    private var resign: NSObjectProtocol?
+    private var submenuTimer: Timer?
+    private var typed = ""
+    private var typedAt = Date.distantPast
+
+    private init(menu: NSMenu, parent: GlideMenu?) {
+        self.menu = menu
+        self.parent = parent
+        panel = GlidePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        super.init()
+        panel.glide = self
+    }
+
+    // MARK: Opening and closing
+
+    private static let inset: CGFloat = 5
+    private static let radius: CGFloat = 12
+
+    private func open(below anchorRect: NSRect, in window: NSWindow) {
+        owner = window
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.delegate?.menuWillOpen?(menu)
+        menu.update()   // enables items as the menu would (validateMenuItem)
+        let content = build()
+        let size = content.frame.size
+        let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
+        // Hangs from the button: its right edge lined up with the button's in the right half of
+        // the window, its left edge otherwise.
+        let rightSide = anchorRect.midX > window.frame.midX
+        var origin = NSPoint(x: rightSide ? anchorRect.maxX - size.width : anchorRect.minX, y: anchorRect.minY - 6 - size.height)
+        origin.x = min(max(origin.x, screen.minX + 4), screen.maxX - size.width - 4)
+        origin.y = max(origin.y, screen.minY + 4)
+        present(content, at: origin, growingFrom: NSPoint(x: rightSide ? size.width - anchorRect.width / 2 : anchorRect.width / 2, y: size.height),
+                 in: window)
+    }
+
+    private func openChild(of row: GlideRow) {
+        guard let submenu = row.item.submenu, child?.menu !== submenu, let window = owner else { return }
+        child?.close()
+        let glide = GlideMenu(menu: submenu, parent: self)
+        child = glide
+        glide.owner = window
+        submenu.delegate?.menuNeedsUpdate?(submenu)
+        submenu.delegate?.menuWillOpen?(submenu)
+        submenu.update()
+        let content = glide.build()
+        let size = content.frame.size
+        let rowRect = panel.convertToScreen(row.convert(row.bounds, to: nil))
+        let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
+        let fitsRight = panel.frame.maxX + size.width - Self.inset < screen.maxX
+        var origin = NSPoint(x: fitsRight ? panel.frame.maxX - Self.inset : panel.frame.minX - size.width + Self.inset,
+                             y: rowRect.maxY + Self.inset - size.height)
+        origin.y = max(origin.y, screen.minY + 4)
+        glide.present(content, at: origin, growingFrom: NSPoint(x: fitsRight ? 0 : size.width, y: size.height), in: window)
+    }
+
+    private func present(_ content: NSView, at origin: NSPoint, growingFrom point: NSPoint, in window: NSWindow) {
+        panel.appearance = window.effectiveAppearance   // Light or Dark as its window, not the Mac's
+        panel.setFrame(NSRect(origin: origin, size: content.frame.size), display: false)
+        panel.contentView = content
+        window.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        glideIn(from: point)
+        if parent == nil { watch() }
+    }
+
+    /// Grows out of the button (or the row a submenu comes from) with a soft spring, fading in.
+    private func glideIn(from point: NSPoint) {
+        panel.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.quick
+            panel.animator().alphaValue = 1
+        }
+        guard !Motion.reduced, let layer = panel.contentView?.layer else { return }
+        let start = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-point.x, -point.y, 0),
+                                                            CATransform3DMakeScale(0.9, 0.9, 1)),
+                                        CATransform3DMakeTranslation(point.x, point.y, 0))
+        let spring = CASpringAnimation(keyPath: "transform")
+        spring.fromValue = NSValue(caTransform3D: start)
+        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        spring.stiffness = 420
+        spring.damping = 30   // settles with a hint of give
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: "glide")
+    }
+
+    /// Closes this menu and its submenu (not the menu it came from).
+    private func close() {
+        child?.close()
+        child = nil
+        submenuTimer?.invalidate()
+        menu.delegate?.menuDidClose?(menu)
+        let panel = self.panel
+        panel.parent?.removeChildWindow(panel)
+        Motion.fadeOut(panel) { panel.orderOut(nil) }
+    }
+
+    /// Closes the whole menu, back to the window.
+    func closeAll() {
+        guard let root = Self.root else { return }
+        if let monitor = root.monitor { NSEvent.removeMonitor(monitor) }
+        if let resign = root.resign { NotificationCenter.default.removeObserver(resign) }
+        root.monitor = nil; root.resign = nil
+        Self.root = nil
+        Self.lastClosed = (root.anchor, Date())
+        root.close()
+        root.owner?.makeKey()
+    }
+
+    /// A click anywhere else, or leaving Ufolio, closes it, as a menu does.
+    private func watch() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, !(event.window is GlidePanel) else { return }
+                self.closeAll()
+            }
+            return event
+        }
+        resign = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeAll() }
+        }
+    }
+
+    // MARK: Building
+
+    private func build() -> NSView {
+        let items = menu.items.filter { !$0.isHidden }
+        let metrics = GlideRow.Metrics(checks: items.contains { $0.state != .off },
+                                       icons: items.contains { $0.image != nil })
+        let width = max(220, items.map { $0.view?.frame.width ?? GlideRow.width(of: $0, metrics) }.max() ?? 220)
+        let content = GlideContent()
+        content.setAccessibilityRole(.menu)
+        content.setAccessibilityLabel(menu.title)
+        var y = Self.inset
+        rows = []
+        for item in items {
+            let view: NSView
+            if item.isSeparatorItem {
+                view = GlideSeparator(frame: NSRect(x: Self.inset, y: y, width: width, height: 11))
+            } else if let custom = item.view {
+                let holder = NSView(frame: NSRect(x: Self.inset, y: y, width: width, height: custom.frame.height))
+                custom.removeFromSuperview()
+                custom.frame = holder.bounds
+                custom.autoresizingMask = [.width]
+                holder.addSubview(custom)
+                view = holder
+            } else {
+                let row = GlideRow(item: item, metrics: metrics, frame: NSRect(x: Self.inset, y: y, width: width, height: GlideRow.height))
+                row.glide = self
+                rows.append(row)
+                view = row
+            }
+            content.addSubview(view)
+            y += view.frame.height
+        }
+        content.frame = NSRect(x: 0, y: 0, width: width + Self.inset * 2, height: y + Self.inset)
+        return GlideSurface.wrap(content, radius: Self.radius)
+    }
+
+    // MARK: Using it
+
+    func hover(_ row: GlideRow) {
+        guard row.isUsable else { highlighted = nil; return }
+        highlighted = row
+        submenuTimer?.invalidate()
+        if row.item.submenu != nil {
+            submenuTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { [weak self, weak row] _ in
+                MainActor.assumeIsolated { if let self, let row, self.highlighted === row { self.openChild(of: row) } }
+            }
+        } else if child != nil {
+            submenuTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.child?.close(); self?.child = nil; self?.panel.makeKey() }
+            }
+        }
+    }
+
+    func activate(_ row: GlideRow) {
+        guard row.isUsable else { return }
+        if row.item.submenu != nil { openChild(of: row); child?.moveHighlight(1); return }
+        let item = row.item
+        closeAll()
+        guard let action = item.action else { return }
+        NSApp.sendAction(action, to: item.target, from: item)
+    }
+
+    private func moveHighlight(_ step: Int) {
+        let usable = rows.filter(\.isUsable)
+        guard !usable.isEmpty else { return }
+        let now = highlighted.flatMap { usable.firstIndex(of: $0) }
+        let next = now.map { ($0 + step + usable.count) % usable.count } ?? (step > 0 ? 0 : usable.count - 1)
+        highlighted = usable[next]
+    }
+
+    /// Arrow keys, Return, Esc, and typing the start of a name. Shortcuts with ⌘ close the menu
+    /// and go to the menu bar, as in a real menu.
+    func handleKey(_ event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command) {
+            closeAll()
+            return NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false
+        }
+        switch event.keyCode {
+        case 125: moveHighlight(1)                     // ↓
+        case 126: moveHighlight(-1)                    // ↑
+        case 36, 76, 49: if let row = highlighted { activate(row) }   // Return, Enter, Space
+        case 124:                                      // →: into a submenu
+            if let row = highlighted, row.item.submenu != nil { openChild(of: row); child?.moveHighlight(1) }
+        case 123:                                      // ←: back out of a submenu
+            if let parent { parent.child = nil; close(); parent.panel.makeKey() }
+        case 53: closeAll()                            // Esc
+        default:
+            guard let text = event.charactersIgnoringModifiers?.lowercased(), !text.isEmpty,
+                  text.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.union(.whitespaces).contains($0) }) else { return false }
+            typed = Date().timeIntervalSince(typedAt) < 1 ? typed + text : text
+            typedAt = Date()
+            if let match = rows.first(where: { $0.isUsable && $0.item.title.lowercased().hasPrefix(typed) }) { highlighted = match }
+        }
+        return true
+    }
+}
+
+/// The panel a gliding menu sits in: takes the keyboard without making Ufolio's window look
+/// inactive behind it.
+final class GlidePanel: NSPanel {
+    weak var glide: GlideMenu?
+    override var canBecomeKey: Bool { true }
+    override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .popUpMenu
+        becomesKeyOnlyIfNeeded = false
+        worksWhenModal = true
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+    }
+    override func keyDown(with event: NSEvent) {
+        if MainActor.assumeIsolated({ glide?.handleKey(event) }) != true { super.keyDown(with: event) }
+    }
+    override func cancelOperation(_ sender: Any?) { MainActor.assumeIsolated { glide?.closeAll() } }
+}
+
+/// Rows are laid out from the top.
+private final class GlideContent: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// Liquid Glass on macOS 26, the menu material on 15, round-cornered.
+private enum GlideSurface {
+    @MainActor static func wrap(_ content: NSView, radius: CGFloat) -> NSView {
+        let frame = NSRect(origin: .zero, size: content.frame.size)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView(frame: frame)
+            glass.cornerRadius = radius
+            glass.contentView = content
+            glass.wantsLayer = true
+            return glass
+        }
+        let effect = NSVisualEffectView(frame: frame)
+        effect.material = .menu
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = radius
+        effect.layer?.cornerCurve = .continuous
+        effect.layer?.masksToBounds = true
+        content.frame = frame
+        effect.addSubview(content)
+        return effect
+    }
+}
+
+private final class GlideSeparator: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        Design.divider.setFill()
+        NSRect(x: 10, y: bounds.midY - 0.25, width: bounds.width - 20, height: 0.5).fill()
+    }
+}
+
+/// One item: highlighted in the accent colour under the pointer or keyboard, as a menu's.
+final class GlideRow: NSView {
+    struct Metrics { var checks: Bool; var icons: Bool }
+    static let height: CGFloat = 24
+    private static let font = NSFont.menuFont(ofSize: 0)
+    private static let shortcutFont = NSFont.menuFont(ofSize: 0)
+
+    let item: NSMenuItem
+    private let metrics: Metrics
+    weak var glide: GlideMenu?
+    var highlighted = false { didSet { if highlighted != oldValue { needsDisplay = true } } }
+    var isUsable: Bool { item.isEnabled }
+
+    init(item: NSMenuItem, metrics: Metrics, frame: NSRect) {
+        self.item = item
+        self.metrics = metrics
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menuItem)
+        setAccessibilityLabel(item.title)
+        setAccessibilityEnabled(item.isEnabled)
+        if item.state == .on { setAccessibilityValue(true) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with event: NSEvent) { glide?.hover(self) }
+    override func mouseMoved(with event: NSEvent) { if !highlighted { glide?.hover(self) } }
+    override func mouseUp(with event: NSEvent) { glide?.activate(self) }
+    override func accessibilityPerformPress() -> Bool { glide?.activate(self); return true }
+
+    // MARK: Layout
+
+    private static func leading(_ metrics: Metrics) -> CGFloat { 10 + (metrics.checks ? 18 : 0) + (metrics.icons ? 24 : 0) }
+
+    /// What a row needs across: its columns, title, badge and shortcut.
+    static func width(of item: NSMenuItem, _ metrics: Metrics) -> CGFloat {
+        var width = leading(metrics) + (item.title as NSString).size(withAttributes: [.font: font]).width + 24
+        if let badge = item.badge?.stringValue { width += (badge as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold)]).width + 18 }
+        if !shortcut(item).isEmpty { width += (shortcut(item) as NSString).size(withAttributes: [.font: shortcutFont]).width + 20 }
+        if item.submenu != nil { width += 16 }
+        return ceil(width)
+    }
+
+    /// "⇧⌘N", as a menu writes it.
+    static func shortcut(_ item: NSMenuItem) -> String {
+        guard !item.keyEquivalent.isEmpty else { return "" }
+        let mods = item.keyEquivalentModifierMask
+        var text = ""
+        if mods.contains(.control) { text += "⌃" }
+        if mods.contains(.option) { text += "⌥" }
+        if mods.contains(.shift) || item.keyEquivalent != item.keyEquivalent.lowercased() { text += "⇧" }
+        if mods.contains(.command) { text += "⌘" }
+        return text + item.keyEquivalent.uppercased()
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        let lit = highlighted && isUsable
+        if lit {
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        }
+        let ink: NSColor = !isUsable ? .tertiaryLabelColor : lit ? .alternateSelectedControlTextColor : .labelColor
+        let quiet: NSColor = lit ? .alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor
+        var x: CGFloat = 10
+        if metrics.checks {
+            if item.state != .off, let check = NSImage(systemSymbolName: item.state == .on ? "checkmark" : "minus", accessibilityDescription: nil) {
+                draw(check, tinted: ink, centredIn: NSRect(x: x, y: 0, width: 14, height: bounds.height), pointSize: 11)
+            }
+            x += 18
+        }
+        if metrics.icons {
+            if let image = item.image {
+                draw(image, tinted: image.isTemplate ? ink : nil, centredIn: NSRect(x: x, y: 0, width: 16, height: bounds.height), pointSize: 13)
+            }
+            x += 24
+        }
+        var right = bounds.width - 10
+        if item.submenu != nil, let chevron = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil) {
+            draw(chevron, tinted: quiet, centredIn: NSRect(x: right - 10, y: 0, width: 10, height: bounds.height), pointSize: 10)
+            right -= 16
+        }
+        let keys = Self.shortcut(item)
+        if !keys.isEmpty {
+            let text = NSAttributedString(string: keys, attributes: [.font: Self.shortcutFont, .foregroundColor: isUsable ? quiet : NSColor.tertiaryLabelColor])
+            right -= text.size().width
+            text.draw(at: NSPoint(x: right, y: (bounds.height - text.size().height) / 2))
+            right -= 12
+        }
+        if let badge = item.badge?.stringValue {
+            let text = NSAttributedString(string: badge, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .semibold),
+                                                                      .foregroundColor: lit ? NSColor.controlAccentColor : NSColor.white])
+            let size = text.size()
+            let pill = NSRect(x: right - size.width - 12, y: (bounds.height - 16) / 2, width: size.width + 12, height: 16)
+            (lit ? NSColor.white : NSColor.controlAccentColor).setFill()
+            NSBezierPath(roundedRect: pill, xRadius: 8, yRadius: 8).fill()
+            text.draw(at: NSPoint(x: pill.minX + 6, y: pill.midY - size.height / 2))
+        }
+        let title = NSAttributedString(string: item.title, attributes: [.font: Self.font, .foregroundColor: ink])
+        title.draw(at: NSPoint(x: x, y: (bounds.height - title.size().height) / 2))
+    }
+
+    private func draw(_ image: NSImage, tinted colour: NSColor?, centredIn box: NSRect, pointSize: CGFloat) {
+        let sized = image.withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular)) ?? image
+        let size = sized.size
+        let rect = NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height)
+        guard let colour else { sized.draw(in: rect); return }
+        let tinted = NSImage(size: size, flipped: false) { bounds in
+            sized.draw(in: bounds)
+            colour.set()
+            bounds.fill(using: .sourceAtop)
+            return true
+        }
+        tinted.draw(in: rect)
+    }
+}

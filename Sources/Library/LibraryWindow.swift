@@ -995,8 +995,13 @@ private struct HistoryList: View {
                 .glassButton()
                 .fixedSize()
                 .help("How far back to look")
-                Button("Clear History…") { model.clearingHistory = true }
-                    .glassButton()
+                // Not while searching: it clears all of History, not what's found (and the
+                // header has no room for it beside "Search Results").
+                if model.search.isEmpty {
+                    Button("Clear History…") { model.clearingHistory = true }
+                        .glassButton()
+                        .fixedSize()
+                }
             }
         }
         .sheet(item: $preview) { url in PagePreview(url: url) }

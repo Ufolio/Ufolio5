@@ -46,7 +46,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var pagePrefsSignature = ""
     private var shieldClosed: NSObjectProtocol?
     /// The ⋯ menu's filler (the menu is filled each time it opens).
-    let moreMenuFiller = MoreMenuFiller()
     /// Compact Mode: the strip along the top that brings the chrome back, whether it's showing,
     /// and the check that puts it away once the pointer has gone.
     var compactEdge: NSView?

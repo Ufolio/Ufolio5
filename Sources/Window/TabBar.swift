@@ -361,7 +361,6 @@ final class TabButton: NSView {
     // MARK: Drawing
 
     private var isKeyWindow: Bool { window?.isMainWindow ?? true }
-    private var isDark: Bool { effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
     private func updateColours() {
         title.textColor = isSelected ? (isKeyWindow ? .labelColor : .secondaryLabelColor)
@@ -377,28 +376,15 @@ final class TabButton: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Design.Radius.item, yRadius: Design.Radius.item)
         if isSelected {
+            // Raised a little from the bar (quieter in a window in the background), edged with
+            // the system hairline: no hand-made shadow.
             NSGraphicsContext.saveGraphicsState()
-            if isDark {
-                NSColor.white.withAlphaComponent(isKeyWindow ? 0.13 : 0.08).setFill()
-                shape.fill()
-                // A faint light catching the top edge.
-                NSColor.white.withAlphaComponent(isKeyWindow ? 0.07 : 0.04).setStroke()
-                shape.lineWidth = 1
-                shape.stroke()
-            } else {
-                let shadow = NSShadow()
-                shadow.shadowColor = NSColor.black.withAlphaComponent(isKeyWindow ? 0.16 : 0.08)
-                shadow.shadowBlurRadius = 2.5
-                shadow.shadowOffset = NSSize(width: 0, height: -0.5)
-                shadow.set()
-                NSColor.white.withAlphaComponent(isKeyWindow ? 0.95 : 0.7).setFill()
-                shape.fill()
-                NSGraphicsContext.restoreGraphicsState()
-                NSGraphicsContext.saveGraphicsState()
-                NSColor.black.withAlphaComponent(0.09).setStroke()
-                shape.lineWidth = 0.5
-                shape.stroke()
-            }
+            NSGraphicsContext.current?.cgContext.setAlpha(isKeyWindow ? 1 : 0.6)
+            Design.selectedTab.setFill()
+            shape.fill()
+            Design.divider.setStroke()
+            shape.lineWidth = 0.5
+            shape.stroke()
             NSGraphicsContext.restoreGraphicsState()
         } else if isHovered || isDragging {
             Design.fill(.hover).setFill()

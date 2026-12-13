@@ -61,6 +61,14 @@ enum Design {
         }
     }
 
+    /// The selected tab along the top: raised in white in Light, a lighter layer in Dark, as
+    /// Safari's. Follows the appearance by itself.
+    static let selectedTab = NSColor(name: "ufolioSelectedTab") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.white.withAlphaComponent(contrast(0.13))
+            : NSColor.white
+    }
+
     /// The hairline between tabs and under bars.
     static var divider: NSColor { .separatorColor }
 

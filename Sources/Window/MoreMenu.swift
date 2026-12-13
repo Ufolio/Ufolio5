@@ -3,24 +3,39 @@ import WebKit
 
 /// The ⋯ toolbar button: quick ways into Ufolio's features. A new private window, the page's
 /// zoom, Print and Share, Bookmarks, History and Downloads, Compact Mode (tabs along the top),
-/// Software Update and Settings. Filled as it opens, so it always shows how things are now.
+/// Software Update and Settings. Built as it opens, so it always shows how things are now, and
+/// shown as a gliding menu out of its button.
 extension BrowserWindowController {
     func makeMoreItem() -> NSToolbarItem {
-        let item = NSMenuToolbarItem(itemIdentifier: .more)
+        let item = NSToolbarItem(itemIdentifier: .more)
         item.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "More")
         item.label = "More"
         item.toolTip = "More"
-        item.showsIndicator = false
         item.isBordered = true
-        let menu = NSMenu(title: "More")
-        menu.delegate = moreMenuFiller
-        moreMenuFiller.window = self
-        item.menu = menu
+        item.target = self
+        item.action = #selector(showMoreMenu(_:))
         return item
     }
 
-    fileprivate func fillMoreMenu(_ menu: NSMenu) {
-        menu.removeAllItems()
+    @objc func showMoreMenu(_ sender: Any?) {
+        guard let item = sender as? NSToolbarItem, let anchor = toolbarView(for: item) else { return }
+        let menu = NSMenu(title: "More")
+        fillMoreMenu(menu, from: anchor)
+        GlideMenu.show(menu, from: anchor)
+    }
+
+    /// The button the toolbar drew for an item (the item gives no view of its own to hang a menu
+    /// from): found by its picture, whether it was clicked, pressed with the keyboard or by VoiceOver.
+    func toolbarView(for item: NSToolbarItem) -> NSView? {
+        func find(in view: NSView) -> NSView? {
+            if let button = view as? NSButton, item.image != nil, button.image === item.image { return button }
+            for sub in view.subviews { if let found = find(in: sub) { return found } }
+            return nil
+        }
+        return window?.contentView?.superview.flatMap(find)
+    }
+
+    private func fillMoreMenu(_ menu: NSMenu, from anchor: NSView) {
         let app = AppDelegate.shared
         func add(_ title: String, _ symbol: String, _ action: Selector, _ target: AnyObject?, key: String = "",
                  modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
@@ -32,8 +47,6 @@ extension BrowserWindowController {
             return item
         }
 
-        // A toolbar menu button takes the first item as its own and never shows it in the menu.
-        menu.addItem(NSMenuItem())
         _ = add("New Private Window", "eyeglasses", #selector(AppDelegate.newPrivateWindow(_:)), app, key: "n", modifiers: [.command, .shift])
         menu.addItem(.separator())
 
@@ -44,7 +57,11 @@ extension BrowserWindowController {
 
         _ = add("Print…", "printer", #selector(printPage(_:)), self, key: "p")
         if let url = selectedWebView?.url, ["http", "https"].contains(url.scheme ?? "") {
-            let share = NSSharingServicePicker(items: [url]).standardShareMenuItem
+            // The system's picker, from the ⋯ button (its ready-made Share item only works inside a system menu).
+            let share = ActionMenuItem(title: "Share…") { [weak anchor] in
+                guard let anchor else { return }
+                NSSharingServicePicker(items: [url]).show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+            }
             share.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
             menu.addItem(share)
         }
@@ -68,13 +85,6 @@ extension BrowserWindowController {
         }
         _ = add("Settings…", "gearshape", #selector(AppDelegate.showSettings(_:)), app, key: ",")
     }
-}
-
-/// Fills a window's ⋯ menu each time it opens.
-@MainActor
-final class MoreMenuFiller: NSObject, NSMenuDelegate {
-    weak var window: BrowserWindowController?
-    func menuNeedsUpdate(_ menu: NSMenu) { window?.fillMoreMenu(menu) }
 }
 
 /// Zoom inside the ⋯ menu: − and + step the page's zoom (remembered for the site) and the
@@ -103,10 +113,10 @@ private final class ZoomRow: NSView {
         let controls = NSStackView(views: [out, percent, into])
         controls.spacing = 2
         let row = NSStackView(views: [icon, label, NSView(), controls])
-        // Lined up with the menu's own icon and title columns (measured against Print… below).
+        // Lined up with the gliding menu's icon and title columns (GlideRow: icon at 10, title at 34).
         row.spacing = 6
-        row.setCustomSpacing(9.5, after: icon)
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 15, bottom: 0, right: 12)
+        row.setCustomSpacing(8, after: icon)
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 6)
         row.frame = bounds
         row.autoresizingMask = [.width, .height]
         addSubview(row)
