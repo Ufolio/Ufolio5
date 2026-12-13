@@ -8,7 +8,9 @@
 - START PAGE: Favourites update as you change them, and Remove from Suggestions removes the whole site
 - FORCE FIELD: changes made in a private window are forgotten when it closes, and every block is counted
 - TABS: pinned tabs stay pinned however a tab closes, and deleting an Orbit keeps you with its tabs
-- SYNC: History you deleted while Sync was off stays deleted
+- SYNC: remove any of your other Macs, and History you deleted while Sync was off stays deleted
+- SOFTWARE UPDATE: a beta now gets the next beta by itself
+- PRIVATE WINDOWS: downloads and sites visited stay in the window, never on disk
 - Downloads carry on after their tab has closed, and passwords save for servers on your own Mac
 - Bug fixes and performance improvements
 
