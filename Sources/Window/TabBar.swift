@@ -66,7 +66,7 @@ final class TabBar: NSView {
 
     /// One tab's title or address changed: only its button.
     func refresh(_ tab: TabState, selected: Bool) {
-        buttons[tab.id]?.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio)
+        buttons[tab.id]?.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio, capture: tab.capture)
         buttons[tab.id]?.isAsleep = tab.isSuspended
     }
 
@@ -97,7 +97,7 @@ final class TabBar: NSView {
                 added = true
                 return b
             }()
-            button.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio)
+            button.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio, capture: tab.capture)
             button.isAsleep = tab.isSuspended
             button.isSelected = tab.id == selected
             button.isPinned = pinned.contains(tab.id)
@@ -245,6 +245,7 @@ final class TabButton: NSView {
             guard isPinned != oldValue else { return }
             title.isHidden = isPinned
             setAccessibilityHelp(isPinned ? "Pinned tab" : nil)
+            updateMark()
             needsLayout = true
         }
     }
@@ -259,6 +260,9 @@ final class TabButton: NSView {
     /// At the trailing edge while the tab plays sound (crossed out when muted): click to mute.
     private let speaker = HoverIconButton(symbol: "speaker.wave.2.fill", label: "Mute Tab", pointSize: 10, weight: .medium, size: Design.Size.inlineButton)
     private var audio = TabAudio.silent
+    /// The camera or microphone in use (or asked for): its mark takes the speaker's place.
+    private var capture = TabCapture.none
+    private var favicon: NSImage?
     /// Asleep to save memory: under the pointer its icon dims and the saucer is parked beside it.
     var isAsleep = false { didSet { if isAsleep != oldValue { updateParked() } } }
     private let parked = NSImageView()
@@ -283,7 +287,11 @@ final class TabButton: NSView {
         title.cell?.truncatesLastVisibleLine = true
         close.action = { [weak self] in guard let self else { return }; self.onClose(self.id) }
         close.isHidden = true
-        speaker.action = { [weak self] in guard let self else { return }; self.onMute(self.id) }
+        // The speaker mutes; a camera or microphone mark brings its tab forward, where it can be stopped.
+        speaker.action = { [weak self] in
+            guard let self else { return }
+            if self.capture == .none { self.onMute(self.id) } else { self.onSelect(self.id) }
+        }
         speaker.isHidden = true
         parked.image = SleepingTab.parkedSaucer
         parked.isHidden = true
@@ -295,23 +303,50 @@ final class TabButton: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(title text: String, icon image: NSImage?, audio: TabAudio) {
-        if audio != self.audio {
+    func update(title text: String, icon image: NSImage?, audio: TabAudio, capture: TabCapture) {
+        if audio != self.audio || capture != self.capture {
             self.audio = audio
-            speaker.isHidden = audio == .silent
-            if audio == .muted { speaker.setSymbol("speaker.slash.fill", label: "Unmute Tab") }
-            if audio == .playing { speaker.setSymbol("speaker.wave.2.fill", label: "Mute Tab") }
+            self.capture = capture
+            updateMark()
         }
-        let shown = image ?? Favicons.placeholder
-        if icon.image !== shown {
-            icon.image = shown
-            icon.contentTintColor = image == nil ? .secondaryLabelColor : nil
-        }
+        favicon = image
+        updateIcon()
         guard title.stringValue != text else { return }
         title.stringValue = text
         toolTip = text
         setAccessibilityLabel(text)
         needsLayout = true
+    }
+
+    /// The speaker's slot: the camera or microphone mark when there is one (red while in use),
+    /// otherwise the speaker while the tab makes sound.
+    private func updateMark() {
+        if let symbol = capture.symbol, let label = capture.label {
+            speaker.isHidden = isPinned && capture.isLive   // a pinned tab's icon has become the mark
+            speaker.setSymbol(symbol, label: label)
+            speaker.tint = capture.isLive ? .systemRed : .secondaryLabelColor
+        } else {
+            speaker.isHidden = audio == .silent
+            speaker.tint = .secondaryLabelColor
+            if audio == .muted { speaker.setSymbol("speaker.slash.fill", label: "Unmute Tab") }
+            if audio == .playing { speaker.setSymbol("speaker.wave.2.fill", label: "Mute Tab") }
+        }
+        updateIcon()
+    }
+
+    /// The favicon; on a pinned tab (icon only) the red camera or microphone takes its place while in use.
+    private func updateIcon() {
+        if isPinned, capture.isLive, let symbol = capture.symbol {
+            icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: capture.label)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+            icon.contentTintColor = .systemRed
+            return
+        }
+        let shown = favicon ?? Favicons.placeholder
+        if icon.image !== shown {
+            icon.image = shown
+            icon.contentTintColor = favicon == nil ? .secondaryLabelColor : nil
+        }
     }
 
     private func updateParked() {
@@ -483,6 +518,9 @@ final class HoverIconButton: NSView {
         super.layout()
         image.frame = bounds
     }
+
+    /// The symbol's colour (secondary unless a mark needs its own, as a red camera).
+    var tint: NSColor = .secondaryLabelColor { didSet { image.contentTintColor = tint } }
 
     /// A different symbol and name (the address field's reload button becomes Stop while loading).
     func setSymbol(_ symbol: String, label: String) {

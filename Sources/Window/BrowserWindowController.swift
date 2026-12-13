@@ -78,6 +78,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     lazy var permissionStore: SitePermissionStore = isPrivate ? SitePermissionStore(privateOver: space.permissions) : space.permissions
     /// Requests waiting on an answer, per tab; each token is WebKit's decision handler.
     let permissionQueue = PermissionQueue<@MainActor (WKPermissionDecision) -> Void>()
+    /// The red capsule in the address field while the page in front uses the camera or microphone.
+    lazy var captureCapsule: CaptureCapsule = makeCaptureCapsule()
     /// The frosted bar asking about the selected tab's waiting request.
     lazy var permissionBar: PermissionBarHost = {
         let bar = PermissionBarHost(in: container)
@@ -382,6 +384,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         refreshChrome()
         if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
         showPermissionBar(for: id)   // a request waiting on this tab comes back with it
+        updateCaptureCapsule()
     }
 
     func closeTab(_ id: TabID) { closeTabs([id]) }
@@ -452,6 +455,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.updateReloadButton() } } },
             webView.observe(\.themeColor) { wv, _ in MainActor.assumeIsolated { WebsiteColorPainter.paint(wv) } },
+            webView.observe(\.cameraCaptureState) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
+            webView.observe(\.microphoneCaptureState) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
         ]
         if mutedTabs.contains(id) { WebKitExtras.setMuted(true, webView) }   // still muted after sleeping
         audioWatchers[id] = KeyWatcher(webView, key: "_isPlayingAudio") { [weak self] in
@@ -935,7 +940,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let now = Date()
         let candidates: [LightSleep.Tab<TabID>] = tabs.tabs.compactMap { tab in
             guard !tab.isSuspended, let webView = container.webView(for: tab.id) else { return nil }
-            let busy = tab.id == tabs.selectedID || tab.id == floatingTab || webView.isLoading
+            let busy = tab.id == tabs.selectedID || tab.id == floatingTab || webView.isLoading || tab.capture.isLive
                 || WebKitExtras.isPlayingAudio(webView) || WebKitExtras.isPictureInPictureActive(webView)
             return .init(id: tab.id, idle: now.timeIntervalSince(tab.lastSelected), pid: WebKitExtras.processID(webView), busy: busy,
                          releasedThisSpell: lightSlept[tab.id].map { $0 > tab.lastSelected } ?? false)
@@ -950,11 +955,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Memory Saver over its limit: this window's tabs that may sleep, with their page processes
     /// and how long they've been idle. Never the tab in front, your few most recent tabs, the
-    /// floating one, or one playing sound or in Picture in Picture.
+    /// floating one, or one playing sound, in Picture in Picture or using the camera or microphone.
     func memorySaverCandidates() -> [(id: TabID, pid: pid_t, idle: TimeInterval)] {
         let now = Date()
         return tabs.suspendCandidates(now: now, keepRecent: 3, idleAfter: 0).compactMap { id in
             guard id != floatingTab, let webView = container.webView(for: id), let tab = tabs.tabs.first(where: { $0.id == id }),
+                  !tab.capture.isLive,
                   !WebKitExtras.isPlayingAudio(webView), !WebKitExtras.isPictureInPictureActive(webView) else { return nil }
             return (id, WebKitExtras.processID(webView), now.timeIntervalSince(tab.lastSelected))
         }
@@ -971,11 +977,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Settings › Tabs › Automatically close tabs (checked each minute, with tab sleeping).
-    /// Tabs playing sound and the floating tab are left open.
+    /// Tabs playing sound or using the camera or microphone, and the floating tab, are left open.
     private func closeUnseenTabs() {
         guard let after = TabAutoClose.after(Prefs.string(Prefs.autoCloseTabs)) else { return }
         closeTabs(tabs.unseenTabs(now: Date(), after: after).filter { id in
             id != floatingTab && !(container.webView(for: id).map(WebKitExtras.isPlayingAudio) ?? false)   // music keeps playing
+                && !(tabs.tabs.first { $0.id == id }?.capture.isLive ?? false)   // and a call stays on
         })
     }
 
@@ -993,8 +1000,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         })
     }
 
+    /// Never a tab using the camera or microphone: sleeping it would end the call.
     private func putToSleep(_ id: TabID, scrollY: Double) {
-        guard tabs.selectedID != id, floatingTab != id, container.webView(for: id) != nil else { return }
+        guard tabs.selectedID != id, floatingTab != id, container.webView(for: id) != nil,
+              tabs.tabs.first(where: { $0.id == id })?.capture.isLive != true else { return }
         tabs.update(id) { $0.scrollY = scrollY }
         tabs.markSuspended([id])
         forgetWebView(id)

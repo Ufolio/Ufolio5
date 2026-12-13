@@ -27,7 +27,7 @@ extension BrowserWindowController {
         case .deny: decisionHandler(.deny)
         case .ask(let undecided):
             let isNew = permissionQueue.enqueue(tab: id.raw, requester: requester, kinds: undecided, token: decisionHandler)
-            refreshTabUI(id)   // its tab shows what's being asked
+            updateCapture(id)   // its tab shows what's being asked
             if isNew, tabs.selectedID == id { showPermissionBar(for: id) }
         }
     }
@@ -41,7 +41,7 @@ extension BrowserWindowController {
         }
         for handler in permissionQueue.resolve(tab: id.raw) { handler(allow ? .grant : .deny) }
         showPermissionBar(for: id)
-        refreshTabUI(id)
+        updateCapture(id)
     }
 
     /// Don't Allow for everything waiting on a tab: its page is going.
@@ -50,7 +50,7 @@ extension BrowserWindowController {
         guard !handlers.isEmpty else { return }
         handlers.forEach { $0(.deny) }
         if tabs.selectedID == id { hidePermissionBar() }
-        refreshTabUI(id)
+        updateCapture(id)
     }
 
     func denyPendingPermissions(in webView: WKWebView) {
@@ -73,6 +73,61 @@ extension BrowserWindowController {
 
     func hidePermissionBar() {
         permissionBar.hide()
+    }
+
+    // MARK: In use
+
+    /// The red capsule in the address field, for the tab in front.
+    func makeCaptureCapsule() -> CaptureCapsule {
+        let capsule = CaptureCapsule()
+        capsule.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([capsule.heightAnchor.constraint(equalToConstant: CaptureCapsule.height), capsule.width])
+        capsule.onClick = { [weak self] capsule in self?.showStopMenu(under: capsule) }
+        return capsule
+    }
+
+    /// What a tab is using or asking for, on its tab and (in front) in the address field.
+    func updateCapture(_ id: TabID) {
+        let webView = container.webView(for: id)
+        let capture = TabCapture.mark(cameraOn: webView.map { $0.cameraCaptureState != .none } ?? false,
+                                      microphoneOn: webView.map { $0.microphoneCaptureState != .none } ?? false,
+                                      asking: permissionQueue.current(tab: id.raw)?.1 ?? [])
+        if tabs.tabs.first(where: { $0.id == id })?.capture != capture {
+            tabs.update(id) { $0.capture = capture }
+            refreshTabUI(id)
+        }
+        if tabs.selectedID == id { captureCapsule.show(capture) }
+    }
+
+    /// The tab in front changed: the capsule follows it.
+    func updateCaptureCapsule() {
+        captureCapsule.show(tabs.tabs.first { $0.id == tabs.selectedID }?.capture ?? .none)
+    }
+
+    /// The capsule's menu: who is using what, Stop for each, and Always Deny for the site.
+    private func showStopMenu(under capsule: CaptureCapsule) {
+        guard let webView = selectedWebView else { return }
+        let menu = NSMenu()
+        let cameraOn = webView.cameraCaptureState != .none, microphoneOn = webView.microphoneCaptureState != .none
+        if let host = webView.url.flatMap({ PermissionRequester.make(frame: $0, top: nil) })?.frameName {
+            let using = TabCapture.mark(cameraOn: cameraOn, microphoneOn: microphoneOn, asking: []).label?
+                .replacingOccurrences(of: "Using", with: "is using") ?? ""
+            let header = NSMenuItem(title: "\(host) \(using)", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+            menu.addItem(.separator())
+        }
+        if cameraOn { menu.addItem(ActionMenuItem(title: "Stop Camera") { webView.setCameraCaptureState(.none) }) }
+        if microphoneOn { menu.addItem(ActionMenuItem(title: "Stop Microphone") { webView.setMicrophoneCaptureState(.none) }) }
+        if let requester = webView.url.flatMap({ PermissionRequester.make(frame: $0, top: nil) }) {
+            menu.addItem(.separator())
+            menu.addItem(ActionMenuItem(title: "Always Deny for This Site") { [weak self] in
+                for kind in PermissionKind.allCases { self?.permissionStore.set(.deny, kind, for: requester) }
+                webView.setCameraCaptureState(.none)
+                webView.setMicrophoneCaptureState(.none)
+            })
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: capsule.bounds.height + 4), in: capsule)
     }
 
     /// A security origin as a URL (WebKit gives the asking frame's origin, not its address).

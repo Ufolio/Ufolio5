@@ -112,3 +112,29 @@ func registerSitePermissionTests() {
         expect(queue.drain(tab: tab).isEmpty, "draining twice answers nothing twice")
     }
 }
+
+func registerTabCaptureTests() {
+    test("tabs: a live camera or microphone outranks a waiting question") {
+        expect(TabCapture.mark(cameraOn: false, microphoneOn: false, asking: []) == .none, "nothing")
+        expect(TabCapture.mark(cameraOn: false, microphoneOn: false, asking: [.microphone]) == .asking(camera: false), "asking for the mic")
+        expect(TabCapture.mark(cameraOn: false, microphoneOn: false, asking: [.camera, .microphone]) == .asking(camera: true), "asking for both shows the camera")
+        expect(TabCapture.mark(cameraOn: true, microphoneOn: false, asking: [.camera]) == .camera, "camera beats asking")
+        expect(TabCapture.mark(cameraOn: false, microphoneOn: true, asking: []) == .microphone, "microphone")
+        expect(TabCapture.mark(cameraOn: true, microphoneOn: true, asking: []) == .cameraAndMicrophone, "both")
+    }
+    test("tabs: only live capture keeps a tab awake") {
+        expect(TabCapture.camera.isLive && TabCapture.microphone.isLive && TabCapture.cameraAndMicrophone.isLive, "live")
+        expect(!TabCapture.asking(camera: true).isLive && !TabCapture.none.isLive, "not live")
+    }
+}
+
+func registerTabCaptureSavingTests() {
+    test("tabs: capture isn't saved") {
+        var tab = TabState(id: TabID(), url: URL(string: "https://meet.example.com"), title: "Call",
+                           lastSelected: Date(), isSuspended: false)
+        tab.capture = .camera
+        let back = try? JSONDecoder().decode(TabState.self, from: JSONEncoder().encode(tab))
+        expect(back?.capture == TabCapture.none, "a reopened tab isn't using the camera")
+        expect(back?.title == "Call", "the rest is kept")
+    }
+}

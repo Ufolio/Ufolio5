@@ -8,6 +8,47 @@ struct TabID: Hashable, Codable {
 /// Whether a tab is making sound, for the speaker on its tab.
 enum TabAudio: String, Codable { case silent, playing, muted }
 
+/// Whether a tab is using the camera or microphone, or waiting for you to say whether it may:
+/// the mark on its tab (it takes the speaker's place).
+enum TabCapture: Equatable {
+    /// `camera`: the question waiting is about the camera (perhaps the microphone too).
+    case none, asking(camera: Bool), camera, microphone, cameraAndMicrophone
+
+    /// A live camera or microphone outranks a question still waiting.
+    static func mark(cameraOn: Bool, microphoneOn: Bool, asking: Set<PermissionKind>) -> TabCapture {
+        switch (cameraOn, microphoneOn) {
+        case (true, true): .cameraAndMicrophone
+        case (true, false): .camera
+        case (false, true): .microphone
+        case (false, false): asking.isEmpty ? .none : .asking(camera: asking.contains(.camera))
+        }
+    }
+
+    /// The mark's symbol: filled while in use, outlined while asking.
+    var symbol: String? {
+        switch self {
+        case .none: nil
+        case .asking(let camera): camera ? "video" : "mic"
+        case .camera, .cameraAndMicrophone: "video.fill"
+        case .microphone: "mic.fill"
+        }
+    }
+
+    /// What VoiceOver and the tooltip say.
+    var label: String? {
+        switch self {
+        case .none: nil
+        case .asking(let camera): camera ? "Asking to use your camera" : "Asking to use your microphone"
+        case .camera: "Using your camera"
+        case .microphone: "Using your microphone"
+        case .cameraAndMicrophone: "Using your camera and microphone"
+        }
+    }
+
+    /// In use: the tab never sleeps or closes by itself (it would cut off a call).
+    var isLive: Bool { self == .camera || self == .microphone || self == .cameraAndMicrophone }
+}
+
 struct TabState: Codable, Equatable {
     var id: TabID
     var url: URL?
@@ -21,6 +62,12 @@ struct TabState: Codable, Equatable {
     var orbit: OrbitID = OrbitStore.firstID
     /// The pinned page this tab is the pinned tab for, if any.
     var pinnedPage: UUID?
+    /// Using the camera or microphone right now: true of this page only, so never saved.
+    var capture: TabCapture = .none
+
+    private enum CodingKeys: String, CodingKey {
+        case id, url, title, lastSelected, isSuspended, scrollY, audio, orbit, pinnedPage
+    }
 }
 
 /// The tabs of one window, in order, and which one is selected. No views: the window reads it.
