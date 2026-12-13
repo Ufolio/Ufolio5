@@ -113,7 +113,11 @@ private struct Chip: View {
                 rest(nil)
             }
         }
-        .onTapGesture { open(bookmark.url, NSEvent.modifierFlags.contains(.command)) }
+        .onTapGesture {
+            resting?.cancel()   // clicked before the rest: nothing to load ahead now
+            open(bookmark.url, NSEvent.modifierFlags.contains(.command))
+        }
+        .onDisappear { resting?.cancel() }
         .help("\(bookmark.title)\n\(bookmark.url.absoluteString)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(bookmark.title)

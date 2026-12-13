@@ -26,6 +26,7 @@ final class StartPageModel: ObservableObject {
     /// Shown in a window: then history arriving (it loads in the background at launch) fills it in.
     var isShown = false
     private var historyWatch: AnyCancellable?
+    private var favouritesWatch: AnyCancellable?
 
     /// The window's profile: its Favourites and history fill the page.
     let space: ProfileSpace
@@ -36,6 +37,11 @@ final class StartPageModel: ObservableObject {
         historyWatch = space.history.$entries
             .dropFirst()
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown == true { self?.reload() } } }
+        // A Favourite added, renamed or deleted (in the bar above, say) shows at once.
+        favouritesWatch = space.bookmarks.$items
+            .dropFirst()
+            .receive(on: RunLoop.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown == true { self?.reload() } } }
     }
 
@@ -56,7 +62,11 @@ final class StartPageModel: ObservableObject {
     func bumpIcons() { icons += 1 }
 
     func remove(_ site: Site) {
-        if let bookmark = site.bookmark { space.bookmarks.remove(bookmark) } else { space.history.remove(ids: [site.id]) }
+        if let bookmark = site.bookmark { space.bookmarks.remove(bookmark) } else {
+            // The tile stands for the whole site: all its pages go, or the next one takes its place.
+            let host = TileIcons.host(site.url)
+            space.history.remove(ids: Set(space.history.entries.values.filter { TileIcons.host($0.url) == host }.map(\.id)))
+        }
         reload()
     }
 }
