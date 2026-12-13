@@ -98,6 +98,10 @@ final class GlideMenu: NSObject {
         panel.contentView = content
         window.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
+        // The shadow follows the rounded glass, not the panel's square frame: worked out once the
+        // glass is drawn, and again when the glide settles.
+        panel.displayIfNeeded()
+        panel.invalidateShadow()
         glideIn(from: point)
         if parent == nil { watch() }
     }
@@ -108,7 +112,7 @@ final class GlideMenu: NSObject {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Motion.quick
             panel.animator().alphaValue = 1
-        }
+        } completionHandler: { [weak panel] in panel?.invalidateShadow() }
         guard !Motion.reduced, let layer = panel.contentView?.layer else { return }
         let start = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-point.x, -point.y, 0),
                                                             CATransform3DMakeScale(0.9, 0.9, 1)),
@@ -119,7 +123,10 @@ final class GlideMenu: NSObject {
         spring.stiffness = 420
         spring.damping = 30   // settles with a hint of give
         spring.duration = spring.settlingDuration
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak panel = self.panel] in panel?.invalidateShadow() }
         layer.add(spring, forKey: "glide")
+        CATransaction.commit()
     }
 
     /// Closes this menu and its submenu (not the menu it came from).
