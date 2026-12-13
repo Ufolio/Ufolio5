@@ -232,11 +232,17 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         case #selector(NSResponder.moveUp(_:)): move(-1)
         case #selector(NSResponder.cancelOperation(_:)):
             guard isShown else { return false }
-            field?.stringValue = typed
+            show(typed)
             hide()
         default: return false
         }
         return true
+    }
+
+    /// Text put in the field while you type goes through its editor: set any other way, it
+    /// would end the edit.
+    private func show(_ text: String) {
+        if let editor = field?.currentEditor() as? NSTextView { editor.string = text } else { field?.stringValue = text }
     }
 
     private func move(_ delta: Int) {
@@ -245,7 +251,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         if next < -1 { next = items.count - 1 }
         if next >= items.count { next = -1 }
         if next < 0 { table.deselectAll(nil) } else { table.selectRowIndexes([next], byExtendingSelection: false); table.scrollRowToVisible(next) }
-        field?.stringValue = selected?.text ?? typed
+        show(selected?.text ?? typed)
         (field?.currentEditor() as? NSTextView)?.moveToEndOfDocument(nil)
         onPreload(selected.flatMap { AddressInput.resolve($0.text, search: searchURL) })
     }

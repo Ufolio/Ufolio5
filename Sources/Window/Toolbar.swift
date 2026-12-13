@@ -407,7 +407,13 @@ extension BrowserWindowController: NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) { suggestions.update(addressField.stringValue) }
     func controlTextDidEndEditing(_ obj: Notification) { suggestions.hide() }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        suggestions.handle(commandSelector)
+        if suggestions.handle(commandSelector) { return true }
+        // Escape with no list open puts the page's address back, selected, as Safari does.
+        guard commandSelector == #selector(NSResponder.cancelOperation(_:)),
+              textView.string != addressField.fullAddress else { return false }
+        textView.string = addressField.fullAddress
+        textView.selectAll(nil)
+        return true
     }
 }
 
