@@ -38,6 +38,14 @@ struct SavedLogin: Identifiable, Hashable {
 /// Saved passwords, in Ufolio's own encrypted vault (see Vault). Everything here reads or writes
 /// the vault (and older passwords may come from the keychain): call it off the main thread.
 enum PasswordVault {
+    /// The site a login belongs to: a website by its name (any port, https only); a server on
+    /// this Mac by its port too, so one local app's password never goes to another. Nil: never.
+    static func site(host: String, port: Int, secure: Bool) -> String? {
+        let name = ContentBlocker.normalize(host)
+        guard !name.isEmpty else { return nil }
+        guard ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased()) else { return secure ? name : nil }
+        return "\(name):\(port > 0 ? port : (secure ? 443 : 80))"
+    }
     /// Saved logins: the vault's, plus any older ones still in the keychain (which move into the
     /// vault the first time they're used, so macOS asks once per password, and only when needed).
     static func logins(for host: String? = nil) -> [SavedLogin] {

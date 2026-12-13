@@ -219,9 +219,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
 
         // Trust the origin WebKit reports, never anything the page says about itself.
         let origin = message.frameInfo.securityOrigin
-        let host = ContentBlocker.normalize(origin.host)
-        let secure = origin.protocol == "https" || Self.isLocal(origin.host)
-        guard secure, !host.isEmpty else { return }
+        guard let host = PasswordVault.site(host: origin.host, port: origin.port, secure: origin.protocol == "https") else { return }
 
         switch type {
         case "focus":
@@ -247,13 +245,11 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private static func isLocal(_ host: String) -> Bool { ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) }
-
     /// Whether the web view still shows a secure page on `host` (it may have moved on while the
     /// vault was read or Touch ID was up).
     private func stillOn(_ host: String, _ webView: WKWebView) -> Bool {
-        guard let url = webView.url, let current = url.host, ContentBlocker.normalize(current) == host else { return false }
-        return url.scheme == "https" || Self.isLocal(current)
+        guard let url = webView.url, let current = url.host else { return false }
+        return PasswordVault.site(host: current, port: url.port ?? 0, secure: url.scheme == "https") == host
     }
 
     // MARK: Filling in by itself

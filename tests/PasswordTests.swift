@@ -181,6 +181,16 @@ func registerPasswordTests() {
         }
     }
 
+    test("AutoFill: a login on this Mac belongs to its port, not to every local server") {
+        expect(PasswordVault.site(host: "www.Example.com", port: 443, secure: true) == "example.com", "a website by its name")
+        expect(PasswordVault.site(host: "example.com", port: 8443, secure: true) == "example.com", "whatever its port")
+        expect(PasswordVault.site(host: "localhost", port: 3000, secure: false) == "localhost:3000", "this Mac's server on 3000")
+        expect(PasswordVault.site(host: "localhost", port: 3000, secure: false) != PasswordVault.site(host: "localhost", port: 8080, secure: false),
+               "isn't the one on 8080")
+        expect(PasswordVault.site(host: "127.0.0.1", port: 0, secure: false) == "127.0.0.1:80", "no port given: 80")
+        expect(PasswordVault.site(host: "example.com", port: 80, secure: false) == nil, "a website over plain http: never")
+    }
+
     test("Strong passwords: three groups of six, one digit, one capital, no l") {
         var seen = Set<String>()
         for _ in 0..<500 {
