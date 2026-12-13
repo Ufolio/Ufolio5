@@ -72,6 +72,9 @@ enum Prefs {
     static let headStartNotices = "headStartNotices"
     /// The notice when Force Field passes 1,000, 10,000… ads and trackers.
     static let milestoneNotices = "milestoneNotices"
+    /// The Setup Guide has been through on this Mac (Ufolio2's own key: people updating from it
+    /// have seen its guide and don't get this one). Not synced: each Mac is set up on its own.
+    static let hasOnboarded = "hasOnboarded"
     /// Off: with tabs along the top, the tab bar shows only once there are two tabs.
     static let alwaysShowTabBar = "alwaysShowTabBar"
     /// Compact Mode (tabs along the top): the toolbar and tabs step aside until the pointer
@@ -107,7 +110,7 @@ enum Prefs {
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
         tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, memoryLimitGB: 0.0, performanceMode: PerformanceMode.cruise.rawValue, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
-        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, appearance: "automatic", useMacAccent: false, headStartNotices: true, milestoneNotices: true, alwaysShowTabBar: false, compactMode: false,
+        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, appearance: "automatic", useMacAccent: false, headStartNotices: true, milestoneNotices: true, hasOnboarded: false, alwaysShowTabBar: false, compactMode: false,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,

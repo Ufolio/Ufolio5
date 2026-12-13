@@ -20,6 +20,9 @@ struct GeneralPane: View {
                         Button("Set Default…") { DefaultBrowser.set { isDefault = DefaultBrowser.isDefault } }
                     }
                 }
+                LabeledContent("Bookmarks, search, Force Field and how Ufolio looks, a step at a time.") {
+                    Button("Show Setup Guide…") { SetupGuide.show() }
+                }
             }
             Section {
                 Picker("Ufolio opens with", selection: $opensWith) {

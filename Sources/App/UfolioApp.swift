@@ -78,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ExtensionEvents.launch()
         let restored = restoreLastSession()
         if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
+        SetupGuide.showIfNeeded()   // over the first window, the first time Ufolio opens
         keepSessionSaved()
         CacheWarmer.warmAtLaunch()   // Head Start: Favourites and most-visited sites into the cache
     }
