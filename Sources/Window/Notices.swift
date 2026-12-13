@@ -165,7 +165,7 @@ private struct NoticeCard: View {
                     .background(Circle().fill(Color.primary.opacity(hoveringClose ? 0.14 : 0.07)))
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pop)
             .onHover { hoveringClose = $0 }
             .help("Dismiss")
             .accessibilityLabel("Dismiss")
@@ -239,7 +239,7 @@ private struct NoticeButtonStyle: ButtonStyle {
             .background(Capsule().fill(prominent ? Color(nsColor: Brand.accent).opacity(hovering ? 0.88 : 1)
                                                  : Color.primary.opacity(hovering ? 0.14 : 0.08)))
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+            .animation(Motion.hover, value: configuration.isPressed)
             .onHover { hovering = $0 }
     }
 }

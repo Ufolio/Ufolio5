@@ -103,7 +103,7 @@ extension BrowserWindowController: NSToolbarDelegate {
                 let holder = NSView()
                 holder.addSubview(addressField)
                 // Focus: a soft accent ring round the whole capsule, not a box round the text.
-                let ring = FocusRing(cornerRadius: 17)
+                let ring = FocusRing()
                 ring.translatesAutoresizingMaskIntoConstraints = false
                 holder.addSubview(ring)
                 addressField.onEditingChange = { [weak self, weak ring] editing in
@@ -115,18 +115,18 @@ extension BrowserWindowController: NSToolbarDelegate {
                 holder.addSubview(reloadButton)
                 let glass = NSGlassEffectView()
                 glass.contentView = holder
-                glass.cornerRadius = 17
+                glass.cornerRadius = Design.Radius.capsule(Design.Size.addressHeight)
                 NSLayoutConstraint.activate([
                     // Balanced: as much room on the left as the reload button takes on the right,
                     // so the site's name stays centred in the capsule.
                     addressField.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 36),
                     addressField.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -4),
-                    reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -8),
+                    reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -Design.Space.s),
                     reloadButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
                     reloadButton.widthAnchor.constraint(equalToConstant: 24),
-                    reloadButton.heightAnchor.constraint(equalToConstant: 24),
+                    reloadButton.heightAnchor.constraint(equalTo: reloadButton.widthAnchor),
                     addressField.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
-                    glass.heightAnchor.constraint(equalToConstant: 34),
+                    glass.heightAnchor.constraint(equalToConstant: Design.Size.addressHeight),
                     ring.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
                     ring.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
                     ring.topAnchor.constraint(equalTo: holder.topAnchor),
@@ -211,7 +211,7 @@ extension BrowserWindowController: NSToolbarDelegate {
         let magnifier = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)!)
         magnifier.symbolConfiguration = .init(pointSize: 12, weight: .medium)
         magnifier.contentTintColor = .secondaryLabelColor
-        let ring = FocusRing(cornerRadius: 18)
+        let ring = FocusRing()
         reloadButton.removeFromSuperview()
         for v in [magnifier, addressField, reloadButton, ring] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(v) }
         // Plain text in the capsule on every macOS (15's bezel drew a second border inside it).
@@ -224,11 +224,11 @@ extension BrowserWindowController: NSToolbarDelegate {
             self?.updateReloadButton()
         }
         NSLayoutConstraint.activate([
-            magnifier.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 12),
+            magnifier.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Design.Space.m),
             magnifier.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
-            addressField.leadingAnchor.constraint(equalTo: magnifier.trailingAnchor, constant: 6),
+            addressField.leadingAnchor.constraint(equalTo: magnifier.trailingAnchor, constant: Design.Space.xs),
             addressField.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -2),
-            reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -7),
+            reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -Design.Space.s),
             reloadButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
             reloadButton.widthAnchor.constraint(equalToConstant: 24),
             reloadButton.heightAnchor.constraint(equalToConstant: 24),
@@ -411,23 +411,37 @@ extension BrowserWindowController {
     @objc func selectTabByNumber(_ sender: NSMenuItem) { selectTab(number: sender.tag) }
 }
 
-/// The capsule behind the sidebar's address field: Liquid Glass on macOS 26, a soft fill on 15.
+/// The capsule behind the sidebar's address field: Liquid Glass on macOS 26, the system's field
+/// fill on 15. Round-ended at whatever height the sidebar gives it, like the toolbar's.
 final class AddressCapsule: NSView {
     private var content: NSView?
+    private var radius: CGFloat { Design.Radius.capsule(bounds.height) }
+    override func layout() {
+        super.layout()
+        if #available(macOS 26.0, *), let glass = subviews.first as? NSGlassEffectView { glass.cornerRadius = radius }
+        else { layer?.cornerRadius = radius }
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if #unavailable(macOS 26.0) { updateFill() }
+    }
+    private func updateFill() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor }
+    }
     func setContent(_ view: NSView) {
         content?.removeFromSuperview()
         content = view
         let host: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
-            glass.cornerRadius = 18
+            glass.cornerRadius = radius
             glass.contentView = view
             host = glass
         } else {
             wantsLayer = true
-            layer?.cornerRadius = 18
+            layer?.cornerRadius = radius
             layer?.cornerCurve = .continuous
-            layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.12).cgColor
+            updateFill()
             host = view
         }
         subviews.forEach { $0.removeFromSuperview() }
@@ -445,10 +459,9 @@ extension BrowserWindowController {
 /// the field underneath (it lay on top and took them, so a right-click gave the toolbar's menu
 /// instead of Cut, Copy, Paste and Paste and Go).
 final class FocusRing: NSView {
-    init(cornerRadius: CGFloat) {
+    init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = cornerRadius
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 3
         alphaValue = 0
@@ -457,14 +470,13 @@ final class FocusRing: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    /// Round-ended like the capsule it circles, at whatever height that is.
+    override func layout() { super.layout(); layer?.cornerRadius = Design.Radius.capsule(bounds.height) }
 
     /// Fades in as typing starts and out as it ends, as Safari's does, rather than snapping.
     func show(_ shown: Bool) {
         effectiveAppearance.performAsCurrentDrawingAppearance { layer?.borderColor = Brand.focusRing.cgColor }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
-            animator().alphaValue = shown ? 1 : 0
-        }
+        Motion.animate(Motion.quick) { [self] in animator().alphaValue = shown ? 1 : 0 }
     }
 }
 

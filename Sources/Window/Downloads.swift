@@ -349,7 +349,7 @@ struct DownloadsList: View {
                 Text("Downloads").font(.headline)
                 Spacer()
                 if center.items.contains(where: { $0.state != .running }) {
-                    Button("Clear") { withAnimation(.easeOut(duration: 0.2)) { center.clear() } }
+                    Button("Clear") { withAnimation(Motion.smooth) { center.clear() } }
                         .buttonStyle(.link)
                         .font(.callout)
                 }
@@ -412,7 +412,7 @@ private struct DownloadRow: View {
                 }
             }
             Divider()
-            Button("Remove from List") { withAnimation { DownloadCenter.shared.remove(item) } }
+            Button("Remove from List") { withAnimation(Motion.smooth) { DownloadCenter.shared.remove(item) } }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.name), \(detail)")
@@ -479,7 +479,7 @@ private struct RowButton: View {
                 .frame(width: 24, height: 24)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)

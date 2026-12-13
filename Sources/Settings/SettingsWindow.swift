@@ -398,7 +398,7 @@ struct ChoiceCard: View {
                 .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 2))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

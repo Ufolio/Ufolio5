@@ -130,8 +130,8 @@ final class TabBar: NSView {
                              height: bounds.height)
         let glide = animated && !reduceMotion && window != nil
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = glide ? 0.22 : 0
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.9, 0.3, 1)
+            context.duration = glide ? Motion.standard : 0
+            context.timingFunction = Motion.glide
             context.allowsImplicitAnimation = glide
             for (i, id) in order.enumerated() where id != dragging?.id {
                 guard let b = buttons[id] else { continue }
@@ -226,9 +226,9 @@ final class TabButton: NSView {
 
     private let icon = NSImageView()
     private let title = NSTextField(labelWithString: "")
-    private let close = HoverIconButton(symbol: "xmark", label: "Close Tab", pointSize: 9, weight: .bold, size: 18)
+    private let close = HoverIconButton(symbol: "xmark", label: "Close Tab", pointSize: 9, weight: .bold, size: Design.Size.inlineButton)
     /// At the trailing edge while the tab plays sound (crossed out when muted): click to mute.
-    private let speaker = HoverIconButton(symbol: "speaker.wave.2.fill", label: "Mute Tab", pointSize: 10, weight: .medium, size: 18)
+    private let speaker = HoverIconButton(symbol: "speaker.wave.2.fill", label: "Mute Tab", pointSize: 10, weight: .medium, size: Design.Size.inlineButton)
     private var audio = TabAudio.silent
     /// Asleep to save memory: under the pointer its icon dims and the saucer is parked beside it.
     var isAsleep = false { didSet { if isAsleep != oldValue { updateParked() } } }
@@ -237,7 +237,7 @@ final class TabButton: NSView {
     private var pressAt: NSPoint?
     private var isDragging = false
 
-    private static func font(selected: Bool) -> NSFont { .systemFont(ofSize: 12, weight: selected ? .medium : .regular) }
+    private static func font(selected: Bool) -> NSFont { Design.Font.tab(selected: selected) }
 
     init(id: TabID) {
         self.id = id
@@ -311,7 +311,7 @@ final class TabButton: NSView {
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColours(); needsDisplay = true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 9, yRadius: 9)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Design.Radius.item, yRadius: Design.Radius.item)
         if isSelected {
             NSGraphicsContext.saveGraphicsState()
             if isDark {
@@ -337,11 +337,11 @@ final class TabButton: NSView {
             }
             NSGraphicsContext.restoreGraphicsState()
         } else if isHovered || isDragging {
-            NSColor.labelColor.withAlphaComponent(isDark ? 0.07 : 0.05).setFill()
+            Design.fill(.hover).setFill()
             shape.fill()
         }
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            divider.backgroundColor = NSColor.labelColor.withAlphaComponent(isDark ? 0.16 : 0.13).cgColor
+            divider.backgroundColor = Design.divider.cgColor
         }
     }
 
@@ -428,11 +428,12 @@ final class HoverIconButton: NSView {
     private var hovering = false { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
 
-    init(symbol: String, label: String, pointSize: CGFloat = 13, weight: NSFont.Weight = .medium, size: CGFloat = 28) {
+    init(symbol: String, label: String, pointSize: CGFloat = 13, weight: NSFont.Weight = .medium, size: CGFloat = Design.Size.pointerTarget) {
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
         image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         image.symbolConfiguration = .init(pointSize: pointSize, weight: weight)
         image.contentTintColor = .secondaryLabelColor
+        image.wantsLayer = true   // so a press can dip the symbol
         image.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
         addSubview(image)
         setAccessibilityElement(true)
@@ -455,7 +456,7 @@ final class HoverIconButton: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard hovering || pressed else { return }
-        NSColor.labelColor.withAlphaComponent(pressed ? 0.16 : 0.09).setFill()
+        Design.fill(pressed ? .pressed : .iconHover).setFill()
         NSBezierPath(ovalIn: bounds).fill()
     }
 
@@ -466,9 +467,10 @@ final class HoverIconButton: NSView {
     }
     override func mouseEntered(with event: NSEvent) { hovering = true; image.contentTintColor = .labelColor }
     override func mouseExited(with event: NSEvent) { hovering = false; image.contentTintColor = .secondaryLabelColor }
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    override func mouseDown(with event: NSEvent) { pressed = true; Motion.press(image, down: true) }
     override func mouseUp(with event: NSEvent) {
         pressed = false
+        Motion.press(image, down: false)
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }
     override func accessibilityPerformPress() -> Bool { action(); return true }

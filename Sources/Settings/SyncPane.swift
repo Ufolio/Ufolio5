@@ -20,7 +20,7 @@ struct SyncPane: View {
                             .buttonStyle(.borderedProminent)
                     }
                 }
-                .animation(Motion.reduced ? nil : .smooth(duration: 0.2), value: sync.status)
+                .animation(Motion.smooth, value: sync.status)
             } footer: {
                 if sync.isOn {
                     Button("Turn Off Sync…", role: .destructive) { confirmOff = true }

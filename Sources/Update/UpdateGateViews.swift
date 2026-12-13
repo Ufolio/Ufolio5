@@ -74,7 +74,7 @@ private struct UpdateGateBanner: View {
             Button { gate.bannerClosed = true } label: {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pop)
             .accessibilityLabel("Close")
             .accessibilityHint("Reminds you next time Ufolio opens")
         }

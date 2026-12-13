@@ -44,8 +44,8 @@ struct ForceFieldPanel: View {
         }
         .padding(14)
         .frame(width: 372)
-        .animation(Motion.reduced ? nil : .smooth(duration: 0.26), value: shieldsUp)
-        .animation(Motion.reduced ? nil : .smooth(duration: 0.26), value: showSite)
+        .animation(Motion.smooth, value: shieldsUp)
+        .animation(Motion.smooth, value: showSite)
         .onAppear { stats.rollHours() }
     }
 
@@ -231,7 +231,7 @@ struct ForceFieldPanel: View {
             Button { onSettings() } label: {
                 Image(systemName: "gearshape").font(.system(size: 14))
             }
-            .buttonStyle(.plain).foregroundStyle(.secondary)
+            .buttonStyle(.pop).foregroundStyle(.secondary)
             .help("Force Field Settings")
             .accessibilityLabel("Force Field Settings")
         }

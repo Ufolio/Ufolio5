@@ -77,33 +77,35 @@
 ## Plan
 
 Each stage is built, tested and checked on screen as a test copy, then committed on `v5` (not
-pushed).
+pushed). The order below was agreed with the owner on 13 Dec 2026.
 
-1. **Stage 1, tab layer correctness and scale.**
-   - Sleep state reaches the UI.
-   - The tab bar observes the window once instead of once per button.
-   - Window observer and dictionary teardown.
-   - Bulk "Close Other Tabs".
-   - ⌃Tab and ⇧⌘L.
-2. **Stage 2, design tokens.**
-   - One `Design` namespace for radii (concentric with the window), spacing, fills, type and motion.
-   - Adopt it in toolbar, tab bar and sidebar first: one capsule radius, one hover treatment, one
-     focus treatment.
-   - Every animation goes through `Motion`.
-3. **Stage 3, tabs and address bar refinement.**
-   - The selected tab uses system fills and dynamic colours (no `NSShadow`, no `isDark`), with
-     Increase Contrast support.
-   - The address capsule loses the glass-on-glass on 26.
-   - The macOS 15 fallback uses system fills.
-4. **Stage 4, main-thread work out.**
-   - History sync merge, Library refresh, session encode and favicon decode move off main.
+1. **Tab layer correctness and scale.** Done in 518ed0a.
+2. **Design tokens and motion.** This stage.
+   - `Window/Design.swift` holds radii, sizes, spacing, system fills that grow with Increase
+     Contrast, and fonts.
+   - `Core/Motion.swift` holds the shared SwiftUI motion presets and `.buttonStyle(.pop)`.
+   - Floating panels pop in and fade out, and icon buttons dip when pressed.
+   - Every animation is still under Reduce Motion.
+3. **Notifications and Head Start.**
+   - A modern, near-native notification card at the bottom right, shown for 10 s and held while
+     the pointer is over it.
+   - It pops in and has two buttons, Mute and Turn Off.
+   - Head Start and its notices are checked end to end.
+4. **Force Field redesign**, modern and in Ufolio's branding.
+5. **Speed and memory.**
+   - History sync merge, Library refresh, session encode and favicon decode move off the main
+     thread.
    - Rule fingerprints are cached.
-5. **Stage 5, surfaces.**
-   - Remove hover shadows, glows and the update scrim, in favour of system materials and the glass
-     button styles.
-   - The start page and Library adopt the tokens.
-6. **Stage 6, measurement.** Run `scripts/measure-scroll.sh` and the 250-tab script
-   (`scripts/open-250.sh`) before and after, logged here.
+   - RAM is tuned, with measurements.
+6. **Text**: crisp, smooth fonts in the window and in pages (the Smooth text setting is checked).
+7. **Tabs and address bar polish.**
+   - The selected tab and sidebar row use system fills and dynamic colours, with no `NSShadow` and
+     no `isDark` branches.
+   - The sidebar selection is no longer faint, and the address capsule no longer stacks glass on
+     glass.
+8. **Measurement and final polish.**
+   - Run `scripts/measure-scroll.sh` and the 250-tab script (`scripts/open-250.sh`), logged here.
+   - Remove the remaining hand-made shadows, glows and scrims.
 
 ## Decisions for the owner
 

@@ -205,7 +205,7 @@ private struct LayoutCard: View {
                 Text(choice.label).font(.callout)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .accessibilityLabel(choice.label)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }

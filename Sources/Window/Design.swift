@@ -1,0 +1,166 @@
+import AppKit
+
+/// Ufolio's shared measurements, fills and motion: one value for each role, so a tab, a sidebar
+/// row and a toolbar button look like parts of one Mac app rather than three.
+///
+/// Fills are the system's own where macOS has one (they follow Light, Dark and the window's
+/// material); the few Ufolio needs beyond those grow stronger with Increase Contrast.
+@MainActor
+enum Design {
+    enum Radius {
+        /// Fully round ends for a control this tall (the address field, pill buttons).
+        static func capsule(_ height: CGFloat) -> CGFloat { height / 2 }
+        /// A tab, a sidebar row, a list row's highlight.
+        static let item: CGFloat = 10
+        /// A small card or pop-up list (the address suggestions).
+        static let card: CGFloat = 12
+        /// A floating panel or notice.
+        static let panel: CGFloat = 18
+        /// A site's icon, clipped so square icons sit softly beside text.
+        static let favicon: CGFloat = 3
+    }
+
+    enum Size {
+        /// The address field's capsule in the toolbar.
+        static let addressHeight: CGFloat = 34
+        /// The smallest a button is clickable (Apple's pointer target).
+        static let pointerTarget: CGFloat = 28
+        /// A button inside a field or a tab (reload, close, mute).
+        static let inlineButton: CGFloat = 18
+        static let favicon: CGFloat = 16
+    }
+
+    /// The spacing steps (4-point grid).
+    enum Space {
+        static let xxs: CGFloat = 4
+        static let xs: CGFloat = 6
+        static let s: CGFloat = 8
+        static let m: CGFloat = 12
+        static let l: CGFloat = 16
+        static let xl: CGFloat = 20
+    }
+
+    enum Fill {
+        /// Under the pointer: a row, a tab.
+        case hover
+        /// Under the pointer: a small round icon button (it needs more to show on a small shape).
+        case iconHover
+        /// While the mouse is down.
+        case pressed
+        /// The selected row or tab in a list that isn't using the accent colour.
+        case selected
+    }
+
+    static func fill(_ fill: Fill) -> NSColor {
+        switch fill {
+        case .hover: return .tertiarySystemFill
+        case .iconHover: return .systemFill
+        case .pressed: return NSColor.labelColor.withAlphaComponent(contrast(0.16))
+        case .selected: return NSColor.labelColor.withAlphaComponent(contrast(0.11))
+        }
+    }
+
+    /// The hairline between tabs and under bars.
+    static var divider: NSColor { .separatorColor }
+
+    /// Stronger with Settings › Accessibility › Display › Increase contrast.
+    private static func contrast(_ alpha: CGFloat) -> CGFloat {
+        NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? min(1, alpha * 1.6) : alpha
+    }
+
+    enum Font {
+        /// A tab's title along the top.
+        static func tab(selected: Bool) -> NSFont { .systemFont(ofSize: 12, weight: selected ? .medium : .regular) }
+        /// A row in the sidebar (13 points: the Mac's body size).
+        static func row(selected: Bool) -> NSFont { .systemFont(ofSize: NSFont.systemFontSize, weight: selected ? .medium : .regular) }
+    }
+}
+
+/// Motion that every part of the window shares: short, on Apple's curves, and still when
+/// Reduce Motion is on (the Mac's or Ufolio's own).
+extension Motion {
+    /// Hover, focus and press feedback.
+    static let quick: TimeInterval = 0.15
+    /// Something moving into place: tabs gliding, the sidebar opening.
+    static let standard: TimeInterval = 0.25
+    /// Ufolio's glide: a quick start that settles gently, like the system's own sidebar.
+    @MainActor static let glide = CAMediaTimingFunction(controlPoints: 0.25, 0.9, 0.3, 1)
+
+    /// Runs AppKit changes animated, or straight away when motion is reduced.
+    @MainActor
+    static func animate(_ duration: TimeInterval = standard, timing: CAMediaTimingFunction? = nil,
+                        _ changes: @escaping () -> Void) {
+        let still = reduced   // an animator() outside a group still eases, so "still" is a group of no length
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = still ? 0 : duration
+            context.timingFunction = timing ?? CAMediaTimingFunction(name: .easeInEaseOut)
+            context.allowsImplicitAnimation = !still
+            changes()
+        })
+    }
+
+    /// A floating panel opening (the address suggestions): it fades in while growing from just
+    /// under full size, out of the edge it hangs from, settling with the slightest spring.
+    /// Only the fade with Reduce Motion.
+    @MainActor
+    static func popIn(_ panel: NSWindow) {
+        panel.alphaValue = 0
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = quick
+            panel.animator().alphaValue = 1
+        }
+        guard !reduced, let layer = panel.contentView?.layer else { return }
+        let b = layer.bounds
+        // Scaled about the middle of its top edge (the layer's origin is its bottom-left corner).
+        let shrunk = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-b.midX, -b.maxY, 0),
+                                                             CATransform3DMakeScale(0.97, 0.97, 1)),
+                                         CATransform3DMakeTranslation(b.midX, b.maxY + 4, 0))
+        let pop = CASpringAnimation(keyPath: "transform")
+        pop.fromValue = NSValue(caTransform3D: shrunk)
+        pop.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        pop.stiffness = 520
+        pop.damping = 34   // a touch under critical: it settles with a hint of give
+        pop.duration = pop.settlingDuration
+        layer.add(pop, forKey: "pop")
+    }
+
+    /// A floating panel closing: a quick fade (kept with Reduce Motion: a fade isn't movement),
+    /// then `done` puts it away.
+    @MainActor
+    static func fadeOut(_ panel: NSWindow, then done: @escaping @MainActor @Sendable () -> Void) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.12
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { MainActor.assumeIsolated { done() } })
+    }
+
+    /// A small button pressed: its symbol dips to 88% while the mouse is down and springs back on
+    /// release. Nothing moves with Reduce Motion (the pressed fill still shows).
+    @MainActor
+    static func press(_ view: NSView, down: Bool) {
+        guard !reduced, let layer = view.layer else { return }
+        let b = layer.bounds
+        let dipped = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-b.midX, -b.midY, 0),
+                                                             CATransform3DMakeScale(0.88, 0.88, 1)),
+                                         CATransform3DMakeTranslation(b.midX, b.midY, 0))
+        let now = layer.presentation()?.transform ?? CATransform3DIdentity
+        let animation: CABasicAnimation
+        if down {
+            animation = CABasicAnimation(keyPath: "transform")
+            animation.duration = 0.08
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        } else {
+            let spring = CASpringAnimation(keyPath: "transform")
+            spring.stiffness = 600
+            spring.damping = 26   // springs back with a little bounce
+            spring.duration = spring.settlingDuration
+            animation = spring
+        }
+        animation.fromValue = NSValue(caTransform3D: now)
+        animation.toValue = NSValue(caTransform3D: down ? dipped : CATransform3DIdentity)
+        animation.fillMode = .forwards
+        animation.isRemovedOnCompletion = !down   // held dipped until the mouse comes up
+        layer.add(animation, forKey: "press")
+    }
+}

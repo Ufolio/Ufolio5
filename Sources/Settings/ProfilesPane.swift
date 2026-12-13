@@ -124,7 +124,7 @@ private struct ProfileEditor: View {
                                     .strokeBorder(profile.symbol == symbol ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1.5))
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pop)
                         .accessibilityLabel(Profiles.symbolName(symbol))
                         .accessibilityAddTraits(profile.symbol == symbol ? .isSelected : [])
                     }
@@ -141,7 +141,7 @@ private struct ProfileEditor: View {
                                 .overlay(Circle().strokeBorder(.white.opacity(profile.color == tint ? 0.95 : 0), lineWidth: 2).padding(2))
                                 .contentShape(Circle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pop)
                         .accessibilityLabel(tint.rawValue.capitalized)
                         .accessibilityAddTraits(profile.color == tint ? .isSelected : [])
                     }

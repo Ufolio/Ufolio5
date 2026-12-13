@@ -147,8 +147,8 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         }
         if !show { tabsView.frame = offRight }
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.28
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            context.duration = Motion.standard
+            context.timingFunction = Motion.glide
             library.animator().frame = show ? shown : offLeft
             tabsView.animator().frame = show ? offRight : shown
         }, completionHandler: { MainActor.assumeIsolated { finish() } })
@@ -247,19 +247,19 @@ final class TabRow: NSTableCellView {
         for v in [icon, title, speaker, close, parked] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         textField = title
         imageView = icon
-        title.font = .systemFont(ofSize: 13)
+        title.font = Design.Font.row(selected: false)
         title.textColor = .labelColor
         // A 16-point icon, 8 points before the name, inside the row's rounded highlight.
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + 12),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + Design.Space.m),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 16),
-            icon.heightAnchor.constraint(equalToConstant: 16),
+            icon.widthAnchor.constraint(equalToConstant: Design.Size.favicon),
+            icon.heightAnchor.constraint(equalToConstant: Design.Size.favicon),
             parked.trailingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
             parked.bottomAnchor.constraint(equalTo: icon.bottomAnchor, constant: 4),
             parked.widthAnchor.constraint(equalToConstant: 11),
             parked.heightAnchor.constraint(equalToConstant: 11),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: Design.Space.s),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             speaker.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
             speaker.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -4),
@@ -301,7 +301,7 @@ final class TabRow: NSTableCellView {
         parked.isHidden = !showParked
         icon.alphaValue = showParked ? 0.45 : 1
         setAccessibilityHelp(isAsleep ? "Asleep to save memory" : nil)
-        title.font = .systemFont(ofSize: 13, weight: isSelectedTab ? .semibold : .regular)
+        title.font = Design.Font.row(selected: isSelectedTab)
     }
     override func mouseEntered(with event: NSEvent) {
         hovering = true; update()
@@ -319,7 +319,7 @@ final class TabRow: NSTableCellView {
 /// A tab's row: a soft rounded highlight when selected (a fainter one under the pointer), never
 /// the accent colour, as Safari's tabs in its sidebar.
 final class TabRowView: NSTableRowView {
-    static let inset: CGFloat = 8
+    static let inset = Design.Space.s
     var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
 
     override init(frame: NSRect) {
@@ -339,15 +339,15 @@ final class TabRowView: NSTableRowView {
     }
 
     private var shape: NSBezierPath {
-        NSBezierPath(roundedRect: bounds.insetBy(dx: Self.inset, dy: 0), xRadius: 10, yRadius: 10)
+        NSBezierPath(roundedRect: bounds.insetBy(dx: Self.inset, dy: 0), xRadius: Design.Radius.item, yRadius: Design.Radius.item)
     }
     override func drawSelection(in dirtyRect: NSRect) {
-        NSColor.labelColor.withAlphaComponent(0.11).setFill()
+        Design.fill(.selected).setFill()
         shape.fill()
     }
     override func drawBackground(in dirtyRect: NSRect) {
         guard hovering, !isSelected else { return }
-        NSColor.labelColor.withAlphaComponent(0.05).setFill()
+        Design.fill(.hover).setFill()
         shape.fill()
     }
 }
@@ -382,8 +382,8 @@ final class NewTabRow: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard hovering else { return }
-        NSColor.labelColor.withAlphaComponent(0.05).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: TabRowView.inset, dy: 0), xRadius: 10, yRadius: 10).fill()
+        Design.fill(.hover).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: TabRowView.inset, dy: 0), xRadius: Design.Radius.item, yRadius: Design.Radius.item).fill()
     }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }

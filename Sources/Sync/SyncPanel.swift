@@ -31,8 +31,8 @@ struct SyncPanel: View {
         }
         .padding(14)
         .frame(width: 340)
-        .animation(.smooth(duration: 0.26), value: sync.isOn)
-        .animation(.smooth(duration: 0.26), value: sync.status)
+        .animation(Motion.smooth, value: sync.isOn)
+        .animation(Motion.smooth, value: sync.status)
     }
 
     // MARK: Header
@@ -58,7 +58,7 @@ struct SyncPanel: View {
                         .frame(width: 26, height: 26)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pop)
                 .foregroundStyle(.secondary)
                 .background(Circle().fill(Color.primary.opacity(0.06)))
                 .disabled(sync.status == .syncing)
@@ -240,7 +240,7 @@ struct SyncPanel: View {
             Button(action: onSettings) {
                 Image(systemName: "gearshape").font(.system(size: 14))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pop)
             .help("Sync Settings")
             .accessibilityLabel("Sync Settings")
         }

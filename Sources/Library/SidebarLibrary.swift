@@ -107,7 +107,6 @@ private struct SidebarLibraryRow: View {
 private struct LibrarySwitch: View {
     @Binding var showingHistory: Bool
     @Namespace private var pill
-    private var still: Bool { Motion.reduced }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -124,7 +123,7 @@ private struct LibrarySwitch: View {
     private func side(_ title: String, symbol: String, history: Bool) -> some View {
         let selected = showingHistory == history
         return Button {
-            withAnimation(still ? nil : .spring(response: 0.32, dampingFraction: 0.86)) { showingHistory = history }
+            withAnimation(Motion.spring) { showingHistory = history }
         } label: {
             Label(title, systemImage: symbol)
                 .font(.system(size: 12, weight: selected ? .semibold : .medium))
@@ -137,7 +136,7 @@ private struct LibrarySwitch: View {
                 }
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -163,7 +162,7 @@ struct LibrarySearchField: View {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pop)
                 .help("Clear")
                 .accessibilityLabel("Clear")
             }
@@ -172,7 +171,7 @@ struct LibrarySearchField: View {
         .frame(height: 32)
         .modifier(AddressMaterial())
         .overlay(Capsule().strokeBorder(Color(nsColor: Brand.focusRing), lineWidth: 3).opacity(focused.wrappedValue ? 1 : 0))
-        .animation(.easeOut(duration: 0.15), value: focused.wrappedValue)
+        .animation(Motion.hover, value: focused.wrappedValue)
         .contentShape(Capsule())
         .onTapGesture { focused.wrappedValue = true }
     }

@@ -118,7 +118,7 @@ struct StartPageView: View {
             if ufoDay { UFODaySky(still: still).ignoresSafeArea() } else { Frost(material: .underWindowBackground).ignoresSafeArea() }
         }
         .modifier(NightSky(on: ufoDay))
-        .animation(.smooth(duration: 0.26), value: closed.tabs.count)
+        .animation(Motion.smooth, value: closed.tabs.count)
     }
 
     private var still: Bool { Motion.reduced }
@@ -166,7 +166,7 @@ private struct BlockedSoFar: View {
     var body: some View {
         Text(stats.total == 1 ? "1 ad blocked so far" : "\(stats.total.formatted()) ads blocked so far")
             .contentTransition(.numericText())
-            .animation(.smooth(duration: 0.3), value: stats.total)
+            .animation(Motion.smooth, value: stats.total)
     }
 }
 
@@ -203,7 +203,7 @@ private struct RecentlyClosedSection: View {
             Button { model.space.recentlyClosed.clear() } label: {
                 Label("Clear All", systemImage: "xmark.circle.fill").font(.system(size: 12.5, weight: .medium))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pop)
             .foregroundStyle(.tint)
         } content: {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
@@ -237,9 +237,9 @@ private struct ClosedTabPill: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(hovering ? 0.14 : 0.08)))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(.snappy(duration: 0.16), value: hovering)
+        .animation(Motion.hover, value: hovering)
         .help(tab.url.absoluteString)
         .task(id: tab.url) { TileIcons.shared.load(tab.url) { model.bumpIcons() } }
     }
@@ -269,9 +269,9 @@ private struct SiteTile: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(.spring(response: 0.25, dampingFraction: 0.75), value: hovering)
+        .animation(Motion.spring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
             Divider()
@@ -329,9 +329,9 @@ private struct SuggestionCard: View {
             .offset(y: hovering ? -2 : 0)
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: hovering)
+        .animation(Motion.spring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
             Button("Add to Favourites") { model.space.bookmarks.add(url: site.url, title: site.title); model.reload() }
@@ -397,7 +397,7 @@ private struct OtherMacTabs: View {
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pop)
             }
         }
         .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

@@ -333,7 +333,7 @@ struct LibraryRoot: View {
                             Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)   // a borderless button draws in the accent colour, not grey
+                        .buttonStyle(.pop)   // a borderless button draws in the accent colour, not grey
                         .help("New Folder")
                         .accessibilityLabel("New Folder")
                     }
@@ -368,7 +368,7 @@ private struct BlockedBadge: View {
                     Text(stats.total.formatted())
                         .font(.headline).monospacedDigit()
                         .contentTransition(.numericText())
-                        .animation(Motion.reduced ? nil : .smooth(duration: 0.3), value: stats.total)
+                        .animation(Motion.smooth, value: stats.total)
                     Text("ads and trackers blocked").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -377,7 +377,7 @@ private struct BlockedBadge: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .padding(.horizontal, 10)
         .padding(.bottom, 10)
         .help("Force Field settings")
@@ -706,9 +706,9 @@ private struct BookmarkCard: View {
             .offset(y: hovering ? -2 : 0)
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(Motion.reduced ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: hovering)
+        .animation(Motion.spring, value: hovering)
         .help(mark.url.absoluteString)
         .accessibilityLabel("\(mark.title), \(TileIcons.host(mark.url))")
     }
@@ -1048,7 +1048,7 @@ private struct GlanceCards: View {
                     EmptyView()
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pop)
             .pointerStyle(.link)
             .help("Force Field settings")
         }
@@ -1072,9 +1072,9 @@ private struct TopSite: View {
                 .shadow(color: .black.opacity(hovering ? 0.3 : 0.2), radius: hovering ? 5 : 3, y: hovering ? 3 : 1)
                 .offset(y: hovering ? -2 : 0)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(Motion.reduced ? nil : .spring(response: 0.25, dampingFraction: 0.75), value: hovering)
+        .animation(Motion.spring, value: hovering)
         .pointerStyle(.link)
         .help("Open \(site)")
         .accessibilityLabel(site)

@@ -146,7 +146,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         effect.material = .menu
         effect.state = .active
         effect.wantsLayer = true
-        effect.layer?.cornerRadius = 12
+        effect.layer?.cornerRadius = Design.Radius.card
         effect.layer?.cornerCurve = .continuous
         effect.layer?.masksToBounds = true
         let column = NSTableColumn(identifier: .init("s"))
@@ -223,7 +223,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         case #selector(NSResponder.moveDown(_:)): move(1)
         case #selector(NSResponder.moveUp(_:)): move(-1)
         case #selector(NSResponder.cancelOperation(_:)):
-            guard panel.isVisible else { return false }
+            guard isShown else { return false }
             field?.stringValue = typed
             hide()
         default: return false
@@ -232,7 +232,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     private func move(_ delta: Int) {
-        guard panel.isVisible, !items.isEmpty else { return }
+        guard isShown, !items.isEmpty else { return }
         var next = table.selectedRow + delta
         if next < -1 { next = items.count - 1 }
         if next >= items.count { next = -1 }
@@ -265,14 +265,29 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         // At least wide enough to read (the field in the sidebar is narrow).
         panel.setFrame(NSRect(x: rect.minX, y: rect.minY - height - 6, width: max(rect.width, 460), height: height), display: true)
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+        let appearing = !isShown
+        isShown = true
+        closing += 1   // a fade-out still running mustn't put it away now
         panel.orderFront(nil)
+        if appearing { Motion.popIn(panel) } else { panel.alphaValue = 1 }
     }
+
+    /// Open as far as typing is concerned (it may still be fading out after closing).
+    private var isShown = false
+    private var closing = 0
 
     func hide() {
         fetch?.cancel()
         table.deselectAll(nil)
-        panel.parent?.removeChildWindow(panel)
-        panel.orderOut(nil)
+        guard isShown else { return }
+        isShown = false
+        closing += 1
+        let this = closing
+        Motion.fadeOut(panel) { [weak self] in
+            guard let self, self.closing == this else { return }
+            self.panel.parent?.removeChildWindow(self.panel)
+            self.panel.orderOut(nil)
+        }
     }
 
     // MARK: Table
