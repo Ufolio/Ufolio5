@@ -606,7 +606,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         addressField.fullAddress = webView?.url.map(displayAddress) ?? ""
         backForward?.subitems.first?.isEnabled = webView?.canGoBack ?? false
         backForward?.subitems.last?.isEnabled = webView?.canGoForward ?? false
-        window?.title = webView?.title ?? "Ufolio Browser"
+        // Set only when it changes: each set has AppKit redo the title bar and tell everyone.
+        let title = webView?.title ?? "Ufolio Browser"
+        if window?.title != title { window?.title = title }
         updateReloadButton()
         updateStartPage()
     }

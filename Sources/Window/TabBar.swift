@@ -256,6 +256,8 @@ final class TabButton: NSView {
 
     private let icon = NSImageView()
     private let title = NSTextField(labelWithString: "")
+    private struct TitleMeasure: Equatable { let text: String; let font: NSFont? }
+    private var measured: (key: TitleMeasure, width: CGFloat, height: CGFloat)?
     private let close = HoverIconButton(symbol: "xmark", label: "Close Tab", pointSize: 9, weight: .bold, size: Design.Size.inlineButton)
     /// At the trailing edge while the tab plays sound (crossed out when muted): click to mute.
     private let speaker = HoverIconButton(symbol: "speaker.wave.2.fill", label: "Mute Tab", pointSize: 10, weight: .medium, size: Design.Size.inlineButton)
@@ -416,14 +418,19 @@ final class TabButton: NSView {
         let side: CGFloat = 28
         let room = max(0, bounds.width - side * 2)
         let iconSize: CGFloat = 16, spacing: CGFloat = 6
-        // Measured from the text itself: a label's own size shrinks to its last frame.
-        let natural = ceil(title.attributedStringValue.size().width) + 4
+        // Measured from the text itself (a label's own size shrinks to its last frame), and only
+        // when the text or its weight changed: every tab is laid out again as one opens or closes.
+        let measuring = TitleMeasure(text: title.stringValue, font: title.font)
+        if measured?.key != measuring {
+            measured = (measuring, ceil(title.attributedStringValue.size().width) + 4, ceil(title.intrinsicContentSize.height))
+        }
+        let natural = measured?.width ?? 0
         let textWidth = min(natural, max(0, room - iconSize - spacing))
         let group = iconSize + spacing + textWidth
         let start = side + max(0, (room - group) / 2)
         icon.frame = NSRect(x: start, y: (h - iconSize) / 2, width: iconSize, height: iconSize)
         parked.frame = NSRect(x: start + iconSize - 6, y: (h - iconSize) / 2 - 4, width: 11, height: 11)
-        let textHeight = ceil(title.intrinsicContentSize.height)
+        let textHeight = measured?.height ?? 0
         title.frame = NSRect(x: start + iconSize + spacing, y: (h - textHeight) / 2, width: textWidth, height: textHeight)
     }
 
@@ -488,6 +495,7 @@ final class HoverIconButton: NSView {
 
     init(symbol: String, label: String, pointSize: CGFloat = 13, weight: NSFont.Weight = .medium, size: CGFloat = Design.Size.pointerTarget) {
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        shown = symbol + label
         image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         image.symbolConfiguration = .init(pointSize: pointSize, weight: weight)
         image.contentTintColor = .secondaryLabelColor
@@ -509,7 +517,12 @@ final class HoverIconButton: NSView {
     var tint: NSColor = .secondaryLabelColor { didSet { image.contentTintColor = tint } }
 
     /// A different symbol and name (the address field's reload button becomes Stop while loading).
+    private var shown = ""
+
+    /// Asked for on every page change: the picture is made again only when it changes.
     func setSymbol(_ symbol: String, label: String) {
+        guard symbol + label != shown else { return }
+        shown = symbol + label
         image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         setAccessibilityLabel(label)
         toolTip = label
