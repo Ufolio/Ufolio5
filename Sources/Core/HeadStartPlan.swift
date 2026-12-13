@@ -9,6 +9,9 @@ enum HeadStartPlan {
     /// A site needs about this much use (History's score) before it's worth fetching ahead.
     static let minimumScore = 3.0
 
+    /// A site you visit often: its pages' History scores add up to the minimum.
+    static func visitedOften(scores: [Double]) -> Bool { scores.reduce(0, +) >= minimumScore }
+
     static func warmList(favourites marks: [URL], frequent: [(URL, Double)]) -> [URL] {
         var seen = Set<String>()
         var list: [URL] = []

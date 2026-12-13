@@ -25,6 +25,14 @@ enum HeadStartPicks {
         return HeadStartPlan.warmList(favourites: space.bookmarks.favourites.map(\.url), frequent: frequent)
     }
 
+    /// You visit `url`'s site often, by History.
+    @MainActor static func visitedOften(_ url: URL, space: ProfileSpace) -> Bool {
+        let host = TileIcons.host(url)
+        let now = Date()
+        return HeadStartPlan.visitedOften(scores: space.history.entries.values
+            .filter { TileIcons.host($0.url) == host }.map { $0.score(at: now) })
+    }
+
     @MainActor static func likely(limit: Int = 6, space given: ProfileSpace? = nil) -> [Pick] {
         let space = given ?? .personal
         var visits: [String: Double] = [:]

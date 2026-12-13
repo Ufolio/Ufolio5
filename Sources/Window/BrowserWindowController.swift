@@ -806,13 +806,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         reviewPanel = panel
     }
 
+    /// A page Head Start loaded ahead (the start page's pick, or a Favourite you rested on) just
+    /// opened in an instant: said so, but only for a site you visit often, so the notice is true.
     private func announceHeadStart(_ url: URL) {
-        guard let pick = startPagePick, PageRules.same(url, pick.url) || TileIcons.host(url) == TileIcons.host(pick.url) else { return }
+        let host = TileIcons.host(url)
+        let pick = startPagePick.flatMap { PageRules.same(url, $0.url) || TileIcons.host($0.url) == host ? $0 : nil }
         startPagePick = nil
-        let host = TileIcons.host(pick.url)
-        // Only for a site Ufolio has learnt you visit often, so what the notice says is true.
-        guard pick.frequent, Prefs.bool(Prefs.headStartNotices), HeadStartNotices.recordOpen(host) else { return }
-        showHeadStart(pick.url, name: pick.title.isEmpty ? host : pick.title)
+        guard pick?.frequent ?? HeadStartPicks.visitedOften(url, space: space),
+              Prefs.bool(Prefs.headStartNotices), HeadStartNotices.recordOpen(host) else { return }
+        let favourite = space.bookmarks.favourites.first { TileIcons.host($0.url) == host }?.title
+        let name = [pick?.title, favourite].compactMap { $0 }.first { !$0.isEmpty } ?? host
+        showHeadStart(url, name: name)
     }
 
     private func showHeadStart(_ url: URL, name: String) {

@@ -1,22 +1,22 @@
 import Foundation
 
-/// When the Head Start notice ("… has been preloaded for speed") shows: on every third instant
-/// open of a site you visit often, unless you've muted that site with the notice's Mute button. Settings › Performance ›
+/// When the Head Start notice ("… has been preloaded for speed") shows: on the first instant open
+/// of a site you visit often, then every third, unless you've muted that site with the notice's Mute button. Settings › Performance ›
 /// Head Start notices (or the notice's Turn Off button) stops it everywhere.
 enum HeadStartNotices {
     static let every = 3
     private static let key = "headStartNoticeCounts"
     private static let mutedKey = "headStartNoticeMuted"
 
-    /// Counts one instant open of `site`; true when this one should show the notice (every
-    /// third one, never for a site you've muted). Each site keeps only its place in the count.
+    /// Counts one instant open of `site`; true when this one should show the notice (the first,
+    /// then every third, never for a site you've muted). Each site keeps only its place in the count.
     static func recordOpen(_ site: String, store: UserDefaults = .standard) -> Bool {
         guard !isMuted(site, store: store) else { return false }
         var counts = store.dictionary(forKey: key) as? [String: Int] ?? [:]
         let count = (counts[site] ?? 0) + 1
         counts[site] = count % every
         store.set(counts, forKey: key)
-        return count == every
+        return count == 1
     }
 
     /// The notice's Mute button: never again for this site (other sites carry on).
