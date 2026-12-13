@@ -411,6 +411,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let closing = Set(ids)
         // Closing one side of Split View shows the other.
         let next = tabs.selectionAfterClosing(closing, shown: visibleTabs.map(\.id))
+        let previous = tabs.selectedID
+        let closingSelected = previous.map(closing.contains) ?? false
+        // The tab that takes over is chosen first: closing would otherwise pass the selection to
+        // the next tab in the list, which may be in another Orbit (and pause its music on the way).
+        if closingSelected, let next, !closing.contains(next) { tabs.select(next, now: Date()) }
         for id in ids {
             mutedTabs.remove(id)
             if floatingTab == id { floatingTab = nil }
@@ -425,7 +430,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             forgetTab(id)
             tabs.close(id)
         }
-        if let next, tabs.index(of: next) != nil { select(next) }
+        // A pinned tab closed any way at all (moved to a new window, Shred, closed by its page or an
+        // extension) stays pinned, asleep.
+        if !isPrivate { tabs.ensurePinned(shownOrbit, now: Date()) }
+        if !closingSelected, let previous, tabs.index(of: previous) != nil {
+            // Tabs closed in the background: what you're doing (typing an address, say) carries on.
+            showPages()
+            reloadTabBar()
+        } else if let next, tabs.index(of: next) != nil {
+            select(next)
+            if closingSelected { hideFindBar(); ExtensionEvents.tabActivated(next, previous: nil, in: self) }
+        }
         else if !tabs.tabs.isEmpty { openTab(nil, select: true) }   // this Orbit is empty; others aren't
         else { window?.close() }
         ForgetOnClose.noteChange()
@@ -732,7 +747,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// An extension's page in the Chrome Web Store (its own "Add to Chrome" button doesn't work
     /// outside Chrome): a notice offers to add it to Ufolio there and then.
     private func offerExtension(on webView: WKWebView) {
-        guard !isPrivate, let id = tabID(of: webView), id == tabs.selectedID, let url = webView.url,
+        guard ExtensionStore.isSupported, !isPrivate, let id = tabID(of: webView), id == tabs.selectedID, let url = webView.url,
               let extensionID = WebStoreLink.pageID(url),
               !ExtensionStore.shared.installed.contains(where: { $0.id == extensionID }) else { return }
         let name = (webView.title ?? "").replacingOccurrences(of: " - Chrome Web Store", with: "")
@@ -741,11 +756,20 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                             detail: "Chrome extensions work in Ufolio. Manage them any time in Settings › Extensions."),
                      buttons: [NoticeButton(title: "Add to Ufolio", prominent: true) { [weak self] in
                          Task { @MainActor in
-                             await ExtensionStore.shared.install(fromWebStore: url.absoluteString)
                              let store = ExtensionStore.shared
+                             // Another extension is being added (in Settings): this one waits its turn.
+                             guard !store.isWorking else {
+                                 self?.notices.show(Notice(id: "extension-busy:\(extensionID)", kind: .extensionStore(extensionID),
+                                                           title: "Another extension is being added",
+                                                           detail: "Try again in a moment, once it’s done."))
+                                 return
+                             }
+                             await store.install(fromWebStore: url.absoluteString)
                              let added = store.installed.contains { $0.id == extensionID }
+                             // Not added because you said no to its permissions: not a failure.
+                             let title = added ? "Added to Ufolio" : store.statusIsError ? "Couldn’t add it" : "Not added"
                              self?.notices.show(Notice(id: "extension-done:\(extensionID)", kind: .extensionStore(extensionID),
-                                                       title: added ? "Added to Ufolio" : "Couldn’t add it",
+                                                       title: title,
                                                        detail: store.status ?? (added ? "It’s ready in the toolbar." : "Try again from Settings › Extensions.")))
                          }
                      }],
