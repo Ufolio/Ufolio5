@@ -109,9 +109,15 @@ enum Vault {
     /// The sites with a saved password, if the vault has been read already (never reads it):
     /// for things on the main thread that can do without until it has (look-alike warnings).
     static func loadedHosts() -> [String] {
-        lock.lock(); defer { lock.unlock() }
-        return cache?.logins.map(\.host) ?? []
+        // Asked from the main thread as a page opens: while the vault is busy (being read from
+        // disk, say) the last list answers, rather than the page waiting for it.
+        guard lock.try() else { return lastHosts }
+        defer { lock.unlock() }
+        if let cache { lastHosts = cache.logins.map(\.host) }
+        return lastHosts
     }
+    /// The sites in the vault when last asked (only touched while holding `lock`'s try above).
+    nonisolated(unsafe) private static var lastHosts: [String] = []
 
     private static func loadLocked() -> Contents {
         if let cache { return cache }
