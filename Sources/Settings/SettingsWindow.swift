@@ -44,7 +44,7 @@ final class SettingsModel {
 
 /// The panes, in sidebar order, with what each one is called and how it looks.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, tabs, search, profiles, sync, performance, extensions, forceField, privacy, websites, updates, advanced
+    case general, appearance, tabs, search, profiles, sync, performance, extensions, forceField, privacy, passwords, websites, updates, advanced
     var id: String { rawValue }
 
     var title: String {
@@ -59,6 +59,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: "Extensions"
         case .forceField: "Force Field"
         case .privacy: "Privacy & Security"
+        case .passwords: "Passwords"
         case .websites: "Websites"
         case .updates: "Software Update"
         case .advanced: "Advanced"
@@ -76,6 +77,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: "puzzlepiece.extension.fill"
         case .forceField: "shield.lefthalf.filled"
         case .privacy: "hand.raised.fill"
+        case .passwords: "key.fill"
         case .websites: "globe"
         case .updates: "arrow.down.circle.fill"
         case .advanced: "slider.horizontal.3"
@@ -93,6 +95,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: .orange
         case .forceField: .purple
         case .privacy: .blue
+        case .passwords: .gray
         case .websites: .blue
         }
     }
@@ -100,7 +103,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general, .appearance, .tabs, .search, .profiles, .sync: ""
         case .performance, .extensions: "Browsing"
-        case .forceField, .privacy, .websites: "Protection"
+        case .forceField, .privacy, .passwords, .websites: "Protection"
         case .updates, .advanced: "Ufolio"
         }
     }
@@ -116,6 +119,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: "Add features to Ufolio with Safari and web extensions."
         case .forceField: "Ads, trackers and cookie pop-ups, stopped before they load."
         case .privacy: "Ufolio keeps what you do on one site from following you to the next."
+        case .passwords: "Kept encrypted on this Mac. Save a password once and it fills in from then on, only on its own site."
         case .websites: "Choose which websites can use your camera and microphone."
         case .updates: "Keep Ufolio up to date with the latest features and fixes."
         case .advanced: "Accessibility, style sheets, proxies and tools for web developers."
@@ -134,6 +138,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: "safari web extension add-on"
         case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting"
         case .privacy: "tracking https links redirects amp look-alike fraud javascript website data cookies"
+        case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save"
         case .websites: "camera microphone permissions allow deny websites"
         case .updates: "update version beta channel automatic install download release notes"
         case .advanced: "font size tab highlight style sheet proxies developer inspector"
@@ -205,6 +210,7 @@ struct SettingsRoot: View {
         case .extensions: ExtensionsPane()
         case .forceField: ForceFieldPane()
         case .privacy: PrivacyPane()
+        case .passwords: PasswordsPane()
         case .websites: WebsitesPane()
         case .updates: UpdatesPane()
         case .advanced: AdvancedPane()

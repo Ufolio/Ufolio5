@@ -1,0 +1,299 @@
+import WebKit
+
+/// AutoFill's page script (Ufolio2 0.66.1's, unchanged). It runs in WebKit's isolated "client"
+/// world, in the top-level page only: pages can't see it, call it, or fake its messages. What it
+/// finds goes to AutofillCenter (Window/AutofillCenter.swift) through the "hushAutofill" handler;
+/// values come back as arguments to `window.__hushFill`, never pasted into its source.
+enum AutofillScript {
+    static let handlerName = "hushAutofill"
+
+    /// Any of Settings › Passwords' three switches on: pages get the script.
+    static var isEnabled: Bool {
+        Prefs.bool(Prefs.autofillPasswords) || Prefs.bool(Prefs.autofillCards) || Prefs.bool(Prefs.autofillContact)
+    }
+
+    static let script = WKUserScript(source: #"""
+    (function () {
+      if (window.__hushAutofillReady) return;
+      window.__hushAutofillReady = true;
+      function post(m) { try { webkit.messageHandlers.hushAutofill.postMessage(m); } catch (e) {} }
+      function visible(el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+      // For filling in by itself (no click from you): only a field you could really see and use.
+      // A page, or a tracker running on it, can add a tiny, see-through or off-screen login box
+      // and read what lands in it; such boxes are never filled without you.
+      // A floating label laid over the field is fine; a box covering the whole field isn't.
+      function smaller(a, b) { return a.width * a.height < b.width * b.height * 0.8; }
+      function onScreen(el) {
+        var r = el.getBoundingClientRect();
+        if (r.width < 24 || r.height < 12) return false;
+        if (r.right <= 0 || r.bottom <= 0 || r.left >= document.documentElement.scrollWidth || r.top + window.scrollY >= document.documentElement.scrollHeight) return false;
+        if (typeof el.checkVisibility === 'function' &&
+            !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
+        var cs = getComputedStyle(el);
+        if (parseFloat(cs.opacity) < 0.1 || cs.visibility !== 'visible' || cs.clipPath && cs.clipPath !== 'none') return false;
+        // Something on top of it (a box hidden under the page): the middle of it must be the field.
+        var x = r.left + r.width / 2, y = r.top + r.height / 2;
+        if (x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight) {
+          var top = document.elementFromPoint(x, y);
+          if (top && top !== el && !el.contains(top) && top.control !== el && !(top.closest && top.closest('label')) &&
+              !(top.parentElement && top.parentElement.contains(el) && smaller(top.getBoundingClientRect(), r))) return false;
+        }
+        return true;
+      }
+      function words(el) { return [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('autocomplete')].join(' ').toLowerCase(); }
+      function ac(el) { return (el.getAttribute('autocomplete') || '').toLowerCase().replace(/^section-\S+\s+/, '').replace(/^(shipping|billing)\s+/, '').trim(); }
+      var CONTACT = {'name':1,'given-name':1,'additional-name':1,'family-name':1,'email':1,'tel':1,'tel-national':1,'organization':1,
+                     'street-address':1,'address-line1':1,'address-line2':1,'address-level1':1,'address-level2':1,'postal-code':1,'country':1,'country-name':1};
+      function isTextInput(el) { return el instanceof HTMLInputElement && /^(text|email|tel|search|url)?$/.test((el.getAttribute('type') || '').toLowerCase()); }
+      function scopeOf(el) { return el.form || document; }
+
+      function kindOf(el) {
+        if (el instanceof HTMLSelectElement) { var s = ac(el); return s.indexOf('cc-') === 0 ? 'card' : (CONTACT[s] ? 'contact' : null); }
+        if (!(el instanceof HTMLInputElement)) return null;
+        var t = (el.type || 'text').toLowerCase(), a = ac(el), w = words(el);
+        if (t === 'password') {
+          // Sign-up and change-password forms: offer a strong new password instead.
+          var pwCount = scopeOf(el).querySelectorAll('input[type=password]').length;
+          if (a === 'new-password' || pwCount >= 2 || /new|create|confirm|repeat|sign.?up|register/.test(w)) return 'newpassword';
+          return 'login';
+        }
+        if (a.indexOf('cc-') === 0 || /card.?num|cc.?num|cardnumber|ccnumber|credit.?card/.test(w)) return 'card';
+        if (!isTextInput(el)) return null;
+        if ((a === 'username' || a === 'email' || t === 'email' || /user|login|e.?mail|account/.test(w)) &&
+            scopeOf(el).querySelector('input[type=password]')) return 'login';
+        if (CONTACT[a]) return 'contact';
+        if (t === 'email' || t === 'tel' || /first.?name|last.?name|full.?name|surname|phone|mobile|address|post.?code|zip|city|town/.test(w)) return 'contact';
+        return null;
+      }
+
+      // A sign-in form on the page: Ufolio fills your saved login in straight away (once per
+      // field, only visible empty ones), so it's typed in and waiting for you. Forms that appear
+      // a moment later (web apps, two-step sign-ins) are noticed for the first fifteen seconds.
+      var asked = [];
+      function lookForSignIn() {
+        var pw = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), function (el) {
+          return onScreen(el) && !el.value && kindOf(el) === 'login';
+        })[0];
+        var user = null;
+        if (!pw) {
+          // The first step of a two-step sign-in: just a username or email box.
+          user = Array.prototype.filter.call(document.querySelectorAll('input'), function (el) {
+            return isTextInput(el) && onScreen(el) && !el.value && (/\b(username|webauthn)\b/.test(ac(el)) || (el.type === 'email' && /user|login|sign|account|identifier/.test(words(el))));
+          })[0];
+        }
+        var target = pw || user;
+        if (!target || asked.indexOf(target) !== -1) return;
+        asked.push(target);
+        post({ type: 'signInForm', step: pw ? 'password' : 'username' });
+      }
+      var started = 0;
+      // Only for a site you have a saved login for: Ufolio says so (see autoFillCheck). Busy
+      // pages elsewhere used to be watched for their first fifteen seconds for nothing.
+      window.__hushWatchSignIn = function () {
+        if (started) return;
+        started = Date.now();
+        watchForSignIn();
+      };
+      function watchForSignIn() {
+        lookForSignIn();
+        var timer = null;
+        var observer = new MutationObserver(function () {
+          if (Date.now() - started > 15000) { observer.disconnect(); return; }
+          if (!timer) timer = setTimeout(function () { timer = null; lookForSignIn(); }, 300);
+        });
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        setTimeout(function () { observer.disconnect(); }, 15000);
+      }
+      // Asks once whether this site has a saved login (cheap), and only then starts watching.
+      if (document.querySelector('input[type=password], input[type=email], input[autocomplete~=username]') || document.forms.length) {
+        post({ type: 'signInCheck' });
+      } else {
+        // No form yet: a sign-in box can still appear (web apps); ask the first time one does,
+        // with a light check a few times early on rather than watching every change.
+        var tries = 0;
+        var poll = setInterval(function () {
+          tries++;
+          if (document.querySelector('input[type=password], input[type=email], input[autocomplete~=username]')) { clearInterval(poll); post({ type: 'signInCheck' }); }
+          else if (tries >= 6) clearInterval(poll);
+        }, 1000);
+      }
+
+      // The same field focused again (the suggestions closing hands focus back to it) once it's
+      // filled in: not offered again (it came back over and over).
+      var lastOffered = null, filling = false;
+      document.addEventListener('focusin', function (e) {
+        if (filling) return;
+        var k = kindOf(e.target);
+        if (!k) return;
+        if (e.target === lastOffered && e.target.value) return;
+        lastOffered = e.target;
+        var r = e.target.getBoundingClientRect();
+        post({ type: 'focus', kind: k, rect: [r.left, r.top, r.width, r.height] });
+      }, true);
+
+      // Offer to save a password when a login form is sent.
+      var lastSent = '';
+      function capture(scope) {
+        var pws = Array.prototype.filter.call((scope || document).querySelectorAll('input[type=password]'), function (p) { return p.value; });
+        if (!pws.length) return;
+        var pw = pws[pws.length - 1];
+        var form = pw.form || document;
+        var users = Array.prototype.filter.call(form.querySelectorAll('input'), function (i) {
+          return i !== pw && isTextInput(i) && i.value && (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING);
+        });
+        var hinted = form.querySelector('input[autocomplete~="username"], input[name="identifier"], input[name="username"], input[type="email"]');
+        var user = users.length ? users[users.length - 1].value : (hinted && hinted !== pw ? hinted.value || '' : '');
+        var key = user + '\u0000' + pw.value;
+        if (key === lastSent) return;
+        lastSent = key;
+        post({ type: 'submit', username: user.slice(0, 256), password: pw.value.slice(0, 512) });
+      }
+      document.addEventListener('submit', function (e) { capture(e.target); }, true);
+      document.addEventListener('click', function (e) {
+        var b = e.target && e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
+        if (b) { var f = b.form || b.closest('form') || document; setTimeout(function () { capture(f); }, 0); }
+      }, true);
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && e.target && e.target.type === 'password') capture(e.target.form || document);
+      }, true);
+
+      // Sign-ins that never send a form (web apps that check the password in the background,
+      // and the password step of two-step sign-ins): remember what's typed in a password box,
+      // and offer once the page moves on, the box goes away, or the page closes.
+      var typed = { user: '', pw: '', href: location.href };
+      function userNear(pw) {
+        var scope = pw.form || document;
+        // Two-step sign-ins keep the username in a hidden field for password managers.
+        var hinted = scope.querySelector('input[autocomplete~="username"], input[name="identifier"], input[name="username"], input[type="email"]');
+        if (hinted && hinted !== pw && hinted.value) return hinted.value;
+        var users = Array.prototype.filter.call(scope.querySelectorAll('input'), function (i) {
+          return i !== pw && isTextInput(i) && i.value && (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING);
+        });
+        return users.length ? users[users.length - 1].value : '';
+      }
+      var watch = null;
+      function remember(e) {
+        var t = e.target;
+        if (!(t instanceof HTMLInputElement) || t.type !== 'password' || !t.value) return;
+        typed.pw = t.value; typed.user = userNear(t); typed.href = location.href;
+        // Only watched from the moment a password is typed until it's offered (no timer otherwise).
+        if (!watch) watch = setInterval(check, 700);
+      }
+      document.addEventListener('input', remember, true);
+      document.addEventListener('change', remember, true);
+      function flush() {
+        if (!typed.pw) return;
+        var key = typed.user + '\u0000' + typed.pw;
+        if (key !== lastSent) {
+          lastSent = key;
+          post({ type: 'submit', username: typed.user.slice(0, 256), password: typed.pw.slice(0, 512) });
+        }
+        typed.pw = '';
+        if (watch) { clearInterval(watch); watch = null; }
+      }
+      window.addEventListener('pagehide', flush, true);
+      function check() {
+        if (!typed.pw) { clearInterval(watch); watch = null; return; }
+        var boxes = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), visible);
+        if (location.href !== typed.href || !boxes.length) flush();
+      }
+
+      // Filling, in a way that frameworks like React notice.
+      var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      function put(el, values) {
+        values = [].concat(values).filter(function (v) { return v != null && v !== ''; });
+        if (!el || !values.length) return false;
+        if (el instanceof HTMLSelectElement) {
+          for (var j = 0; j < values.length; j++) {
+            var want = String(values[j]).toLowerCase();
+            for (var i = 0; i < el.options.length; i++) {
+              var o = el.options[i];
+              if (o.value.toLowerCase() === want || o.text.trim().toLowerCase() === want) {
+                el.value = o.value;
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+                return true;
+              }
+            }
+          }
+          return false;
+        }
+        filling = true;   // focusing it to fill it isn't you clicking into it: no suggestions
+        try { el.focus(); } finally { filling = false; }
+        lastOffered = el;
+        setter.call(el, String(values[0]));
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
+      function fields(scope) {
+        return Array.prototype.filter.call(scope.querySelectorAll('input, select'), function (el) {
+          return visible(el) && !el.disabled && !el.readOnly;
+        });
+      }
+      function contactKey(el) {
+        var a = ac(el), w = words(el);
+        if (CONTACT[a]) return a;
+        if (/first.?name|given/.test(w)) return 'given-name';
+        if (/last.?name|surname|family/.test(w)) return 'family-name';
+        if (/full.?name|(^|\s)name(\s|$)/.test(w)) return 'name';
+        if (el.type === 'email' || /e.?mail/.test(w)) return 'email';
+        if (el.type === 'tel' || /phone|mobile|(^|\s)tel/.test(w)) return 'tel';
+        if (/company|organi[sz]ation/.test(w)) return 'organization';
+        if (/address.?(line)?.?2|apartment|suite|flat/.test(w)) return 'address-line2';
+        if (/address|street/.test(w)) return 'address-line1';
+        if (/city|town/.test(w)) return 'address-level2';
+        if (/state|county|province|region/.test(w)) return 'address-level1';
+        if (/zip|post.?code|postal/.test(w)) return 'postal-code';
+        if (/country/.test(w)) return 'country-name';
+        return null;
+      }
+
+      window.__hushFill = function (kind, data) {
+        var active = document.activeElement;
+        var list = fields((active && active.form) || document);
+        if (kind === 'newpassword') {
+          var boxes = list.filter(function (el) { return el.type === 'password' && ac(el) !== 'current-password' && !el.value; });
+          boxes.forEach(function (el) { put(el, data.password); });
+          return boxes.length > 0;
+        }
+        if (kind === 'login') {
+          var pw = list.filter(function (el) { return el.type === 'password'; })[0];
+          var user = list.filter(function (el) { return el.type !== 'password' && kindOf(el) === 'login'; })[0];
+          if (data.auto) {
+            // Filled by itself as the page loads: only boxes you can see that are still empty.
+            pw = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), function (el) {
+              return onScreen(el) && !el.disabled && !el.readOnly && !el.value && kindOf(el) === 'login';
+            })[0] || null;
+            user = Array.prototype.filter.call(document.querySelectorAll('input'), function (el) {
+              return isTextInput(el) && onScreen(el) && !el.disabled && !el.readOnly && !el.value &&
+                (pw ? (kindOf(el) === 'login' && (!pw.form || el.form === pw.form)) : (/\b(username|webauthn)\b/.test(ac(el)) || el.type === 'email'));
+            })[0] || null;
+            if (pw && data.password) put(pw, data.password);
+            if (user && data.username) put(user, data.username);
+            return !!(pw || user);
+          }
+          if (user) put(user, data.username);
+          if (pw) put(pw, data.password);
+          return !!(user || pw);
+        }
+        var filled = 0;
+        list.forEach(function (el) {
+          var values = null;
+          if (kind === 'card') {
+            var a = ac(el), w = words(el);
+            if (a === 'cc-number' || /card.?num|cc.?num|cardnumber|ccnumber/.test(w)) values = data.number;
+            else if (a === 'cc-name' || /name.?on.?card|card.?holder|cc.?name/.test(w)) values = data.name;
+            else if (a === 'cc-exp' || /exp(iry|iration)?.?date|mm.?\/?.?yy/.test(w)) values = data.exp;
+            else if (a === 'cc-exp-month' || /exp.*month|cc.?month/.test(w)) values = [data.month2, data.month, data.monthName];
+            else if (a === 'cc-exp-year' || /exp.*year|cc.?year/.test(w)) values = el.maxLength === 2 ? [data.year2] : [data.year, data.year2];
+          } else {
+            var key = contactKey(el);
+            if (key) values = key === 'country-name' ? [data['country-name'], data['country']] : data[key];
+          }
+          if (values && (el instanceof HTMLSelectElement || !el.value) && put(el, values)) filled++;
+        });
+        return filled > 0;
+      };
+    })();
+    """#, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient)
+}
