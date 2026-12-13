@@ -74,6 +74,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var profileSignature = ""
     /// The profile's Orbits (a private window keeps a single one of its own, in memory).
     lazy var orbitStore: OrbitStore = isPrivate ? OrbitStore(file: nil) : space.orbits
+    /// Camera and microphone answers: a Private window reads its profile's, and keeps its own in memory.
+    lazy var permissionStore: SitePermissionStore = isPrivate ? SitePermissionStore(privateOver: space.permissions) : space.permissions
+    /// Requests waiting on an answer, per tab; each token is WebKit's decision handler.
+    let permissionQueue = PermissionQueue<@MainActor (WKPermissionDecision) -> Void>()
+    /// Who each tab has let use the camera or microphone (for the Stop menu's Always Deny).
+    var permissionGrants = TabGrants()
+    /// The red capsule in the address field while the page in front uses the camera or microphone.
+    lazy var captureCapsule: CaptureCapsule = makeCaptureCapsule()
+    /// The frosted bar asking about the selected tab's waiting request.
+    lazy var permissionBar: PermissionBarHost = {
+        let bar = PermissionBarHost(in: container)
+        bar.onAnswer = { [weak self] allow, remember in
+            guard let self, let id = self.tabs.selectedID else { return }
+            self.answerPermission(tab: id, allow: allow, remember: remember)
+        }
+        return bar
+    }()
     /// The Orbit whose tabs this window shows.
     var currentOrbit = OrbitStore.firstID
     let orbitModel = OrbitSidebarModel()
@@ -370,6 +387,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         reloadTabBar()
         refreshChrome()
         if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
+        showPermissionBar(for: id)   // a request waiting on this tab comes back with it
+        updateCaptureCapsule()
     }
 
     func closeTab(_ id: TabID) { closeTabs([id]) }
@@ -440,6 +459,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.updateReloadButton() } } },
             webView.observe(\.themeColor) { wv, _ in MainActor.assumeIsolated { WebsiteColorPainter.paint(wv) } },
+            webView.observe(\.cameraCaptureState, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
+            webView.observe(\.microphoneCaptureState, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
         ]
         if mutedTabs.contains(id) { WebKitExtras.setMuted(true, webView) }   // still muted after sleeping
         audioWatchers[id] = KeyWatcher(webView, key: "_isPlayingAudio") { [weak self] in
@@ -923,7 +944,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let now = Date()
         let candidates: [LightSleep.Tab<TabID>] = tabs.tabs.compactMap { tab in
             guard !tab.isSuspended, let webView = container.webView(for: tab.id) else { return nil }
-            let busy = tab.id == tabs.selectedID || tab.id == floatingTab || webView.isLoading
+            let busy = tab.id == tabs.selectedID || tab.id == floatingTab || webView.isLoading || tab.capture.isLive
                 || WebKitExtras.isPlayingAudio(webView) || WebKitExtras.isPictureInPictureActive(webView)
             return .init(id: tab.id, idle: now.timeIntervalSince(tab.lastSelected), pid: WebKitExtras.processID(webView), busy: busy,
                          releasedThisSpell: lightSlept[tab.id].map { $0 > tab.lastSelected } ?? false)
@@ -938,11 +959,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Memory Saver over its limit: this window's tabs that may sleep, with their page processes
     /// and how long they've been idle. Never the tab in front, your few most recent tabs, the
-    /// floating one, or one playing sound or in Picture in Picture.
+    /// floating one, or one playing sound, in Picture in Picture or using the camera or microphone.
     func memorySaverCandidates() -> [(id: TabID, pid: pid_t, idle: TimeInterval)] {
         let now = Date()
         return tabs.suspendCandidates(now: now, keepRecent: 3, idleAfter: 0).compactMap { id in
             guard id != floatingTab, let webView = container.webView(for: id), let tab = tabs.tabs.first(where: { $0.id == id }),
+                  !tab.capture.isLive,
                   !WebKitExtras.isPlayingAudio(webView), !WebKitExtras.isPictureInPictureActive(webView) else { return nil }
             return (id, WebKitExtras.processID(webView), now.timeIntervalSince(tab.lastSelected))
         }
@@ -976,11 +998,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         """
 
     /// Settings › Tabs › Automatically close tabs (checked each minute, with tab sleeping).
-    /// Tabs playing sound and the floating tab are left open.
+    /// Tabs playing sound or using the camera or microphone, and the floating tab, are left open.
     private func closeUnseenTabs() {
         guard let after = TabAutoClose.after(Prefs.string(Prefs.autoCloseTabs)) else { return }
         closeTabs(tabs.unseenTabs(now: Date(), after: after).filter { id in
             id != floatingTab && !(container.webView(for: id).map(WebKitExtras.isPlayingAudio) ?? false)   // music keeps playing
+                && !(tabs.tabs.first { $0.id == id }?.capture.isLive ?? false)   // and a call stays on
         })
     }
 
@@ -999,8 +1022,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         })
     }
 
+    /// Never a tab using the camera or microphone: sleeping it would end the call.
     private func putToSleep(_ id: TabID, scrollY: Double) {
-        guard tabs.selectedID != id, floatingTab != id, container.webView(for: id) != nil else { return }
+        guard tabs.selectedID != id, floatingTab != id, container.webView(for: id) != nil,
+              tabs.tabs.first(where: { $0.id == id })?.capture.isLive != true else { return }
         tabs.update(id) { $0.scrollY = scrollY }
         tabs.markSuspended([id])
         forgetWebView(id)
@@ -1017,9 +1042,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Drops what this window kept about a tab's web view, then the web view itself.
     private func forgetWebView(_ id: TabID) {
+        denyPendingPermissions(tab: id)   // it closed or went to sleep: the page that asked is gone
         observations[id] = nil; audioWatchers[id] = nil
         if let webView = container.webView(for: id) { lastCleaned[ObjectIdentifier(webView)] = nil }
         container.remove(id)
+        updateCapture(id)   // the page is gone, so is its camera: no red mark left behind
     }
 
     /// Shows or hides the Favourites bar and lines it up with the toolbar: centred under the
@@ -1061,6 +1088,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        denyAllPendingPermissions()   // WebKit must hear back about every request, even as the window goes
         sleepTimer?.invalidate()
         warmTimer?.invalidate()
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
@@ -1253,6 +1281,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         CacheWarmer.pause()   // the network is yours until this page has loaded
         if let id = tabID(of: webView) { blockCounts[id]?.reset() }
+        denyPendingPermissions(in: webView)   // the page that asked is going
     }
 
     /// WebKit reports each blocked request here: part of WebKit's private navigation-delegate API

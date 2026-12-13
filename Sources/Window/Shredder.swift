@@ -17,6 +17,7 @@ enum Shredder {
     static func shred(site: String, then done: @escaping () -> Void = {}) {
         guard !site.isEmpty else { done(); return }
         letGoOfPagesLoadedAhead()
+        ProfileSpace.forgetPermissions(site: site)   // Shred All keeps them: they're your choices, not a site's data
         remove(where: { $0 == site }) {
             for window in AppDelegate.shared?.allWindows ?? [] {
                 for webView in window.container.webViews.values

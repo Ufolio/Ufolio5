@@ -115,6 +115,8 @@ extension BrowserWindowController: NSToolbarDelegate {
                 reloadButton.removeFromSuperview()
                 reloadButton.translatesAutoresizingMaskIntoConstraints = false
                 holder.addSubview(reloadButton)
+                captureCapsule.removeFromSuperview()
+                holder.addSubview(captureCapsule)
                 let glass = NSGlassEffectView()
                 glass.contentView = holder
                 glass.cornerRadius = Design.Radius.capsule(Design.Size.addressHeight)
@@ -122,7 +124,9 @@ extension BrowserWindowController: NSToolbarDelegate {
                     // Balanced: as much room on the left as the reload button takes on the right,
                     // so the site's name stays centred in the capsule.
                     addressField.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 36),
-                    addressField.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -4),
+                    addressField.trailingAnchor.constraint(equalTo: captureCapsule.leadingAnchor, constant: -4),
+                    captureCapsule.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -2),
+                    captureCapsule.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
                     reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -Design.Space.s),
                     reloadButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
                     reloadButton.widthAnchor.constraint(equalToConstant: 24),
@@ -135,6 +139,22 @@ extension BrowserWindowController: NSToolbarDelegate {
                     ring.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
                 ])
                 shape = glass
+            } else {
+                // macOS 15: the field with the camera and microphone capsule after it.
+                let holder = NSView()
+                addressField.translatesAutoresizingMaskIntoConstraints = false
+                holder.addSubview(addressField)
+                captureCapsule.removeFromSuperview()
+                holder.addSubview(captureCapsule)
+                NSLayoutConstraint.activate([
+                    addressField.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+                    addressField.topAnchor.constraint(equalTo: holder.topAnchor),
+                    addressField.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+                    addressField.trailingAnchor.constraint(equalTo: captureCapsule.leadingAnchor, constant: -4),
+                    captureCapsule.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+                    captureCapsule.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+                ])
+                shape = holder
             }
             addressField.centredWhenResting = true
             suggestions.anchor = shape

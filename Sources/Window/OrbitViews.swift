@@ -101,6 +101,8 @@ final class OrbitSidebarModel: ObservableObject {
         var title: String
         var url: URL?
         var asleep: Bool
+        /// Using the camera or microphone: a red mark on the tile, so a call is never hidden.
+        var capture: TabCapture = .none
     }
     @Published var tiles: [Tile] = []
     @Published var selected: TabID?
@@ -163,6 +165,15 @@ private struct PinnedTile: View {
                 .frame(width: 18, height: 18)
                 .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon))
                 .opacity(tile.asleep && !selected ? 0.75 : 1)
+                .overlay(alignment: .topTrailing) {
+                    if tile.capture.isLive, let symbol = tile.capture.symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(.red)
+                            .offset(x: 7, y: -5)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
                 .frame(maxWidth: .infinity, minHeight: 40)
                 .background(TileMaterial(selected: selected, hovering: hovering))
                 .contentShape(RoundedRectangle(cornerRadius: Design.Radius.item))
@@ -171,6 +182,8 @@ private struct PinnedTile: View {
         .onHover { on in withAnimation(Motion.hover) { hovering = on } }
         .help(tile.title.isEmpty ? (tile.url?.host ?? "Pinned Tab") : tile.title)
         .accessibilityLabel(tile.title.isEmpty ? (tile.url?.host ?? "Pinned Tab") : tile.title)
+        .accessibilityValue(tile.capture.label ?? "")
+        .animation(Motion.spring, value: tile.capture)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

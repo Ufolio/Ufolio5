@@ -171,7 +171,7 @@ private struct NoticeCard: View {
         }
         .padding(Design.Space.l)
         .frame(width: 360, alignment: .leading)
-        .modifier(NoticeSurface(shape: shape))
+        .modifier(GlassSurface(shape: shape))
         // macOS's own close button: in the top corner, there when the pointer is over the card.
         .overlay(alignment: .topLeading) {
             Button(action: onClose) {
@@ -197,20 +197,6 @@ private struct NoticeCard: View {
     }
 }
 
-/// Liquid Glass on macOS 26 (the card floats over the page, the layer glass is meant for); the
-/// frosted material with a hairline edge on 15.
-private struct NoticeSurface: ViewModifier {
-    let shape: RoundedRectangle
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: shape)
-        } else {
-            content
-                .background(shape.fill(.regularMaterial))
-                .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
-        }
-    }
-}
 
 /// Each notice's little illustration, in Ufolio's deep-space tile: the saucer beaming up the site
 /// Head Start preloaded, a little green man celebrating a milestone, the logo with a tick for an

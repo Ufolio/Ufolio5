@@ -225,7 +225,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         guard let row = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs[row] = tab
         (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow)?
-            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, asleep: tab.isSuspended)
+            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended)
     }
 
     func reload(_ tabs: [TabState], selected: TabID?) {
@@ -252,9 +252,10 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: .init("TabRow"), owner: nil) as? TabRow ?? TabRow()
         let tab = tabs[row]
-        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, asleep: tab.isSuspended)
+        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended)
         cell.onClose = { [weak self] in self?.onClose($0) }
         cell.onMute = { [weak self] in self?.onMute($0) }
+        cell.onSelect = { [weak self] in self?.onSelect($0) }
         cell.menuFor = { [weak self] in self?.menuFor($0) }
         return cell
     }
@@ -288,9 +289,11 @@ final class TabRow: NSTableCellView {
     var onClose: (TabID) -> Void = { _ in }
     var menuFor: (TabID) -> NSMenu? = { _ in nil }
     var onMute: (TabID) -> Void = { _ in }
+    var onSelect: (TabID) -> Void = { _ in }
     /// Shown while the tab plays sound (crossed out when muted): click to mute.
     private let speaker = NSButton(image: NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: "Mute Tab")!, target: nil, action: nil)
     private var id: TabID?
+    private var capture = TabCapture.none
     private let title = NSTextField(labelWithString: "")
     private let icon = NSImageView()
     private let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab")!, target: nil, action: nil)
@@ -340,14 +343,24 @@ final class TabRow: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio, asleep: Bool) {
+    func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio, capture: TabCapture, asleep: Bool) {
         self.id = id
+        self.capture = capture
         if isAsleep != asleep { isAsleep = asleep; update() }
-        speaker.isHidden = audio == .silent
-        let muted = audio == .muted
-        speaker.image = NSImage(systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                                accessibilityDescription: muted ? "Unmute Tab" : "Mute Tab")
-        speaker.toolTip = muted ? "Unmute Tab" : "Mute Tab"
+        // The camera or microphone mark takes the speaker's place (red while in use).
+        if let symbol = capture.symbol, let label = capture.label {
+            speaker.isHidden = false
+            speaker.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            speaker.contentTintColor = capture.isLive ? .systemRed : .secondaryLabelColor
+            speaker.toolTip = label
+        } else {
+            speaker.isHidden = audio == .silent
+            let muted = audio == .muted
+            speaker.image = NSImage(systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                    accessibilityDescription: muted ? "Unmute Tab" : "Mute Tab")
+            speaker.contentTintColor = .secondaryLabelColor
+            speaker.toolTip = muted ? "Unmute Tab" : "Mute Tab"
+        }
         let shown = image ?? Favicons.placeholder
         if icon.image !== shown { icon.image = shown }
         guard self.title.stringValue != title else { return }
@@ -380,7 +393,11 @@ final class TabRow: NSTableCellView {
         (superview as? TabRowView)?.hovering = false
     }
     @objc private func closeTab() { if let id { onClose(id) } }
-    @objc private func muteTab() { if let id { onMute(id) } }
+    /// The speaker mutes; a camera or microphone mark brings its tab forward, where it can be stopped.
+    @objc private func muteTab() {
+        guard let id else { return }
+        if capture == .none { onMute(id) } else { onSelect(id) }
+    }
     override func menu(for event: NSEvent) -> NSMenu? { id.flatMap(menuFor) }
 }
 
