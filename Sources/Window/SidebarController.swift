@@ -10,6 +10,8 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     var onClose: (TabID) -> Void = { _ in }
     var onMove: (TabID, Int) -> Void = { _, _ in }
     var onNewTab: () -> Void = {}
+    /// A two-finger swipe across the tabs: +1 for the next Orbit (fingers to the left), -1 for the one before.
+    var onSwipeOrbit: (Int) -> Void = { _ in }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         tableView.makeView(withIdentifier: .init("TabRowView"), owner: nil) as? TabRowView ?? TabRowView()
@@ -40,6 +42,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false   // it starts below the toolbar already
+        scroll.horizontalScrollElasticity = .none   // a sideways swipe changes Orbit instead
         // The pinned tiles, "+ New Tab", the tabs, then the row of Orbits along the bottom.
         let newTab = NewTabRow { [weak self] in self?.onNewTab() }
         let tabs = NSView()
@@ -83,6 +86,42 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         tabs.autoresizingMask = [.width, .height]
         panels.addSubview(tabs)
         view = root
+    }
+
+    // MARK: Swiping between Orbits
+
+    private var swipeMonitor: Any?
+    private var swipeDistance: CGFloat = 0
+    private var swipeDone = false
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard swipeMonitor == nil else { return }
+        swipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            self?.swipe(event) == true ? nil : event
+        }
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
+        if let swipeMonitor { NSEvent.removeMonitor(swipeMonitor) }
+        swipeMonitor = nil
+    }
+
+    /// True when the event was a sideways trackpad swipe over the tabs (and so is used up here).
+    private func swipe(_ event: NSEvent) -> Bool {
+        guard event.window === view.window, event.hasPreciseScrollingDeltas, let tabsView, tabsView.superview != nil,
+              tabsView.bounds.contains(tabsView.convert(event.locationInWindow, from: nil)) else { return false }
+        if event.phase == .began { swipeDistance = 0; swipeDone = false }
+        guard event.momentumPhase.isEmpty, !event.phase.isEmpty else { return swipeDone }   // the glide after it
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        guard swipeDistance != 0 || abs(dx) > abs(dy) * 1.5 else { return false }   // up and down scroll the tabs
+        swipeDistance += event.isDirectionInvertedFromDevice ? dx : -dx   // the way the fingers moved
+        if !swipeDone, abs(swipeDistance) > 50 {
+            swipeDone = true
+            onSwipeOrbit(swipeDistance < 0 ? 1 : -1)
+        }
+        return true
     }
 
     private let addressSlot = NSView()

@@ -29,6 +29,10 @@ extension BrowserWindowController {
         orbitModel.onNewOrbit = { [weak self] in self?.newOrbit(nil) }
         orbitModel.menuForOrbit = { [weak self] in self?.orbitMenu($0) }
         sidebar.setOrbits(orbitModel)
+        sidebar.onSwipeOrbit = { [weak self] offset in   // silent with one Orbit (no beep for a stray swipe)
+            guard let self, orbitStore.inUse else { return }
+            switchOrbit(to: orbitStore.neighbour(of: currentOrbit, offset: offset))
+        }
         if makePinned { tabs.ensurePinned(shownOrbit, now: Date()) }
         // Another window (or Settings) changed the Orbits: catch up once the change has landed.
         orbitWatch = orbitStore.$orbits.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in
