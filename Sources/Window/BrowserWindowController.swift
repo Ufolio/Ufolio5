@@ -748,7 +748,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                                                        title: added ? "Added to Ufolio" : "Couldn’t add it",
                                                        detail: store.status ?? (added ? "It’s ready in the toolbar." : "Try again from Settings › Extensions.")))
                          }
-                     }])
+                     }],
+                     stays: 30)   // long enough to read the store's page first
     }
 
     private func showMilestone(_ milestone: Int) {

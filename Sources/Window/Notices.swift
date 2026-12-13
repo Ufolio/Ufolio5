@@ -19,7 +19,7 @@ final class WindowNotices {
         @Published var shown: Entry?
     }
 
-    static let shownFor: TimeInterval = 10
+    nonisolated static let shownFor: TimeInterval = 10
     private weak var container: NSView?
     private var host: NSView?
     private var hide: DispatchWorkItem?
@@ -30,9 +30,10 @@ final class WindowNotices {
     init(in container: NSView) { self.container = container }
 
     /// Shows `notice` with its `buttons`. `onDismiss` runs if it's closed with its ×.
-    func show(_ notice: Notice, buttons: [NoticeButton] = [], standing isStanding: Bool = false, onDismiss: @escaping () -> Void = {}) {
+    /// A passing notice stays `shownFor`, or `stays` if it asks for longer.
+    func show(_ notice: Notice, buttons: [NoticeButton] = [], standing isStanding: Bool = false, stays: TimeInterval = shownFor, onDismiss: @escaping () -> Void = {}) {
         let entry = Model.Entry(notice: notice, buttons: buttons, onDismiss: onDismiss)
-        if isStanding { standing = entry } else { passing = entry; putAway(after: Self.shownFor) }
+        if isStanding { standing = entry } else { passing = entry; putAway(after: stays) }
         present()
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: notice.title, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
