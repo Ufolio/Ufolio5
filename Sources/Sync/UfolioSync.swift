@@ -149,6 +149,10 @@ final class UfolioSync: ObservableObject {
         await sync()
     }
 
+    /// What removing a Mac asks, in Settings and the Sync panel alike.
+    static func removeTitle(_ device: Device) -> String { "Remove “\(device.name)” from Sync?" }
+    static let removeMessage = "Its open tabs will no longer appear on your other Macs. Bookmarks and history it shared stay. If Ufolio syncs on that Mac again, it comes back."
+
     func forget(_ device: Device) {
         guard !device.isThisMac, let folder = Self.folder else { return }
         try? FileManager.default.removeItem(at: folder.appendingPathComponent(device.id + ".json"))

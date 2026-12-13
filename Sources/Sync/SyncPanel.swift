@@ -12,6 +12,7 @@ struct SyncPanel: View {
     @State private var wrongCode = false
     @State private var turningOn = false
     @State private var confirmingStartOver = false
+    @State private var removing: UfolioSync.Device?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -166,6 +167,11 @@ struct SyncPanel: View {
         }
         .controlSize(.small)
         .padding(.horizontal, 4)
+        .alert(removing.map(UfolioSync.removeTitle) ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { device in
+            Button("Remove", role: .destructive) { sync.forget(device) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text(UfolioSync.removeMessage) }
         .alert("Set up a new Sync?", isPresented: $confirmingStartOver) {
             Button("Set Up New Sync", role: .destructive) { Task { await sync.startOver() } }
             Button("Cancel", role: .cancel) {}
@@ -204,7 +210,7 @@ struct SyncPanel: View {
                     .padding(.horizontal, 12).padding(.bottom, 10)
             } else {
                 ForEach(sync.devices) { device in
-                    DeviceRow(device: device)
+                    DeviceRow(device: device) { removing = device }
                     if device.id != sync.devices.last?.id { Divider().padding(.leading, 50) }
                 }
                 .padding(.bottom, 4)
@@ -307,21 +313,41 @@ private struct SectionTitle: View {
 
 private struct DeviceRow: View {
     let device: UfolioSync.Device
+    /// Asks to remove this Mac (never offered for this one).
+    let onRemove: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: device.laptop ? "laptopcomputer" : "desktopcomputer")
-                .font(.system(size: 17))
-                .foregroundStyle(device.isThisMac ? AnyShapeStyle(.blue) : AnyShapeStyle(.secondary))
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(device.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 10) {
+                Image(systemName: device.laptop ? "laptopcomputer" : "desktopcomputer")
+                    .font(.system(size: 17))
+                    .foregroundStyle(device.isThisMac ? AnyShapeStyle(.blue) : AnyShapeStyle(.secondary))
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(device.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
+            .accessibilityElement(children: .combine)
             Spacer()
+            if !device.isThisMac {
+                // Always shown, not on hover only: easy to find, and reachable by keyboard and VoiceOver.
+                Button(action: onRemove) {
+                    Image(systemName: "minus.circle")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Remove from Sync")
+                .accessibilityLabel("Remove \(device.name) from Sync")
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .accessibilityElement(children: .combine)
+        .contextMenu {
+            if !device.isThisMac { Button("Remove from Sync…", role: .destructive, action: onRemove) }
+        }
     }
 
     private var detail: String {

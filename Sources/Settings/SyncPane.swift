@@ -6,6 +6,7 @@ struct SyncPane: View {
     @State private var typedCode = ""
     @State private var wrongCode = false
     @State private var confirmOff = false
+    @State private var removing: UfolioSync.Device?
 
     var body: some View {
         SettingsPage(pane: .sync) {
@@ -76,6 +77,10 @@ struct SyncPane: View {
                                 .buttonStyle(.link)
                                 .help(tab.url.absoluteString)
                             }
+                            if !device.isThisMac {
+                                Button("Remove from Sync…", role: .destructive) { removing = device }
+                                    .accessibilityLabel("Remove \(device.name) from Sync")
+                            }
                         } label: {
                             // The same tile as every other row here, as System Settings lists your devices.
                             SettingRow(symbol: device.laptop ? "laptopcomputer" : "desktopcomputer", color: .gray,
@@ -83,12 +88,16 @@ struct SyncPane: View {
                                        detail: device.seen.formatted(.relative(presentation: .named))) { EmptyView() }
                         }
                         .contextMenu {
-                            if !device.isThisMac { Button("Remove “\(device.name)”", role: .destructive) { sync.forget(device) } }
+                            if !device.isThisMac { Button("Remove from Sync…", role: .destructive) { removing = device } }
                         }
                     }
                 }
             }
         }
+        .confirmationDialog(removing.map(UfolioSync.removeTitle) ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            presenting: removing) { device in
+            Button("Remove", role: .destructive) { sync.forget(device) }
+        } message: { _ in Text(UfolioSync.removeMessage) }
         .confirmationDialog("Turn off Ufolio Sync?", isPresented: $confirmOff) {
             Button("Turn Off") { sync.turnOff(removeThisMac: false) }
             Button("Turn Off and Remove This Mac", role: .destructive) { sync.turnOff(removeThisMac: true) }
