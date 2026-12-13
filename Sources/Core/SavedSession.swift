@@ -39,9 +39,22 @@ struct SavedSession: Codable, Equatable {
 
     static func load(from file: URL = file) -> SavedSession? { AppPaths.load(SavedSession.self, from: file) }
 
-    func save(to file: URL = Self.file) {
-        guard let data = try? JSONEncoder().encode(self) else { return }
-        do { try data.write(to: file, options: .atomic) }
-        catch { NSLog("Ufolio: the session couldn't be saved: \(error.localizedDescription)") }
+    /// Written in the background, one save after another; `waiting` (when quitting) finishes it
+    /// before returning.
+    func save(to file: URL = Self.file, waiting: Bool = false) {
+        let session = self
+        let work = {
+            do { try JSONEncoder().encode(session).write(to: file, options: .atomic) }
+            catch { NSLog("Ufolio: the session couldn't be saved: \(error.localizedDescription)") }
+        }
+        if waiting { Self.writer.sync(execute: work) } else { Self.writer.async(execute: work) }
     }
+
+    /// Removes the saved session, after any save still being written.
+    static func erase(waiting: Bool = false) {
+        let work: () -> Void = { try? FileManager.default.removeItem(at: file) }
+        if waiting { writer.sync(execute: work) } else { writer.async(execute: work) }
+    }
+
+    private static let writer = DispatchQueue(label: "Ufolio.session", qos: .utility)
 }

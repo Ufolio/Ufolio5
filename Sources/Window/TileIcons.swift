@@ -52,8 +52,13 @@ final class TileIcons {
                 return
             }
             cache.setObject(image, forKey: host as NSString)
-            if let rep = image.representations.first as? NSBitmapImageRep, let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: folder.appendingPathComponent("\(host).png"), options: .atomic)
+            if let drawn = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {   // kept for next launch, written off the main thread
+                let file = folder.appendingPathComponent("\(host).png")
+                Task.detached(priority: .utility) {
+                    guard let png = NSBitmapImageRep(cgImage: drawn).representation(using: .png, properties: [:]) else { return }
+                    do { try png.write(to: file, options: .atomic) }
+                    catch { NSLog("Ufolio: a site icon couldn't be kept: \(error.localizedDescription)") }
+                }
             }
             done()
         }
@@ -106,23 +111,19 @@ final class TileIcons {
         return found.sorted { $0.size > $1.size }.map(\.url)
     }
 
-    /// Downloads one, and redraws it at 128×128 pixels (64 points at 2x).
+    /// Downloads one, and redraws it at 128×128 pixels (64 points at 2x), off the main thread.
     private func download(_ url: URL) async -> NSImage? {
         guard let (data, response) = try? await session.data(from: url), data.count < 2_000_000,
-              (response as? HTTPURLResponse)?.statusCode == 200, let source = NSImage(data: data), source.isValid,
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard let drawn = await Task.detached(priority: .utility, operation: { Self.redraw(data) }).value else { return nil }
+        return NSImage(cgImage: drawn, size: NSSize(width: 64, height: 64))
+    }
+
+    /// A square icon at least 48 pixels across, at 128 × 128; nil for anything else (a banner).
+    nonisolated private static func redraw(_ data: Data) -> CGImage? {
+        guard let source = NSImage(data: data), source.isValid,
               let rep = source.representations.max(by: { $0.pixelsWide < $1.pixelsWide }), rep.pixelsWide >= 48,
-              abs(rep.pixelsWide - rep.pixelsHigh) <= rep.pixelsWide / 10 else { return nil }   // square only: an icon, not a banner
-        let side = 128
-        guard let out = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
-                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: out)
-        NSGraphicsContext.current?.imageInterpolation = .high
-        source.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
-        NSGraphicsContext.restoreGraphicsState()
-        let image = NSImage(size: NSSize(width: 64, height: 64))
-        image.addRepresentation(out)
-        return image
+              abs(rep.pixelsWide - rep.pixelsHigh) <= rep.pixelsWide / 10 else { return nil }
+        return Favicons.draw(source, side: 128)
     }
 }

@@ -625,13 +625,34 @@ enum BuiltInRules: String, CaseIterable {
     /// Named after the rules themselves, so an update that changes them compiles them afresh.
     /// (It used to be a fixed name: WebKit kept serving the first compiled copy, so new and
     /// improved rules from later updates never reached anyone who already had Ufolio.)
+    /// Worked out once per build of Ufolio and remembered, so launching doesn't rebuild every
+    /// rule list just to name it.
     var identifier: String {
         if let known = Self.identifiers[self] { return known }
-        let id = "hush-\(rawValue)-" + Self.fingerprint(json)
+        let id = Self.remembered[rawValue] ?? "hush-\(rawValue)-" + Self.fingerprint(json)
         Self.identifiers[self] = id
+        if Self.remembered[rawValue] != id {
+            Self.remembered[rawValue] = id
+            UserDefaults.standard.set(Self.remembered, forKey: Self.rememberedKey)
+        }
         return id
     }
     private static var identifiers: [BuiltInRules: String] = [:]
+
+    private static let rememberedKey = "builtInRuleNames"
+    /// This build: its version and the moment its program was made, plus any domains left out for
+    /// measuring. A new build (or a test build) starts afresh.
+    private static let build: String = {
+        let info = Bundle.main.infoDictionary
+        let made = Bundle.main.executableURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        return [info?["CFBundleShortVersionString"] as? String, info?["CFBundleVersion"] as? String,
+                made.map { String($0.timeIntervalSince1970) }, measureDropped.sorted().joined(separator: ",")]
+            .map { $0 ?? "" }.joined(separator: "|")
+    }()
+    private static var remembered: [String: String] = {
+        let saved = UserDefaults.standard.dictionary(forKey: rememberedKey) as? [String: String] ?? [:]
+        return saved["build"] == build ? saved : ["build": build]
+    }()
 
     /// A short, stable fingerprint of the rules (FNV-1a; the same on every launch).
     static func fingerprint(_ text: String) -> String {

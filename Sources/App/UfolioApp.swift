@@ -96,11 +96,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openWindow(urls)
             return
         }
-        // A link from another app goes into an empty New Tab rather than leaving one behind, as Safari does.
+        // Several links at once (from Finder, or another app; macOS often hands them over one by
+        // one, a moment apart): the first is shown, the rest go in behind it in their order, the
+        // next few loading ready and the others waiting asleep until you get to them.
+        let now = Date()
+        var burst = linkBurst.flatMap { $0.window === front && now.timeIntervalSince($0.at) < TabSleepPolicy.burstWindow ? $0 : nil }
         var rest = urls[...]
-        if let first = rest.first, ["http", "https"].contains(first.scheme?.lowercased() ?? ""), front.selectedTabIsEmpty { front.go(to: first.absoluteString); rest = rest.dropFirst() }
-        for url in rest { front.openTab(url, select: true) }
+        // A link from another app goes into an empty New Tab rather than leaving one behind, as Safari does.
+        if burst == nil, let first = rest.first, ["http", "https"].contains(first.scheme?.lowercased() ?? ""),
+           front.selectedTabIsEmpty, let shown = front.tabs.selectedID {
+            front.go(to: first.absoluteString)
+            rest = rest.dropFirst()
+            burst = LinkBurst(window: front, last: shown, behind: 0, at: now)
+        }
+        for url in rest {
+            if let b = burst {
+                let id = front.openTab(url, select: false, after: b.last, asleep: b.behind >= TabSleepPolicy.batchAwake)
+                burst = LinkBurst(window: front, last: id, behind: b.behind + 1, at: now)
+            } else {
+                burst = LinkBurst(window: front, last: front.openTab(url, select: true), behind: 0, at: now)
+            }
+        }
+        linkBurst = burst
     }
+
+    /// Links arriving together: the window, the last tab opened, how many are behind the one shown.
+    private struct LinkBurst {
+        weak var window: BrowserWindowController?
+        var last: TabID
+        var behind: Int
+        var at: Date
+    }
+    private var linkBurst: LinkBurst?
 
     /// Picture in Picture when you leave Ufolio (another app, or the window minimised), and back
     /// when you return.
@@ -133,11 +160,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func saveSession() {
+    private func saveSession(waiting: Bool = false) {
         guard launched else { return }
         if Prefs.bool(Prefs.autoShredOnQuit) {
             if savedSession != nil || FileManager.default.fileExists(atPath: SavedSession.file.path) {
-                try? FileManager.default.removeItem(at: SavedSession.file)
+                SavedSession.erase(waiting: waiting)
                 savedSession = nil
             }
             return
@@ -145,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let session = SavedSession(windows: windows.compactMap(\.savedWindow))
         guard session != savedSession else { return }
         savedSession = session
-        session.save()
+        session.save(waiting: waiting)
     }
 
     private func watchLeaving() {
@@ -169,7 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Rollback.launchSucceeded()   // quitting normally isn't a failed launch
         BookmarkStore.shared.saveNow(waiting: true)
         HistoryStore.shared.save(waiting: true)
-        saveSession()
+        saveSession(waiting: true)
         PrivacyLog.shared.saveNow(waiting: true)
         let shred = Prefs.bool(Prefs.autoShredOnQuit), clearCache = Prefs.bool(Prefs.clearCacheOnQuit)
         guard shred || clearCache else { return .terminateNow }

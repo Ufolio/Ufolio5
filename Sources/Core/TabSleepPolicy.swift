@@ -14,6 +14,12 @@ enum TabSleepPolicy {
     /// so opening many links at once doesn't load them all together.
     static func opensAsleep(selected: Bool, liveCount: Int) -> Bool { !selected && liveCount > keepRecent }
 
+    /// Links opened together from another app: behind the one shown, this many load ready and
+    /// the others wait asleep.
+    static let batchAwake = 2
+    /// Links arriving within this many seconds of the last count as opened together.
+    static let burstWindow: TimeInterval = 0.6
+
     static func underPressure(critical: Bool) -> (keepRecent: Int, idleAfter: TimeInterval) {
         (Int(Live.number("sleep.keepAwakeLowMemory", 3, 1...10)), critical ? 0 : Live.number("sleep.idleLowMemory", 120, 0...900))
     }

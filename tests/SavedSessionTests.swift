@@ -14,7 +14,7 @@ func registerSavedSessionTests() {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("session-\(UUID()).json")
         defer { try? FileManager.default.removeItem(at: file) }
         let session = SavedSession(windows: [SavedSession.window(profile: Profiles.personalID, tabs: [(a, "Apple", nil, nil)], selected: 0, frame: "0 0 800 600")!])
-        session.save(to: file)
+        session.save(to: file, waiting: true)
         expect(SavedSession.load(from: file) == session, "round trip")
     }
     test("Orbits: a tab keeps its Orbit and pinned page, and older session files still load") {

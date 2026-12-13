@@ -318,10 +318,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var selectedWebView: WKWebView? { tabs.selectedID.flatMap(webView(for:)) }
 
     @discardableResult
-    func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil) -> TabID {
-        let id = tabs.open(url, after: tabs.selectedID, select: select, now: Date(), orbit: currentOrbit)
+    /// `after` places it (the selected tab by default); `asleep` keeps a background tab from
+    /// loading until it's first selected.
+    func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil, after: TabID? = nil, asleep: Bool = false) -> TabID {
+        let id = tabs.open(url, after: after ?? tabs.selectedID, select: select, now: Date(), orbit: currentOrbit)
         if url != nil, configuration == nil,
-           TabSleepPolicy.opensAsleep(selected: select, liveCount: container.webViews.count) {
+           (asleep && !select) || TabSleepPolicy.opensAsleep(selected: select, liveCount: container.webViews.count) {
             tabs.markSuspended([id])   // loads when first selected
             ExtensionEvents.tabOpened(id, in: self)
             reloadTabBar()
@@ -946,15 +948,32 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// Puts these tabs to sleep now, each keeping its place on the page.
+    /// Puts these tabs to sleep now, each keeping its place on the page. A tab you've typed into
+    /// and not sent (a reply, a form, a search) stays awake, so the words are never lost.
     func sleepNow(_ ids: [TabID]) {
         for id in ids {
             guard let webView = container.webView(for: id) else { tabs.markSuspended([id]); continue }
-            webView.evaluateJavaScript("window.scrollY") { [weak self] y, _ in
-                MainActor.assumeIsolated { self?.putToSleep(id, scrollY: (y as? Double) ?? 0) }
+            webView.evaluateJavaScript(Self.sleepCheck, in: nil, in: .defaultClient) { [weak self] result in
+                MainActor.assumeIsolated {
+                    let answer = (try? result.get()) as? [Any]
+                    if (answer?.last as? Bool) == true { return }   // unsent typing: left awake
+                    self?.putToSleep(id, scrollY: (answer?.first as? Double) ?? 0)
+                }
             }
         }
     }
+
+    /// [scroll position, whether there's typing not yet sent]: a text field changed from what the
+    /// page gave it, or the editor you were writing in. Run apart from the page's own scripts.
+    private static let sleepCheck = """
+        (() => {
+          const fields = document.querySelectorAll('textarea, input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]):not([type=reset]):not([type=range]):not([type=color]):not([type=file])');
+          const changed = [...fields].some(f => f.value !== f.defaultValue);
+          const a = document.activeElement;
+          const writing = !!a && a.isContentEditable && a.textContent.trim().length > 0;
+          return [window.scrollY, changed || writing];
+        })()
+        """
 
     /// Settings › Tabs › Automatically close tabs (checked each minute, with tab sleeping).
     /// Tabs playing sound and the floating tab are left open.
@@ -975,7 +994,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func sleepTabs(keepRecent: Int, idleAfter: TimeInterval) {
         sleepNow(tabs.suspendCandidates(now: Date(), keepRecent: keepRecent, idleAfter: idleAfter).filter { id in
-            container.webView(for: id).map { !WebKitExtras.isPlayingAudio($0) } ?? true   // keep music playing
+            guard id != floatingTab, let webView = container.webView(for: id) else { return id != floatingTab }
+            return !WebKitExtras.isPlayingAudio(webView) && !WebKitExtras.isPictureInPictureActive(webView)   // music and video keep playing
         })
     }
 

@@ -61,7 +61,7 @@ struct SidebarLibraryView: View {
     }
 
     @ViewBuilder private var history: some View {
-        if model.days.isEmpty { Text(model.search.isEmpty ? "No History" : "No Results").foregroundStyle(.secondary) }
+        if model.days.isEmpty && !model.sortingHistory { Text(model.search.isEmpty ? "No History" : "No Results").foregroundStyle(.secondary) }
         ForEach(model.days.prefix(14)) { day in
             Section(day.title) {
                 ForEach(day.entries.prefix(300)) { row($0.title, $0.url) }

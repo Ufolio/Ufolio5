@@ -66,21 +66,32 @@ final class Favicons {
         }
     }
 
-    /// Downloads and shrinks it to 32×32 pixels (16 points at 2x), so hundreds of tabs cost almost nothing.
+    /// Downloads and shrinks it to 32×32 pixels (16 points at 2x), so hundreds of tabs cost almost
+    /// nothing. Decoding and shrinking happen off the main thread.
     private func fetch(_ url: URL) async -> NSImage? {
         guard let (data, response) = try? await session.data(from: url), data.count < 1_000_000,
-              (response as? HTTPURLResponse)?.statusCode == 200, let source = NSImage(data: data), source.isValid else { return nil }
-        let side = 32
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard let small = await Task.detached(priority: .utility, operation: { Self.shrink(data, side: 32) }).value else { return nil }
+        return NSImage(cgImage: small, size: NSSize(width: 16, height: 16))
+    }
+
+    /// The picture drawn into `side` × `side` pixels, or nil if it isn't one.
+    nonisolated static func shrink(_ data: Data, side: Int) -> CGImage? {
+        guard let source = NSImage(data: data), source.isValid else { return nil }
+        return draw(source, side: side)
+    }
+
+    /// Draws a picture into `side` × `side` pixels. Safe off the main thread (its own context).
+    nonisolated static func draw(_ source: NSImage, side: Int) -> CGImage? {
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSGraphicsContext.current?.imageInterpolation = .high
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
         source.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
-        let image = NSImage(size: NSSize(width: 16, height: 16))
-        image.addRepresentation(rep)
-        return image
+        return rep.cgImage
     }
 }

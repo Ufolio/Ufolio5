@@ -123,6 +123,10 @@ final class LibraryModel: ObservableObject {
     @Published var historySelection: Set<String> = []
     @Published private(set) var bookmarks: [Bookmark] = []
     @Published private(set) var days: [Day] = []
+    /// History is being sorted (off the main thread): its "No History" waits until it's known.
+    @Published private(set) var sortingHistory = false
+    /// Counts refreshes, so a slow History sort that's been overtaken is dropped.
+    private var generation = 0
     @Published private(set) var folders: [String] = []
     private var watch: Set<AnyCancellable> = []
     private var pending: DispatchWorkItem?
@@ -157,10 +161,9 @@ final class LibraryModel: ObservableObject {
     func refresh() {
         let store = bookmarkStore
         folders = store.folders
+        generation += 1
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        func matches(_ title: String, _ url: URL) -> Bool {
-            q.isEmpty || title.lowercased().contains(q) || url.absoluteString.lowercased().contains(q)
-        }
+        func matches(_ title: String, _ url: URL) -> Bool { Self.matches(title, url, q) }
         switch place {
         case .favourites, .folder:
             let folder: String? = if case .folder(let name) = place { name } else { nil }
@@ -171,22 +174,43 @@ final class LibraryModel: ObservableObject {
             bookmarks = []
             days = []
         case .history:
+            // Filtering, sorting and grouping up to tens of thousands of pages happens off the
+            // main thread, so typing in the search field never stutters.
             bookmarks = []
-            let since = span.start ?? .distantPast
-            let list = historyStore.entries.values.filter { $0.lastVisit >= since && matches($0.title, $0.url) }.sorted { $0.lastVisit > $1.lastVisit }
-            let calendar = Calendar.current
-            var grouped: [(Date, [HistoryEntry])] = []
-            for entry in list.prefix(5_000) {
-                let day = calendar.startOfDay(for: entry.lastVisit)
-                if grouped.last?.0 == day { grouped[grouped.count - 1].1.append(entry) } else { grouped.append((day, [entry])) }
+            sortingHistory = true
+            let entries = historyStore.entries, since = span.start ?? .distantPast, ticket = generation
+            let trackers = historyStore === HistoryStore.shared ? PrivacyLog.shared.report().trackers : 0
+            Task { [weak self] in
+                let sorted = await Task.detached(priority: .userInitiated) {
+                    var glance = Self.glance(of: entries.values)
+                    glance.trackers = trackers
+                    return (days: Self.days(of: entries, since: since, query: q), glance: glance)
+                }.value
+                guard let self, self.generation == ticket else { return }
+                self.days = sorted.days
+                self.glance = sorted.glance
+                self.sortingHistory = false
             }
-            days = grouped.map { Day(title: Self.dayTitle($0.0), entries: $0.1) }
-            glance = Self.glance(of: historyStore.entries.values)
-            if historyStore === HistoryStore.shared { glance.trackers = PrivacyLog.shared.report().trackers }
         }
     }
 
-    private static func glance(of entries: some Sequence<HistoryEntry>) -> Glance {
+    nonisolated private static func matches(_ title: String, _ url: URL, _ q: String) -> Bool {
+        q.isEmpty || title.lowercased().contains(q) || url.absoluteString.lowercased().contains(q)
+    }
+
+    /// History since a date matching a search, newest first, grouped by day (at most 5,000 pages).
+    nonisolated private static func days(of entries: [String: HistoryEntry], since: Date, query q: String) -> [Day] {
+        let list = entries.values.filter { $0.lastVisit >= since && matches($0.title, $0.url, q) }.sorted { $0.lastVisit > $1.lastVisit }
+        let calendar = Calendar.current
+        var grouped: [(Date, [HistoryEntry])] = []
+        for entry in list.prefix(5_000) {
+            let day = calendar.startOfDay(for: entry.lastVisit)
+            if grouped.last?.0 == day { grouped[grouped.count - 1].1.append(entry) } else { grouped.append((day, [entry])) }
+        }
+        return grouped.map { Day(title: dayTitle($0.0), entries: $0.1) }
+    }
+
+    nonisolated private static func glance(of entries: some Sequence<HistoryEntry>) -> Glance {
         let week = Date(timeIntervalSinceNow: -7 * 86_400)
         var glance = Glance()
         var sites: [String: (page: HistoryEntry, visits: Int)] = [:]
@@ -205,7 +229,7 @@ final class LibraryModel: ObservableObject {
         return glance
     }
 
-    private static func dayTitle(_ day: Date) -> String {
+    nonisolated private static func dayTitle(_ day: Date) -> String {
         let calendar = Calendar.current
         if calendar.isDateInToday(day) { return "Today" }
         if calendar.isDateInYesterday(day) { return "Yesterday" }
@@ -884,7 +908,9 @@ private struct HistoryList: View {
 
     var body: some View {
         Group {
-            if model.days.isEmpty {
+            if model.days.isEmpty && model.sortingHistory {
+                Color.clear   // a moment: History is being sorted
+            } else if model.days.isEmpty {
                 if !model.search.isEmpty {
                     ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Try another word."))
                 } else if model.span != .all {

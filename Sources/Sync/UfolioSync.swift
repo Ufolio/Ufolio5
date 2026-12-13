@@ -255,10 +255,26 @@ final class UfolioSync: ObservableObject {
                 return
             }
             localChanged = false
-            collectHere(joining: !others.isEmpty)
-            SyncEngine.merge(others.values.map(\.file), into: &mine, kinds: kinds)
-            applyHere()
-            collectHere(joining: false)   // what was just put in place counts as this Mac's own now
+            // Going through bookmarks and all of history happens off the main thread, so
+            // browsing never stutters while Sync works.
+            let others = others.values.map(\.file), kinds = kinds
+            var here = takeHere()
+            let merged = await Task.detached(priority: .utility) { [mine] in
+                var file = mine
+                Self.collect(here, into: &file, joining: !others.isEmpty)
+                SyncEngine.merge(others, into: &file, kinds: kinds)
+                let wanted = here.history != nil && file.history != nil ? SyncEngine.history(from: file, now: Date()) : nil
+                return (file: file, history: wanted)
+            }.value
+            guard round == generation, isOn else { return }
+            mine = merged.file
+            applyHere(history: merged.history, ifStill: here.history?.entries)
+            here = takeHere()   // what was just put in place counts as this Mac's own now
+            mine = await Task.detached(priority: .utility) { [mine] in
+                var file = mine
+                Self.collect(here, into: &file, joining: false)
+                return file
+            }.value
             guard round == generation, isOn else { return }
             try await writeMine(to: folder, key: key)
             guard round == generation, isOn else { return }
@@ -360,30 +376,54 @@ final class UfolioSync: ObservableObject {
 
     // MARK: Here ↔ records
 
-    private func collectHere(joining: Bool) {
-        let now = Date()
-        if syncs(.bookmarks) { SyncEngine.collectBookmarks(BookmarkStore.shared.items, into: &mine, now: now, joining: joining) }
-        if syncs(.history), HistoryStore.shared.isLoaded {
-            let store = HistoryStore.shared
-            SyncEngine.collectHistory(store.entries, removals: store.takeRemovals(), restorations: store.takeRestorations(), clearedAt: store.clearedAt, into: &mine, now: now)
+    /// This Mac's bookmarks and history as they are now (to collect away from the main thread).
+    private struct Here: Sendable {
+        struct History: Sendable {
+            var entries: [String: HistoryEntry]
+            var removals: [String: Date]
+            var restorations: [String: Date]
+            var clearedAt: Date?
         }
+        var bookmarks: [Bookmark]?
+        var history: History?
+    }
+
+    /// Takes what's here to collect. Settings are few, so they're collected at once, on the main thread.
+    private func takeHere() -> Here {
         if syncs(.settings) {
             let chosen = mine.settings == nil
                 ? Set(UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?.keys.map { $0 } ?? []) : []
-            SyncEngine.collectSettings(.standard, chosen: chosen, into: &mine, now: now)
+            SyncEngine.collectSettings(.standard, chosen: chosen, into: &mine, now: Date())
+        }
+        let store = HistoryStore.shared
+        return Here(bookmarks: syncs(.bookmarks) ? BookmarkStore.shared.items : nil,
+                    history: syncs(.history) && store.isLoaded
+                        ? .init(entries: store.entries, removals: store.takeRemovals(), restorations: store.takeRestorations(), clearedAt: store.clearedAt)
+                        : nil)
+    }
+
+    nonisolated private static func collect(_ here: Here, into file: inout SyncFile, joining: Bool) {
+        let now = Date()
+        if let bookmarks = here.bookmarks { SyncEngine.collectBookmarks(bookmarks, into: &file, now: now, joining: joining) }
+        if let history = here.history {
+            SyncEngine.collectHistory(history.entries, removals: history.removals, restorations: history.restorations,
+                                      clearedAt: history.clearedAt, into: &file, now: now)
         }
     }
 
-    private func applyHere() {
+    /// Puts what Sync worked out in place. History is replaced only if it hasn't changed while
+    /// Sync was working (a page you visited meanwhile is never lost: the next round has it).
+    private func applyHere(history wanted: [String: HistoryEntry]?, ifStill before: [String: HistoryEntry]?) {
         applying = true
         defer { DispatchQueue.main.async { self.applying = false } }
         if syncs(.bookmarks), mine.bookmarks != nil {
             let wanted = SyncEngine.bookmarks(from: mine, current: BookmarkStore.shared.items)
             if wanted != BookmarkStore.shared.items { BookmarkStore.shared.replaceFromSync(wanted) }
         }
-        if syncs(.history), mine.history != nil, HistoryStore.shared.isLoaded {
-            let wanted = SyncEngine.history(from: mine, now: Date())
-            if wanted != HistoryStore.shared.entries { HistoryStore.shared.replaceFromSync(wanted) }
+        if syncs(.history), let wanted, HistoryStore.shared.isLoaded {
+            let store = HistoryStore.shared
+            if let before, store.entries != before { localChanged = true }   // changed meanwhile: next round
+            else if wanted != store.entries { store.replaceFromSync(wanted) }
         }
         if syncs(.settings) {
             let changes = SyncEngine.settingsToApply(from: mine, defaults: .standard)
