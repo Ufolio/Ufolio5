@@ -58,7 +58,6 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp rules/youtube-ads.js "$APP/Contents/Resources/youtube-ads.js"   # YouTube ad blocking (updates itself, signed)
 cp rules/youtube-shield.js "$APP/Contents/Resources/youtube-shield.js"   # YouTube shield (stops ads being planned; updates itself, signed)
 cp rules/forcefield.json "$APP/Contents/Resources/forcefield.json"   # Force Field rules pack (updates itself, signed)
-cp CHANGELOG.md "$APP/Contents/Resources/CHANGELOG.md"   # shown in What's New and Software Update
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # Free "ad-hoc" signature: needed for Apple Silicon Macs to open the app at all.

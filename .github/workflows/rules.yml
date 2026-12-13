@@ -13,7 +13,7 @@ name: Publish rules
 on:
   push:
     branches: [main]
-    paths: ['rules/**', 'wallpapers/**', 'tests/youtube/**', 'Sources/VideoCodecs.swift', 'Sources/ContentBlocker.swift', '.github/workflows/rules.yml']
+    paths: ['rules/**', 'wallpapers/**', 'tests/youtube/**', 'Sources/Blocker/VideoCodecs.swift', 'Sources/Blocker/ContentBlocker.swift', '.github/workflows/rules.yml']
   workflow_dispatch:
 
 permissions:

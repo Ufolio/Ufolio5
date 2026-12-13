@@ -37,7 +37,7 @@ def build_rig():
 
 def codec_script():
     """VideoCodecs.swift's page script, hiding VP9 and AV1 as on Macs without hardware for them."""
-    src = open(os.path.join(ROOT, "Sources", "VideoCodecs.swift")).read()
+    src = open(os.path.join(ROOT, "Sources", "Blocker", "VideoCodecs.swift")).read()
     body = re.search(r'let source = """\n(.*?)\n        """', src, re.S).group(1)
     body = body.replace("\\(pattern)", "vp9|vp09|av01").replace("\\\\", "\\")
     path = os.path.join(WORK, "codecs.js")
@@ -47,7 +47,7 @@ def codec_script():
 
 def block_rules():
     """Force Field's built-in ad and tracker domains and ad hiding, plus the rules pack's own."""
-    src = open(os.path.join(ROOT, "Sources", "ContentBlocker.swift")).read()
+    src = open(os.path.join(ROOT, "Sources", "Blocker", "ContentBlocker.swift")).read()
 
     def lst(name):
         m = re.search(r"static let " + name + r" = \[(.*?)\n    \]", src, re.S)
