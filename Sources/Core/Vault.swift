@@ -119,7 +119,16 @@ enum Vault {
         // The key can't be read at the moment: leave the vault exactly as it is (and don't remember
         // it as empty), so it opens normally next time. Saving is refused meanwhile.
         if FileManager.default.fileExists(atPath: dataFile.path), key() == nil { return contents }
-        if let sealed = try? Data(contentsOf: dataFile), let key = key(),
+        // Likewise a vault that's there but can't be read just now: only one that reads but won't
+        // open is damaged.
+        var sealed: Data?
+        if FileManager.default.fileExists(atPath: dataFile.path) {
+            do { sealed = try Data(contentsOf: dataFile) } catch {
+                NSLog("Ufolio: the password vault couldn't be read just now (\(error.localizedDescription)); it's left as it is")
+                return contents
+            }
+        }
+        if let sealed, let key = key(),
            let box = try? AES.GCM.SealedBox(combined: sealed),
            let plain = try? AES.GCM.open(box, using: key),
            let decoded = try? JSONDecoder().decode(Contents.self, from: plain) {
@@ -165,9 +174,12 @@ enum Vault {
             NSLog("Ufolio: the password vault couldn't be encrypted (\(error.localizedDescription))")
             return false
         }
+        // Flushed to the disk before it replaces the old one, as the key is.
         let temp = dataFile.appendingPathExtension("tmp")
-        guard FileManager.default.createFile(atPath: temp.path, contents: sealed, attributes: [.posixPermissions: 0o600]) else {
+        guard FileManager.default.createFile(atPath: temp.path, contents: sealed, attributes: [.posixPermissions: 0o600]),
+              (try? FileHandle(forWritingTo: temp)).map({ handle in defer { try? handle.close() }; return (try? handle.synchronize()) != nil }) == true else {
             NSLog("Ufolio: the password vault couldn't be written")
+            try? FileManager.default.removeItem(at: temp)
             return false
         }
         do {

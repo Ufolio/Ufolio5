@@ -153,6 +153,21 @@ func registerPasswordTests() {
         }
     }
 
+    test("Vault: a vault that can't be read just now is left alone, and saving waits") {
+        try withVaultFolder { folder in
+            let sealed = try write066(#"{"logins":[{"host":"example.com","account":"me","password":"pw","modified":0}],"cards":[]}"#, in: folder)
+            let vaultFile = folder.appendingPathComponent("Passwords.vault")
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: vaultFile.path)
+            guard (try? Data(contentsOf: vaultFile)) == nil else { return }   // running as root: can't test this here
+            expect(Vault.read().logins.isEmpty, "nothing to show for now")
+            expect(!PasswordVault.save(host: "other.com", account: "me", password: "x"), "saving is refused")
+            expect(files(in: folder) == ["Passwords.vault", "Vault.key"], "nothing set aside, nothing new")
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: vaultFile.path)
+            expect(try Data(contentsOf: vaultFile) == sealed, "the vault is untouched")
+            expect(Vault.read().logins.map(\.host) == ["example.com"], "opens normally once it can be read")
+        }
+    }
+
     test("Vault: a damaged key is kept aside too, with the vault it opened") {
         try withVaultFolder { folder in
             let sealed = try write066(#"{"logins":[],"cards":[]}"#, in: folder)
