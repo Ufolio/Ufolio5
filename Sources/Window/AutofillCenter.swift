@@ -1,3 +1,4 @@
+import CryptoKit
 import AppKit
 import Contacts
 import LocalAuthentication
@@ -437,7 +438,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
 
     private func offerToSave(username: String, password: String, host: String, in webView: WKWebView) {
         guard !PasswordVault.neverSave.contains(host) else { return }
-        let key = host + "\u{0}" + username + "\u{0}" + password
+        // Remembered as a digest only: the password itself isn't kept once the offer is made.
+        let key = SHA256.hash(data: Data((host + "\u{0}" + username + "\u{0}" + password).utf8)).map { String(format: "%02x", $0) }.joined()
         if let last = lastSaveOffer, last.key == key, Date().timeIntervalSince(last.date) < 60 { return }
         lastSaveOffer = (key, Date())
 
@@ -460,7 +462,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         Self.note("show offer: window=\(webView.window != nil) busy=\(webView.window?.attachedSheet != nil)")
         guard let window = webView.window, window.attachedSheet == nil else { return }
 
-        let who = username.isEmpty ? "" : " for “\(username)”"
+        let who = username.isEmpty ? "" : " for “\(PasswordVault.shownName(username))”"
         let alert = NSAlert()
         alert.messageText = existing == nil ? "Save this password?" : "Update your saved password?"
         alert.informativeText = existing == nil

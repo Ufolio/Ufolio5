@@ -38,6 +38,19 @@ struct SavedLogin: Identifiable, Hashable {
 /// Saved passwords, in Ufolio's own encrypted vault (see Vault). Everything here reads or writes
 /// the vault (and older passwords may come from the keychain): call it off the main thread.
 enum PasswordVault {
+    /// A username as a page sent it, made safe to show in Ufolio's own dialog: one line, no
+    /// invisible or control characters, at most 45 characters.
+    static func shownName(_ name: String) -> String {
+        var out = ""
+        var space = false
+        for scalar in name.unicodeScalars {
+            if CharacterSet.whitespacesAndNewlines.contains(scalar) { space = !out.isEmpty; continue }
+            if CharacterSet.controlCharacters.contains(scalar) || scalar.properties.generalCategory == .format { continue }
+            if space { out.unicodeScalars.append(" "); space = false }
+            out.unicodeScalars.append(scalar)
+        }
+        return out.count > 45 ? String(out.prefix(45)) + "…" : out
+    }
     /// The site a login belongs to: a website by its name (any port, https only); a server on
     /// this Mac by its port too, so one local app's password never goes to another. Nil: never.
     static func site(host: String, port: Int, secure: Bool) -> String? {

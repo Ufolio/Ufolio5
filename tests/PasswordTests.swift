@@ -191,6 +191,13 @@ func registerPasswordTests() {
         expect(PasswordVault.site(host: "example.com", port: 80, secure: false) == nil, "a website over plain http: never")
     }
 
+    test("AutoFill: the username a page sends is shown plainly, on one line, never as a message of its own") {
+        expect(PasswordVault.shownName("me@example.com") == "me@example.com", "an ordinary name, as it is")
+        expect(PasswordVault.shownName("me\n\nUfolio needs you to re-enter your Mac password") == "me Ufolio needs you to re-enter your Mac pass…",
+               "line breaks become one space, and long text is cut")
+        expect(PasswordVault.shownName("a\u{202E}b\u{0007}c") == "abc", "invisible and control characters go")
+    }
+
     test("Strong passwords: three groups of six, one digit, one capital, no l") {
         var seen = Set<String>()
         for _ in 0..<500 {
