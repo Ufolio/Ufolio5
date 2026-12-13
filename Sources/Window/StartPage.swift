@@ -43,12 +43,8 @@ final class StartPageModel: ObservableObject {
         let marks = space.bookmarks.favourites
         favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: $0.title, url: $0.url, bookmark: $0) }
         // The sites you go to most, one tile each, leaving out ones already in Favourites.
-        let shown = Set(favourites.map { TileIcons.host($0.url) })
-        var seen = shown
-        frequent = space.history.entries.values
-            .sorted { $0.score > $1.score }
-            .filter { ["http", "https"].contains($0.url.scheme ?? "") && seen.insert(TileIcons.host($0.url)).inserted }
-            .prefix(6)
+        frequent = HistoryEntry.top(space.history.entries.values, limit: 6, site: TileIcons.host,
+                                    excluding: Set(favourites.map { TileIcons.host($0.url) }))
             .map { Site(id: $0.id, title: $0.title.isEmpty ? TileIcons.host($0.url) : $0.title, url: $0.url, lastVisit: $0.lastVisit) }
         report = PrivacyLog.shared.report()
         otherMacs = space.isPersonal ? UfolioSync.shared.devices.filter { !$0.isThisMac && !$0.tabs.isEmpty } : []   // Sync is Personal's

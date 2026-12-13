@@ -8,10 +8,31 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     var id: String { url.absoluteString }
 
     /// Visits weighted by how recent they are ("frecency").
-    var score: Double {
-        let age = Date().timeIntervalSince(lastVisit) / 86_400
+    var score: Double { score(at: Date()) }
+
+    func score(at now: Date) -> Double {
+        let age = now.timeIntervalSince(lastVisit) / 86_400
         let weight: Double = age < 4 ? 1 : age < 14 ? 0.7 : age < 31 ? 0.5 : age < 90 ? 0.3 : 0.1
         return Double(visits) * weight
+    }
+
+    /// Your most-visited web pages, best first, one per site (`site` names it), leaving out sites
+    /// in `excluding`. Each page is scored once (sorting thousands while re-scoring each in every
+    /// comparison held up every new tab).
+    static func top<S: Sequence>(_ entries: S, limit: Int, now: Date = Date(), site: (URL) -> String,
+                                 excluding: Set<String> = []) -> [HistoryEntry] where S.Element == HistoryEntry {
+        guard limit > 0 else { return [] }
+        let ranked = entries
+            .filter { ["http", "https"].contains($0.url.scheme ?? "") }
+            .map { (entry: $0, score: $0.score(at: now)) }
+            .sorted { $0.score > $1.score }
+        var seen = excluding
+        var top: [HistoryEntry] = []
+        for (entry, _) in ranked where seen.insert(site(entry.url)).inserted {
+            top.append(entry)
+            if top.count == limit { break }
+        }
+        return top
     }
 }
 

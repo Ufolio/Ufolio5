@@ -21,15 +21,16 @@ enum HeadStartPicks {
     @MainActor static func warmList(space: ProfileSpace) -> [URL] {
         let frequent = space.history.entries.values
             .filter { $0.url.scheme?.lowercased() == "https" }
-            .map { ($0.url, $0.score) }
+            .map { [now = Date()] in ($0.url, $0.score(at: now)) }
         return HeadStartPlan.warmList(favourites: space.bookmarks.favourites.map(\.url), frequent: frequent)
     }
 
     @MainActor static func likely(limit: Int = 6, space given: ProfileSpace? = nil) -> [Pick] {
         let space = given ?? .personal
         var visits: [String: Double] = [:]
+        let now = Date()
         for entry in space.history.entries.values where ["http", "https"].contains(entry.url.scheme ?? "") {
-            visits[TileIcons.host(entry.url), default: 0] += entry.score
+            visits[TileIcons.host(entry.url), default: 0] += entry.score(at: now)
         }
         let marks = space.bookmarks.favourites
         var scored: [(Pick, Double)] = []
@@ -41,10 +42,13 @@ enum HeadStartPicks {
             // A favourite you never open still ranks by its place in the bar, behind ones you do.
             scored.append((Pick(url: mark.url, title: mark.title, frequent: used >= 3), used + 1.5 / Double(i + 1)))
         }
+        // The 20 best pages, scored once each (as many pages of one site may be among them).
         let frequent = space.history.entries.values
             .filter { ["http", "https"].contains($0.url.scheme ?? "") }
+            .map { (entry: $0, score: $0.score(at: now)) }
             .sorted { $0.score > $1.score }
-        for entry in frequent.prefix(20) {
+            .prefix(20).map(\.entry)
+        for entry in frequent {
             let host = TileIcons.host(entry.url)
             guard seen.insert(host).inserted, let used = visits[host], used >= 3 else { continue }
             scored.append((Pick(url: entry.url, title: host, frequent: true), used * 0.8))
