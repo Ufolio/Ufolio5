@@ -44,17 +44,25 @@ final class AddressField: NSTextField {
     /// caret. Passed on, that first click dropped a caret where it landed, undoing the selection,
     /// which then had to be made again: the field flickered three times as you clicked in.
     override func mouseDown(with event: NSEvent) {
-        if currentEditor() == nil, window?.makeFirstResponder(self) == true { return }
+        if currentEditor() == nil, window?.makeFirstResponder(self) == true {
+            currentEditor()?.selectAll(nil)
+            return
+        }
         super.mouseDown(with: event)
     }
 
     override func becomeFirstResponder() -> Bool {
+        // The whole address goes in before typing starts: changing the text or its alignment
+        // once the field is being edited ends the edit at once, so focus came and went and
+        // what you typed fell through to the page.
+        let resting = (stringValue, alignment)
+        alignment = .natural
+        stringValue = fullAddress
         let ok = super.becomeFirstResponder()
+        if !ok { (stringValue, alignment) = resting }
         if ok {
             isEditing = true
             crossFade()
-            alignment = .natural
-            stringValue = fullAddress
             selectWholeAddress()
             // Focus given in a window that isn't key never starts typing: show the name again.
             DispatchQueue.main.async { [weak self] in
