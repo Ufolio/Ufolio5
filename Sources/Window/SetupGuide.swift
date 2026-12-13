@@ -10,6 +10,9 @@ import SwiftUI
 @MainActor
 enum SetupGuide {
     private static var window: NSWindow?
+    /// The frost over each browser window while the guide is open: Ufolio waits behind it.
+    private static var covers: [GuideCover] = []
+    private static var keyWatch: NSObjectProtocol?
 
     /// Shows the guide if Ufolio hasn't been set up on this Mac yet (or UFOLIO_SETUP_TEST=1).
     static func showIfNeeded() {
@@ -30,16 +33,65 @@ enum SetupGuide {
         made.isReleasedWhenClosed = false
         made.appearance = NSAppearance(named: .darkAqua)   // the night sky, in Day and Night alike
         made.contentView = host
-        made.center()
+        let browsers = NSApp.windows.filter { $0.windowController is BrowserWindowController && $0.isVisible }
+        window = made
+        browsers.forEach(cover)
+        // Over the browser window, and kept above it (it moves with it).
+        if let parent = browsers.first(where: \.isMainWindow) ?? browsers.first {
+            made.setFrameOrigin(NSPoint(x: parent.frame.midX - made.frame.width / 2,
+                                        y: parent.frame.midY - made.frame.height / 2))
+            parent.addChildWindow(made, ordered: .above)
+        } else {
+            made.center()
+        }
         made.makeKeyAndOrderFront(nil)
+        // A browser window brought forward (or a new one) while the guide is open is frosted too,
+        // and the guide stays the window you type into.
+        keyWatch = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                guard let guide = window, let browser = note.object as? NSWindow,
+                      browser.windowController is BrowserWindowController else { return }
+                cover(browser)
+                guide.makeKeyAndOrderFront(nil)
+            }
+        }
         // Closed with its close button: count it as set up (the answers so far are kept).
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: made, queue: .main) { _ in
             MainActor.assumeIsolated {
                 UserDefaults.standard.set(true, forKey: Prefs.hasOnboarded)
+                made.parent?.removeChildWindow(made)
+                if let keyWatch { NotificationCenter.default.removeObserver(keyWatch) }
+                keyWatch = nil
                 window = nil
+                uncoverAll()
             }
         }
-        window = made
+    }
+
+    /// Frosts a browser window over everything in it, toolbar included.
+    private static func cover(_ browser: NSWindow) {
+        covers.removeAll { $0.window == nil }
+        guard !covers.contains(where: { $0.window === browser }),
+              let frame = browser.contentView?.superview ?? browser.contentView else { return }
+        let frost = GuideCover(frame: frame.bounds)
+        frost.autoresizingMask = [.width, .height]
+        frost.onClick = { window?.makeKeyAndOrderFront(nil) }
+        frost.alphaValue = 0
+        frame.addSubview(frost, positioned: .above, relativeTo: nil)
+        covers.append(frost)
+        Motion.animate(Motion.standard) { frost.animator().alphaValue = 1 }
+    }
+
+    /// The guide is done: the frost fades and Ufolio is yours.
+    private static func uncoverAll() {
+        let leaving = covers
+        covers = []
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = Motion.reduced ? 0 : Motion.standard
+            leaving.forEach { $0.animator().alphaValue = 0 }
+        }, completionHandler: {
+            MainActor.assumeIsolated { leaving.forEach { $0.removeFromSuperview() } }
+        })
     }
 
     fileprivate static func close() {
@@ -405,4 +457,29 @@ private struct SetupSky: View {
         }
         .ignoresSafeArea()
     }
+}
+
+
+/// The frost over a browser window while the Setup Guide is open: Ufolio blurred behind it, and
+/// every click and scroll stopped (a click brings the guide forward). Solid with Reduce
+/// Transparency, as the system does for any frosted view.
+@MainActor
+private final class GuideCover: NSVisualEffectView {
+    var onClick: () -> Void = {}
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        material = .fullScreenUI
+        blendingMode = .withinWindow
+        state = .active
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func mouseDown(with event: NSEvent) { onClick() }
+    override func rightMouseDown(with event: NSEvent) { onClick() }
+    override func scrollWheel(with event: NSEvent) {}
 }
