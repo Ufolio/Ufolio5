@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.0.0-beta.2
+
+- CHROME WEB STORE: add an extension straight from its page, no trip to Settings
+- HEAD START: tells you when a site you visit often was loaded ahead for you
+- ADDRESS BAR: Escape puts the page's address back
+- Tabs: pinned tabs stay pinned however a tab closes, and deleting an Orbit keeps you with its tabs
+- Passwords: saving works for servers on your own Mac
+- Bug fixes and performance improvements
+
 ## 5.0.0-beta.1
 
 Ufolio 5: rebuilt from the ground up.
