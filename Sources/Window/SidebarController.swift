@@ -314,8 +314,7 @@ final class TabRow: NSTableCellView {
         speaker.isHidden = true
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.contentTintColor = .secondaryLabelColor
-        parked.isHidden = true
-        for v in [icon, title, speaker, close, parked] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [icon, title, speaker, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         textField = title
         imageView = icon
         title.font = Design.Font.row(selected: false)
@@ -326,10 +325,6 @@ final class TabRow: NSTableCellView {
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: Design.Size.favicon),
             icon.heightAnchor.constraint(equalToConstant: Design.Size.favicon),
-            parked.trailingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 5),
-            parked.bottomAnchor.constraint(equalTo: icon.bottomAnchor, constant: 4),
-            parked.widthAnchor.constraint(equalToConstant: 11),
-            parked.heightAnchor.constraint(equalToConstant: 11),
             title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: Design.Space.s),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             speaker.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
@@ -374,13 +369,9 @@ final class TabRow: NSTableCellView {
     }
     private var hovering = false
     private var isAsleep = false
-    private let parked = NSImageView(image: SleepingTab.parkedSaucer ?? NSImage())
     var isSelectedTab = false { didSet { if isSelectedTab != oldValue { update() } } }
     private func update() {
         close.isHidden = !(hovering || isSelectedTab)
-        let showParked = isAsleep && hovering
-        parked.isHidden = !showParked
-        icon.alphaValue = showParked ? 0.45 : 1
         setAccessibilityHelp(isAsleep ? "Asleep to save memory" : nil)
         title.font = Design.Font.row(selected: isSelectedTab)
     }
