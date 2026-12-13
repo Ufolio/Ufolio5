@@ -365,7 +365,10 @@ private final class SplitSide: NSView {
         let headerHeight = header.isHidden ? 0 : SplitSideHeader.height
         header.frame = NSRect(x: 0, y: bounds.height - headerHeight, width: bounds.width, height: headerHeight)
         content.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - headerHeight))
-        dropHighlight.frame = content.bounds.insetBy(dx: 3, dy: 3)
+        // Inset an empty side (before its first layout) and the result is a null rectangle, out at
+        // infinity, which Auto Layout complains about: an empty side has an empty highlight.
+        let inset = content.bounds.insetBy(dx: 3, dy: 3)
+        dropHighlight.frame = inset.isNull ? .zero : inset
     }
 }
 
