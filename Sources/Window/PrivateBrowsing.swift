@@ -27,7 +27,7 @@ struct PrivateStartPage: View {
                     .font(.system(size: 34, weight: .thin, design: .rounded))
                     .foregroundStyle(.white)
                 Text("Ufolio won’t remember the pages you visit, what you search for or what you type in this window. Cookies and website data are kept in memory only and vanish when you close it.")
-                    .font(.system(size: 13.5))
+                    .font(.body)
                     .foregroundStyle(.white.opacity(0.7))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
@@ -64,7 +64,7 @@ private struct PrivateFact: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol).foregroundStyle(PrivateChrome.lavender).frame(width: 18)
-            Text(text).font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.85))
+            Text(text).font(.callout).foregroundStyle(.white.opacity(0.85))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)

@@ -722,7 +722,7 @@ private struct BookmarkCard: View {
                 Spacer(minLength: 12)
                 Text(mark.title.isEmpty ? TileIcons.host(mark.url) : mark.title)
                     .font(.system(size: 13, weight: .semibold)).lineLimit(2)
-                Text(TileIcons.host(mark.url)).font(.system(size: 11.5)).opacity(0.78).lineLimit(1)
+                Text(TileIcons.host(mark.url)).font(.subheadline).opacity(0.78).lineLimit(1)
             }
             .foregroundStyle(.white)
             .padding(14)
@@ -1138,7 +1138,7 @@ private struct GlanceCard<Extra: View>: View {
                     .lineLimit(1).minimumScaleFactor(0.6)
             }
             extra
-            if let caption { Text(caption).font(.system(size: 11.5)).lineLimit(2) }
+            if let caption { Text(caption).font(.subheadline).lineLimit(2) }
         }
         .foregroundStyle(.white)
         .padding(12)

@@ -201,7 +201,7 @@ private struct RecentlyClosedSection: View {
     var body: some View {
         StartSection(title: "Recently Closed Tabs") {
             Button { model.space.recentlyClosed.clear() } label: {
-                Label("Clear All", systemImage: "xmark.circle.fill").font(.system(size: 12.5, weight: .medium))
+                Label("Clear All", systemImage: "xmark.circle.fill").font(.callout.weight(.medium))
             }
             .buttonStyle(.pop)
             .foregroundStyle(.tint)
@@ -303,10 +303,10 @@ private struct SuggestionCard: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 104)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(site.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
-                    Text(TileIcons.host(site.url)).font(.system(size: 11.5)).opacity(0.75).lineLimit(1)
+                    Text(site.title).font(.body.weight(.semibold)).lineLimit(1)
+                    Text(TileIcons.host(site.url)).font(.subheadline).opacity(0.75).lineLimit(1)
                     Spacer(minLength: 10)
-                    if let date = site.lastVisit { Text(Self.when(date)).font(.system(size: 11.5)).opacity(0.7) }
+                    if let date = site.lastVisit { Text(Self.when(date)).font(.subheadline).opacity(0.7) }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 13)

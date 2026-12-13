@@ -62,11 +62,13 @@ final class WebContainer: NSView {
     override func layout() {
         super.layout()
         // Card: below the toolbar, a small margin on the other sides (the window shows round it).
-        frameView.frame = isCard
+        // On whole pixels, wherever the sidebar's edge falls: a page half a pixel off draws every
+        // word soft (on a standard-resolution display).
+        frameView.frame = backingAlignedRect(isCard
             ? NSRect(x: sidebarShown ? 0 : Self.margin, y: Self.margin,
                      width: bounds.width - Self.margin - (sidebarShown ? 0 : Self.margin),
                      height: bounds.height - safeAreaInsets.top - Self.margin)
-            : bounds
+            : bounds, options: .alignAllEdgesNearest)
     }
 
     /// The start page, over the page area while an empty tab is selected.
