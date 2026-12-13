@@ -112,7 +112,11 @@ jobs:
           PRE=""; case "$V" in *-*) PRE="--prerelease" ;; esac
           NOTES="$(awk -v v="## $V" '$0==v || index($0, v":")==1 {f=1;next} /^## /{f=0} f' CHANGELOG.md | sed '1{/^$/d;}'; echo; sed "s/VERSION/$V/g" .github/release-notes.md)"
           # Release name: v<version>-<channel><number>, e.g. "0.58.0-beta.3" → "v0.58.0-beta3".
+          # A new major version's betas are named for it: "5.0.0-beta.1" → "V5 Beta Release",
+          # "5.0.0-beta.2" → "V5 Beta Release 2".
           case "$V" in
+            [1-9]*.0.0-beta.1) TITLE="V${V%%.*} Beta Release" ;;
+            [1-9]*.0.0-beta.*) TITLE="V${V%%.*} Beta Release ${V##*-beta.}" ;;
             *-beta.*) TITLE="v${V%%-beta.*}-beta${V##*-beta.}" ;;
             # Experimental builds carry the name of what they're trying out.
             *-exp.*) TITLE="v${V%%-exp.*}-exp${V##*-exp.}" ;;
