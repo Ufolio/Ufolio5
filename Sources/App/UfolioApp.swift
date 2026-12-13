@@ -138,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Settings › General › Ufolio opens with: All windows from last session.
     private func restoreLastSession() -> Bool {
+        bringUfolio2Tabs()
         guard Prefs.string(Prefs.opensWith) == "lastSession", !Prefs.bool(Prefs.autoShredOnQuit),
               let session = SavedSession.load(), !session.windows.isEmpty else { return false }
         savedSession = session
@@ -146,6 +147,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openWindow([], profile: profile).restore(saved)
         }
         return true
+    }
+
+    /// The first launch after updating from Ufolio2: its pinned tabs become the first Orbit's
+    /// pinned pages, and its other tabs (if it brought them back) become the saved session.
+    private func bringUfolio2Tabs() {
+        guard !FileManager.default.fileExists(atPath: SavedSession.file.path) else { return }
+        let old = SavedSession.takeUfolio2Tabs(from: .standard)
+        let orbits = ProfileSpace.personal.orbits
+        let already = Set(orbits.resolve(OrbitStore.firstID).pinned.map(\.url))
+        for page in old.pinned where !already.contains(page.url) { orbits.pin(page.url, title: page.title, to: OrbitStore.firstID) }
+        old.session?.save(waiting: true)
     }
 
     /// Your windows and tabs, written when they change (checked every half minute, and when you

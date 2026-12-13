@@ -25,4 +25,27 @@ func registerSavedSessionTests() {
         let decoded = try JSONDecoder().decode(SavedSession.self, from: Data(old.utf8))
         expect(decoded.windows.first?.tabs.first?.orbit == nil, "a file from before Orbits loads, with no Orbit")
     }
+    test("Updating from Ufolio2: its pinned tabs always come across, its other tabs only if it brought them back") {
+        let suite = "ufolio2-tabs-\(UUID())"
+        guard let d = UserDefaults(suiteName: suite) else { expect(false, "suite"); return }
+        defer { d.removePersistentDomain(forName: suite) }
+        d.set(["https://apple.com", "file:///etc/hosts", "https://bbc.co.uk"], forKey: "lastSession")
+        d.set(["Apple", "Hosts", "BBC"], forKey: "lastSessionTitles")
+        d.set(2, forKey: "lastSessionSelected")
+        d.set(["https://github.com"], forKey: "pinnedTabs")
+        let startPage = SavedSession.takeUfolio2Tabs(from: d)
+        expect(startPage.pinned.map(\.url) == [URL(string: "https://github.com")!], "the pinned tab")
+        expect(startPage.session == nil, "set to open the start page: no other tabs")
+        expect(d.object(forKey: "lastSession") == nil && d.object(forKey: "pinnedTabs") == nil, "read once, then gone")
+
+        d.set(["https://apple.com", "file:///etc/hosts", "https://bbc.co.uk"], forKey: "lastSession")
+        d.set(["Apple", "Hosts", "BBC"], forKey: "lastSessionTitles")
+        d.set(2, forKey: "lastSessionSelected")
+        d.set("restore", forKey: "launchBehavior")
+        let window = SavedSession.takeUfolio2Tabs(from: d).session?.windows.first
+        expect(window?.tabs.map(\.title) == ["Apple", "BBC"], "web pages only, with their titles")
+        expect(window?.selected == 1, "the tab you were on (BBC)")
+        expect(window?.profile == Profiles.personalID, "in Personal")
+        expect(SavedSession.takeUfolio2Tabs(from: d).session == nil, "never twice")
+    }
 }

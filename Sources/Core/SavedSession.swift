@@ -57,4 +57,29 @@ struct SavedSession: Codable, Equatable {
     }
 
     private static let writer = DispatchQueue(label: "Ufolio.session", qos: .utility)
+
+    /// Ufolio2 (0.66 and before) kept its tabs in its settings, not in Session.json. On the first
+    /// launch after the update they come across once, as Ufolio2 brought them back: its pinned
+    /// tabs always, and its other tabs if it was set to open "Tabs from last time". Web pages
+    /// only, all in Personal. The old keys are removed, so it never happens twice.
+    static func takeUfolio2Tabs(from defaults: UserDefaults) -> (pinned: [(url: URL, title: String)], session: SavedSession?) {
+        func web(_ text: String) -> URL? {
+            guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+            return url
+        }
+        let pinned = (defaults.stringArray(forKey: "pinnedTabs") ?? []).compactMap(web).map { (url: $0, title: $0.host ?? $0.absoluteString) }
+        var session: SavedSession?
+        if defaults.string(forKey: "launchBehavior") == "restore", let saved = defaults.stringArray(forKey: "lastSession") {
+            let titles = defaults.stringArray(forKey: "lastSessionTitles") ?? []
+            let pages: [Page] = saved.prefix(500).enumerated().map { index, text in
+                (url: web(text), title: titles.count == saved.count ? titles[index] : "", orbit: nil, pinnedPage: nil)
+            }
+            let selected = defaults.object(forKey: "lastSessionSelected") as? Int ?? 0
+            session = window(profile: Profiles.personalID, tabs: pages, selected: selected, frame: "").map { SavedSession(windows: [$0]) }
+        }
+        for key in ["lastSession", "lastSessionSpaces", "lastSessionTitles", "lastSessionSelected", "pinnedTabs", "pinnedTabSpaces"] {
+            defaults.removeObject(forKey: key)
+        }
+        return (pinned, session)
+    }
 }
