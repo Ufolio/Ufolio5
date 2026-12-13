@@ -66,11 +66,16 @@ final class TabBar: NSView {
 
     /// One tab's title or address changed: only its button.
     func refresh(_ tab: TabState, selected: Bool) {
-        buttons[tab.id]?.update(title: Self.title(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
+        buttons[tab.id]?.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio)
         buttons[tab.id]?.isAsleep = tab.isSuspended
     }
 
     private static func title(_ tab: TabState) -> String { tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title }
+
+    /// The page's icon; a pinned tab asleep since launch has none yet, so the site's own (as on the start page).
+    private func icon(_ tab: TabState) -> NSImage? {
+        Favicons.shared.icon(for: tab.url) ?? (pinned.contains(tab.id) ? tab.url.flatMap(TileIcons.shared.icon(for:)) : nil)
+    }
 
     func reload(_ tabs: [TabState], selected: TabID?, pinned: Set<TabID> = []) {
         let pinnedChanged = pinned != self.pinned
@@ -92,7 +97,7 @@ final class TabBar: NSView {
                 added = true
                 return b
             }()
-            button.update(title: Self.title(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
+            button.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio)
             button.isAsleep = tab.isSuspended
             button.isSelected = tab.id == selected
             button.isPinned = pinned.contains(tab.id)

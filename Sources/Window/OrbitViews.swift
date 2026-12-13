@@ -56,7 +56,7 @@ enum OrbitLook {
         alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(string: initial)
-        field.placeholderString = "Work"
+        field.placeholderString = "Study"
         field.frame = NSRect(x: 0, y: 0, width: 240, height: 22)
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
@@ -75,14 +75,18 @@ final class OrbitMenuFiller: NSObject, NSMenuDelegate {
     static let shared = OrbitMenuFiller()
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let front = (NSApp.mainWindow?.windowController as? BrowserWindowController)
+        // The browser window in front, even when Settings or History is the main window.
+        let front = (NSApp.mainWindow?.windowController as? BrowserWindowController) ?? AppDelegate.shared?.frontNormalWindow
         guard let front, !front.isPrivate else {
             let item = NSMenuItem(title: "New Orbit…", action: #selector(BrowserWindowController.newOrbit(_:)), keyEquivalent: "n")
             item.keyEquivalentModifierMask = [.control, .command]
             menu.addItem(item)
             return
         }
-        OrbitLook.menuItems(front.orbitStore, current: front.currentOrbit).forEach(menu.addItem)
+        for item in OrbitLook.menuItems(front.orbitStore, current: front.currentOrbit) {
+            if item.action != nil { item.target = front }   // that window, not whatever is in front of it
+            menu.addItem(item)
+        }
     }
 }
 
@@ -126,6 +130,8 @@ struct PinnedTilesView: View {
             LazyVGrid(columns: columns, spacing: Design.Space.s) {
                 ForEach(Array(model.tiles.enumerated()), id: \.element.id) { index, tile in
                     PinnedTile(tile: tile, selected: tile.id == model.selected, icons: model.icons) { model.onSelectTab(tile.id) }
+                        // A pinned tab asleep since launch has no page icon yet: the site's own, fetched once.
+                        .task(id: tile.url) { if let url = tile.url { TileIcons.shared.load(url) { model.icons += 1 } } }
                         .contextMenu { ContextMenuBridge(menu: model.menuForTab(tile.id)) }
                         .draggable(tile.id.raw.uuidString)
                         .dropDestination(for: String.self) { items, _ in
@@ -151,7 +157,7 @@ private struct PinnedTile: View {
 
     var body: some View {
         Button(action: action) {
-            Image(nsImage: Favicons.shared.icon(for: tile.url) ?? Favicons.placeholder)
+            Image(nsImage: Favicons.shared.icon(for: tile.url) ?? tile.url.flatMap(TileIcons.shared.icon(for:)) ?? Favicons.placeholder)
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 18, height: 18)

@@ -482,6 +482,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             updatePinnedTiles(pinned)
         } else {
             tabBar.reload(shown, selected: tabs.selectedID, pinned: Set(pinned.map(\.id)))
+            for tab in pinned where Favicons.shared.icon(for: tab.url) == nil {   // the site's icon, fetched once
+                if let url = tab.url { TileIcons.shared.load(url) { [weak self] in self?.refreshTabUI(tab.id) } }
+            }
         }
         updateTabBarVisibility()
     }
@@ -489,7 +492,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// With tabs along the top, the tab bar shows once there's a second tab (as Safari's does):
     /// one tab is the page and the toolbar, nothing more. View › Always Show Tab Bar keeps it.
     func updateTabBarVisibility() {
-        let shown = layout != .side && !chromeHidden && (visibleTabs.count > 1 || Prefs.bool(Prefs.alwaysShowTabBar))
+        let visible = visibleTabs
+        // Pinned tabs always show, as Safari's do.
+        let shown = layout != .side && !chromeHidden
+            && (visible.count > 1 || visible.contains { $0.pinnedPage != nil } || Prefs.bool(Prefs.alwaysShowTabBar))
         guard tabBarAccessory.isHidden == shown else { return }
         tabBar.isHidden = !shown   // a hidden accessory's buttons were still there for VoiceOver
         // Slides in or out with the window's own animation (straight away while it opens).
