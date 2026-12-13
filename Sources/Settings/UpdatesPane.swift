@@ -47,19 +47,22 @@ struct UpdatesPane: View {
                     .disabled(!autoCheck)
             } header: { Text("Automatic Updates") }
             Section {
-                Picker("Update channel", selection: Binding(get: { beta }, set: { wanted in
-                    guard wanted != beta else { return }
+                // The channel in use: a beta copy follows Beta until you choose (`beta` keeps it live).
+                Picker("Update channel", selection: Binding(get: { usesBeta }, set: { wanted in
+                    guard wanted != usesBeta else { return }
                     beta = wanted
                     Task { await Updater.shared.check(userInitiated: false) }
                 })) {
                     ForEach(Updater.Channel.allCases) { Text($0.title).tag($0 == .beta) }
                 }
             } footer: {
-                Text("\((beta ? Updater.Channel.beta : .stable).detail) Every update is checked against Ufolio’s signature and GitHub’s fingerprint before it installs.")
+                Text("\((usesBeta ? Updater.Channel.beta : .stable).detail) Every update is checked against Ufolio’s signature and GitHub’s fingerprint before it installs.")
                     .foregroundStyle(.secondary)
             }
         }
     }
+
+    private var usesBeta: Bool { _ = beta; return Updater.channel == .beta }
 
     private var showsRelease: Bool {
         switch updater.state {

@@ -1,6 +1,12 @@
 import Foundation
 
 func registerAppVersionTests() {
+    test("a beta copy gets beta updates unless you chose otherwise") {
+        expect(AppVersion.followsBeta("5.0.0-beta.2", chosen: nil), "a beta, no choice made: beta")
+        expect(!AppVersion.followsBeta("5.0.0-beta.2", chosen: false), "chose Stable: stable")
+        expect(!AppVersion.followsBeta("5.0.0", chosen: nil), "a finished release: stable")
+        expect(AppVersion.followsBeta("5.0.0", chosen: true), "chose Beta: beta")
+    }
     test("a finished version is newer than its test builds, and v5 is never offered the old app") {
         expect(AppVersion.isNewer("5.0.0", than: "5.0.0-dev"), "5.0.0 replaces the dev build")
         expect(!AppVersion.isNewer("5.0.0-dev", than: "5.0.0"), "a dev build never replaces the release")

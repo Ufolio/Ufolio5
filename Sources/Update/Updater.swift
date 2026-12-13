@@ -310,7 +310,11 @@ final class Updater: ObservableObject {
     }
 
     static var channel: Channel {
-        get { Prefs.bool(Prefs.betaUpdates) ? .beta : .stable }
+        get {
+            let chosen = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?[Prefs.betaUpdates] as? Bool
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+            return AppVersion.followsBeta(version, chosen: chosen) ? .beta : .stable
+        }
         set { UserDefaults.standard.set(newValue == .beta, forKey: Prefs.betaUpdates) }
     }
 

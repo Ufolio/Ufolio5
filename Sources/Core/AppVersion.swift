@@ -4,6 +4,12 @@ import Foundation
 enum AppVersion {
     /// "0.10.0" > "0.9.2". A test build ("0.50.0-beta.2") comes after 0.49.x and before
     /// 0.50.0 itself; between test builds, beta.10 > beta.2.
+    /// Whether a copy is offered beta updates: what you chose in Settings, else yes for a beta
+    /// itself (a beta on the Stable channel was never offered the next beta).
+    static func followsBeta(_ version: String, chosen: Bool?) -> Bool {
+        chosen ?? version.contains("-beta")
+    }
+
     static func isNewer(_ a: String, than b: String) -> Bool {
         func parts(_ v: String) -> (numbers: [Int], label: [Substring]?) {
             let halves = v.split(separator: "-", maxSplits: 1)
