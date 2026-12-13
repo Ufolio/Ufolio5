@@ -219,7 +219,10 @@ func registerPasswordTests() {
     test("Passwords: sites typed in Settings are written the way AutoFill matches them") {
         expect(PasswordVault.host(from: "https://www.Example.com/login?next=1") == "example.com", "a full address")
         expect(PasswordVault.host(from: "  accounts.google.com ") == "accounts.google.com", "a bare host")
-        expect(PasswordVault.host(from: "localhost:8080") == "localhost", "localhost")
+        // A server on this Mac is saved with its port, the way AutoFill matches its pages.
+        expect(PasswordVault.host(from: "localhost:8080") == "localhost:8080", "localhost with its port")
+        expect(PasswordVault.host(from: "http://127.0.0.1:3000/login") == "127.0.0.1:3000", "a local address")
+        expect(PasswordVault.host(from: "http://localhost") == PasswordVault.site(host: "localhost", port: 0, secure: false), "matches AutoFill")
         expect(PasswordVault.host(from: "") == nil && PasswordVault.host(from: "not a site") == nil && PasswordVault.host(from: "word") == nil, "not websites")
         expect(PasswordVault.host(from: "WWW.example.co.uk") == ContentBlocker.normalize("www.example.co.uk"), "as pages are matched")
     }

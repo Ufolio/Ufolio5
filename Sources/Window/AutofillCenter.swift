@@ -460,7 +460,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
 
     private func showSaveOffer(existing: SavedLogin?, username: String, password: String, host: String, in webView: WKWebView) {
         Self.note("show offer: window=\(webView.window != nil) busy=\(webView.window?.attachedSheet != nil)")
-        guard let window = webView.window, window.attachedSheet == nil else { return }
+        // Not shown (the tab went, or another sheet is up): signing in again offers it again.
+        guard let window = webView.window, window.attachedSheet == nil else { lastSaveOffer = nil; return }
 
         let who = username.isEmpty ? "" : " for “\(PasswordVault.shownName(username))”"
         let alert = NSAlert()
