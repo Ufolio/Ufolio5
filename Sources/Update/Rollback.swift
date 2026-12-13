@@ -10,7 +10,10 @@ import AppKit
 ///   properly). After two in a row it offers, before anything else, to go back.
 /// Either way, the version that didn't work is skipped until a newer one comes out.
 enum Rollback {
-    static var folder: URL { AppPaths.support.appendingPathComponent("Previous Version", isDirectory: true) }
+    /// ".noindex": Spotlight and Launchpad leave it out, so the copy kept for going back is never
+    /// opened by mistake in place of the real one (it showed up as a second Ufolio).
+    static var folder: URL { AppPaths.support.appendingPathComponent("Previous Version.noindex", isDirectory: true) }
+    private static var oldFolder: URL { AppPaths.support.appendingPathComponent("Previous Version", isDirectory: true) }
     static var previousApp: URL { folder.appendingPathComponent("Ufolio Browser.app", isDirectory: true) }
     static var previousVersion: String? {
         guard FileManager.default.fileExists(atPath: previousApp.path) else { return nil }
@@ -27,6 +30,7 @@ enum Rollback {
     /// First thing at launch, before any window: counts this launch as unfinished until it has
     /// run for 20 seconds (or quits properly), and offers to go back after two that never got going.
     static func checkAtLaunch() {
+        hideOldCopy()
         let d = UserDefaults.standard
         if d.string(forKey: versionKey) != current {
             d.set(current, forKey: versionKey)
@@ -39,6 +43,22 @@ enum Rollback {
             offer(previous)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { launchSucceeded() }
+    }
+
+    /// A copy kept where earlier versions put it moves out of Spotlight's sight, and macOS is told
+    /// to forget it was ever an app there.
+    private static func hideOldCopy() {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: oldFolder.path) else { return }
+        let oldApp = oldFolder.appendingPathComponent("Ufolio Browser.app").path
+        if manager.fileExists(atPath: folder.path) { try? manager.removeItem(at: oldFolder) }
+        else { try? manager.moveItem(at: oldFolder, to: folder) }
+        DispatchQueue.global(qos: .utility).async {
+            let forget = Process()
+            forget.executableURL = URL(fileURLWithPath: "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
+            forget.arguments = ["-u", oldApp]
+            try? forget.run()
+        }
     }
 
     /// This launch got going (or Ufolio is quitting normally).
