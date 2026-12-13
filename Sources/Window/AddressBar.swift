@@ -5,7 +5,10 @@ import WebKit
 /// left-aligned, once you click in to type.
 final class AddressField: NSTextField {
     /// The page's full address (shown while editing).
-    var fullAddress = "" { didSet { if !isTyping { showResting() } } }
+    var fullAddress = "" { didSet { if !isTyping { showResting(); clickedIn = false } } }
+    /// Whether you've clicked in since the field took focus or its page changed: the first
+    /// click selects everything, so the address (or what's there) goes with one keystroke.
+    private var clickedIn = false
     /// Centred site name while you browse (the toolbar), or left-aligned (the sidebar).
     var centredWhenResting = true { didSet { if !isTyping { showResting() } } }
     private(set) var isEditing = false { didSet { if isEditing != oldValue { onEditingChange(isEditing) } } }
@@ -44,8 +47,15 @@ final class AddressField: NSTextField {
     /// caret. Passed on, that first click dropped a caret where it landed, undoing the selection,
     /// which then had to be made again: the field flickered three times as you clicked in.
     override func mouseDown(with event: NSEvent) {
+        defer { clickedIn = true }
         if currentEditor() == nil, window?.makeFirstResponder(self) == true {
             currentEditor()?.selectAll(nil)
+            return
+        }
+        // Focused already (a new tab, or after going to a page) but not clicked in yet: this
+        // click selects it all too, rather than dropping a caret in the middle of the address.
+        if !clickedIn, event.clickCount == 1, let editor = currentEditor(), !editor.string.isEmpty {
+            editor.selectAll(nil)
             return
         }
         super.mouseDown(with: event)
@@ -59,6 +69,7 @@ final class AddressField: NSTextField {
         alignment = .natural
         stringValue = fullAddress
         let ok = super.becomeFirstResponder()
+        clickedIn = false
         if !ok { (stringValue, alignment) = resting }
         if ok {
             isEditing = true

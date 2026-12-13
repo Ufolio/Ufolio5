@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import CoreImage
 
 extension NSToolbarItem.Identifier {
     static let backForward = Self("backForward")
@@ -504,28 +505,132 @@ extension BrowserWindowController {
     static func addressCapsule() -> AddressCapsule { AddressCapsule() }
 }
 
-/// The accent ring round the address capsule while you type. Only drawn: clicks go through it to
-/// the field underneath (it lay on top and took them, so a right-click gave the toolbar's menu
-/// instead of Cut, Copy, Paste and Paste and Go).
+/// The ring round the address capsule while you type. As typing starts, a band of colour sweeps
+/// once round the inside of the capsule with a soft glow, the way Siri lights the edge of an
+/// iPhone, then settles into a thin, calm accent ring for as long as you type. Nothing moves
+/// after that (no cost while typing), and with Reduce Motion only the calm ring fades in.
+/// Only drawn: clicks go through it to the field underneath (it lay on top and took them, so a
+/// right-click gave the toolbar's menu instead of Cut, Copy, Paste and Paste and Go).
 final class FocusRing: NSView {
+    /// Thin, as Safari's: the old 3-point ring looked heavy round a slim capsule.
+    private static let width: CGFloat = 1.5
+    private static let sweepTime: CFTimeInterval = 1.1
+
+    private let calm = CAShapeLayer()
+    private let band = CALayer(), bandColours = CAGradientLayer(), bandMask = CAShapeLayer()
+    private let glow = CALayer(), glowBand = CALayer(), glowColours = CAGradientLayer(), glowMask = CAShapeLayer()
+
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerCurve = .continuous
-        layer?.borderWidth = 3
+        layerUsesCoreImageFilters = true   // the glow's blur
         alphaValue = 0
+        guard let root = layer else { return }
+        calm.fillColor = nil
+        calm.lineWidth = Self.width
+        calm.opacity = 0
+        for (holder, colours, mask, width) in [(band, bandColours, bandMask, Self.width * 1.6), (glowBand, glowColours, glowMask, 12)] {
+            colours.type = .conic
+            colours.startPoint = CGPoint(x: 0.5, y: 0.5)
+            colours.endPoint = CGPoint(x: 0.5, y: 0)
+            holder.addSublayer(colours)
+            mask.fillColor = nil
+            mask.strokeColor = NSColor.black.cgColor
+            mask.lineWidth = width
+            holder.mask = mask
+        }
+        // Blurred after it's cut to the edge, so it melts inwards from the rim.
+        glow.addSublayer(glowBand)
+        glow.filters = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 5]).map { [$0] }
+        for l in [glow, band] { l.opacity = 0 }
+        root.addSublayer(glow)
+        root.addSublayer(band)
+        root.addSublayer(calm)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    /// Round-ended like the capsule it circles, at whatever height that is.
-    override func layout() { super.layout(); layer?.cornerRadius = Design.Radius.capsule(bounds.height) }
 
-    /// Fades in as typing starts and out as it ends, as Safari's does, rather than snapping.
+    /// Round-ended like the capsule it circles, at whatever height that is.
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let b = bounds
+        calm.frame = b
+        calm.path = Self.capsule(b, inset: Self.width / 2)
+        for l in [band, glow, glowBand] { l.frame = b }
+        bandMask.frame = b
+        bandMask.path = Self.capsule(b, inset: 0)
+        glowMask.frame = b
+        glowMask.path = Self.capsule(b, inset: 0)
+        // A square the width of the capsule, centred, so turning it never shows a corner.
+        let side = hypot(b.width, b.height)
+        for colours in [bandColours, glowColours] {
+            colours.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            colours.position = CGPoint(x: b.midX, y: b.midY)
+        }
+        CATransaction.commit()
+    }
+
+    private static func capsule(_ rect: CGRect, inset: CGFloat) -> CGPath {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        guard r.width > 0, r.height > 0 else { return CGPath(rect: .zero, transform: nil) }
+        let radius = max(0, Design.Radius.capsule(rect.height) - inset)
+        return CGPath(roundedRect: r, cornerWidth: min(radius, r.height / 2), cornerHeight: min(radius, r.height / 2), transform: nil)
+    }
+
+    /// Siri's warm-to-cool spectrum, starting and ending on Ufolio's own accent.
+    private func colours() -> [CGColor] {
+        var list: [CGColor] = []
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            list = [Brand.focusRing, .systemTeal, .systemBlue, .systemPurple, .systemPink, .systemOrange, Brand.focusRing].map(\.cgColor)
+        }
+        return list
+    }
+
     func show(_ shown: Bool) {
-        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.borderColor = Brand.focusRing.cgColor }
-        Motion.animate(Motion.quick) { [self] in animator().alphaValue = shown ? 1 : 0 }
+        effectiveAppearance.performAsCurrentDrawingAppearance { calm.strokeColor = Brand.focusRing.cgColor }
+        guard shown else {
+            Motion.animate(Motion.quick) { [self] in animator().alphaValue = 0 }
+            return
+        }
+        alphaValue = 1
+        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let calmIn = CABasicAnimation(keyPath: "opacity")
+        calmIn.fromValue = 0
+        calmIn.toValue = 1
+        calmIn.duration = reduce ? 0.15 : 0.35
+        calmIn.beginTime = reduce ? 0 : CACurrentMediaTime() + Self.sweepTime * 0.62
+        calmIn.fillMode = .backwards
+        calm.opacity = 1
+        calm.add(calmIn, forKey: "in")
+        guard !reduce else { return }
+
+        let list = colours()
+        bandColours.colors = list
+        glowColours.colors = list
+        let ease = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
+        for colours in [bandColours, glowColours] {
+            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+            turn.fromValue = 0
+            turn.toValue = -CGFloat.pi * 1.5   // clockwise, three-quarters of the way round
+            turn.duration = Self.sweepTime
+            turn.timingFunction = ease
+            colours.add(turn, forKey: "turn")
+        }
+        // The band shows the colours, then gives way to the calm ring; the glow blooms with it.
+        func pulse(_ layer: CALayer, peak: Float) {
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0, peak, peak, 0]
+            fade.keyTimes = [0, 0.14, 0.58, 1]
+            fade.duration = Self.sweepTime
+            fade.timingFunctions = [ease, ease, ease]
+            layer.add(fade, forKey: "pulse")
+        }
+        pulse(band, peak: 1)
+        pulse(glow, peak: 0.75)
     }
 }
 
