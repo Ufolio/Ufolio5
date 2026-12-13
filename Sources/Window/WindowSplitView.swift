@@ -69,6 +69,13 @@ extension BrowserWindowController {
         reloadTabBar()
     }
 
+    /// A tab leaving this window's view (put back to its pinned page, or moved to another Orbit):
+    /// a split it's in ends first, so it never comes back with that tab beside it.
+    func leaveSplit(_ id: TabID) {
+        guard tabs.split?.partner(of: id) != nil else { return }
+        if tabs.shownSplit != nil { closeSplitSide(id) } else { tabs.closeSplit(now: Date()) }
+    }
+
     /// A side's close button: that side goes (its tab stays open) and the other is shown alone.
     func closeSplitSide(_ id: TabID) {
         guard let other = tabs.split?.partner(of: id) else { return }

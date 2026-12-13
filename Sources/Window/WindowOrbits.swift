@@ -216,6 +216,7 @@ extension BrowserWindowController {
     /// Closing a pinned tab: it goes back to its pinned page and to sleep, and stays pinned.
     func unloadPinned(_ id: TabID) {
         guard let pageID = tab(id)?.pinnedPage, let page = orbitStore.pinnedPage(pageID) else { closeTab(id); return }
+        leaveSplit(id)
         if tabs.selectedID == id {
             let others = visibleTabs.filter { $0.pinnedPage == nil }.map(\.id)
             if let next = others.max(by: { (tab($0)?.lastSelected ?? .distantPast) < (tab($1)?.lastSelected ?? .distantPast) }) {
@@ -242,6 +243,7 @@ extension BrowserWindowController {
     /// Moves a tab into another Orbit (the window shows the next tab here, or a new one).
     func moveTab(_ id: TabID, to orbit: OrbitID) {
         guard let state = tab(id), state.orbit != orbit, state.pinnedPage == nil else { return }
+        leaveSplit(id)
         if tabs.selectedID == id {
             if let next = TabList.neighbour(of: id, in: visibleTabs.map(\.id), closing: [id]) {
                 select(next)
