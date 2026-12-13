@@ -1,0 +1,165 @@
+import Foundation
+
+func registerOrbitTests() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let url = { (s: String) in URL(string: "https://\(s)/")! }
+
+    test("orbits: always one, Personal with a house") {
+        let store = OrbitStore(file: nil)
+        expect(store.orbits.count == 1, "one Orbit")
+        expect(store.orbits[0].id == OrbitStore.firstID && store.orbits[0].icon == "house.fill", "Personal")
+        expect(!store.inUse, "nothing shows with one Orbit")
+        expect(store.delete(OrbitStore.firstID) == nil, "the last one can't go")
+    }
+    test("orbits: add, rename, limit of 12") {
+        let store = OrbitStore(file: nil)
+        let work = store.add(name: "  Work  ")!
+        expect(work.name == "Work", "trimmed")
+        expect(store.inUse, "shows with two")
+        store.rename(work.id, to: "   ")
+        expect(store.orbit(work.id)?.name == "Work", "a blank name is ignored")
+        for i in 0..<20 { store.add(name: "O\(i)") }
+        expect(store.orbits.count == OrbitStore.limit, "at most 12")
+        expect(store.add(name: "More") == nil, "none past 12")
+    }
+    test("orbits: delete hands back the next one, and next/previous go round") {
+        let store = OrbitStore(file: nil)
+        let a = store.orbits[0].id, b = store.add(name: "B")!.id, c = store.add(name: "C")!.id
+        expect(store.neighbour(of: c, offset: 1) == a, "after the last comes the first")
+        expect(store.neighbour(of: a, offset: -1) == c, "before the first comes the last")
+        expect(store.delete(b) == c, "B's tabs go to C")
+        expect(store.delete(c) == a, "the last one's go to the one before")
+    }
+    test("orbits: saved and read back") {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("orbits-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = OrbitStore(file: file)
+        let work = store.add(name: "Work", icon: "💼", colour: .orange)!
+        store.pin(url("mail.example"), title: "Mail", to: work.id)
+        let again = OrbitStore(file: file)
+        expect(again.orbits.count == 2 && again.orbit(work.id)?.icon == "💼", "kept")
+        expect(again.orbit(work.id)?.pinned.first?.title == "Mail", "pinned page kept")
+        expect(again.orbit(work.id)!.iconIsEmoji && !again.orbits[0].iconIsEmoji, "emoji told from symbols")
+    }
+    test("orbits: pinned pages, limit and order") {
+        let store = OrbitStore(file: nil)
+        let id = store.orbits[0].id
+        let first = store.pin(url("a.example"), title: "A", to: id)!
+        let second = store.pin(url("b.example"), title: "B", to: id)!
+        store.movePinned(second.id, to: 0)
+        expect(store.orbits[0].pinned.map(\.id) == [second.id, first.id], "reordered")
+        store.unpin(first.id)
+        expect(store.orbits[0].pinned.count == 1, "unpinned")
+        for i in 0..<30 { store.pin(url("p\(i).example"), title: "", to: id) }
+        expect(store.orbits[0].pinned.count == OrbitStore.pinnedLimit, "at most 24")
+    }
+    test("orbits: merging an import skips pages pinned already and returns the overflow") {
+        let store = OrbitStore(file: nil)
+        let work = store.add(name: "Work")!.id
+        store.pin(url("a.example"), title: "A", to: work)
+        let pages = (0..<30).map { PinnedPage(url: url("p\($0).example"), title: "") } + [PinnedPage(url: url("a.example"), title: "A")]
+        let result = store.merge(name: "work", icon: nil, colour: nil, pinned: pages)
+        expect(result.orbit == work, "same name, any case: the same Orbit")
+        expect(store.orbit(work)?.pinned.count == 24, "filled to 24")
+        expect(result.overflow.count == 7, "30 new, 23 fitted, 7 over (the duplicate skipped)")
+        let fresh = store.merge(name: "Study", icon: "📚", colour: .green, pinned: [])
+        expect(store.orbit(fresh.orbit!)?.icon == "📚", "a new Orbit for a new name")
+    }
+
+    test("tabs: each Orbit shows its own, pinned first in the Orbit's order") {
+        let store = OrbitStore(file: nil)
+        let home = store.orbits[0].id, work = store.add(name: "Work")!.id
+        let list = TabList()
+        let a = list.open(url("a.example"), after: nil, select: true, now: t0)
+        let w = list.open(url("w.example"), after: a, select: false, now: t0, orbit: work)
+        let p1 = store.pin(url("p1.example"), title: "P1", to: home)!
+        let p2 = store.pin(url("p2.example"), title: "P2", to: home)!
+        let made = list.ensurePinned(store.orbit(home)!, now: t0)
+        expect(made.count == 2, "a tab for each pinned page")
+        expect(list.tabs.filter { made.contains($0.id) }.allSatisfy(\.isSuspended), "made asleep")
+        store.movePinned(p2.id, to: 0)
+        let shown = list.visible(in: store.orbit(home)!)
+        expect(shown.map(\.pinnedPage) == [p2.id, p1.id, nil], "pinned first, in the Orbit's order")
+        expect(!shown.contains { $0.id == w }, "Work's tab isn't shown")
+        expect(list.visible(in: store.orbit(work)!).map(\.id) == [w], "Work shows only its own")
+        expect(list.ensurePinned(store.orbit(home)!, now: t0).isEmpty, "not made twice")
+    }
+    test("tabs: unpinned elsewhere, the tab stays as an ordinary tab") {
+        let store = OrbitStore(file: nil)
+        let home = store.orbits[0].id
+        let list = TabList()
+        let page = store.pin(url("p.example"), title: "P", to: home)!
+        let id = list.ensurePinned(store.orbit(home)!, now: t0)[0]
+        store.unpin(page.id)
+        list.ensurePinned(store.orbit(home)!, now: t0)
+        expect(list.tabs.first { $0.id == id }?.pinnedPage == nil, "no longer pinned, still open")
+    }
+    test("tabs: auto-close never closes a pinned tab") {
+        let store = OrbitStore(file: nil)
+        let list = TabList()
+        let front = list.open(url("a.example"), after: nil, select: true, now: t0)
+        store.pin(url("p.example"), title: "P", to: store.orbits[0].id)
+        list.ensurePinned(store.orbits[0], now: t0)
+        let old = list.open(url("b.example"), after: front, select: false, now: t0)
+        expect(list.unseenTabs(now: t0.addingTimeInterval(9999), after: 60) == [old], "only the ordinary tab")
+    }
+    test("tabs: switching back finds the tab you last had in that Orbit") {
+        let list = TabList()
+        let work = OrbitID()
+        let a = list.open(url("a.example"), after: nil, select: true, now: t0, orbit: work)
+        let b = list.open(url("b.example"), after: a, select: false, now: t0, orbit: work)
+        list.select(b, now: t0.addingTimeInterval(5))
+        list.select(a, now: t0.addingTimeInterval(10))
+        _ = list.open(nil, after: a, select: true, now: t0.addingTimeInterval(20))   // another Orbit
+        expect(list.lastSelected(in: work) == a, "A was the last in front in Work")
+        expect(list.lastSelected(in: OrbitID()) == nil, "nothing in an empty Orbit")
+    }
+    test("tabs: a deleted Orbit's tabs move, unpinned") {
+        let list = TabList()
+        let old = OrbitID(), new = OrbitID()
+        let a = list.open(url("a.example"), after: nil, select: true, now: t0, orbit: old)
+        list.update(a) { $0.pinnedPage = UUID() }
+        list.moveTabs(from: old, to: new)
+        expect(list.tabs[0].orbit == new && list.tabs[0].pinnedPage == nil, "moved and unpinned")
+    }
+    test("tabs: closing picks the neighbour in the order shown") {
+        let a = TabID(), b = TabID(), c = TabID(), d = TabID()
+        expect(TabList.neighbour(of: b, in: [a, b, c], closing: [b]) == c, "right neighbour")
+        expect(TabList.neighbour(of: c, in: [a, b, c], closing: [c]) == b, "left when last")
+        expect(TabList.neighbour(of: b, in: [a, b, c, d], closing: [b, c]) == d, "skips others closing")
+        expect(TabList.neighbour(of: a, in: [a], closing: [a]) == nil, "none left")
+    }
+}
+
+func registerArcImportTests() {
+    let data = try! Data(contentsOf: URL(fileURLWithPath: "tests/fixtures/arc-sidebar.json"))
+
+    test("arc: Spaces, pinned tabs in order, folders flattened, Today tabs left out") {
+        guard let arc = ArcSidebar.read(data) else { expect(false, "reads"); return }
+        expect(arc.spaces.map(\.title) == ["Work", "Home"], "both Spaces")
+        let work = arc.spaces[0]
+        expect(work.emoji == "💼", "the Space's emoji")
+        expect(work.pinned.map(\.title) == ["Mail", "Docs"], "in Arc's order; an untitled tab takes its saved title")
+        expect(work.folders.map(\.name) == ["Projects"], "one folder")
+        expect(work.folders[0].pages.map(\.title) == ["Tracker", "Archive"], "a folder within it is flattened in")
+        expect(!work.pinned.contains { $0.title == "Today tab" }, "unpinned Today tabs aren't brought over")
+        expect(arc.spaces[1].pinned.map(\.title) == ["News"], "arc:// pages left out")
+        expect(arc.spaces[1].emoji == nil, "no emoji: none")
+        expect(arc.favourites.map(\.title) == ["Music"], "the Favourites row")
+        expect(ArcSidebar.read(Data("{}".utf8)) == nil, "not Arc's file")
+    }
+    test("arc: applied once, then again changes nothing") {
+        let arc = ArcSidebar.read(data)!
+        let orbits = OrbitStore(file: nil), marks = BookmarkStore(file: nil)
+        let summary = arc.apply(to: orbits, bookmarks: marks)
+        expect(summary == ArcImportSummary(orbits: 2, pinned: 3, folders: 1, favourites: 1, overflow: 0), "counted: \(summary)")
+        expect(orbits.orbits.map(\.name) == ["Personal", "Work", "Home"], "an Orbit per Space")
+        expect(orbits.orbits[1].icon == "💼", "Work keeps its emoji")
+        expect(marks.items.filter { $0.folder == "Work › Projects" }.count == 2, "folder named Space › Folder")
+        expect(marks.favourites.map(\.title) == ["Music"], "Favourites")
+        expect(summary.message == "Brought over 2 Orbits, 3 pinned tabs, 1 folder and 1 Favourite from Arc.", summary.message)
+        let again = arc.apply(to: orbits, bookmarks: marks)
+        expect(again.isEmpty, "nothing new the second time: \(again)")
+        expect(again.message == "You have everything from Arc already.", again.message)
+    }
+}

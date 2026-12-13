@@ -6,6 +6,10 @@ struct SavedSession: Codable, Equatable {
     struct Tab: Codable, Equatable {
         var url: URL
         var title: String
+        /// The tab's Orbit and pinned page. Optional, so session files from before Orbits still
+        /// load (their tabs belong to the first Orbit).
+        var orbit: UUID?
+        var pinnedPage: UUID?
     }
     struct Window: Codable, Equatable {
         var profile: UUID
@@ -18,13 +22,16 @@ struct SavedSession: Codable, Equatable {
 
     static var file: URL { AppPaths.support.appendingPathComponent("Session.json") }
 
+    /// A tab as the window has it: its page (nil when empty), title, Orbit and pinned page.
+    typealias Page = (url: URL?, title: String, orbit: UUID?, pinnedPage: UUID?)
+
     /// One window's tabs in order. Empty tabs are left out; nil if none had a page.
-    static func window(profile: UUID, tabs: [(URL?, String)], selected: Int, frame: String) -> Window? {
+    static func window(profile: UUID, tabs: [Page], selected: Int, frame: String) -> Window? {
         var kept: [Tab] = []
         var keptSelected = 0
-        for (i, (url, title)) in tabs.enumerated() {
-            if i == selected { keptSelected = max(0, url == nil ? kept.count - 1 : kept.count) }
-            if let url { kept.append(Tab(url: url, title: title)) }
+        for (i, page) in tabs.enumerated() {
+            if i == selected { keptSelected = max(0, page.url == nil ? kept.count - 1 : kept.count) }
+            if let url = page.url { kept.append(Tab(url: url, title: page.title, orbit: page.orbit, pinnedPage: page.pinnedPage)) }
         }
         guard !kept.isEmpty else { return nil }
         return Window(profile: profile, tabs: kept, selected: min(keptSelected, kept.count - 1), frame: frame)
@@ -34,6 +41,7 @@ struct SavedSession: Codable, Equatable {
 
     func save(to file: URL = Self.file) {
         guard let data = try? JSONEncoder().encode(self) else { return }
-        try? data.write(to: file, options: .atomic)
+        do { try data.write(to: file, options: .atomic) }
+        catch { NSLog("Ufolio: the session couldn't be saved: \(error.localizedDescription)") }
     }
 }

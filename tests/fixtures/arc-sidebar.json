@@ -1,0 +1,31 @@
+{
+  "sidebar": {
+    "containers": [
+      { "global": {} },
+      {
+        "topAppsContainerIDs": [ { "default": true }, "top" ],
+        "spaces": [
+          "s1",
+          { "id": "s1", "title": "Work", "customInfo": { "iconType": { "emoji_v2": "💼" } },
+            "newContainerIDs": [ { "unpinned": {} }, "w-today", { "pinned": {} }, "w-pinned" ] },
+          "s2",
+          { "id": "s2", "title": "Home",
+            "newContainerIDs": [ { "pinned": {} }, "h-pinned", { "unpinned": {} }, "h-today" ] }
+        ],
+        "items": [
+          "w-pinned", { "id": "w-pinned", "parentID": null, "childrenIds": ["mail", "docs", "proj"], "data": { "itemContainer": {} } },
+          "docs", { "id": "docs", "parentID": "w-pinned", "title": null, "data": { "tab": { "savedURL": "https://docs.example/", "savedTitle": "Docs" } } },
+          "mail", { "id": "mail", "parentID": "w-pinned", "title": "Mail", "data": { "tab": { "savedURL": "https://mail.example/", "savedTitle": "Inbox (3)" } } },
+          "proj", { "id": "proj", "parentID": "w-pinned", "title": "Projects", "childrenIds": ["p1", "sub"], "data": { "list": {} } },
+          "p1", { "id": "p1", "parentID": "proj", "title": "Tracker", "data": { "tab": { "savedURL": "https://tracker.example/" } } },
+          "sub", { "id": "sub", "parentID": "proj", "title": "Old", "data": { "list": {} } },
+          "p2", { "id": "p2", "parentID": "sub", "title": "Archive", "data": { "tab": { "savedURL": "https://archive.example/" } } },
+          "today1", { "id": "today1", "parentID": "w-today", "title": "Today tab", "data": { "tab": { "savedURL": "https://today.example/" } } },
+          "h1", { "id": "h1", "parentID": "h-pinned", "title": "News", "data": { "tab": { "savedURL": "https://news.example/" } } },
+          "h2", { "id": "h2", "parentID": "h-pinned", "title": "Settings", "data": { "tab": { "savedURL": "arc://settings" } } },
+          "fav", { "id": "fav", "parentID": "top", "title": "Music", "data": { "tab": { "savedURL": "https://music.example/" } } }
+        ]
+      }
+    ]
+  }
+}

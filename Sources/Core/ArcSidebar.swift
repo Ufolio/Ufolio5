@@ -1,0 +1,159 @@
+import Foundation
+
+/// Arc's sidebar, read from `~/Library/Application Support/Arc/StorableSidebar.json`: its Spaces
+/// with their pinned tabs and folders, and the Favourites row. The file's shape is the one the
+/// open-source arc-export reads; the keys for a Space's emoji and the Favourites row are read
+/// only when present.
+struct ArcSidebar: Equatable {
+    struct Page: Equatable {
+        var title: String
+        var url: URL
+    }
+    struct Folder: Equatable {
+        var name: String
+        var pages: [Page]
+    }
+    struct Space: Equatable {
+        var title: String
+        var emoji: String?
+        /// The top level of the Space's pinned section, in Arc's order.
+        var pinned: [Page]
+        /// Its folders, each with everything inside it (folders within folders included).
+        var folders: [Folder]
+    }
+    var spaces: [Space]
+    var favourites: [Page]
+
+    static var file: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Arc/StorableSidebar.json")
+    }
+
+    /// nil when the file isn't Arc's sidebar.
+    static func read(_ data: Data) -> ArcSidebar? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let containers = (json["sidebar"] as? [String: Any])?["containers"] as? [[String: Any]],
+              let global = containers.firstIndex(where: { $0["global"] != nil }),
+              containers.indices.contains(global + 1) else { return nil }
+        let container = containers[global + 1]
+        // Spaces and items are flat lists alternating an id with the thing itself.
+        let spaces = ((container["spaces"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+        let itemList = ((container["items"] as? [Any]) ?? []).compactMap { $0 as? [String: Any] }
+        var items: [String: [String: Any]] = [:]
+        var childrenOf: [String: [String]] = [:]
+        for item in itemList {
+            guard let id = item["id"] as? String else { continue }
+            items[id] = item
+            if let parent = item["parentID"] as? String { childrenOf[parent, default: []].append(id) }
+        }
+        /// A container's children in Arc's order (its own list when it has one).
+        func children(_ id: String) -> [String] {
+            let ordered = (items[id]?["childrenIds"] as? [String]) ?? []
+            let known = childrenOf[id] ?? []
+            return ordered.filter { known.contains($0) } + known.filter { !ordered.contains($0) }
+        }
+        func page(_ id: String) -> Page? {
+            guard let tab = (items[id]?["data"] as? [String: Any])?["tab"] as? [String: Any],
+                  let link = tab["savedURL"] as? String, let url = URL(string: link),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+            let title = (items[id]?["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                ?? (tab["savedTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? url.host ?? link
+            return Page(title: title, url: url)
+        }
+        func isFolder(_ id: String) -> Bool { (items[id]?["data"] as? [String: Any])?["tab"] == nil }
+        func everything(in id: String) -> [Page] {
+            children(id).flatMap { isFolder($0) ? everything(in: $0) : page($0).map { [$0] } ?? [] }
+        }
+
+        var result: [Space] = []
+        for space in spaces {
+            let marks = (space["newContainerIDs"] as? [Any]) ?? (space["containerIDs"] as? [Any]) ?? []
+            var pinnedContainer: String?
+            for (i, mark) in marks.enumerated() where i + 1 < marks.count {
+                let isPinned = (mark as? [String: Any])?["pinned"] != nil || (mark as? String) == "pinned"
+                if isPinned, let id = marks[i + 1] as? String { pinnedContainer = id; break }
+            }
+            guard let pinnedContainer else { continue }
+            let title = (space["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Space \(result.count + 1)"
+            var pinned: [Page] = [], folders: [Folder] = []
+            for id in children(pinnedContainer) {
+                if isFolder(id) {
+                    let name = (items[id]?["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Folder"
+                    folders.append(Folder(name: name, pages: everything(in: id)))
+                } else if let page = page(id) {
+                    pinned.append(page)
+                }
+            }
+            result.append(Space(title: title, emoji: emoji(space), pinned: pinned, folders: folders))
+        }
+        // The Favourites row: its container follows a marker in topAppsContainerIDs.
+        var favourites: [Page] = []
+        let top = (container["topAppsContainerIDs"] as? [Any]) ?? []
+        if let id = top.compactMap({ $0 as? String }).first { favourites = everything(in: id) }
+        return ArcSidebar(spaces: result, favourites: favourites)
+    }
+
+    private static func emoji(_ space: [String: Any]) -> String? {
+        let icon = (space["customInfo"] as? [String: Any])?["iconType"] as? [String: Any]
+        let value = (icon?["emoji_v2"] as? String) ?? (icon?["emoji"] as? String)
+        return value.flatMap { Orbit.isEmoji($0) ? $0 : nil }
+    }
+}
+
+/// What an Arc import brought over, for the summary afterwards.
+struct ArcImportSummary: Equatable {
+    var orbits = 0
+    var pinned = 0
+    var folders = 0
+    var favourites = 0
+    /// Pinned tabs past an Orbit's 24, put in a bookmark folder named after the Space instead.
+    var overflow = 0
+
+    var isEmpty: Bool { orbits + pinned + folders + favourites + overflow == 0 }
+
+    /// "Brought over 4 Orbits, 31 pinned tabs and 12 folders from Arc."
+    var message: String {
+        func count(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many)" }
+        let parts = [count(orbits, "Orbit", "Orbits"), count(pinned, "pinned tab", "pinned tabs"),
+                     count(folders, "folder", "folders"), count(favourites, "Favourite", "Favourites")].compactMap { $0 }
+        guard !parts.isEmpty else { return "You have everything from Arc already." }
+        let list = parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
+        let extra = overflow == 0 ? "" : " \(overflow) more pinned \(overflow == 1 ? "tab is" : "tabs are") in a bookmark folder, as an Orbit holds 24."
+        return "Brought over \(list) from Arc.\(extra)"
+    }
+}
+
+extension ArcSidebar {
+    /// Each Space becomes an Orbit of the same name (or joins the one that has it), its pinned
+    /// tabs that Orbit's pinned tabs, its folders bookmark folders named "Space › Folder", and
+    /// Arc's Favourites Ufolio's Favourites. Anything already here is skipped.
+    func apply(to orbits: OrbitStore, bookmarks: BookmarkStore) -> ArcImportSummary {
+        var summary = ArcImportSummary()
+        var marks: [ImportedBookmark] = []
+        var folderNames = Set<String>()
+        for space in spaces {
+            let before = orbits.orbits.count
+            let existing = orbits.orbits.first { $0.name.caseInsensitiveCompare(space.title) == .orderedSame }
+            let pinnedBefore = existing?.pinned.count ?? 0
+            let result = orbits.merge(name: space.title, icon: space.emoji, colour: nil,
+                                      pinned: space.pinned.map { PinnedPage(url: $0.url, title: $0.title) })
+            if orbits.orbits.count > before { summary.orbits += 1 }
+            if let id = result.orbit { summary.pinned += (orbits.orbit(id)?.pinned.count ?? 0) - pinnedBefore }
+            summary.overflow += result.overflow.count
+            for page in result.overflow { marks.append(ImportedBookmark(title: page.title, url: page.url, folder: space.title)) }
+            for folder in space.folders {
+                let name = "\(space.title) › \(folder.name)"
+                for page in folder.pages { marks.append(ImportedBookmark(title: page.title, url: page.url, folder: name)) }
+            }
+        }
+        for page in favourites { marks.append(ImportedBookmark(title: page.title, url: page.url, folder: nil)) }
+        var seen = Set(bookmarks.items.map { BookmarkStore.key($0.url) })
+        for mark in marks where seen.insert(BookmarkStore.key(mark.url)).inserted {
+            if let folder = mark.folder, folder.contains(" › ") { folderNames.insert(folder) }
+            if mark.folder == nil { summary.favourites += 1 }
+        }
+        summary.folders = folderNames.count
+        bookmarks.importing(marks)
+        return summary
+    }
+}

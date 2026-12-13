@@ -125,6 +125,8 @@ struct SyncFile: Codable {
     struct Tab: Codable, Hashable {
         var title: String
         var url: URL
+        /// The name of the tab's Orbit (left out with one Orbit; older versions ignore it).
+        var orbit: String? = nil
     }
 }
 
