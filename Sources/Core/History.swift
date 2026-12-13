@@ -159,7 +159,8 @@ final class HistoryStore: ObservableObject {
         (UserDefaults.standard.dictionary(forKey: key) as? [String: Date]) ?? [:]
     }
     private static func setForSync(_ value: [String: Date], _ key: String) {
-        let keep = UserDefaults.standard.bool(forKey: "sync.on") ? value : [:]   // nobody to tell otherwise
+        // Kept with Sync off too: a page deleted meanwhile must stay deleted once Sync is back on.
+        let keep = value
         let trimmed = keep.count > 5_000
             ? Dictionary(uniqueKeysWithValues: keep.sorted { $0.value > $1.value }.prefix(5_000).map { ($0.key, $0.value) }) : keep
         UserDefaults.standard.set(trimmed.isEmpty ? nil : trimmed, forKey: key)

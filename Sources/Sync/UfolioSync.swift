@@ -273,7 +273,7 @@ final class UfolioSync: ObservableObject {
                 return
             }
             mine = merged.file
-            applyHere(history: merged.history, ifStill: here.history?.entries)
+            applyHere(history: merged.history, ifStill: here.history?.entries, bookmarksStill: here.bookmarks)
             here = takeHere()   // what was just put in place counts as this Mac's own now
             mine = await Task.detached(priority: .utility) { [mine] in
                 var file = mine
@@ -416,14 +416,20 @@ final class UfolioSync: ObservableObject {
         }
     }
 
-    /// Puts what Sync worked out in place. History is replaced only if it hasn't changed while
-    /// Sync was working (a page you visited meanwhile is never lost: the next round has it).
-    private func applyHere(history wanted: [String: HistoryEntry]?, ifStill before: [String: HistoryEntry]?) {
+    /// Puts what Sync worked out in place. History and bookmarks are replaced only if they haven't
+    /// changed while Sync was working (a page you visited or a bookmark you added meanwhile is
+    /// never lost: the next round has it).
+    private func applyHere(history wanted: [String: HistoryEntry]?, ifStill before: [String: HistoryEntry]?,
+                           bookmarksStill marksBefore: [Bookmark]? = nil) {
         applying = true
         defer { DispatchQueue.main.async { self.applying = false } }
         if syncs(.bookmarks), mine.bookmarks != nil {
-            let wanted = SyncEngine.bookmarks(from: mine, current: BookmarkStore.shared.items)
-            if wanted != BookmarkStore.shared.items { BookmarkStore.shared.replaceFromSync(wanted) }
+            if let marksBefore, BookmarkStore.shared.items != marksBefore {
+                localChanged = true   // changed meanwhile: next round
+            } else {
+                let wanted = SyncEngine.bookmarks(from: mine, current: BookmarkStore.shared.items)
+                if wanted != BookmarkStore.shared.items { BookmarkStore.shared.replaceFromSync(wanted) }
+            }
         }
         if syncs(.history), let wanted, HistoryStore.shared.isLoaded {
             let store = HistoryStore.shared
