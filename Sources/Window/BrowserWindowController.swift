@@ -518,7 +518,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Redraws only this tab's button or row (its title, icon, sound or sleep changed).
     func refreshTabUI(_ id: TabID) {
         guard let tab = tabs.tabs.first(where: { $0.id == id }), tab.orbit == currentOrbit else { return }
-        if tabs.isOnScreen(id) { container.refreshSides() }
         if layout != .side { tabBar.refresh(tab, selected: id == tabs.selectedID) }
         else if tab.pinnedPage != nil { updatePinnedTiles(visibleTabs.filter { $0.pinnedPage != nil }); orbitModel.icons += 1 }
         else { sidebar.refresh(tab) }

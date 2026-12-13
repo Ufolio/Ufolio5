@@ -103,6 +103,7 @@ final class TabBar: NSView {
             button.isSelected = tab.id == selected
             button.isPinned = pinned.contains(tab.id)
             button.isInSplit = split.contains(tab.id)
+            button.isSplitPartner = button.isInSplit && tab.id != selected
         }
         selectedID = selected
         let orderChanged = order != ids
@@ -164,7 +165,7 @@ final class TabBar: NSView {
         for (i, id) in order.enumerated() {
             guard let b = buttons[id] else { continue }
             let next = i + 1 < order.count ? buttons[order[i + 1]] : nil
-            let plain: (TabButton?) -> Bool = { $0.map { !$0.isSelected && !$0.isHovered } ?? false }
+            let plain: (TabButton?) -> Bool = { $0.map { !$0.isSelected && !$0.isSplitPartner && !$0.isHovered } ?? false }
             b.showsTrailingDivider = plain(b) && plain(next)
         }
     }
@@ -252,6 +253,10 @@ final class TabButton: NSView {
             needsLayout = true
         }
     }
+    /// The other half of Split View from the selected tab: shaded too, more lightly, so the two
+    /// read as one pair showing side by side.
+    var isSplitPartner = false { didSet { if isSplitPartner != oldValue { needsDisplay = true } } }
+
     /// One of Split View's two tabs: a small split mark before its title.
     var isInSplit = false {
         didSet {
@@ -403,6 +408,13 @@ final class TabButton: NSView {
             shape.lineWidth = 0.5
             shape.stroke()
             NSGraphicsContext.restoreGraphicsState()
+        } else if isSplitPartner {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.cgContext.setAlpha(isKeyWindow ? 0.5 : 0.3)
+            Design.selectedTab.setFill()
+            shape.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            if isHovered || isDragging { Design.fill(.hover).setFill(); shape.fill() }
         } else if isHovered || isDragging {
             Design.fill(.hover).setFill()
             shape.fill()

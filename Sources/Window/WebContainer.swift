@@ -37,9 +37,6 @@ final class WebContainer: NSView {
     var onRatioChanged: (Double) -> Void = { _ in }
     /// A link dragged from one side was dropped on the other: (address, the side's tab, in a new tab).
     var onDropLink: (URL, TabID, Bool) -> Void = { _, _, _ in }
-    /// The title and icon a side's header shows for its tab.
-    var describe: (TabID) -> (title: String, icon: NSImage?) = { _ in ("", nil) }
-
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -49,9 +46,8 @@ final class WebContainer: NSView {
         addSubview(frameView)
         for side in sides {
             frameView.addSubview(side)
-            side.header.onClose = { [weak self, weak side] in if let id = side?.tabID { self?.onCloseSide(id) } }
-            side.header.onSwap = { [weak self] in self?.onSwapSides() }
-            side.header.onFocus = { [weak self, weak side] in if let id = side?.tabID { self?.onFocusSide(id) } }
+            side.controls.onClose = { [weak self, weak side] in if let id = side?.tabID { self?.onCloseSide(id) } }
+            side.controls.onSwap = { [weak self] in self?.onSwapSides() }
         }
         sides[1].isHidden = true
         divider.isHidden = true
@@ -94,7 +90,9 @@ final class WebContainer: NSView {
         frameView.layer?.cornerRadius = whole ? cardRadius : 0
         frameView.layer?.borderWidth = whole ? 1 : 0
         frameView.layer?.borderColor = Design.divider.cgColor
-        for side in sides { side.setCard(isCard && split != nil, radius: cardRadius) }
+        // In Split View each side is its own rounded card, whatever the layout: two pages side by
+        // side, a gap between, the one you're in edged with the accent. Nothing else.
+        for side in sides { side.setCard(split != nil, radius: cardRadius) }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -105,14 +103,14 @@ final class WebContainer: NSView {
     override func layout() {
         super.layout()
         // Card: below the toolbar, a small margin on the other sides (the window shows round it).
-        // Split View along the top: below the toolbar too, so each side's header shows.
+        // Split View: the same margins, so its two cards float in the window like the one card.
         // On whole pixels, wherever the sidebar's edge falls: a page half a pixel off draws every
         // word soft (on a standard-resolution display).
-        frameView.frame = backingAlignedRect(isCard
-            ? NSRect(x: sidebarShown ? 0 : Self.margin, y: Self.margin,
-                     width: bounds.width - Self.margin - (sidebarShown ? 0 : Self.margin),
+        let leftMargin = isCard && sidebarShown ? 0 : Self.margin
+        frameView.frame = backingAlignedRect(isCard || split != nil
+            ? NSRect(x: leftMargin, y: Self.margin,
+                     width: bounds.width - Self.margin - leftMargin,
                      height: bounds.height - safeAreaInsets.top - Self.margin)
-            : split != nil ? NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - safeAreaInsets.top)
             : bounds, options: .alignAllEdgesNearest)
         let area = frameView.bounds
         guard split != nil else {
@@ -211,11 +209,10 @@ final class WebContainer: NSView {
         sides[1].isHidden = split == nil
         divider.isHidden = split == nil
         for side in sides {
-            side.header.isHidden = split == nil
+            side.inSplit = split != nil
             side.isActive = split != nil && side.tabID == id
             side.needsLayout = true
         }
-        refreshSides()
         placeOverlay()
         if changed { styleFrame() }
         needsLayout = true
@@ -275,12 +272,6 @@ final class WebContainer: NSView {
         }
     }
 
-    /// Split View's headers show their tabs' titles and icons as they change.
-    func refreshSides() {
-        guard split != nil else { return }
-        for side in sides { if let id = side.tabID { let info = describe(id); side.header.show(title: info.title, icon: info.icon) } }
-    }
-
     /// Lets go of a tab's web view (closing or suspending the tab).
     func remove(_ id: TabID) {
         guard let webView = webViews.removeValue(forKey: id) else { return }
@@ -295,18 +286,30 @@ final class WebContainer: NSView {
     }
 }
 
-/// One side of the page area: its page, and in Split View a header naming it with its buttons.
+/// One side of the page area: its page, and in Split View a small floating control (Swap Sides,
+/// Close This Side) that appears when the pointer comes near the side's top edge.
 @MainActor
 private final class SplitSide: NSView {
-    let header = SplitSideHeader()
+    let controls = SplitSideControls()
     /// The page and anything over it (the start page, the drop highlight).
     let content = NSView()
     /// Shown while a link from the other side is dragged over this one.
     let dropHighlight = NSView()
     private(set) weak var webView: WKWebView?
     var tabID: TabID?
-    var isActive = false { didSet { if isActive != oldValue { header.isActive = isActive; updateBorder() } } }
+    var isActive = false { didSet { if isActive != oldValue { updateBorder() } } }
+    var inSplit = false {
+        didSet {
+            guard inSplit != oldValue else { return }
+            controls.isHidden = !inSplit
+            if !inSplit { showControls(false) }
+            updateTrackingAreas()
+        }
+    }
     private var isCard = false
+    private var band: NSTrackingArea?
+    /// How close to the top the pointer comes before the control shows.
+    private static let reach: CGFloat = 64
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -321,9 +324,10 @@ private final class SplitSide: NSView {
         dropHighlight.isHidden = true
         dropHighlight.setAccessibilityElement(false)
         content.addSubview(dropHighlight)
-        header.isHidden = true
+        controls.isHidden = true
+        controls.alphaValue = 0   // still there for VoiceOver and the keyboard
         addSubview(content)
-        addSubview(header)
+        addSubview(controls)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -336,7 +340,7 @@ private final class SplitSide: NSView {
         content.addSubview(page, positioned: .below, relativeTo: nil)
     }
 
-    /// Each side its own rounded card (Vertical layout in Split View).
+    /// Each side its own rounded card in Split View.
     func setCard(_ card: Bool, radius: CGFloat) {
         isCard = card
         layer?.cornerRadius = card ? radius : 0
@@ -345,8 +349,8 @@ private final class SplitSide: NSView {
 
     private func updateBorder() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderWidth = isCard ? 1 : 0
-            layer?.borderColor = (isActive ? NSColor.controlAccentColor.withAlphaComponent(0.6) : Design.divider).cgColor
+            layer?.borderWidth = isCard ? (isActive ? 1.5 : 1) : 0
+            layer?.borderColor = (isActive ? NSColor.controlAccentColor.withAlphaComponent(0.7) : Design.divider).cgColor
             dropHighlight.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.75).cgColor
             dropHighlight.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.10).cgColor
         }
@@ -364,89 +368,77 @@ private final class SplitSide: NSView {
         if !on { dropHighlight.isHidden = true }
     }
 
+    // MARK: The control, near the top edge
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let band { removeTrackingArea(band) }
+        band = nil
+        guard inSplit else { return }
+        let area = NSTrackingArea(rect: NSRect(x: 0, y: max(0, bounds.height - Self.reach), width: bounds.width, height: min(Self.reach, bounds.height)),
+                                  options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        band = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { showControls(true) }
+    override func mouseExited(with event: NSEvent) { showControls(false) }
+
+    private func showControls(_ shown: Bool) {
+        Motion.animate(Motion.quick) { [controls] in controls.animator().alphaValue = shown ? 1 : 0 }
+    }
+
     override func layout() {
         super.layout()
-        let headerHeight = header.isHidden ? 0 : SplitSideHeader.height
-        header.frame = NSRect(x: 0, y: bounds.height - headerHeight, width: bounds.width, height: headerHeight)
-        content.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - headerHeight))
+        content.frame = bounds
+        let size = controls.fittingSize
+        controls.frame = backingAlignedRect(NSRect(x: (bounds.width - size.width) / 2, y: bounds.height - size.height - Design.Space.s,
+                                                   width: size.width, height: size.height), options: .alignAllEdgesNearest)
         // Inset an empty side (before its first layout) and the result is a null rectangle, out at
         // infinity, which Auto Layout complains about: an empty side has an empty highlight.
         let inset = content.bounds.insetBy(dx: 3, dy: 3)
         dropHighlight.frame = inset.isNull ? .zero : inset
+        updateTrackingAreas()
     }
 }
 
-/// A Split View side's header: its tab's icon and title (stronger on the active side), Swap
-/// Sides and Close This Side. Clicking it makes that side the active one.
+/// A Split View side's floating control: Swap Sides and Close This Side on a small frosted
+/// capsule, like the controls over a video in QuickTime.
 @MainActor
-private final class SplitSideHeader: NSView {
-    static let height = Design.Size.pointerTarget
+private final class SplitSideControls: NSVisualEffectView {
     var onClose: () -> Void = {}
     var onSwap: () -> Void = {}
-    var onFocus: () -> Void = {}
-    var isActive = false { didSet { if isActive != oldValue { update() } } }
-    private let icon = NSImageView()
-    private let title = NSTextField(labelWithString: "")
     private let swap = HoverIconButton(symbol: "arrow.left.arrow.right", label: "Swap Sides", pointSize: 11)
     private let close = HoverIconButton(symbol: "xmark", label: "Close This Side", pointSize: 10, weight: .semibold)
-    private let line = NSView()
+    private static let button = Design.Size.pointerTarget
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        material = .popover
+        blendingMode = .withinWindow
+        state = .active
         wantsLayer = true
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        title.lineBreakMode = .byTruncatingTail
-        title.usesSingleLineMode = true
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
         swap.toolTip = "Swap Sides"
         swap.action = { [weak self] in self?.onSwap() }
         close.toolTip = "Close This Side (the tab stays open)"
         close.setAccessibilityHelp("The tab stays open")
         close.action = { [weak self] in self?.onClose() }
-        line.wantsLayer = true
-        for view in [icon, title, swap, close, line] as [NSView] { addSubview(view) }
-        update()
+        addSubview(swap)
+        addSubview(close)
+        setAccessibilityElement(false)
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(title text: String, icon image: NSImage?) {
-        if title.stringValue != text { title.stringValue = text; title.toolTip = text; needsLayout = true }
-        let shown = image ?? Favicons.placeholder
-        if icon.image !== shown { icon.image = shown; icon.contentTintColor = image == nil ? .secondaryLabelColor : nil }
-    }
-
-    private func update() {
-        title.font = Design.Font.tab(selected: isActive)
-        title.textColor = isActive ? .labelColor : .secondaryLabelColor
-        icon.alphaValue = isActive ? 1 : 0.6
-        updateColours()
-    }
-
-    private func updateColours() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = isActive ? NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor : NSColor.clear.cgColor
-            line.layer?.backgroundColor = Design.divider.cgColor
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateColours()
-    }
+    override var fittingSize: NSSize { NSSize(width: Self.button * 2 + 6, height: Self.button + 6) }
 
     override func layout() {
         super.layout()
-        let h = bounds.height, button = Design.Size.pointerTarget, iconSize = Design.Size.favicon
-        close.frame = NSRect(x: bounds.width - button - Design.Space.xxs, y: (h - button) / 2, width: button, height: button)
-        swap.frame = close.frame.offsetBy(dx: -button, dy: 0)
-        icon.frame = NSRect(x: Design.Space.s, y: (h - iconSize) / 2, width: iconSize, height: iconSize)
-        let textX = icon.frame.maxX + Design.Space.xs
-        let textHeight = ceil(title.intrinsicContentSize.height)
-        title.frame = NSRect(x: textX, y: (h - textHeight) / 2, width: max(0, swap.frame.minX - Design.Space.xxs - textX), height: textHeight)
-        let hairline = 1 / (window?.backingScaleFactor ?? 2)
-        line.frame = NSRect(x: 0, y: 0, width: bounds.width, height: hairline)
+        layer?.cornerRadius = bounds.height / 2
+        swap.frame = NSRect(x: 3, y: 3, width: Self.button, height: Self.button)
+        close.frame = swap.frame.offsetBy(dx: Self.button, dy: 0)
     }
-
-    override func mouseDown(with event: NSEvent) { onFocus() }
 }
 
 /// The bar between Split View's sides: drag it to share the width differently, double-click it

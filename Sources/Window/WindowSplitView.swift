@@ -8,11 +8,6 @@ extension BrowserWindowController {
     func setUpSplitView() {
         tabs.splitRatio = Prefs.double(Prefs.splitRatio)
         container.splitRatio = tabs.splitRatio
-        container.describe = { [weak self] id in
-            let tab = self?.tab(id)
-            let title = tab.map { $0.title.isEmpty ? ($0.url?.host ?? "New Tab") : $0.title } ?? ""
-            return (title, Favicons.shared.icon(for: tab?.url))
-        }
         container.onFocusSide = { [weak self] id in self?.select(id) }
         container.onCloseSide = { [weak self] id in self?.closeSplitSide(id) }
         container.onSwapSides = { [weak self] in
