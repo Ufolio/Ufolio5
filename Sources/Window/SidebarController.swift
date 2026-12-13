@@ -21,6 +21,8 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     private var tabs: [TabState] = []
     private var reloading = false
     private var lastSelected: TabID?
+    /// Split View's two tabs (marked on their rows).
+    private var split: Set<TabID> = []
     private static let dragType = NSPasteboard.PasteboardType("com.danxharvard.hushbrowser.tab")
 
     override func loadView() {
@@ -225,16 +227,18 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         guard let row = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs[row] = tab
         (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow)?
-            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended)
+            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended, inSplit: split.contains(tab.id))
     }
 
-    func reload(_ tabs: [TabState], selected: TabID?) {
+    /// `split`: Split View's two tabs, marked so the pair can be found.
+    func reload(_ tabs: [TabState], selected: TabID?, split: Set<TabID>) {
         // Switching tabs changes nothing but the selection: rebuilding every row for it cost a
         // frame with a long list, and reset the row under the pointer mid-click.
-        let same = tabs.count == self.tabs.count && zip(tabs, self.tabs).allSatisfy {
+        let same = split == self.split && tabs.count == self.tabs.count && zip(tabs, self.tabs).allSatisfy {
             $0.id == $1.id && $0.title == $1.title && $0.url == $1.url && $0.isSuspended == $1.isSuspended
         }
         self.tabs = tabs
+        self.split = split
         reloading = true
         if !same { table.reloadData() }
         if let selected, let row = tabs.firstIndex(where: { $0.id == selected }) {
@@ -252,7 +256,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: .init("TabRow"), owner: nil) as? TabRow ?? TabRow()
         let tab = tabs[row]
-        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended)
+        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended, inSplit: split.contains(tab.id))
         cell.onClose = { [weak self] in self?.onClose($0) }
         cell.onMute = { [weak self] in self?.onMute($0) }
         cell.onSelect = { [weak self] in self?.onSelect($0) }
@@ -297,6 +301,9 @@ final class TabRow: NSTableCellView {
     private let title = NSTextField(labelWithString: "")
     private let icon = NSImageView()
     private let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab")!, target: nil, action: nil)
+    /// One of Split View's two tabs: a small split mark before its name.
+    private let splitMark = NSImageView(image: NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "In Split View") ?? NSImage())
+    private var splitMarkWidth: NSLayoutConstraint?
     private var tracking: NSTrackingArea?
 
     init() {
@@ -315,7 +322,12 @@ final class TabRow: NSTableCellView {
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.contentTintColor = .secondaryLabelColor
         parked.isHidden = true
-        for v in [icon, title, speaker, close, parked] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        splitMark.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+        splitMark.contentTintColor = .controlAccentColor
+        splitMark.isHidden = true
+        for v in [icon, title, speaker, close, parked, splitMark] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        let markWidth = splitMark.widthAnchor.constraint(equalToConstant: 0)
+        splitMarkWidth = markWidth
         textField = title
         imageView = icon
         title.font = Design.Font.row(selected: false)
@@ -330,7 +342,10 @@ final class TabRow: NSTableCellView {
             parked.bottomAnchor.constraint(equalTo: icon.bottomAnchor, constant: 4),
             parked.widthAnchor.constraint(equalToConstant: 11),
             parked.heightAnchor.constraint(equalToConstant: 11),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: Design.Space.s),
+            splitMark.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: Design.Space.s),
+            splitMark.centerYAnchor.constraint(equalTo: centerYAnchor),
+            markWidth,
+            title.leadingAnchor.constraint(equalTo: splitMark.trailingAnchor),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             speaker.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
             speaker.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -4),
@@ -343,8 +358,12 @@ final class TabRow: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio, capture: TabCapture, asleep: Bool) {
+    func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio, capture: TabCapture, asleep: Bool, inSplit: Bool) {
         self.id = id
+        if splitMark.isHidden == inSplit {
+            splitMark.isHidden = !inSplit
+            splitMarkWidth?.constant = inSplit ? 12 + Design.Space.xxs : 0
+        }
         self.capture = capture
         if isAsleep != asleep { isAsleep = asleep; update() }
         // The camera or microphone mark takes the speaker's place (red while in use).

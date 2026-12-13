@@ -76,8 +76,11 @@ extension BrowserWindowController {
         _ = add("History", "clock", #selector(AppDelegate.showAllHistory(_:)), app, key: "y")
         _ = add("Downloads", "arrow.down.circle", #selector(showDownloads(_:)), self, key: "l", modifiers: [.command, .option])
 
+        menu.addItem(.separator())
+        let split = add(tabs.shownSplit != nil ? "Close Split View" : "Split View", "rectangle.split.2x1",
+                        #selector(toggleSplitView(_:)), self, key: "s", modifiers: [.command, .control])
+        split.isEnabled = tabs.selectedID != nil
         if TabLayout.current() == .top {
-            menu.addItem(.separator())
             let compact = add("Compact Mode", "rectangle.compress.vertical", #selector(toggleCompactMode(_:)), self)
             compact.state = Prefs.bool(Prefs.compactMode) ? .on : .off
         }

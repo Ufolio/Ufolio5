@@ -110,6 +110,7 @@ enum MainMenu {
             .separator(),
             item("Hide Sidebar", #selector(BrowserWindowController.toggleTabSidebar(_:)), "l", [.command, .shift]),
             item("Compact Mode", #selector(BrowserWindowController.toggleCompactMode(_:)), "c", [.command, .control]),
+            item("Split View", #selector(BrowserWindowController.toggleSplitView(_:)), "s", [.command, .control]),
             item("Always Show Tab Bar", #selector(AppDelegate.toggleAlwaysShowTabBar(_:))),
             item("Show Favourites Bar", #selector(AppDelegate.toggleFavouritesBar(_:)), "b", [.command, .shift]),
             item("Hide an Element…", #selector(BrowserWindowController.hideElement(_:))),

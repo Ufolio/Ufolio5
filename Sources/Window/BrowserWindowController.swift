@@ -205,6 +205,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window.contentViewController = frosted
         window.setContentSize(NSSize(width: 1280, height: 820))   // setting the controller shrank it to the empty view's size
 
+        setUpSplitView()
         tabBar.onSelect = { [weak self] in self?.select($0) }
         tabBar.onClose = { [weak self] in self?.closeTabByUser($0) }
         tabBar.onMute = { [weak self] in self?.toggleMute($0) }
@@ -311,7 +312,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func rebuildForExtensions() {
         guard #available(macOS 15.4, *) else { return }
         for (id, webView) in container.webViews where webView.configuration.webExtensionController == nil {
-            if id != tabs.selectedID {
+            if !tabs.isOnScreen(id) {
                 if floatingTab != id { putToSleep(id, scrollY: 0) }
                 continue
             }
@@ -320,7 +321,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             container.remove(id)
             let fresh = makeWebView(for: id, configuration: nil)
             if let url { fresh.load(URLRequest(url: url)) }
-            container.show(id)
+            showPages()
         }
     }
     /// The toolbar's Extensions button (pop-ups open under it).
@@ -369,25 +370,36 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let previous = tabs.selectedID
         if previous != id { hideFindBar() }   // the matches were the other tab's
         defer { if previous != id { ExtensionEvents.tabActivated(id, previous: previous, in: self) } }
-        if let leaving = tabs.selectedID, leaving != id, let old = container.webView(for: leaving) { leftTab(leaving, old) }
+        // Going from one side of Split View to the other leaves nothing: both stay on screen.
+        let pair = tabs.shownSplit
+        if let leaving = tabs.selectedID, leaving != id, pair?.contains(id) != true {
+            if let old = container.webView(for: leaving) { leftTab(leaving, old) }
+            if let other = pair?.partner(of: leaving) { wentOutOfSight(other) }   // the other side goes with it
+        }
         if floatingTab == id, let back = container.webView(for: id) {   // its video comes home
             floatingTab = nil
             if WebKitExtras.isPictureInPictureActive(back) { WebKitExtras.togglePictureInPicture(back) }
         }
         tabs.select(id, now: Date())
-        if container.webView(for: id) == nil {   // a sleeping tab wakes
-            let webView = makeWebView(for: id, configuration: nil)
-            if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
-                if tab.scrollY > 0 { pendingScroll[id] = tab.scrollY }
-                webView.load(URLRequest(url: url))
-            }
-        }
-        container.show(id)
+        wake(id)
+        if let other = tabs.shownSplit?.partner(of: id) { wake(other) }   // never asleep while on screen
+        showPages()
         reloadTabBar()
         refreshChrome()
         if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
         showPermissionBar(for: id)   // a request waiting on this tab comes back with it
         updateCaptureCapsule()
+    }
+
+    /// A sleeping tab's page loads again, where it was.
+    private func wake(_ id: TabID) {
+        guard container.webView(for: id) == nil else { return }
+        let webView = makeWebView(for: id, configuration: nil)
+        if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
+            if tab.scrollY > 0 { pendingScroll[id] = tab.scrollY }
+            webView.load(URLRequest(url: url))
+        }
+        tabs.update(id) { $0.isSuspended = false }
     }
 
     func closeTab(_ id: TabID) { closeTabs([id]) }
@@ -397,10 +409,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func closeTabs(_ ids: [TabID]) {
         guard !ids.isEmpty else { return }
         let closing = Set(ids)
-        var next = tabs.selectedID
-        if let selected = next, closing.contains(selected) {
-            next = TabList.neighbour(of: selected, in: visibleTabs.map(\.id), closing: closing)
-        }
+        // Closing one side of Split View shows the other.
+        let next = tabs.selectionAfterClosing(closing, shown: visibleTabs.map(\.id))
         for id in ids {
             mutedTabs.remove(id)
             if floatingTab == id { floatingTab = nil }
@@ -489,6 +499,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Redraws only this tab's button or row (its title, icon, sound or sleep changed).
     func refreshTabUI(_ id: TabID) {
         guard let tab = tabs.tabs.first(where: { $0.id == id }), tab.orbit == currentOrbit else { return }
+        if tabs.isOnScreen(id) { container.refreshSides() }
         if layout != .side { tabBar.refresh(tab, selected: id == tabs.selectedID) }
         else if tab.pinnedPage != nil { updatePinnedTiles(visibleTabs.filter { $0.pinnedPage != nil }); orbitModel.icons += 1 }
         else { sidebar.refresh(tab) }
@@ -500,10 +511,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let shown = visibleTabs
         let pinned = shown.filter { $0.pinnedPage != nil }
         if layout == .side {
-            sidebar.reload(shown.filter { $0.pinnedPage == nil }, selected: tabs.selectedID)
+            sidebar.reload(shown.filter { $0.pinnedPage == nil }, selected: tabs.selectedID, split: splitTabs)
             updatePinnedTiles(pinned)
         } else {
-            tabBar.reload(shown, selected: tabs.selectedID, pinned: Set(pinned.map(\.id)))
+            tabBar.reload(shown, selected: tabs.selectedID, pinned: Set(pinned.map(\.id)), split: splitTabs)
             for tab in pinned where Favicons.shared.icon(for: tab.url) == nil {   // the site's icon, fetched once
                 if let url = tab.url { TileIcons.shared.load(url) { [weak self] in self?.refreshTabUI(tab.id) } }
             }
@@ -945,7 +956,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let now = Date()
         let candidates: [LightSleep.Tab<TabID>] = tabs.tabs.compactMap { tab in
             guard !tab.isSuspended, let webView = container.webView(for: tab.id) else { return nil }
-            let busy = tab.id == tabs.selectedID || tab.id == floatingTab || webView.isLoading || tab.capture.isLive
+            let busy = tabs.isOnScreen(tab.id) || tab.id == floatingTab || webView.isLoading || tab.capture.isLive
                 || WebKitExtras.isPlayingAudio(webView) || WebKitExtras.isPictureInPictureActive(webView)
             return .init(id: tab.id, idle: now.timeIntervalSince(tab.lastSelected), pid: WebKitExtras.processID(webView), busy: busy,
                          releasedThisSpell: lightSlept[tab.id].map { $0 > tab.lastSelected } ?? false)
@@ -1025,7 +1036,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Never a tab using the camera or microphone: sleeping it would end the call.
     private func putToSleep(_ id: TabID, scrollY: Double) {
-        guard tabs.selectedID != id, floatingTab != id, container.webView(for: id) != nil,
+        guard !tabs.isOnScreen(id), floatingTab != id, container.webView(for: id) != nil,
               tabs.tabs.first(where: { $0.id == id })?.capture.isLive != true else { return }
         tabs.update(id) { $0.scrollY = scrollY }
         tabs.markSuspended([id])
@@ -1135,7 +1146,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// A page's process ended (often macOS reclaiming memory): the tab in front reloads; a background
     /// tab goes to sleep instead, so memory pressure doesn't bring every page straight back.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard let id = tabID(of: webView), id != tabs.selectedID else { webView.reload(); return }
+        guard let id = tabID(of: webView), !tabs.isOnScreen(id) else { webView.reload(); return }
         putToSleep(id, scrollY: tabs.tabs.first { $0.id == id }?.scrollY ?? 0)
     }
 

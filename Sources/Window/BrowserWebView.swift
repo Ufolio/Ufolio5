@@ -40,4 +40,42 @@ final class BrowserWebView: WKWebView {
         menuOpening = (opening, Date())
         NSApp.sendAction(action, to: original.target, from: original)
     }
+
+    // MARK: Split View
+
+    enum SplitDrag { case entered, updated, exited, drop }
+    /// While this page is a side of Split View: whether it takes a drag (only a link from the
+    /// other side), and what to do with it. Set and cleared by the page area (WebContainer).
+    var onSplitDrag: ((SplitDrag, NSDraggingInfo) -> Bool)?
+    /// While this page is a side of Split View: you clicked or tabbed into it.
+    var onFocus: (() -> Void)?
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if onSplitDrag?(.entered, sender) == true { return .copy }
+        return super.draggingEntered(sender)
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        if onSplitDrag?(.updated, sender) == true { return .copy }
+        return super.draggingUpdated(sender)
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        if let sender { _ = onSplitDrag?(.exited, sender) }
+        super.draggingExited(sender)
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if onSplitDrag?(.drop, sender) == true { return true }
+        return super.performDragOperation(sender)
+    }
+    /// A drag that ends any way at all (dropped elsewhere, or cancelled with Esc over this side)
+    /// clears the highlight, which could otherwise stay on.
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        _ = onSplitDrag?(.exited, sender)
+        super.draggingEnded(sender)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { onFocus?() }
+        return became
+    }
 }

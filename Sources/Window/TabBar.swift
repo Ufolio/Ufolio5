@@ -77,7 +77,8 @@ final class TabBar: NSView {
         Favicons.shared.icon(for: tab.url) ?? (pinned.contains(tab.id) ? tab.url.flatMap(TileIcons.shared.icon(for:)) : nil)
     }
 
-    func reload(_ tabs: [TabState], selected: TabID?, pinned: Set<TabID> = []) {
+    /// `split`: Split View's two tabs, marked so the pair can be found.
+    func reload(_ tabs: [TabState], selected: TabID?, pinned: Set<TabID> = [], split: Set<TabID>) {
         let pinnedChanged = pinned != self.pinned
         self.pinned = pinned
         let ids = tabs.map(\.id), idSet = Set(ids)
@@ -101,6 +102,7 @@ final class TabBar: NSView {
             button.isAsleep = tab.isSuspended
             button.isSelected = tab.id == selected
             button.isPinned = pinned.contains(tab.id)
+            button.isInSplit = split.contains(tab.id)
         }
         selectedID = selected
         let orderChanged = order != ids
@@ -244,11 +246,22 @@ final class TabButton: NSView {
         didSet {
             guard isPinned != oldValue else { return }
             title.isHidden = isPinned
+            splitMark.isHidden = !isInSplit || isPinned
             setAccessibilityHelp(isPinned ? "Pinned tab" : nil)
             updateMark()
             needsLayout = true
         }
     }
+    /// One of Split View's two tabs: a small split mark before its title.
+    var isInSplit = false {
+        didSet {
+            guard isInSplit != oldValue else { return }
+            splitMark.isHidden = !isInSplit || isPinned   // a pinned tab is its icon alone
+            updateLabel()
+            needsLayout = true
+        }
+    }
+    private let splitMark = NSImageView()
     var showsTrailingDivider = false { didSet { divider.isHidden = !showsTrailingDivider } }
     /// The hairline in the gap after this tab: its own layer, as drawing outside a view's bounds
     /// isn't reliably shown.
@@ -298,7 +311,12 @@ final class TabButton: NSView {
         parked.image = SleepingTab.parkedSaucer
         parked.isHidden = true
         parked.setAccessibilityElement(false)
-        for v in [icon, title, close, speaker, parked] as [NSView] { addSubview(v) }
+        splitMark.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
+        splitMark.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+        splitMark.contentTintColor = .controlAccentColor
+        splitMark.isHidden = true
+        splitMark.setAccessibilityElement(false)   // said in the tab's label instead
+        for v in [icon, title, close, speaker, parked, splitMark] as [NSView] { addSubview(v) }
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
         updateColours()
@@ -316,8 +334,12 @@ final class TabButton: NSView {
         guard title.stringValue != text else { return }
         title.stringValue = text
         toolTip = text
-        setAccessibilityLabel(text)
+        updateLabel()
         needsLayout = true
+    }
+
+    private func updateLabel() {
+        setAccessibilityLabel(isInSplit ? "\(title.stringValue), in Split View" : title.stringValue)
     }
 
     /// The speaker's slot: the camera or microphone mark when there is one (red while in use),
@@ -425,13 +447,15 @@ final class TabButton: NSView {
             measured = (measuring, ceil(title.attributedStringValue.size().width) + 4, ceil(title.intrinsicContentSize.height))
         }
         let natural = measured?.width ?? 0
-        let textWidth = min(natural, max(0, room - iconSize - spacing))
-        let group = iconSize + spacing + textWidth
+        let mark: CGFloat = isInSplit ? 12 + Design.Space.xxs : 0
+        let textWidth = min(natural, max(0, room - iconSize - spacing - mark))
+        let group = iconSize + spacing + mark + textWidth
         let start = side + max(0, (room - group) / 2)
         icon.frame = NSRect(x: start, y: (h - iconSize) / 2, width: iconSize, height: iconSize)
         parked.frame = NSRect(x: start + iconSize - 6, y: (h - iconSize) / 2 - 4, width: 11, height: 11)
+        splitMark.frame = NSRect(x: start + iconSize + spacing, y: (h - 12) / 2, width: 12, height: 12)
         let textHeight = measured?.height ?? 0
-        title.frame = NSRect(x: start + iconSize + spacing, y: (h - textHeight) / 2, width: textWidth, height: textHeight)
+        title.frame = NSRect(x: start + iconSize + spacing + mark, y: (h - textHeight) / 2, width: textWidth, height: textHeight)
     }
 
     // MARK: Pointer
