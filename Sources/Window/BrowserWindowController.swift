@@ -78,6 +78,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     lazy var permissionStore: SitePermissionStore = isPrivate ? SitePermissionStore(privateOver: space.permissions) : space.permissions
     /// Requests waiting on an answer, per tab; each token is WebKit's decision handler.
     let permissionQueue = PermissionQueue<@MainActor (WKPermissionDecision) -> Void>()
+    /// Who each tab has let use the camera or microphone (for the Stop menu's Always Deny).
+    var permissionGrants = TabGrants()
     /// The red capsule in the address field while the page in front uses the camera or microphone.
     lazy var captureCapsule: CaptureCapsule = makeCaptureCapsule()
     /// The frosted bar asking about the selected tab's waiting request.
@@ -455,8 +457,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.updateReloadButton() } } },
             webView.observe(\.themeColor) { wv, _ in MainActor.assumeIsolated { WebsiteColorPainter.paint(wv) } },
-            webView.observe(\.cameraCaptureState) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
-            webView.observe(\.microphoneCaptureState) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
+            webView.observe(\.cameraCaptureState, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
+            webView.observe(\.microphoneCaptureState, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
         ]
         if mutedTabs.contains(id) { WebKitExtras.setMuted(true, webView) }   // still muted after sleeping
         audioWatchers[id] = KeyWatcher(webView, key: "_isPlayingAudio") { [weak self] in
@@ -1024,6 +1026,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         observations[id] = nil; audioWatchers[id] = nil
         if let webView = container.webView(for: id) { lastCleaned[ObjectIdentifier(webView)] = nil }
         container.remove(id)
+        updateCapture(id)   // the page is gone, so is its camera: no red mark left behind
     }
 
     /// Shows or hides the Favourites bar and lines it up with the toolbar: centred under the
@@ -1065,6 +1068,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        denyAllPendingPermissions()   // WebKit must hear back about every request, even as the window goes
         sleepTimer?.invalidate()
         warmTimer?.invalidate()
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }

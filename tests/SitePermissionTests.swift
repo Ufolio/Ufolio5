@@ -138,3 +138,32 @@ func registerTabCaptureSavingTests() {
         expect(back?.title == "Call", "the rest is kept")
     }
 }
+
+func registerPermissionReviewTests() {
+    test("permissions: closing the window answers everything still waiting") {
+        let queue = PermissionQueue<Int>()
+        let a = UUID(), b = UUID()
+        let site = PermissionRequester.make(frame: URL(string: "https://meet.example.com")!, top: nil)!
+        _ = queue.enqueue(tab: a, requester: site, kinds: [.camera], token: 1)
+        _ = queue.enqueue(tab: a, requester: site, kinds: [.microphone], token: 2)
+        _ = queue.enqueue(tab: b, requester: site, kinds: [.camera], token: 3)
+        expect(queue.drainAll().sorted() == [1, 2, 3], "every token, from every tab")
+        expect(queue.current(tab: a) == nil && queue.current(tab: b) == nil, "nothing left waiting")
+    }
+    test("permissions: Always Deny reaches the embedded frame that was let in") {
+        var grants = TabGrants()
+        let tab = UUID()
+        let frame = PermissionRequester.make(frame: URL(string: "https://call.widget.com")!, top: URL(string: "https://news.example.org"))!
+        grants.record(tab: tab, frame)
+        grants.record(tab: tab, frame)
+        expect(grants.requesters(tab: tab) == [frame], "the embedded pair, once")
+        grants.forget(tab: tab)
+        expect(grants.requesters(tab: tab).isEmpty, "a closed tab's grants go")
+    }
+    test("permissions: macOS saying no is explained, even for an allowed site") {
+        expect(PermissionVerdict.allow.checked(kinds: [.camera], macDenied: [.camera]) == .ask([.camera]), "allowed, but macOS says no: the bar explains")
+        expect(PermissionVerdict.allow.checked(kinds: [.camera], macDenied: [.microphone]) == .allow, "macOS only blocks what wasn't asked for")
+        expect(PermissionVerdict.deny.checked(kinds: [.camera], macDenied: [.camera]) == .deny, "a site you denied stays quiet")
+        expect(PermissionVerdict.ask([.microphone]).checked(kinds: [.camera, .microphone], macDenied: [.camera]) == .ask([.camera, .microphone]), "the bar hears about both")
+    }
+}

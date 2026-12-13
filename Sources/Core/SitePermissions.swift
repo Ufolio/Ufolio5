@@ -59,6 +59,13 @@ enum PermissionVerdict: Equatable, Sendable {
     case allow, deny
     /// Ask, for only the kinds not yet decided.
     case ask(Set<PermissionKind>)
+
+    /// macOS won't let Ufolio use some of what's asked for: unless you denied the site, the bar
+    /// says so (and offers System Settings) instead of the page failing without a word.
+    func checked(kinds: Set<PermissionKind>, macDenied: Set<PermissionKind>) -> PermissionVerdict {
+        guard self != .deny, !macDenied.isDisjoint(with: kinds) else { return self }
+        return .ask(kinds)
+    }
 }
 
 /// What `forget(site:)` removed, so Undo can put it back.
@@ -208,10 +215,7 @@ final class PermissionQueue<Token> {
         byTab[tab]?.first.map { ($0.requester, $0.kinds) }
     }
 
-    /// The tabs with something waiting.
-    var tabs: Set<UUID> { Set(byTab.keys) }
-
-    /// Answers the request on show: every token waiting on it.
+    /// Answers the request at the front of a tab's queue: every token waiting on it.
     func resolve(tab: UUID) -> [Token] {
         guard var list = byTab[tab], !list.isEmpty else { return [] }
         let first = list.removeFirst()
@@ -225,4 +229,25 @@ final class PermissionQueue<Token> {
         byTab[tab] = nil
         return all
     }
+
+    /// Everything waiting on every tab (the window is closing).
+    func drainAll() -> [Token] {
+        let all = byTab.values.flatMap { $0.flatMap(\.tokens) }
+        byTab = [:]
+        return all
+    }
+}
+
+/// Who each tab has let use the camera or microphone (by a saved answer or the bar), so Always
+/// Deny reaches the frame actually using it, an embedded call included.
+struct TabGrants {
+    private var byTab: [UUID: [PermissionRequester]] = [:]
+
+    mutating func record(tab: UUID, _ requester: PermissionRequester) {
+        if byTab[tab]?.contains(requester) != true { byTab[tab, default: []].append(requester) }
+    }
+
+    func requesters(tab: UUID) -> [PermissionRequester] { byTab[tab] ?? [] }
+
+    mutating func forget(tab: UUID) { byTab[tab] = nil }
 }

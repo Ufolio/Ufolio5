@@ -30,12 +30,10 @@ final class PermissionBarHost {
 
     init(in container: NSView) { self.container = container }
 
-    var isShown: Bool { model.shown != nil }
-
     func show(_ requester: PermissionRequester, kinds: Set<PermissionKind>) {
         // The same request again (the tab came back to the front): keep the bar, and its click guard.
         if let shown = model.shown, shown.requester == requester, shown.kinds == kinds { return }
-        let request = Request(requester: requester, kinds: kinds, systemDenied: kinds.filter(Self.deniedByMac))
+        let request = Request(requester: requester, kinds: kinds, systemDenied: Self.macDenied(kinds))
         attach()
         model.shown = request
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
@@ -53,9 +51,12 @@ final class PermissionBarHost {
         }
     }
 
-    private static func deniedByMac(_ kind: PermissionKind) -> Bool {
-        let status = AVCaptureDevice.authorizationStatus(for: kind == .camera ? .video : .audio)
-        return status == .denied || status == .restricted
+    /// The kinds macOS won't let Ufolio use (System Settings › Privacy & Security).
+    static func macDenied(_ kinds: Set<PermissionKind>) -> Set<PermissionKind> {
+        kinds.filter { kind in
+            let status = AVCaptureDevice.authorizationStatus(for: kind == .camera ? .video : .audio)
+            return status == .denied || status == .restricted
+        }
     }
 
     private func attach() {
@@ -189,7 +190,7 @@ private struct PermissionBarCard: View {
             let sentence = PermissionWording.sentence(for: request)
             Text("\(Text(sentence.site).fontWeight(.semibold))\(sentence.rest)")
                 .font(.body)
-                .lineLimit(2)
+                // Never cut short: the end of a host is the part that says which site is really asking.
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

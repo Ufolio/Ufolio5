@@ -103,7 +103,7 @@ extension BrowserWindowController {
 
     /// The pinned tiles at the top of the sidebar.
     func updatePinnedTiles(_ pinned: [TabState]) {
-        let tiles = pinned.map { OrbitSidebarModel.Tile(id: $0.id, title: $0.title, url: $0.url, asleep: $0.isSuspended) }
+        let tiles = pinned.map { OrbitSidebarModel.Tile(id: $0.id, title: $0.title, url: $0.url, asleep: $0.isSuspended, capture: $0.capture) }
         if orbitModel.tiles != tiles { orbitModel.tiles = tiles }
         if orbitModel.selected != tabs.selectedID { orbitModel.selected = tabs.selectedID }
     }

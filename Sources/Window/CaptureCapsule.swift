@@ -30,7 +30,7 @@ final class CaptureCapsule: NSView {
         }
         camera.image = NSImage(systemSymbolName: "video.fill", accessibilityDescription: nil)
         microphone.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)
-        setAccessibilityElement(true)
+        setAccessibilityElement(false)   // only while it's showing something
         setAccessibilityRole(.menuButton)
         updateFill()
     }
@@ -44,6 +44,7 @@ final class CaptureCapsule: NSView {
         guard live != shown else { return }
         let opening = shown == .none
         shown = live
+        setAccessibilityElement(live != .none)
         guard live != .none else {
             Motion.animate(Motion.quick, timing: Motion.glide) { [self] in
                 animator().alphaValue = 0
@@ -106,6 +107,6 @@ final class CaptureCapsule: NSView {
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
     override func mouseDown(with event: NSEvent) { if shown != .none { onClick(self) } }
-    override func accessibilityPerformPress() -> Bool { onClick(self); return true }
-    override func accessibilityPerformShowMenu() -> Bool { onClick(self); return true }
+    override func accessibilityPerformPress() -> Bool { guard shown != .none else { return false }; onClick(self); return true }
+    override func accessibilityPerformShowMenu() -> Bool { accessibilityPerformPress() }
 }
