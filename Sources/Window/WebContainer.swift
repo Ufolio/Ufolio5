@@ -233,7 +233,11 @@ final class WebContainer: NSView {
     /// side opens there; on its own a page has neither.
     private func hookUp(_ page: BrowserWebView, side: SplitSide) {
         guard split != nil, let id = side.tabID else { page.onSplitDrag = nil; page.onFocus = nil; return }
-        page.onFocus = { [weak self] in if self?.activeID != id { self?.onFocusSide(id) } }
+        // Just after: selecting the tab moves the keyboard focus again, which mustn't happen while
+        // AppKit is still in the middle of giving it to this page.
+        page.onFocus = { [weak self] in
+            DispatchQueue.main.async { [weak self] in if let self, self.activeID != id { self.onFocusSide(id) } }
+        }
         page.onSplitDrag = { [weak self, weak side] phase, info in
             guard let self, let side else { return false }
             return self.splitDrag(phase, info, onto: side)
