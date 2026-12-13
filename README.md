@@ -21,14 +21,14 @@
 
 - **Small but mighty.** A download of under 10 MB, about 60 MB of memory for the app itself, and every
   feature you'd expect from a browser, plus plenty you won't find anywhere else.
-- **Extraordinarily fast.** Pages start loading before you click, your usual first site is ready
-  the moment Ufolio opens, and Back and Forward are instant.
+- **Extraordinarily fast.** Pages start loading before you click, and your favourite sites are
+  fetched the moment Ufolio opens.
 - **Light on RAM, yet powerful.** Tabs you're not using rest and hand their memory back, so Ufolio
-  stays light even with 250 tabs open, and every one wakes exactly where you left it.
+  stays light even with 250 tabs open, and every one wakes at the spot where you left it.
 - **An ad blocker at its core.** Force Field stops ads and trackers before they download, so pages
   land sooner and use less data. On YouTube it blocks what it can (see below).
-- **Everything else on board:** Sync through iCloud, Chrome and Safari extensions, Split View,
-  Orbits, Profiles, Link Preview, Compact Mode, Stealth windows, a password vault and more.
+- **Everything else on board:** Sync through iCloud, Chrome and Safari extensions, Orbits,
+  Profiles, Compact Mode, private windows, a password vault and more.
 
 ---
 
@@ -49,22 +49,18 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 ## Ship's systems
 
 ### ⚡️ Warp speed
-- **WebKit engines**: Apple's own engine, tuned for the Mac, with the speed settings Safari uses
-  switched on.
-- **Head Start** loads the page you're heading to (the address you're typing, the suggestion
-  you've highlighted, the link under your cursor) so it's ready the moment you click. Back to a
-  page you came from is instant too.
-- **Pages before you click**: point at a link and its page is fetched before you click it.
-- **Your first site, ready at launch**: Ufolio learns which site you open first and has it loaded
-  by the time you click.
-- **Quicker social sites**: Facebook, X and Reddit get their connections ready the moment you
-  head there, and Ufolio learns the same trick for the other sites you visit.
+- **WebKit engine**: Apple's own engine, tuned for the Mac.
+- **Head Start** loads the page you're heading to (the search you're typing, or the suggestion
+  you've highlighted) so it's ready the moment you click.
+- **Favourites before you click**: rest on a site in the Favourites bar and its page is fetched
+  before you click it.
+- **Your sites, ready at launch**: your first Favourites and most-visited sites are fetched as
+  Ufolio opens, and their connections are kept warm while you browse.
 - **Ads vaporised before they load.** Ads and trackers are stopped before they download, so busy
-  pages land sooner and use less data. Even with the Force Field up, pages load as quickly as in
-  plain WebKit.
+  pages land sooner and use less data.
 - **Tab Sleep, Light Sleep and Memory Saver**: tabs you're not using hand back the memory they
   don't need (without reloading), then drift into hibernation, and Ufolio keeps itself under a
-  memory limit you set. That's how 250 open tabs stay light. Tabs wake exactly where you left them.
+  memory limit you set. That's how 250 open tabs stay light. Tabs wake at the spot where you left them.
 - **Performance modes**: Warp for the most speed, Cruise for every day and Glide for the longest
   battery life. Ufolio glides by itself whenever your Mac is in Low Power Mode.
 
@@ -89,16 +85,13 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - **Jams annoyances**: "Sign in with Google" pop-ups, push-notification prompts and newsletter
   pop-ups. Chat widgets too, if you like.
 - **Per-site shield settings**: Standard, Strict or Off, plus script and cookie blocking, for each site.
-- **"Turn off your ad blocker" walls**: when a site covers the page with one, Ufolio offers to
-  remove it, along with the dark backdrop and the scroll lock, and does it for you on that site
-  from then on. If a wall won't budge, Element Zapper is one click away.
-- **Element Zapper**: point your ray gun at anything annoying on a page and it's gone for good.
+- **Hide an Element**: point your ray gun at anything annoying on a page and it's gone for good.
 - **Filter lists recharge themselves** every week.
 
 ### 👽 Cloaked by design
 - **Third-party cookies blocked**, **fingerprinting protection**, and **Global Privacy Control**
   signalled to every site.
-- **Stealth Mode windows** that leave no trace, and **Forget This Site** to wipe everything a site
+- **Private windows** that leave no trace, and **Forget This Site** to wipe everything a site
   stored in one go.
 - **Profiles**: separate cookies and sign-ins, so you can use two accounts on one site.
 - **Clean Links**: strips the tracking beacons (`utm_source`, `fbclid`, `gclid`…) that follow you
@@ -111,37 +104,30 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - **Passwords & AutoFill** in Ufolio's own encrypted vault (AES-256, with its key readable only
   by your Mac account): sign in once and it just fills, with no macOS password prompts. You can
   choose to be asked first in Settings › Passwords.
-- **Cookie auto-cleaner** (off by default): clears sites you haven't used for 30 days, never
-  ones you're signed in to.
 - Your history and bookmarks stay **on your home planet: your Mac**. Always.
 
 ### 🌌 Out-of-this-world looks
 - **Frosted glass everywhere**, in Day and Night themes. With tabs along the top the page fills
   the window edge to edge; down the side it sits as a rounded card.
-- **A calm toolbar**: Force Field sits inside the address bar as a small shield with what it
-  stopped on the page. Sync, Downloads, your extensions, New Tab and More share one glass capsule,
-  each named when you point at it.
+- **A calm toolbar**: Force Field and Sync share a glass capsule beside the address bar, with what
+  Force Field stopped on each page one click away. Downloads, your extensions, New Tab and More
+  sit alongside, each named when you point at it.
 - **A calm start page** on frosted glass: the Ufolio logo, a greeting and your sites.
-- **Tabs along the top or down the side**, in a frosted column you can resize or shrink to icons.
+- **Tabs along the top or down the side**, in a frosted column you can resize.
 - **Smooth as butter**: new tabs and the Bookmarks & History sidebar glide in on a soft spring,
   switches glide and drop-downs flow open, with **Reduce Motion** if you prefer everything instant.
 - A **System Settings-style control deck**, and a friendly **setup guide** on your first flight.
 
 ### 🪐 A joy to pilot
 - **Orbits**: keep Work, Personal and anything else in separate orbits, each with its own tabs.
-- **Split View**, with links dragged from one side opening on the other, plus **Reader** and
-  **quick translation**.
-- **Link Preview**: ⌥-click a link to peek at it in a floating card without leaving your page.
 - **Sync**: bookmarks, history, open tabs and settings, the same on every Mac you use, through
   your own iCloud Drive, encrypted with a pairing code only your Macs know. No account and no
   Ufolio servers.
-- **Search Tabs (⇧⌘A)** to find any open tab, and a **History center** with
-  Recently Closed tabs.
+- A **History center** with Recently Closed tabs.
 - **Compact Mode**: hide the tabs and toolbar so the page fills the window (More menu ›
   Compact Mode).
 - **Picture in Picture** that pops a playing video out when you switch tabs, and back in when you
   return.
-- **Tab previews**: rest on a tab to see its page, without waking it.
 - **Downloads** in a tidy list, where a stopped download picks up where it left off.
 - **Smart address bar** with live suggestions from Google, DuckDuckGo, Bing, Brave Search or Ecosia.
 - **Bookmarks with folders**, a Bookmarks & History sidebar, and bookmark import and export that
@@ -149,12 +135,11 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - **A start page that gets out of the way**: a greeting with how many ads Ufolio has blocked,
   then your favourites, suggestions and recently closed tabs.
 - **Recently closed tabs** one click away, and your session restored when you return.
-- **Easy abduction**: beam your bookmarks and favourite sites over from Safari, Chrome, Brave,
-  Edge, Arc, Vivaldi or Firefox, right from the setup guide.
-- **Updates itself** quietly, and shows you what's new after each update. If an update ever
+- **Easy abduction**: beam your bookmarks over from Chrome, Edge or Brave right from the setup
+  guide, your tabs and pinned sites from Arc (File menu), or any browser's bookmarks file.
+- **Updates itself** quietly, and shows you what's new before it installs. If an update ever
   won't start, Ufolio offers to go back to the version before. Want new features first? Choose
   the **Beta** channel in Settings › Software Update.
-- **A heads-up for heavy pages** that keep your Mac busy, with one click to pause them.
 
 ---
 
@@ -182,7 +167,7 @@ All settings live in **Ufolio Browser › Settings…** (⌘,).
 <summary><b>The privacy fine print</b></summary>
 
 - Live search suggestions send what you type in the address bar to your chosen search engine,
-  like every browser does. You can turn them off in Settings › General.
+  like every browser does. You can turn them off in Settings › Search.
 - Sync goes through your own iCloud Drive, Mac to Mac. Ufolio never sees it, and each Mac's file
   is encrypted (AES-256-GCM) with a key from a pairing code that stays on your Macs, so nobody else
   who can see your iCloud Drive can read your bookmarks, history or tabs.
@@ -198,8 +183,6 @@ All settings live in **Ufolio Browser › Settings…** (⌘,).
   key is a separate file only your Mac account can read, and FileVault protects both while your
   Mac is locked or off. Passwords from older versions that are still in the Keychain move into
   the vault the first time they're used.
-- If Ufolio crashes or stops responding, a note is kept in `~/Library/Logs/Ufolio Browser` on
-  your Mac only. It's never sent anywhere.
 - Updates come only from this repository's releases, and every update is signed with the
   project's own key. The app checks that signature (and the checksum) before installing anything,
   so even a release published by someone else couldn't be installed.
@@ -287,7 +270,7 @@ within about 4 hours. Every key and switch is listed in [live/README.md](live/RE
 | --- | --- |
 | `Sources/App` | App entry point, menus and keyboard shortcuts |
 | `Sources/Window` | The browser window: toolbar, address bar, tabs, sidebar, Orbits, start page, downloads |
-| `Sources/Core` | The model, with no AppKit: tabs, Orbits, bookmarks, history, settings, sessions, Sync files |
+| `Sources/Core` | The model, with no windows: tabs, Orbits, bookmarks, history, settings, sessions, Sync files |
 | `Sources/Blocker` | Force Field: blocking, filter lists, YouTube scripts, Clean Links, fingerprinting |
 | `Sources/Library` | History & Bookmarks, in its own window and in the sidebar |
 | `Sources/Settings` | The Settings window and its panes |
