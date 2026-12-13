@@ -266,7 +266,12 @@ final class UfolioSync: ObservableObject {
                 let wanted = here.history != nil && file.history != nil ? SyncEngine.history(from: file, now: Date()) : nil
                 return (file: file, history: wanted)
             }.value
-            guard round == generation, isOn else { return }
+            guard round == generation, isOn else {
+                if let history = here.history {
+                    HistoryStore.shared.giveBack(removals: history.removals, restorations: history.restorations)
+                }
+                return
+            }
             mine = merged.file
             applyHere(history: merged.history, ifStill: here.history?.entries)
             here = takeHere()   // what was just put in place counts as this Mac's own now

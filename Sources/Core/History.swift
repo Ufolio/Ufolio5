@@ -147,6 +147,11 @@ final class HistoryStore: ObservableObject {
         get { UserDefaults.standard.object(forKey: clearedKey) as? Date }
         set { UserDefaults.standard.set(newValue, forKey: clearedKey) }
     }
+    /// A Sync round that stopped part-way hands back what it took, so the next round sends it.
+    func giveBack(removals taken: [String: Date], restorations returned: [String: Date]) {
+        if !taken.isEmpty { removals.merge(taken) { max($0, $1) } }
+        if !returned.isEmpty { restorations.merge(returned) { max($0, $1) } }
+    }
     func takeRemovals() -> [String: Date] {
         let taken = removals
         if !taken.isEmpty { removals = [:] }

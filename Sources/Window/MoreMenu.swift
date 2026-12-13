@@ -24,15 +24,11 @@ extension BrowserWindowController {
         GlideMenu.show(menu, from: anchor)
     }
 
-    /// The button the toolbar drew for an item (the item gives no view of its own to hang a menu
-    /// from): found by its picture, whether it was clicked, pressed with the keyboard or by VoiceOver.
+    /// The button the toolbar drew for an item (it gives no view of its own to hang a menu from),
+    /// whether it was clicked, pressed from the keyboard or by VoiceOver. In full screen the
+    /// toolbar sits in a window of its own, so every window is looked through.
     func toolbarView(for item: NSToolbarItem) -> NSView? {
-        func find(in view: NSView) -> NSView? {
-            if let button = view as? NSButton, item.image != nil, button.image === item.image { return button }
-            for sub in view.subviews { if let found = find(in: sub) { return found } }
-            return nil
-        }
-        return window?.contentView?.superview.flatMap(find)
+        window?.drawnView(of: item) ?? NSApp.windows.lazy.compactMap { $0.drawnView(of: item) }.first
     }
 
     private func fillMoreMenu(_ menu: NSMenu, from anchor: NSView) {

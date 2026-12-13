@@ -12,7 +12,7 @@ final class GlideMenu: NSObject {
     /// closes it, as a menu button does.
     static func show(_ menu: NSMenu, from anchor: NSView) {
         if let open = root, open.anchor === anchor { open.closeAll(); return }
-        if let closed = lastClosed, closed.anchor === anchor, Date().timeIntervalSince(closed.at) < 0.3 { return }   // the click that closed it
+        if let closed = lastClosed, closed.anchor.view === anchor, Date().timeIntervalSince(closed.at) < 0.3 { return }   // the click that closed it
         root?.closeAll()
         guard let window = anchor.window else { return }
         let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
@@ -24,7 +24,8 @@ final class GlideMenu: NSObject {
 
     /// The one open now (a menu at a time, as the system's).
     private static var root: GlideMenu?
-    private static var lastClosed: (anchor: NSView?, at: Date)?
+    private static var lastClosed: (anchor: WeakView, at: Date)?
+    struct WeakView { weak var view: NSView? }
 
     private let menu: NSMenu
     private weak var parent: GlideMenu?
@@ -139,7 +140,7 @@ final class GlideMenu: NSObject {
         if let resign = root.resign { NotificationCenter.default.removeObserver(resign) }
         root.monitor = nil; root.resign = nil
         Self.root = nil
-        Self.lastClosed = (root.anchor, Date())
+        Self.lastClosed = (WeakView(view: root.anchor), Date())
         root.close()
         root.owner?.makeKey()
     }
@@ -238,6 +239,8 @@ final class GlideMenu: NSObject {
         switch event.keyCode {
         case 125: moveHighlight(1)                     // ↓
         case 126: moveHighlight(-1)                    // ↑
+        case 49 where !typed.isEmpty && Date().timeIntervalSince(typedAt) < 1:   // Space mid-name: part of it
+            return handleTyping(" ")
         case 36, 76, 49: if let row = highlighted { activate(row) }   // Return, Enter, Space
         case 124:                                      // →: into a submenu
             if let row = highlighted, row.item.submenu != nil { openChild(of: row); child?.moveHighlight(1) }
@@ -247,10 +250,16 @@ final class GlideMenu: NSObject {
         default:
             guard let text = event.charactersIgnoringModifiers?.lowercased(), !text.isEmpty,
                   text.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.union(.whitespaces).contains($0) }) else { return false }
-            typed = Date().timeIntervalSince(typedAt) < 1 ? typed + text : text
-            typedAt = Date()
-            if let match = rows.first(where: { $0.isUsable && $0.item.title.lowercased().hasPrefix(typed) }) { highlighted = match }
+            return handleTyping(text)
         }
+        return true
+    }
+
+    /// Typing a name picks the first row that starts with it (letters a second apart start again).
+    private func handleTyping(_ text: String) -> Bool {
+        typed = Date().timeIntervalSince(typedAt) < 1 ? typed + text : text
+        typedAt = Date()
+        if let match = rows.first(where: { $0.isUsable && $0.item.title.lowercased().hasPrefix(typed) }) { highlighted = match }
         return true
     }
 }
@@ -342,7 +351,11 @@ final class GlideRow: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseEntered(with event: NSEvent) { glide?.hover(self) }
     override func mouseMoved(with event: NSEvent) { if !highlighted { glide?.hover(self) } }
-    override func mouseUp(with event: NSEvent) { glide?.activate(self) }
+    override func mouseUp(with event: NSEvent) {
+        // As NSMenu: let go somewhere else and nothing is chosen.
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        glide?.activate(self)
+    }
     override func accessibilityPerformPress() -> Bool { glide?.activate(self); return true }
 
     // MARK: Layout
