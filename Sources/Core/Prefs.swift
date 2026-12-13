@@ -12,6 +12,8 @@ enum Prefs {
     static let defaultZoom = "defaultZoom"
     static let tabLayout = "tabLayout"
     static let sideTabsWidth = "sideTabsWidth"
+    /// Split View's left side's share of the width, as you last left the divider.
+    static let splitRatio = "splitRatio"
     static let tabSleepMinutes = "tabSleepMinutes"
     /// Memory Saver: Ufolio keeps itself under a memory limit (see MemoryLimit).
     static let memorySaver = "memorySaver"
@@ -112,7 +114,7 @@ enum Prefs {
     static let defaults: [String: Any] = [
         historyRetention: HistoryRetention.year.rawValue,
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
-        tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, memoryLimitGB: 0.0, performanceMode: PerformanceMode.cruise.rawValue, reduceMotion: false, javaScript: true,
+        tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, splitRatio: 0.5, tabSleepMinutes: 60, memorySaver: true, memoryLimitGB: 0.0, performanceMode: PerformanceMode.cruise.rawValue, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true, passwordFillLock: "never",
         smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, appearance: "automatic", useMacAccent: false, headStartNotices: true, milestoneNotices: true, hasOnboarded: false, alwaysShowTabBar: false, compactMode: false,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,

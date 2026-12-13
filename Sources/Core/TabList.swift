@@ -74,6 +74,11 @@ struct TabState: Codable, Equatable {
 final class TabList {
     private(set) var tabs: [TabState] = []
     private(set) var selectedID: TabID?
+    /// Split View's two tabs, kept while you select a tab outside them (going back to either
+    /// shows them side by side again). Ends when either closes.
+    private(set) var split: SplitPair?
+    /// The left side's share of the width in Split View (see SplitLayout), kept between splits.
+    var splitRatio = SplitLayout.even { didSet { splitRatio = SplitLayout.clamped(splitRatio) } }
 
     func index(of id: TabID) -> Int? { tabs.firstIndex { $0.id == id } }
 
@@ -87,19 +92,28 @@ final class TabList {
     }
 
     /// Closes a tab and returns the selected tab afterwards; nil when none are left.
-    /// Closing the selected tab selects its right neighbour, or its left one when it was last (as Safari does).
+    /// Closing the selected tab selects its right neighbour, or its left one when it was last (as
+    /// Safari does), or the other side of Split View when it was one side.
     @discardableResult
     func close(_ id: TabID) -> TabID? {
         guard let i = index(of: id) else { return selectedID }
+        // Closing a tab of the pair ends the split; the selected side closing shows the other.
+        let partner = split?.partner(of: id)
+        if partner != nil { split = nil }
         tabs.remove(at: i)
         if selectedID == id {
-            selectedID = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id
+            selectedID = partner ?? (tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id)
         }
         return selectedID
     }
 
     func select(_ id: TabID, now: Date) {
         guard let i = index(of: id) else { return }
+        // Leaving the split: the other side goes out of sight now too, so its idle clock starts
+        // now (not when it was last the selected side).
+        if let shown = shownSplit, !shown.contains(id), let other = selectedID.flatMap(shown.partner(of:)) {
+            update(other) { $0.lastSelected = now }
+        }
         selectedID = id
         tabs[i].lastSelected = now
         tabs[i].isSuspended = false
@@ -122,9 +136,9 @@ final class TabList {
     }
 
     /// Settings › Tabs › Automatically close tabs: tabs you haven't looked at for `after` seconds.
-    /// Never the tab in front, and never a pinned tab.
+    /// Never a tab on screen (the one in front or the other side of Split View), and never a pinned tab.
     func unseenTabs(now: Date, after: TimeInterval) -> [TabID] {
-        tabs.filter { $0.id != selectedID && $0.pinnedPage == nil && now.timeIntervalSince($0.lastSelected) >= after }.map(\.id)
+        tabs.filter { !isOnScreen($0.id) && $0.pinnedPage == nil && now.timeIntervalSince($0.lastSelected) >= after }.map(\.id)
     }
 
     // MARK: Orbits
@@ -148,6 +162,7 @@ final class TabList {
         let pages = Set(orbit.pinned.map(\.id))
         let gone = { (tab: TabState) in tab.orbit == orbit.id && tab.pinnedPage.map { !pages.contains($0) } == true }
         tabs.removeAll { gone($0) && $0.lastSelected == .distantPast && $0.id != selectedID }
+        if let split, index(of: split.left) == nil || index(of: split.right) == nil { self.split = nil }
         for i in tabs.indices where gone(tabs[i]) { tabs[i].pinnedPage = nil }
         let have = Set(tabs.compactMap(\.pinnedPage))
         var made: [TabID] = []
@@ -180,13 +195,53 @@ final class TabList {
         return shown[(i + 1)...].first { !closing.contains($0) } ?? shown[..<i].last { !closing.contains($0) }
     }
 
-    /// Tabs whose web views can be let go: not selected, not among the `keepRecent` most recently
-    /// selected, idle for at least `idleAfter` seconds, and not already suspended.
+    /// Tabs whose web views can be let go: not on screen (selected, or the other side of the
+    /// Split View showing), not among the `keepRecent` most recently selected, idle for at least
+    /// `idleAfter` seconds, and not already suspended.
     func suspendCandidates(now: Date, keepRecent: Int, idleAfter: TimeInterval) -> [TabID] {
         let recent = Set(tabs.sorted { $0.lastSelected > $1.lastSelected }.prefix(keepRecent).map(\.id))
         return tabs.filter {
-            $0.id != selectedID && !recent.contains($0.id) && !$0.isSuspended
+            !isOnScreen($0.id) && !recent.contains($0.id) && !$0.isSuspended
                 && now.timeIntervalSince($0.lastSelected) >= idleAfter
         }.map(\.id)
+    }
+
+    // MARK: Split View
+
+    /// Shows `other` beside the selected tab (selected on the left). Replaces any split already
+    /// open. Returns false when there's no selected tab, or `other` is it or isn't a tab here.
+    @discardableResult
+    func openSplit(with other: TabID, now: Date) -> Bool {
+        guard let selected = selectedID, other != selected, let i = index(of: other) else { return false }
+        if split?.contains(selected) == true && split?.contains(other) == true { return true }   // already side by side
+        // A side of the split showing that's replaced goes out of sight: its idle clock starts.
+        if let old = shownSplit, let replaced = old.partner(of: selected), replaced != other { update(replaced) { $0.lastSelected = now } }
+        split = SplitPair(left: selected, right: other)
+        tabs[i].isSuspended = false   // it's on screen: the window wakes it
+        return true
+    }
+
+    /// Closes one side: its tab stays open (out of sight) and the other side is shown alone.
+    /// Returns the tab left showing; nil when `id` isn't in the split.
+    @discardableResult
+    func closeSplitSide(_ id: TabID, now: Date) -> TabID? {
+        guard let other = split?.partner(of: id) else { return nil }
+        split = nil
+        update(id) { $0.lastSelected = now }   // out of sight from now: its idle clock starts
+        if selectedID == id { select(other, now: now) }
+        return other
+    }
+
+    /// Ends Split View, keeping the selected side on screen.
+    func closeSplit(now: Date) {
+        guard let split else { return }
+        self.split = nil
+        if let hidden = selectedID.flatMap(split.partner(of:)) { update(hidden) { $0.lastSelected = now } }
+    }
+
+    /// The two sides change places.
+    func swapSplit() {
+        guard let split else { return }
+        self.split = SplitPair(left: split.right, right: split.left)
     }
 }

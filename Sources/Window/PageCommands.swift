@@ -220,6 +220,7 @@ extension BrowserWindowController {
         let pinning = orbitItems(for: id)
         if !pinning.isEmpty { pinning.forEach(menu.addItem); menu.addItem(.separator()) }
         add("Move Tab to New Window", enabled: hasPage && many) { [weak self] in self?.moveToNewWindow(id) }
+        menu.addItem(splitMenuItem(for: id))
         menu.addItem(.separator())
         add("Close Tab") { [weak self] in self?.closeTabByUser(id) }
         add("Close Other Tabs", enabled: many) { [weak self] in
@@ -313,6 +314,9 @@ extension BrowserWindowController {
             let side = TabLayout.current() == .side
             item.title = side && !sidebarItem.isCollapsed ? "Hide Sidebar" : "Show Sidebar"
             return side
+        case #selector(toggleSplitView(_:)):
+            item.title = tabs.shownSplit != nil ? "Close Split View" : "Split View"
+            return tabs.selectedID != nil
         case #selector(toggleCompactMode(_:)):   // tabs along the top only
             item.state = Prefs.bool(Prefs.compactMode) ? .on : .off
             return TabLayout.current() == .top
