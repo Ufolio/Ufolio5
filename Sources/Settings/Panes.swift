@@ -560,7 +560,8 @@ struct PrivacyPane: View {
                 }
             }
         }
-        .sheet(isPresented: $showData) { WebsiteDataSheet() }
+        // The profile you're browsing in, as Websites and Orbits use: each keeps its own data.
+        .sheet(isPresented: $showData) { WebsiteDataSheet(space: AppDelegate.shared?.allWindows.last { !$0.isPrivate }?.space ?? .personal) }
     }
 }
 
@@ -571,7 +572,8 @@ private struct WebsiteDataSheet: View {
     @State private var selection = Set<String>()
     @State private var filter = ""
     @State private var loading = true
-    private let store = WKWebsiteDataStore.default()
+    let space: ProfileSpace
+    private var store: WKWebsiteDataStore { space.dataStore }
     private let types = WKWebsiteDataStore.allWebsiteDataTypes()
 
     private var shown: [WKWebsiteDataRecord] {
@@ -580,7 +582,8 @@ private struct WebsiteDataSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("These websites have stored data that can be used to track your browsing. Removing it may sign you out of them.")
+            Text((Profiles.all().count > 1 ? "In your \(space.profile.name) profile, these" : "These")
+                 + " websites have stored data that can be used to track your browsing. Removing it may sign you out of them.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             List(shown, id: \.displayName, selection: $selection) { record in
                 Text(record.displayName)

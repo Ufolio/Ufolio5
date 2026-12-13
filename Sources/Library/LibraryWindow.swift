@@ -168,7 +168,9 @@ final class LibraryModel: ObservableObject {
         case .favourites, .folder:
             let folder: String? = if case .folder(let name) = place { name } else { nil }
             // A search looks through every folder, as Safari's does.
-            bookmarks = q.isEmpty ? store.items.filter { $0.folder == folder } : store.items.filter { matches($0.title, $0.url) }
+            // Favourites are the bookmarks in no folder or a folder named for them (as imported).
+            let inPlace: (Bookmark) -> Bool = folder == nil ? { BookmarkStore.isFavouritesFolder($0.folder) } : { $0.folder == folder }
+            bookmarks = q.isEmpty ? store.items.filter(inPlace) : store.items.filter { matches($0.title, $0.url) }
             days = []
         case .recentlyClosed:
             bookmarks = []
@@ -895,6 +897,7 @@ private enum LinkChecker {
     }
 
     private static func isDead(_ url: URL, _ session: URLSession) async -> Bool {
+        guard LinkHealth.canCheck(url) else { return false }   // your own network's: can't tell from here
         do {
             var request = URLRequest(url: url, timeoutInterval: 12)
             request.httpMethod = "HEAD"

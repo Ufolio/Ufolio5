@@ -120,4 +120,19 @@ func registerLibraryToolsTests() {
         expect(!LinkHealth.isDead(status: nil, errorCode: NSURLErrorTimedOut), "slow: alive")
         expect(!LinkHealth.isDead(status: nil, errorCode: NSURLErrorNotConnectedToInternet), "offline: can't tell, alive")
     }
+    test("tidy up: sites only your own network knows are never checked, so never called dead") {
+        expect(LinkHealth.canCheck(URL(string: "https://apple.com/mac")!), "a public site")
+        for home in ["http://nas.home", "https://intranet.corp/wiki", "http://printer.local", "http://router",
+                     "http://192.168.1.1", "https://wiki.internal", "http://media.lan", "http://localhost:8080"] {
+            expect(!LinkHealth.canCheck(URL(string: home)!), "\(home): yours alone")
+        }
+        expect(!LinkHealth.canCheck(URL(string: "file:///Users/me/notes.html")!), "not a web page")
+    }
+    test("a Chrome folder called Favorites becomes Ufolio's Favourites") {
+        let json = """
+        {"roots": {"bookmark_bar": {"type": "folder", "name": "Bookmarks bar", "children": [
+            {"type": "folder", "name": "Favorites", "children": [{"type": "url", "name": "BBC", "url": "https://bbc.co.uk"}]}]}}}
+        """
+        expect(BookmarkImport.chrome(Data(json.utf8)).map(\.folder) == [nil], "Favourites, not a folder of that name")
+    }
 }

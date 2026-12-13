@@ -58,7 +58,9 @@ enum BookmarkImport {
                 }
             } else {
                 for child in (node["children"] as? [[String: Any]]) ?? [] {
-                    walk(child, folder: child["type"] as? String == "folder" ? (child["name"] as? String) : folder)
+                    // A folder named Favorites (Edge's bar, or yours) is Ufolio's Favourites.
+                    let name = (child["name"] as? String).flatMap { BookmarkStore.isFavouritesFolder($0) ? nil : $0 }
+                    walk(child, folder: child["type"] as? String == "folder" ? name : folder)
                 }
             }
         }
@@ -162,6 +164,14 @@ struct HistoryGroup: Identifiable {
 /// Whether a bookmark's page is gone for good: its site no longer exists, or the page says it's
 /// gone. A page that's slow, turns robots away or wants you signed in is still alive.
 enum LinkHealth {
+    /// Only public web pages are checked. A site on your home or work network (a NAS, a printer,
+    /// an intranet) can't be reached from elsewhere, so away from it every one looked closed.
+    static func canCheck(_ url: URL) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host?.lowercased(),
+              host.contains("."), !AddressInput.isLocal(host), !host.contains(":") else { return false }
+        return ![".home", ".lan", ".corp", ".internal", ".intranet", ".localdomain", ".home.arpa"].contains { host.hasSuffix($0) }
+    }
+
     static func isDead(status: Int?, errorCode: Int?) -> Bool {
         if let status { return status == 404 || status == 410 }
         guard let errorCode else { return false }
