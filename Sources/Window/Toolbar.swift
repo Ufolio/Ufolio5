@@ -184,17 +184,20 @@ extension BrowserWindowController: NSToolbarDelegate {
                 .sink { [weak item] list in item?.isHidden = list.isEmpty }
             return item
         case .profile:
-            let item = NSMenuToolbarItem(itemIdentifier: id)
-            item.showsIndicator = true
+            // Its menu glides out of the button (GlideMenu), as ⋯ does.
+            let item = NSToolbarItem(itemIdentifier: id)
             item.isBordered = true
+            item.target = self
+            item.action = #selector(showProfileMenu(_:))
             profileItem = item
             profileSignature = ""
             updateProfileItem()
             return item
         case .orbit:
-            let item = NSMenuToolbarItem(itemIdentifier: id)
-            item.showsIndicator = true
+            let item = NSToolbarItem(itemIdentifier: id)
             item.isBordered = true
+            item.target = self
+            item.action = #selector(showOrbitMenu(_:))
             item.isHidden = true
             orbitItem = item
             orbitSignature = ""
@@ -301,10 +304,6 @@ extension BrowserWindowController {
             item.label = "Cloaked"
             item.toolTip = "Private Browsing: this window is cloaked. Nothing you do here is remembered."
             item.image = PrivateChrome.cloakedMark
-            let menu = NSMenu(title: "Private Browsing")
-            menu.addItem(withTitle: "New Private Window", action: #selector(AppDelegate.newPrivateWindow(_:)), keyEquivalent: "n")
-                .keyEquivalentModifierMask = [.command, .shift]
-            item.menu = menu
             return
         }
         let on = Prefs.bool(Prefs.profilesEnabled) && !isPrivate
@@ -318,9 +317,21 @@ extension BrowserWindowController {
         item.label = profile.name
         item.toolTip = "\(profile.name) profile"
         item.image = ProfileLook.image(profile)
-        let menu = NSMenu(title: "Profiles")
-        ProfileLook.newWindowItems().forEach(menu.addItem)
-        item.menu = menu
+    }
+
+    /// The profile button's menu, made as it opens so it's always current.
+    @objc func showProfileMenu(_ sender: Any?) {
+        guard let item = sender as? NSToolbarItem, let anchor = toolbarView(for: item) else { return }
+        let menu: NSMenu
+        if isPrivate {
+            menu = NSMenu(title: "Private Browsing")
+            menu.addItem(withTitle: "New Private Window", action: #selector(AppDelegate.newPrivateWindow(_:)), keyEquivalent: "n")
+                .keyEquivalentModifierMask = [.command, .shift]
+        } else {
+            menu = NSMenu(title: "Profiles")
+            ProfileLook.newWindowItems().forEach(menu.addItem)
+        }
+        GlideMenu.show(menu, from: anchor)
     }
 
     static func syncSymbol(_ status: UfolioSync.Status) -> String {

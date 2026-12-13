@@ -121,9 +121,14 @@ extension BrowserWindowController {
         item.label = "Orbit"
         item.toolTip = "\(orbit.name) Orbit"
         item.image = OrbitLook.image(orbit)
+    }
+
+    /// The Orbit button's menu, gliding out of the button (GlideMenu), made as it opens.
+    @objc func showOrbitMenu(_ sender: Any?) {
+        guard let item = sender as? NSToolbarItem, let anchor = toolbarView(for: item) else { return }
         let menu = NSMenu(title: "Orbits")
         OrbitLook.menuItems(orbitStore, current: currentOrbit).forEach(menu.addItem)
-        item.menu = menu
+        GlideMenu.show(menu, from: anchor)
     }
 
     // MARK: Menu commands (Window › Orbits, the toolbar, the sidebar)

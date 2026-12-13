@@ -69,7 +69,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Tabs closed in this window can come back (⌘⇧T): the profile's list, or in Private Browsing
     /// one kept in memory for this window alone, gone when it closes (as Safari's).
     private lazy var closedTabs: RecentlyClosed = isPrivate ? RecentlyClosed(file: nil) : space.recentlyClosed
-    weak var profileItem: NSMenuToolbarItem?
+    weak var profileItem: NSToolbarItem?
     var profileSignature = ""
     /// The profile's Orbits (a private window keeps a single one of its own, in memory).
     lazy var orbitStore: OrbitStore = isPrivate ? OrbitStore(file: nil) : space.orbits
@@ -94,7 +94,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var currentOrbit = OrbitStore.firstID
     let orbitModel = OrbitSidebarModel()
     var orbitWatch: AnyCancellable?
-    weak var orbitItem: NSMenuToolbarItem?
+    weak var orbitItem: NSToolbarItem?
     var orbitSignature = ""
     /// The private window's own website data (each private window is kept apart from the others).
     private let privateStore: WKWebsiteDataStore?
