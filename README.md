@@ -27,9 +27,8 @@
   stays light even with 250 tabs open, and every one wakes exactly where you left it.
 - **An ad blocker at its core.** Force Field stops ads and trackers before they download, so pages
   land sooner and use less data. On YouTube it blocks what it can (see below).
-- **Everything else on board:** Cloak, Sync through iCloud, Chrome and Safari extensions,
-  Split View, Orbits, Profiles, Link Preview, Compact Mode, a Command Palette, Stealth windows, a
-  password vault, Send to iPhone and more.
+- **Everything else on board:** Sync through iCloud, Chrome and Safari extensions, Split View,
+  Orbits, Profiles, Link Preview, Compact Mode, Stealth windows, a password vault and more.
 
 ---
 
@@ -40,7 +39,7 @@ Most browsers are hulking motherships: heavy, cluttered and busy scanning you. U
 
 It's a **truly native Mac app** built on **WebKit**, the same engine that powers Safari, so it
 flies fast and sips memory and battery. Then we loaded the cargo bay: a **Force Field that zaps ads
-and trackers before they reach the page**, Orbits, Profiles, a Command Palette, tabs along the top
+and trackers before they reach the page**, Orbits, Profiles, tabs along the top
 or down the side, and a **frosted, glass-canopy design**.
 
 No bloat. No probing. No nonsense. Just *Ufolio*.
@@ -66,7 +65,8 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - **Tab Sleep, Light Sleep and Memory Saver**: tabs you're not using hand back the memory they
   don't need (without reloading), then drift into hibernation, and Ufolio keeps itself under a
   memory limit you set. That's how 250 open tabs stay light. Tabs wake exactly where you left them.
-- **Performance modes**: Automatic, Performance, Balanced, Battery Saver and Eco.
+- **Performance modes**: Warp for the most speed, Cruise for every day and Glide for the longest
+  battery life. Ufolio glides by itself whenever your Mac is in Low Power Mode.
 
 ### 🛸 Tiny craft, big power
 - **Under 10 MB to download**: one app for both Apple Silicon and Intel Macs.
@@ -96,10 +96,6 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - **Filter lists recharge themselves** every week.
 
 ### 👽 Cloaked by design
-- **Cloak**: beam down a free throwaway address for sign-ups, straight from
-  the toolbar. Its inbox lands right inside Ufolio, with verification codes and confirmation links
-  picked out for you, and one click fills it into the page. Done with it? Burn it before the spam
-  mothership locks on. Your real address stays off the radar.
 - **Third-party cookies blocked**, **fingerprinting protection**, and **Global Privacy Control**
   signalled to every site.
 - **Stealth Mode windows** that leave no trace, and **Forget This Site** to wipe everything a site
@@ -122,8 +118,8 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - **Frosted glass everywhere**, in Day and Night themes. With tabs along the top the page fills
   the window edge to edge; down the side it sits as a rounded card.
 - **A calm toolbar**: Force Field sits inside the address bar as a small shield with what it
-  stopped on the page. Cloak has a glass circle of its own, and Sync, Downloads, your extensions,
-  New Tab and More share one glass capsule, each named when you point at it.
+  stopped on the page. Sync, Downloads, your extensions, New Tab and More share one glass capsule,
+  each named when you point at it.
 - **A calm start page** on frosted glass: the Ufolio logo, a greeting and your sites.
 - **Tabs along the top or down the side**, in a frosted column you can resize or shrink to icons.
 - **Smooth as butter**: new tabs and the Bookmarks & History sidebar glide in on a soft spring,
@@ -131,7 +127,6 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - A **System Settings-style control deck**, and a friendly **setup guide** on your first flight.
 
 ### 🪐 A joy to pilot
-- **Command Palette (⌘K)**: one box for tabs, commands, bookmarks and history.
 - **Orbits**: keep Work, Personal and anything else in separate orbits, each with its own tabs.
 - **Split View**, with links dragged from one side opening on the other, plus **Reader** and
   **quick translation**.
@@ -139,15 +134,14 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - **Sync**: bookmarks, history, open tabs and settings, the same on every Mac you use, through
   your own iCloud Drive, encrypted with a pairing code only your Macs know. No account and no
   Ufolio servers.
-- **Search Tabs (⇧⌘A)** to find any open tab, and a **History center** with Recently Closed tabs
-  and export.
+- **Search Tabs (⇧⌘A)** to find any open tab, and a **History center** with
+  Recently Closed tabs.
 - **Compact Mode**: hide the tabs and toolbar so the page fills the window (More menu ›
   Compact Mode).
 - **Picture in Picture** that pops a playing video out when you switch tabs, and back in when you
   return.
 - **Tab previews**: rest on a tab to see its page, without waking it.
-- **Send to iPhone**: pass the page you're on to your iPhone by AirDrop, the Share menu or a QR code.
-- **Downloads** you can pause, resume and sort into folders by type.
+- **Downloads** in a tidy list, where a stopped download picks up where it left off.
 - **Smart address bar** with live suggestions from Google, DuckDuckGo, Bing, Brave Search or Ecosia.
 - **Bookmarks with folders**, a Bookmarks & History sidebar, and bookmark import and export that
   works with every browser.
@@ -157,9 +151,8 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - **Easy abduction**: beam your bookmarks and favourite sites over from Safari, Chrome, Brave,
   Edge, Arc, Vivaldi or Firefox, right from the setup guide.
 - **Updates itself** quietly, and shows you what's new after each update. If an update ever
-  won't start, Ufolio offers to go back to the version before. Every version sits on a **release
-  timeline** in Settings › Software Update. Want new features first? Choose the **Beta**
-  channel there.
+  won't start, Ufolio offers to go back to the version before. Want new features first? Choose
+  the **Beta** channel in Settings › Software Update.
 - **A heads-up for heavy pages** that keep your Mac busy, with one click to pause them.
 
 ---
@@ -289,47 +282,18 @@ within about 4 hours. Every key and switch is listed in [live/README.md](live/RE
 <details>
 <summary><b>Project layout</b></summary>
 
-| File | What it does |
+| Folder | What's in it |
 | --- | --- |
-| `Sources/HushApp.swift` | App entry point, menus and keyboard shortcuts |
-| `Sources/BrowserWindow.swift` | Window layout, toolbar, Force Field panel, page area |
-| `Sources/BrowserModel.swift` | A window's tabs |
-| `Sources/BrowserTab.swift` | One tab: the WebKit view, navigation, pop-ups, Tab Sleep |
-| `Sources/AddressBar.swift` | Address field and turning typed text into a URL or search |
-| `Sources/Suggestions.swift` | Live search and bookmark suggestions |
-| `Sources/TabStrip.swift` | The tab strip along the top |
-| `Sources/VerticalTabs.swift` | Tabs down the side |
-| `Sources/Spaces.swift` | Orbits (Spaces) and Profiles |
-| `Sources/CommandPalette.swift` | The Command Palette (⌘K) |
-| `Sources/Performance.swift` | Performance modes, Tab Sleep and Memory Saver |
-| `Sources/Bookmarks.swift` | Bookmarks, bookmarks bar and site icons |
-| `Sources/StartPage.swift`, `Sources/StartData.swift` | The start page and recently closed tabs |
-| `Sources/SettingsStore.swift` | Every setting's key and default |
-| `Sources/SettingsView.swift` | The Settings window and its sections |
-| `Sources/ContentBlocker.swift` | Force Field: blocking, per-site on/off, blocked counter |
-| `Sources/YouTubeAds.swift` | Force Field's YouTube scripts, updated from GitHub |
-| `Sources/RemoteRules.swift` | Force Field's rules pack from GitHub: remote off-switches and extra rules |
-| `Sources/FilterConverter.swift` | Turns imported filter lists into WebKit rules |
-| `Sources/ElementZapper.swift` | Click-to-hide for page elements |
-| `Sources/AdWall.swift` | Spots and removes "turn off your ad blocker" walls |
-| `Sources/LivePack.swift` | PushQuick: wording and feature switches from GitHub |
-| `Sources/BurnerMail.swift`, `Sources/BurnerMailView.swift` | Cloak: throwaway addresses and their inbox |
-| `Sources/Sync.swift`, `Sources/SyncWindow.swift`, `Sources/SyncLock.swift` | Sync through iCloud Drive, and its encryption |
-| `Sources/HistoryWindow.swift` | The History center |
-| `Sources/CleanLinks.swift` | Removes tracking tags from links |
-| `Sources/Lookalike.swift` | Look-alike impostor site warnings |
-| `Sources/Location.swift` | Website permissions (location) |
-| `Sources/Autofill.swift` | Passwords, cards and contact AutoFill |
-| `Sources/Vault.swift` | The encrypted password and card vault |
-| `Sources/Speed.swift` | Speed settings, preconnecting, Head Start, benchmarks |
-| `Sources/History.swift` | History, suggestions and importing from other browsers |
-| `Sources/Downloads.swift` | Downloads and the downloads list |
-| `Sources/Extensions.swift` | Chrome and Safari extensions and their toolbar buttons |
-| `Sources/Updater.swift` | Checks for, downloads and installs updates |
-| `Sources/ReleaseNotes.swift` | What's New and the release notes in Settings |
-| `Sources/SetupGuide.swift` | The setup guide shown on first launch |
-| `Sources/Welcome.swift` | What's New and the default-browser prompt |
-| `Sources/HushLogo.swift` | The logo, drawn in code |
+| `Sources/App` | App entry point, menus and keyboard shortcuts |
+| `Sources/Window` | The browser window: toolbar, address bar, tabs, sidebar, Orbits, start page, downloads |
+| `Sources/Core` | The model, with no AppKit: tabs, Orbits, bookmarks, history, settings, sessions, Sync files |
+| `Sources/Blocker` | Force Field: blocking, filter lists, YouTube scripts, Clean Links, fingerprinting |
+| `Sources/Library` | History & Bookmarks, in its own window and in the sidebar |
+| `Sources/Settings` | The Settings window and its panes |
+| `Sources/Sync` | Sync through iCloud Drive |
+| `Sources/Extensions` | Chrome and Safari extensions |
+| `Sources/Update` | Checking for, installing and rolling back updates |
+| `tests` | Unit tests for `Core` and `Blocker` (`./scripts/test.sh`) |
 | `scripts/build-app.sh` | Builds the app, update zip and DMG |
 | `scripts/make-dmg-background.swift`, `scripts/dmg-settings.py` | The styled installer window |
 | `scripts/make-icon.swift` | Draws the app icon |
