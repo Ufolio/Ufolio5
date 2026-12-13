@@ -27,8 +27,8 @@
   stays light even with 250 tabs open, and every one wakes at the spot where you left it.
 - **An ad blocker at its core.** Force Field stops ads and trackers before they download, so pages
   land sooner and use less data. On YouTube it blocks what it can (see below).
-- **Everything else on board:** Sync through iCloud, Chrome and Safari extensions, Orbits,
-  Profiles, Compact Mode, private windows, a password vault and more.
+- **Everything else on board:** Sync through iCloud, Chrome and Safari extensions, Split View,
+  Orbits, Profiles, Compact Mode, private windows, a password vault and more.
 
 ---
 
@@ -120,6 +120,7 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 
 ### 🪐 A joy to pilot
 - **Orbits**: keep Work, Personal and anything else in separate orbits, each with its own tabs.
+- **Split View**: two tabs side by side (⌃⌘S), with a link dragged from one side opening on the other.
 - **Sync**: bookmarks, history, open tabs and settings, the same on every Mac you use, through
   your own iCloud Drive, encrypted with a pairing code only your Macs know. No account and no
   Ufolio servers.
