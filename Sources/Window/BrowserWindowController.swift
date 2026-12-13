@@ -78,6 +78,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     lazy var permissionStore: SitePermissionStore = isPrivate ? SitePermissionStore(privateOver: space.permissions) : space.permissions
     /// Requests waiting on an answer, per tab; each token is WebKit's decision handler.
     let permissionQueue = PermissionQueue<@MainActor (WKPermissionDecision) -> Void>()
+    /// The frosted bar asking about the selected tab's waiting request.
+    lazy var permissionBar: PermissionBarHost = {
+        let bar = PermissionBarHost(in: container)
+        bar.onAnswer = { [weak self] allow, remember in
+            guard let self, let id = self.tabs.selectedID else { return }
+            self.answerPermission(tab: id, allow: allow, remember: remember)
+        }
+        return bar
+    }()
     /// The Orbit whose tabs this window shows.
     var currentOrbit = OrbitStore.firstID
     let orbitModel = OrbitSidebarModel()

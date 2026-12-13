@@ -36,9 +36,11 @@ struct PermissionRequester: Hashable, Codable, Sendable {
     /// The full host, with the scheme when it isn't https (and the port when it isn't the
     /// default); a pair reads "maps.example.com in news.example.org".
     var displayName: String {
-        let frame = Self.display(origin)
-        return topSite.map { "\(frame) in \(Self.display($0))" } ?? frame
+        topName.map { "\(frameName) in \($0)" } ?? frameName
     }
+    /// The asking frame on its own, and the page it's embedded in (nil when it is the page).
+    var frameName: String { Self.display(origin) }
+    var topName: String? { topSite.map(Self.display) }
 
     /// The registrable site of the asking frame, and of the page it's in.
     var site: String { Domains.site(Self.host(origin)) }

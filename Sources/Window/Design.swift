@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Ufolio's shared measurements, fills and motion: one value for each role, so a tab, a sidebar
 /// row and a toolbar button look like parts of one Mac app rather than three.
@@ -162,5 +163,20 @@ extension Motion {
         animation.fillMode = .forwards
         animation.isRemovedOnCompletion = !down   // held dipped until the mouse comes up
         layer.add(animation, forKey: "press")
+    }
+}
+
+/// What floats over the page (notices, the permission bar): Liquid Glass on macOS 26, the layer
+/// glass is meant for; the frosted material with a hairline edge on 15.
+struct GlassSurface: ViewModifier {
+    let shape: RoundedRectangle
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(shape.fill(.regularMaterial))
+                .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        }
     }
 }

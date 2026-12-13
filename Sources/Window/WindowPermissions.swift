@@ -64,10 +64,16 @@ extension BrowserWindowController {
 
     /// Shows the request waiting on `id` (the selected tab), or takes the bar away.
     func showPermissionBar(for id: TabID) {
-        guard tabs.selectedID == id, permissionQueue.current(tab: id.raw) != nil else { hidePermissionBar(); return }
+        guard tabs.selectedID == id, let (requester, kinds) = permissionQueue.current(tab: id.raw) else {
+            hidePermissionBar()
+            return
+        }
+        permissionBar.show(requester, kinds: kinds)
     }
 
-    func hidePermissionBar() {}
+    func hidePermissionBar() {
+        permissionBar.hide()
+    }
 
     /// A security origin as a URL (WebKit gives the asking frame's origin, not its address).
     private static func url(of origin: WKSecurityOrigin) -> URL? {
