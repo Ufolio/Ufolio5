@@ -5,8 +5,11 @@
 - CHROME WEB STORE: add an extension straight from its page, no trip to Settings
 - HEAD START: tells you when a site you visit often was loaded ahead for you
 - ADDRESS BAR: Escape puts the page's address back
-- Tabs: pinned tabs stay pinned however a tab closes, and deleting an Orbit keeps you with its tabs
-- Passwords: saving works for servers on your own Mac
+- START PAGE: Favourites update as you change them, and Remove from Suggestions removes the whole site
+- FORCE FIELD: changes made in a private window are forgotten when it closes, and every block is counted
+- TABS: pinned tabs stay pinned however a tab closes, and deleting an Orbit keeps you with its tabs
+- SYNC: History you deleted while Sync was off stays deleted
+- Downloads carry on after their tab has closed, and passwords save for servers on your own Mac
 - Bug fixes and performance improvements
 
 ## 5.0.0-beta.1
