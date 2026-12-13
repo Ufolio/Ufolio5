@@ -123,7 +123,7 @@ struct StartPageView: View {
 
     private var still: Bool { Motion.reduced }
     /// 2 July (or UFOLIO_UFO_DAY=1 when testing).
-    private var ufoDay: Bool { UFODay.isToday() || ProcessInfo.processInfo.environment["UFOLIO_UFO_DAY"] == "1" }
+    private var ufoDay: Bool { UFODay.isToday() || TestHooks.value("UFOLIO_UFO_DAY") == "1" }
 
     /// The logo, the wordmark, then the greeting with how many ads Ufolio has blocked so far.
     private var header: some View {
@@ -455,7 +455,7 @@ private struct UFODaySky: View {
     /// Once a day, and not at all with Reduce Motion.
     private func fly() {
         let today = Date().formatted(.iso8601.year().month().day())
-        let forced = ProcessInfo.processInfo.environment["UFOLIO_UFO_DAY"] == "1"
+        let forced = TestHooks.value("UFOLIO_UFO_DAY") == "1"
         guard !still, forced || UserDefaults.standard.string(forKey: Self.flightKey) != today else { return }
         UserDefaults.standard.set(today, forKey: Self.flightKey)
         flying = true

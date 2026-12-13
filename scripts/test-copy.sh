@@ -3,7 +3,7 @@
 # the installed Ufolio's data or gets confused with it, then opens it in the background.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-./scripts/build-app.sh --quick >/dev/null
+UFOLIO_TESTS=1 ./scripts/build-app.sh --quick >/dev/null
 rm -rf "build/Ufolio Test.app"
 cp -R "build/Ufolio Browser.app" "build/Ufolio Test.app"
 P="build/Ufolio Test.app/Contents/Info.plist"

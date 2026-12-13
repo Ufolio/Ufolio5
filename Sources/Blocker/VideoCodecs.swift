@@ -15,7 +15,7 @@ import WebKit
 enum VideoCodecs {
     /// The codec names to keep from YouTube on this Mac (empty when its hardware decodes them all).
     static let hidden: [String] = {
-        if ProcessInfo.processInfo.environment["UFOLIO_CODECS_OFF"] != nil { return [] }   // measuring only
+        if TestHooks.value("UFOLIO_CODECS_OFF") != nil { return [] }   // measuring only
         var names: [String] = []
         if !VTIsHardwareDecodeSupported(0x7670_3039) { names += ["vp9", "vp09"] }   // 'vp09'
         if !VTIsHardwareDecodeSupported(0x6176_3031) { names += ["av01"] }          // 'av01'

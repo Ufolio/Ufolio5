@@ -68,7 +68,7 @@ final class NoticeBoard: ObservableObject {
     private(set) var showingSample = false
 
     func showSampleIfAsked() {
-        guard ProcessInfo.processInfo.environment["UFOLIO_NOTICE_TEST"] == "update", !showingSample else { return }
+        guard TestHooks.value("UFOLIO_NOTICE_TEST") == "update", !showingSample else { return }
         showingSample = true
         update = Update(version: "5.1", progress: 0.5)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.update = Update(version: "5.1", progress: 1) }

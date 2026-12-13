@@ -33,7 +33,7 @@ final class UpdateGate: ObservableObject {
     /// Test copies (another bundle ID) only: UFOLIO_MINIMUM_URL points at a local file instead.
     private static var source: URL {
         if Bundle.main.bundleIdentifier != "com.danxharvard.hushbrowser",
-           let path = ProcessInfo.processInfo.environment["UFOLIO_MINIMUM_URL"], let url = URL(string: path) { return url }
+           let path = TestHooks.value("UFOLIO_MINIMUM_URL"), let url = URL(string: path) { return url }
         return remote
     }
 

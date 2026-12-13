@@ -48,7 +48,7 @@ final class Updater: ObservableObject {
     /// Testing switches, honoured only in test copies (another bundle ID), never in Ufolio itself.
     private static func testEnv(_ name: String) -> String? {
         guard Bundle.main.bundleIdentifier != "com.danxharvard.hushbrowser" else { return nil }
-        return ProcessInfo.processInfo.environment[name]
+        return TestHooks.value(name)
     }
 
     /// Testing only (test copies): what github.com's pages say for each channel, then a full check
@@ -429,7 +429,7 @@ final class Updater: ObservableObject {
 
     /// GitHub, or a local test server (HUSH_UPDATE_API, accepted only on this Mac).
     private static var apiBase: String {
-        if let test = ProcessInfo.processInfo.environment["HUSH_UPDATE_API"],
+        if let test = TestHooks.value("HUSH_UPDATE_API"),
            let host = URL(string: test)?.host, host == "127.0.0.1" || host == "localhost" {
             return test
         }

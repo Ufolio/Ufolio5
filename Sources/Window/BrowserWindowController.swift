@@ -739,7 +739,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             }
         board.showSampleIfAsked()
         // Testing only: UFOLIO_NOTICE_TEST=headStart or milestone shows that notice as it really looks.
-        switch ProcessInfo.processInfo.environment["UFOLIO_NOTICE_TEST"] {
+        switch TestHooks.value("UFOLIO_NOTICE_TEST") {
         case "headStart"?: if let url = URL(string: "https://www.wikipedia.org") { showHeadStart(url, name: "Wikipedia") }
         case "milestone"?: showMilestone(10_000)
         case "forceField"?: showForceFieldForReview()

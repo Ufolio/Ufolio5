@@ -253,12 +253,12 @@ final class ContentBlocker: ObservableObject {
     }
 
     /// For measuring only: leave out the rule lists or page scripts (UFOLIO_NO_RULES, UFOLIO_NO_SCRIPTS).
-    private static let measureNoRules = ProcessInfo.processInfo.environment["UFOLIO_NO_RULES"] != nil
-    private static let measureNoScripts = ProcessInfo.processInfo.environment["UFOLIO_NO_SCRIPTS"] != nil
+    private static let measureNoRules = TestHooks.value("UFOLIO_NO_RULES") != nil
+    private static let measureNoScripts = TestHooks.value("UFOLIO_NO_SCRIPTS") != nil
     // Read once: asking for the environment builds the whole table each time, and these were asked
     // for every new tab and every move to another site.
-    private static let measureSkipScripts = ProcessInfo.processInfo.environment["UFOLIO_SKIP_SCRIPTS"]
-    private static let measureSkipLists = ProcessInfo.processInfo.environment["UFOLIO_SKIP_LISTS"]
+    private static let measureSkipScripts = TestHooks.value("UFOLIO_SKIP_SCRIPTS")
+    private static let measureSkipLists = TestHooks.value("UFOLIO_SKIP_LISTS")
 
     private func configure(_ controller: WKUserContentController) {
         controller.removeAllContentRuleLists()
@@ -727,7 +727,7 @@ enum BuiltInRules: String, CaseIterable {
     }
 
     /// For measuring only: domains left out of the built-in lists (UFOLIO_DROP_DOMAINS=a.com,b.com).
-    static let measureDropped = Set((ProcessInfo.processInfo.environment["UFOLIO_DROP_DOMAINS"] ?? "").split(separator: ",").map(String.init))
+    static let measureDropped = Set((TestHooks.value("UFOLIO_DROP_DOMAINS") ?? "").split(separator: ",").map(String.init))
 
     static func blockThirdParty(_ domain: String) -> [String: Any] {
         [

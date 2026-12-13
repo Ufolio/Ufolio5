@@ -13,7 +13,7 @@ enum SetupGuide {
 
     /// Shows the guide if Ufolio hasn't been set up on this Mac yet (or UFOLIO_SETUP_TEST=1).
     static func showIfNeeded() {
-        let asked = ProcessInfo.processInfo.environment["UFOLIO_SETUP_TEST"] == "1"
+        let asked = TestHooks.value("UFOLIO_SETUP_TEST") == "1"
         guard asked || !Prefs.bool(Prefs.hasOnboarded) else { return }
         show()
     }
