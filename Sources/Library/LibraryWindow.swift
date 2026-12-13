@@ -246,9 +246,20 @@ final class LibraryModel: ObservableObject {
         undo?.setActionName(name)
     }
 
-    /// Every visit to a site, its subdomains included.
+    /// Every visit to a site, its subdomains included, and whether it may use your camera and
+    /// microphone. One Undo brings both back.
     func forgetSite(_ host: String, undo: UndoManager?) {
-        removeHistory(historyStore.ids(forSite: host), name: "Forget \(Domains.site(host))", undo: undo)
+        let site = Domains.site(host)
+        removeHistory(historyStore.ids(forSite: host), name: "Forget \(site)", undo: undo)
+        forgetPermissions(site: site, undo: undo)
+    }
+
+    private func forgetPermissions(site: String, undo: UndoManager?) {
+        let snapshot = space.permissions.forget(site: site)
+        undo?.registerUndo(withTarget: self) { model in
+            model.space.permissions.restore(snapshot)
+            undo?.registerUndo(withTarget: model) { $0.forgetPermissions(site: site, undo: undo) }   // Redo
+        }
     }
 
     /// History for a time span, and the tabs closed in it (the start page would still show them).

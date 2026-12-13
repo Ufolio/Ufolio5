@@ -35,6 +35,19 @@ final class ProfileSpace {
         AppPaths.support.appendingPathComponent("Profiles", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
+    /// Where a profile keeps its camera and microphone answers.
+    private static func permissionsFile(_ id: UUID) -> URL {
+        (id == Profiles.personalID ? AppPaths.support : folder(id)).appendingPathComponent("SitePermissions.json")
+    }
+
+    /// Shredding a site: its camera and microphone answers go in every profile (straight from the
+    /// file for a profile whose windows haven't opened since launch).
+    static func forgetPermissions(site: String) {
+        for profile in Profiles.all() {
+            _ = (spaces[profile.id]?.permissions ?? SitePermissionStore(file: permissionsFile(profile.id))).forget(site: site)
+        }
+    }
+
     private init(id: UUID) {
         self.id = id
         if id == Profiles.personalID {
@@ -42,7 +55,7 @@ final class ProfileSpace {
             bookmarks = .shared
             recentlyClosed = .shared
             orbits = OrbitStore(file: AppPaths.support.appendingPathComponent("Orbits.json"))
-            permissions = SitePermissionStore(file: AppPaths.support.appendingPathComponent("SitePermissions.json"))
+            permissions = SitePermissionStore(file: Self.permissionsFile(id))
             dataStore = .default()
         } else {
             let folder = Self.folder(id)
@@ -51,7 +64,7 @@ final class ProfileSpace {
             bookmarks = BookmarkStore(file: folder.appendingPathComponent("bookmarks.json"))
             recentlyClosed = RecentlyClosed(file: folder.appendingPathComponent("recently-closed.json"))
             orbits = OrbitStore(file: folder.appendingPathComponent("Orbits.json"))
-            permissions = SitePermissionStore(file: folder.appendingPathComponent("SitePermissions.json"))
+            permissions = SitePermissionStore(file: Self.permissionsFile(id))
             dataStore = WKWebsiteDataStore(forIdentifier: id)
         }
     }
