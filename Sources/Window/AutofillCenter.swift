@@ -439,7 +439,11 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         // Only Ufolio's own vault is checked (in the background): comparing with an older keychain
         // copy would make macOS ask for your Mac password in the middle of signing in.
         AutofillWork.run({ () -> (existing: SavedLogin?, unchanged: Bool) in
-            let saved = Vault.read().logins.first { $0.host == host && $0.account == username }
+            let logins = Vault.read().logins.filter { $0.host == host }
+            // No username (a page left without signing in, or a form that hides it): any saved
+            // login here with this password is the same one, not a new one to offer.
+            if username.isEmpty, logins.contains(where: { $0.password == password }) { return (nil, true) }
+            let saved = logins.first { $0.account == username }
             return (saved.map { SavedLogin(host: $0.host, account: $0.account, modified: $0.modified) }, saved?.password == password)
         }) { [weak self, weak webView] found in
             guard let self, let webView, !found.unchanged else { return }
