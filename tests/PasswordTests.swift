@@ -34,6 +34,18 @@ func registerPasswordTests() {
         return sealed
     }
 
+    test("Vault: a key half-written by a crash is never the one used") {
+        try withVaultFolder { folder in
+            // A crash while the key was being written leaves only the file beside it.
+            try Data([1, 2, 3]).write(to: folder.appendingPathComponent("Vault.key.new"))
+            expect(PasswordVault.save(host: "example.com", account: "me", password: "kipzot-4hamwe-Rybfud"), "saved")
+            expect(files(in: folder) == ["Passwords.vault", "Vault.key"], "the leftover is replaced, not kept")
+            expect((try Data(contentsOf: folder.appendingPathComponent("Vault.key"))).count == 32, "a whole key")
+            Vault.useFolder(folder)
+            expect(Vault.read().logins.first?.password == "kipzot-4hamwe-Rybfud", "reads back with it")
+        }
+    }
+
     test("Vault: what's saved reads back, in files of its own that only you can read") {
         try withVaultFolder { folder in
             expect(Vault.read().logins.isEmpty, "a new vault is empty")

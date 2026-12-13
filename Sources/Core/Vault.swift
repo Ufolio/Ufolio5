@@ -73,8 +73,27 @@ enum Vault {
         do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch {
             NSLog("Ufolio: the folder for the password vault couldn't be made (\(error.localizedDescription))")
         }
-        guard FileManager.default.createFile(atPath: keyFile.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+        // Written whole or not at all: to a file beside it, flushed to the disk, then renamed into
+        // place. A crash partway through used to leave a short key, and everything saved with the
+        // key it should have been was set aside on the next launch.
+        let fresh = keyFile.appendingPathExtension("new")
+        try? FileManager.default.removeItem(at: fresh)
+        guard FileManager.default.createFile(atPath: fresh.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
             NSLog("Ufolio: the password vault's key couldn't be written")
+            return nil
+        }
+        do {
+            let handle = try FileHandle(forWritingTo: fresh)
+            defer { try? handle.close() }
+            try handle.synchronize()
+        } catch {
+            NSLog("Ufolio: the password vault's key couldn't be flushed to the disk (\(error.localizedDescription))")
+            try? FileManager.default.removeItem(at: fresh)
+            return nil
+        }
+        guard rename(fresh.path, keyFile.path) == 0 else {
+            NSLog("Ufolio: the password vault's key couldn't be put in place (\(String(cString: strerror(errno))))")
+            try? FileManager.default.removeItem(at: fresh)
             return nil
         }
         return SymmetricKey(data: data)
