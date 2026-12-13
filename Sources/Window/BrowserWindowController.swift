@@ -449,6 +449,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         if blockCounts[id] == nil { blockCounts[id] = PageBlockCount() }
+        AutofillCenter.shared.register(webView, in: self)   // Passwords & AutoFill (pages loaded ahead too)
         WebsiteColorPainter.paint(webView)   // a page loaded ahead arrives with its colour already known
         observations[id] = [
             webView.observe(\.title) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv, titleChanged: true) } },

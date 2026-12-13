@@ -1,0 +1,581 @@
+import AppKit
+import Contacts
+import SwiftUI
+
+/// Settings › Passwords: AutoFill's switches, when filling asks for Touch ID, and your saved
+/// passwords and cards (Ufolio2's Passwords & AutoFill, in v5's style). The list stays locked
+/// until Touch ID or your Mac password; seeing or copying a password asks too, and it locks again
+/// when you leave the pane or switch to another app. The vault is read and written off the main
+/// thread.
+struct PasswordsPane: View {
+    @AppStorage(Prefs.autofillPasswords) private var passwords = true
+    @AppStorage(Prefs.autofillCards) private var cards = true
+    @AppStorage(Prefs.autofillContact) private var contact = true
+    @AppStorage(Prefs.passwordFillLock) private var fillLock = UserAuth.FillLock.never.rawValue
+
+    @State private var unlocked = false
+    /// Touch ID or the password prompt is up: Ufolio stepping back for it doesn't lock the list.
+    @State private var asking = false
+    @State private var logins: [SavedLogin] = []
+    @State private var revealed: [String: String] = [:]
+    @State private var search = ""
+    @State private var copiedID: String?
+    @State private var editing: LoginSheet.Target?
+    @State private var deletingLogin: SavedLogin?
+
+    @State private var cardList: [CardVault.Summary] = []
+    @State private var addingCard = false
+    @State private var deletingCard: CardVault.Summary?
+
+    @State private var neverSave = PasswordVault.neverSave
+    /// Worked out in the background when the pane appears (asking Contacts takes macOS a moment).
+    @State private var contactStatus: CNAuthorizationStatus?
+    @State private var myName: String?
+    @State private var problem: String?
+
+    private var filtered: [SavedLogin] {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()   // a stray space found nothing
+        return q.isEmpty ? logins : logins.filter { $0.host.lowercased().contains(q) || $0.account.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        SettingsPage(pane: .passwords) {
+            Section {
+                SettingToggle(title: "Usernames and passwords",
+                              detail: "Offers to save passwords when you sign in, and fills them in next time.",
+                              symbol: "key.fill", color: .gray, isOn: $passwords)
+                SettingToggle(title: "Credit cards",
+                              detail: "Fills in card details on checkout pages. Security codes are never stored.",
+                              symbol: "creditcard.fill", color: .blue, isOn: $cards)
+                SettingToggle(title: "Using information from my contact card",
+                              detail: myName.map { "Fills in forms as \($0)." } ?? "Fills in names, emails, phone numbers and addresses.",
+                              symbol: "person.crop.circle.fill", color: .green, isOn: $contact)
+                if contact, let contactStatus {
+                    LabeledContent(contactStatus == .authorized ? "Your details come from your card in Contacts."
+                                   : contactStatus == .notDetermined ? "Ufolio needs your permission to read your contact card."
+                                   : "Ufolio isn’t allowed to read your contact card.") {
+                        if contactStatus == .notDetermined {
+                            Button("Allow Access…") { askForContacts() }
+                        } else if contactStatus == .authorized {
+                            Button("Open Contacts") { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Contacts.app")) }
+                        } else {
+                            Button("Open System Settings…") {
+                                if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts") { NSWorkspace.shared.open(url) }
+                            }
+                        }
+                    }
+                }
+            } header: {
+                Text("AutoFill web forms")
+            } footer: {
+                Text("AutoFill only fills in secure (https) pages, and only fills a password in on the exact site it was saved for.")
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Picker("Ask for Touch ID or your Mac password before filling", selection: $fillLock) {
+                    ForEach(UserAuth.FillLock.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+            } header: {
+                Text("Security")
+            } footer: {
+                Text("Seeing or copying a password here always asks. Your passwords are encrypted on this Mac and never synced, and FileVault protects them while your Mac is locked or off.")
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                passwordList
+            } header: {
+                Text("Passwords")
+            }
+
+            Section {
+                if cardList.isEmpty {
+                    Text("No cards saved.").foregroundStyle(.secondary)
+                }
+                ForEach(cardList) { card in
+                    HStack(spacing: 10) {
+                        Image(systemName: "creditcard.fill").foregroundStyle(.tint).accessibilityHidden(true)
+                        Text(card.label)
+                        Spacer()
+                        Button { deletingCard = card } label: { Image(systemName: "trash") }
+                            .buttonStyle(.borderless)
+                            .help("Delete")
+                            .accessibilityLabel("Delete \(card.label)")
+                    }
+                    .contextMenu { Button("Delete…") { deletingCard = card } }
+                }
+                LabeledContent("") {
+                    Button("Add Card…") { addingCard = true }
+                }
+            } header: {
+                Text("Credit cards")
+            }
+
+            if !neverSave.isEmpty {
+                Section("Never save passwords for") {
+                    ForEach(neverSave, id: \.self) { host in
+                        HStack(spacing: 8) {
+                            SiteFavicon(host: host)
+                            Text(host)
+                            Spacer()
+                            Button("Remove") {
+                                PasswordVault.neverSave = PasswordVault.neverSave.filter { $0 != host }
+                                withAnimation(Motion.smooth) { neverSave = PasswordVault.neverSave }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .animation(Motion.smooth, value: unlocked)
+        .onAppear(perform: load)
+        .onDisappear(perform: lock)
+        // Locks again as soon as you switch to another app.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in if !asking { lock() } }
+        .sheet(item: $editing) { target in
+            LoginSheet(target: target, existing: logins) { reloadLogins() }
+        }
+        .sheet(isPresented: $addingCard) {
+            CardSheet { reloadCards() }
+        }
+        .alert("Delete the password for \(deletingLogin?.host ?? "")?",
+               isPresented: Binding(get: { deletingLogin != nil }, set: { if !$0 { deletingLogin = nil } })) {
+            Button("Delete", role: .destructive) { if let login = deletingLogin { delete(login) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(deletingLogin.map { $0.account.isEmpty ? "This password" : "The password for \($0.account)" } ?? "This password") will be deleted from Ufolio. This can’t be undone.")
+        }
+        .alert("Delete “\(deletingCard?.label ?? "")”?",
+               isPresented: Binding(get: { deletingCard != nil }, set: { if !$0 { deletingCard = nil } })) {
+            Button("Delete", role: .destructive) { if let card = deletingCard { delete(card) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This card will be deleted from Ufolio. This can’t be undone.")
+        }
+        .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
+    }
+
+    // MARK: Passwords
+
+    @ViewBuilder private var passwordList: some View {
+        if !unlocked {
+            LabeledContent {
+                Button("Unlock…", action: unlock).keyboardShortcut(.defaultAction)
+            } label: {
+                Label("Your passwords are locked.", systemImage: "lock.fill")
+            }
+        } else {
+            HStack(spacing: 8) {
+                SidebarSearchField(text: $search)
+                Button("Add Password…") { editing = .new }
+                Button("Lock", action: lock)
+            }
+            if logins.isEmpty {
+                Text("No saved passwords yet. Ufolio offers to save one when you sign in to a website.")
+                    .foregroundStyle(.secondary)
+            } else if filtered.isEmpty {
+                // A search that matched nothing left a blank list, as if every password had gone.
+                Text("No passwords match “\(search.trimmingCharacters(in: .whitespaces))”.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(filtered) { login in
+                LoginRow(login: login, revealed: revealed[login.id], copied: copiedID == login.id,
+                         onReveal: { toggleReveal(login) }, onCopy: { copy(login) },
+                         onEdit: { editing = .edit(login) }, onDelete: { deletingLogin = login })
+            }
+        }
+    }
+
+    /// Touch ID or the Mac's password, then `then` (on the main thread) if you passed.
+    private func confirm(_ reason: String, then: @escaping () -> Void) {
+        asking = true
+        UserAuth.confirm(reason) { ok in
+            asking = false
+            if ok { then() }
+        }
+    }
+
+    private func unlock() {
+        confirm("show your saved passwords") {
+            AutofillWork.run({ PasswordVault.logins() }) { all in
+                logins = all
+                unlocked = true
+            }
+        }
+    }
+
+    private func lock() {
+        unlocked = false
+        revealed = [:]
+        logins = []
+        search = ""
+        editing = nil
+    }
+
+    private func reloadLogins() {
+        guard unlocked else { return }
+        AutofillWork.run({ PasswordVault.logins() }) { all in if unlocked { logins = all } }
+    }
+
+    /// Shows or hides a password. Read in the background: an older password still in the keychain
+    /// makes macOS ask once, and Ufolio used to freeze behind that question.
+    private func toggleReveal(_ login: SavedLogin) {
+        if revealed[login.id] != nil { revealed[login.id] = nil; return }
+        confirm("show your password for \(login.host)") {
+            guard unlocked else { return }
+            AutofillWork.run({ PasswordVault.password(for: login) }) { password in
+                guard unlocked else { return }
+                if let password { revealed[login.id] = password } else { problem = "That password couldn’t be read." }
+            }
+        }
+    }
+
+    /// Copies a password and clears it from the clipboard 90 s later (if it's still there).
+    private func copy(_ login: SavedLogin) {
+        confirm("copy your password for \(login.host)") {
+            guard unlocked else { return }
+            AutofillWork.run({ PasswordVault.password(for: login) }) { password in
+                guard let password else { problem = "That password couldn’t be read."; return }
+                let board = NSPasteboard.general
+                board.clearContents()
+                board.setString(password, forType: .string)
+                // Tells clipboard-history apps not to keep it (the convention 1Password and others use).
+                board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+                let change = board.changeCount
+                withAnimation(Motion.hover) { copiedID = login.id }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    if copiedID == login.id { withAnimation(Motion.hover) { copiedID = nil } }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+                    if board.changeCount == change { board.clearContents() }
+                }
+            }
+        }
+    }
+
+    private func delete(_ login: SavedLogin) {
+        AutofillWork.run({ PasswordVault.delete(login) }) { ok in
+            if ok { withAnimation(Motion.smooth) { logins.removeAll { $0.id == login.id } } }
+            else { problem = "The password for \(login.host) couldn’t be deleted." }
+            revealed[login.id] = nil
+        }
+    }
+
+    // MARK: Cards and your contact card
+
+    private func load() {
+        neverSave = PasswordVault.neverSave
+        reloadCards()
+        // Asked in the background: checking the Contacts permission takes macOS about 0.2 s, and
+        // this pane used to freeze for that long every time it opened.
+        AutofillWork.run({ () -> (CNAuthorizationStatus, String?) in
+            let status = MyCard.status
+            return (status, status == .authorized ? MyCard.displayName : nil)
+        }) { status, name in
+            contactStatus = status
+            myName = name
+        }
+    }
+
+    private func reloadCards() {
+        AutofillWork.run({ CardVault.list() }) { cardList = $0 }
+    }
+
+    private func delete(_ card: CardVault.Summary) {
+        AutofillWork.run({ CardVault.delete(card.id) }) { ok in
+            if !ok { problem = "That card couldn’t be deleted." }
+            reloadCards()
+        }
+    }
+
+    private func askForContacts() {
+        MyCard.requestAccess { _ in load() }
+    }
+}
+
+/// One saved password: its site, username, the password (dots until shown) and what you can do.
+private struct LoginRow: View {
+    let login: SavedLogin
+    let revealed: String?
+    let copied: Bool
+    let onReveal: () -> Void
+    let onCopy: () -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SiteFavicon(host: login.host)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(login.host).lineLimit(1).truncationMode(.middle)
+                Text(login.account.isEmpty ? "(no username)" : login.account)
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 12)
+            Text(revealed ?? "••••••••")
+                .font(.body.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .accessibilityLabel(revealed == nil ? "Password hidden" : "Password")
+                .accessibilityValue(revealed ?? "")
+            Button(action: onReveal) { Image(systemName: revealed == nil ? "eye" : "eye.slash") }
+                .help(revealed == nil ? "Show Password" : "Hide Password")
+                .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
+            Button(action: onCopy) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+            }
+            .help("Copy Password (cleared from the clipboard after 90 seconds)")
+            .accessibilityLabel(copied ? "Copied" : "Copy password")
+            Button(action: onEdit) { Image(systemName: "pencil") }
+                .help("Edit")
+                .accessibilityLabel("Edit")
+            Button(action: onDelete) { Image(systemName: "trash") }
+                .help("Delete")
+                .accessibilityLabel("Delete")
+        }
+        .buttonStyle(.borderless)
+        .contextMenu {
+            Button(revealed == nil ? "Show Password" : "Hide Password", action: onReveal)
+            Button("Copy Password", action: onCopy)
+            if !login.account.isEmpty {
+                Button("Copy Username") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(login.account, forType: .string)
+                }
+            }
+            Divider()
+            Button("Edit…", action: onEdit)
+            Button("Delete…", action: onDelete)
+        }
+    }
+}
+
+/// A site's icon from the icon cache (a globe until one is known).
+private struct SiteFavicon: View {
+    let host: String
+    var body: some View {
+        Group {
+            if let icon = Favicons.shared.icon(for: URL(string: "https://\(host)")) {
+                Image(nsImage: icon).resizable().interpolation(.high)
+            } else {
+                Image(systemName: "globe").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 16, height: 16)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Adding or editing a password
+
+private struct LoginSheet: View {
+    enum Target: Identifiable {
+        case new
+        case edit(SavedLogin)
+        var id: String {
+            switch self {
+            case .new: return "new"
+            case .edit(let login): return login.id
+            }
+        }
+    }
+
+    let target: Target
+    /// The passwords already saved, to say when one would be replaced.
+    let existing: [SavedLogin]
+    let onSave: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var website = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var showPassword = false
+    @State private var loading = false
+    @State private var saving = false
+    @State private var error: String?
+
+    private var original: SavedLogin? {
+        if case .edit(let login) = target { return login }
+        return nil
+    }
+    private var host: String? { PasswordVault.host(from: website) }
+    private var account: String { username.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Another saved password this one would replace.
+    private var replaces: SavedLogin? {
+        guard let host else { return nil }
+        return existing.first { $0.host == host && $0.account == account && $0.id != original?.id }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(original == nil ? "Add a Password" : "Edit Password").font(.headline)
+            Form {
+                TextField("Website", text: $website, prompt: Text("example.com"))
+                TextField("Username", text: $username, prompt: Text("Optional"))
+                LabeledContent("Password") {
+                    HStack(spacing: 6) {
+                        Group {
+                            if showPassword {
+                                TextField("Password", text: $password).font(.body.monospaced())
+                            } else {
+                                SecureField("Password", text: $password)
+                            }
+                        }
+                        .labelsHidden()
+                        .disabled(loading)
+                        Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
+                            .buttonStyle(.borderless)
+                            .help(showPassword ? "Hide Password" : "Show Password")
+                            .accessibilityLabel(showPassword ? "Hide password" : "Show password")
+                        Button { password = PasswordGenerator.make(); showPassword = true } label: { Image(systemName: "wand.and.stars") }
+                            .buttonStyle(.borderless)
+                            .help("Use a Strong Password")
+                            .accessibilityLabel("Use a strong password")
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+                    .transition(.opacity)
+            } else if let replaces {
+                Text("This replaces the saved password for \(replaces.account.isEmpty ? "(no username)" : replaces.account) on \(replaces.host).")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(original == nil ? "Add Password" : "Save", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(host == nil || password.isEmpty || loading || saving)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .animation(Motion.smooth, value: error)
+        .onAppear(perform: fillIn)
+    }
+
+    /// Editing: the saved values, with the password read in the background (the list was
+    /// unlocked with Touch ID or your Mac password to get here).
+    private func fillIn() {
+        guard let original else { return }
+        website = original.host
+        username = original.account
+        loading = true
+        AutofillWork.run({ PasswordVault.password(for: original) }) { saved in
+            loading = false
+            if let saved { password = saved } else { error = "The saved password couldn’t be read." }
+        }
+    }
+
+    private func save() {
+        guard let host else { error = "Enter a website, like example.com."; return }
+        guard !password.isEmpty else { error = "Enter a password."; return }
+        saving = true
+        let account = account, password = password, original = original
+        AutofillWork.run({ () -> Bool in
+            if let original { return PasswordVault.replace(original, host: host, account: account, password: password) }
+            return PasswordVault.save(host: host, account: account, password: password)
+        }) { ok in
+            saving = false
+            guard ok else { error = "The password couldn’t be saved."; return }
+            onSave()
+            dismiss()
+        }
+    }
+}
+
+// MARK: - Adding a card
+
+private struct CardSheet: View {
+    let onSave: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var number = ""
+    @State private var name = ""
+    @State private var month = Calendar.current.component(.month, from: Date())
+    @State private var year = Calendar.current.component(.year, from: Date()) + 2
+    @State private var error: String?
+    @State private var saving = false
+
+    private var thisYear: Int { Calendar.current.component(.year, from: Date()) }
+    private var digits: String { number.filter { $0.isASCII && $0.isNumber } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Add a Card").font(.headline)
+            Text("Saved encrypted on this Mac. The security code is never stored.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Form {
+                TextField("Card number", text: $number, prompt: Text("1234 5678 9012 3456"))
+                    .monospacedDigit()
+                    .onChange(of: number) { _, typed in
+                        // Grouped in fours as you type, and no longer than a card number can be.
+                        let d = String(typed.filter { $0.isASCII && $0.isNumber }.prefix(19))
+                        let grouped = stride(from: 0, to: d.count, by: 4).map { i -> String in
+                            let start = d.index(d.startIndex, offsetBy: i)
+                            return String(d[start..<d.index(start, offsetBy: min(4, d.count - i))])
+                        }.joined(separator: " ")
+                        if grouped != typed { number = grouped }
+                        error = nil
+                    }
+                TextField("Name on card", text: $name, prompt: Text("As it appears on the card"))
+                LabeledContent("Expires") {
+                    HStack(spacing: 6) {
+                        Picker("Month", selection: $month) {
+                            ForEach(1...12, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                        }
+                        Picker("Year", selection: $year) {
+                            ForEach(thisYear...(thisYear + 15), id: \.self) { Text(String($0)).tag($0) }
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+
+            if let error {
+                Label(error, systemImage: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+                    .transition(.opacity)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add Card", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(digits.count < 12 || saving)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .animation(Motion.smooth, value: error)
+    }
+
+    private func save() {
+        guard SavedCard.isValidNumber(digits) else {
+            error = "That card number doesn’t look right."
+            return
+        }
+        let card = SavedCard(name: name.trimmingCharacters(in: .whitespaces), number: digits, expMonth: month, expYear: year)
+        saving = true
+        AutofillWork.run({ CardVault.save(card) }) { ok in
+            saving = false
+            guard ok else { error = "The card couldn’t be saved."; return }
+            onSave()
+            dismiss()
+        }
+    }
+}

@@ -222,7 +222,7 @@ struct SyncPanel: View {
                 KindRow(kind: kind, isOn: Binding(get: { sync.syncs(kind) }, set: { sync.setSyncs(kind, $0) }))
             }
             KindRow(symbol: "key.fill", tint: .gray, title: "Passwords & AutoFill",
-                    detail: "Arrives with Ufolio’s password manager.", isOn: .constant(false))
+                    detail: "Never synced: passwords stay on this Mac, in Ufolio’s encrypted vault.", isOn: .constant(false))
                 .disabled(true)
                 .padding(.bottom, 4)
         }

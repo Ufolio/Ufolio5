@@ -1,0 +1,261 @@
+import Foundation
+import CryptoKit
+import Security
+
+/// Ufolio's own store for saved passwords and cards, instead of the macOS keychain (which asks
+/// for your Mac password again after every Ufolio update, because Ufolio isn't signed with a
+/// paid Apple Developer ID).
+///
+/// Everything is in one file, encrypted with AES-256-GCM. The key is a separate file that only
+/// your Mac user account can read. Like Chrome's and Firefox's own storage, this protects your
+/// passwords if someone gets hold of your disk (and FileVault protects both files while your Mac
+/// is locked or off), though not from a program already running as you.
+///
+/// Ufolio2 0.66.1 wrote these files: the same names, in the same folder, in the same format, so
+/// an update opens them exactly as before. Change nothing here that would change what's on disk.
+enum Vault {
+    struct Login: Codable, Hashable {
+        var host: String
+        var account: String
+        var password: String
+        var modified: Date
+    }
+    struct Contents: Codable {
+        var logins: [Login] = []
+        var cards: [SavedCard] = []
+        /// Passwords still in the keychain that you deleted in Ufolio ("host\0account"): not shown again.
+        var hiddenKeychain: [String]? = nil
+    }
+
+    private static let lock = NSLock()
+    private static var cache: Contents?
+    /// Set by tests only: the vault's files go in this folder instead, and the keychain is left alone.
+    private static var testFolder: URL?
+    private static var folder: URL { testFolder ?? AppPaths.support }
+    private static var keyFile: URL { folder.appendingPathComponent("Vault.key") }
+    private static var dataFile: URL { folder.appendingPathComponent("Passwords.vault") }
+    /// The keychain's older Ufolio items are only ever looked at by the real app, never by tests.
+    private static var usesKeychain: Bool { lock.lock(); defer { lock.unlock() }; return testFolder == nil }
+
+    /// For tests: keeps the vault in `folder` (nil: back to Ufolio's own folder), forgets what was
+    /// read, and leaves the keychain alone. The app never calls it.
+    static func useFolder(_ folder: URL?) {
+        lock.lock(); defer { lock.unlock() }
+        testFolder = folder
+        cache = nil
+    }
+
+    /// The vault's key: made once (32 random bytes), readable only by you.
+    private static func key() -> SymmetricKey? {
+        if FileManager.default.fileExists(atPath: keyFile.path) {
+            // A key file that's there but can't be read right now is never replaced: a new key
+            // written over it would have made every saved password unreadable for good.
+            let data: Data
+            do { data = try Data(contentsOf: keyFile) } catch {
+                NSLog("Ufolio: the password vault's key couldn't be read just now (\(error.localizedDescription)); the vault is left as it is")
+                return nil
+            }
+            if data.count == 32 { return SymmetricKey(data: data) }
+            // Damaged for good: kept aside (never deleted) and a new key made below.
+            let aside = keyFile.appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))")
+            do { try FileManager.default.moveItem(at: keyFile, to: aside) } catch {
+                NSLog("Ufolio: the password vault's damaged key couldn't be kept aside (\(error.localizedDescription)); it's left where it is")
+                return nil
+            }
+            NSLog("Ufolio: the password vault's key was damaged; it was kept at \(aside.path)")
+        }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, 32, &bytes) == errSecSuccess else {
+            NSLog("Ufolio: no random bytes for the password vault's key")
+            return nil
+        }
+        let data = Data(bytes)
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch {
+            NSLog("Ufolio: the folder for the password vault couldn't be made (\(error.localizedDescription))")
+        }
+        guard FileManager.default.createFile(atPath: keyFile.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
+            NSLog("Ufolio: the password vault's key couldn't be written")
+            return nil
+        }
+        return SymmetricKey(data: data)
+    }
+
+    /// What's saved (read from disk the first time, then kept in memory). The first read
+    /// decrypts a file: call it off the main thread.
+    static func read() -> Contents {
+        lock.lock(); defer { lock.unlock() }
+        return loadLocked()
+    }
+
+    /// The sites with a saved password, if the vault has been read already (never reads it):
+    /// for things on the main thread that can do without until it has (look-alike warnings).
+    static func loadedHosts() -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        return cache?.logins.map(\.host) ?? []
+    }
+
+    private static func loadLocked() -> Contents {
+        if let cache { return cache }
+        var contents = Contents()
+        // The key can't be read at the moment: leave the vault exactly as it is (and don't remember
+        // it as empty), so it opens normally next time. Saving is refused meanwhile.
+        if FileManager.default.fileExists(atPath: dataFile.path), key() == nil { return contents }
+        if let sealed = try? Data(contentsOf: dataFile), let key = key(),
+           let box = try? AES.GCM.SealedBox(combined: sealed),
+           let plain = try? AES.GCM.open(box, using: key),
+           let decoded = try? JSONDecoder().decode(Contents.self, from: plain) {
+            contents = decoded
+        } else if FileManager.default.fileExists(atPath: dataFile.path) {
+            // Unreadable (a damaged file, or a missing key): kept aside, never overwritten.
+            let aside = dataFile.deletingPathExtension().appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6)).vault")
+            do {
+                try FileManager.default.moveItem(at: dataFile, to: aside)
+                NSLog("Ufolio: the password vault couldn't be read; it was kept at \(aside.path)")
+            } catch {
+                // Not moved: left exactly where it is, and nothing is saved over it this session.
+                NSLog("Ufolio: the password vault couldn't be read or kept aside (\(error.localizedDescription)); it's left as it is")
+                return contents
+            }
+        }
+        cache = contents
+        return contents
+    }
+
+    /// Changes what's saved and writes it straight away (encrypted, readable only by you).
+    @discardableResult
+    static func update(_ change: (inout Contents) -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        // Refused while a vault that's there couldn't be read (its key unreadable just now, say):
+        // what's written would replace it with only this change.
+        guard cache != nil || !FileManager.default.fileExists(atPath: dataFile.path) || loadedCleanly() else {
+            NSLog("Ufolio: not saving to the password vault, as it couldn't be read just now")
+            return false
+        }
+        var contents = loadLocked()
+        change(&contents)
+        guard let key = key() else { return false }
+        let sealed: Data
+        do {
+            let plain = try JSONEncoder().encode(contents)
+            guard let combined = try AES.GCM.seal(plain, using: key).combined else {
+                NSLog("Ufolio: the password vault couldn't be sealed")
+                return false
+            }
+            sealed = combined
+        } catch {
+            NSLog("Ufolio: the password vault couldn't be encrypted (\(error.localizedDescription))")
+            return false
+        }
+        let temp = dataFile.appendingPathExtension("tmp")
+        guard FileManager.default.createFile(atPath: temp.path, contents: sealed, attributes: [.posixPermissions: 0o600]) else {
+            NSLog("Ufolio: the password vault couldn't be written")
+            return false
+        }
+        do {
+            if FileManager.default.fileExists(atPath: dataFile.path) {
+                _ = try FileManager.default.replaceItemAt(dataFile, withItemAt: temp)
+            } else {
+                try FileManager.default.moveItem(at: temp, to: dataFile)
+            }
+        } catch {
+            NSLog("Ufolio: the password vault couldn't be saved (\(error.localizedDescription))")
+            do { try FileManager.default.removeItem(at: temp) } catch {
+                NSLog("Ufolio: the password vault's unsaved copy couldn't be removed (\(error.localizedDescription))")
+            }
+            return false
+        }
+        cache = contents
+        return true
+    }
+
+    /// Reads the vault now (with the lock held) and says whether it's in memory afterwards.
+    private static func loadedCleanly() -> Bool {
+        _ = loadLocked()
+        return cache != nil
+    }
+
+    // MARK: Passwords still in the keychain, moved one at a time as they're used
+
+    /// Ufolio's passwords still in the keychain (names only, which macOS never asks about),
+    /// leaving out ones already in the vault or deleted in Ufolio.
+    static func keychainLogins(for host: String? = nil) -> [SavedLogin] {
+        guard usesKeychain else { return [] }
+        var query: [String: Any] = [kSecClass as String: kSecClassInternetPassword, kSecAttrCreator as String: creator,
+                                    kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
+        if let host { query[kSecAttrServer as String] = host }
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
+        let contents = read()
+        let hidden = Set(contents.hiddenKeychain ?? [])
+        return items.compactMap { item -> SavedLogin? in
+            guard let server = item[kSecAttrServer as String] as? String, let account = item[kSecAttrAccount as String] as? String,
+                  !hidden.contains(server + "\u{0}" + account),
+                  !contents.logins.contains(where: { $0.host == server && $0.account == account }) else { return nil }
+            return SavedLogin(host: server, account: account, modified: item[kSecAttrModificationDate as String] as? Date)
+        }
+    }
+
+    /// Reads one password from the keychain (macOS asks this once) and moves it into the vault.
+    static func takeFromKeychain(host: String, account: String) -> String? {
+        guard usesKeychain else { return nil }
+        let query: [String: Any] = [kSecClass as String: kSecClassInternetPassword, kSecAttrCreator as String: creator,
+                                    kSecAttrServer as String: host, kSecAttrAccount as String: account,
+                                    kSecMatchLimit as String: kSecMatchLimitOne, kSecReturnData as String: true]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data,
+              let password = String(data: data, encoding: .utf8) else { return nil }
+        update { contents in
+            if !contents.logins.contains(where: { $0.host == host && $0.account == account }) {
+                contents.logins.append(Login(host: host, account: account, password: password, modified: Date()))
+            }
+        }
+        return password
+    }
+
+    /// Cards still in the keychain (their labels only, which macOS never asks about).
+    static func keychainCards() -> [CardVault.Summary] {
+        guard usesKeychain else { return [] }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: cardService,
+                                    kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return [] }
+        let hidden = Set(read().hiddenKeychain ?? [])
+        return items.compactMap { item in
+            guard let account = item[kSecAttrAccount as String] as? String, let id = UUID(uuidString: account),
+                  !hidden.contains("card\u{0}" + account) else { return nil }
+            return CardVault.Summary(id: id, label: item[kSecAttrLabel as String] as? String ?? "Card")
+        }
+    }
+
+    /// Reads one card from the keychain (macOS asks this once) and moves it into the vault.
+    static func takeCardFromKeychain(_ id: UUID) -> SavedCard? {
+        guard usesKeychain else { return nil }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: cardService,
+                                    kSecAttrAccount as String: id.uuidString, kSecMatchLimit as String: kSecMatchLimitOne,
+                                    kSecReturnData as String: true]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        let card: SavedCard
+        do { card = try JSONDecoder().decode(SavedCard.self, from: data) } catch {
+            NSLog("Ufolio: a card in the keychain couldn't be read (\(error.localizedDescription))")
+            return nil
+        }
+        update { contents in if !contents.cards.contains(where: { $0.id == card.id }) { contents.cards.append(card) } }
+        return card
+    }
+
+    /// Stops showing a keychain password that was deleted in Ufolio.
+    @discardableResult
+    static func hideKeychainLogin(host: String, account: String) -> Bool {
+        update { contents in
+            var hidden = contents.hiddenKeychain ?? []
+            let key = host + "\u{0}" + account
+            if !hidden.contains(key) { hidden.append(key) }
+            contents.hiddenKeychain = hidden
+        }
+    }
+
+    // The keychain's old Ufolio items (each comes across when first used).
+    private static let creator = NSNumber(value: 0x4855_5348) // 'HUSH', as the keychain items were tagged
+    private static let cardService = "Hush Browser Card"
+}

@@ -76,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Updater.shared.start()
         UpdateGate.shared.start()
         ExtensionEvents.launch()
+        AutofillCenter.launch()   // Passwords & AutoFill: the vault read ahead, in the background
         let restored = restoreLastSession()
         if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
         SetupGuide.showIfNeeded()   // over the first window, the first time Ufolio opens

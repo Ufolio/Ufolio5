@@ -272,7 +272,7 @@ final class ContentBlocker: ObservableObject {
                     "fpstandard": Fingerprinting.standard, "fpstrict": Fingerprinting.strict,
                     "rejectcookies": UserScripts.rejectCookieBanners, "hidecookies": UserScripts.hideCookieBanners,
                     "collapse": UserScripts.collapseAdSpace, "gpc": UserScripts.globalPrivacyControl,
-                    "deamp": CleanLinks.deAMPScript,
+                    "deamp": CleanLinks.deAMPScript, "autofill": AutofillScript.script,
                 ]
                     .merging(skip.contains("youtube") ? ["youtube": YouTubeAds.shared.script].compactMapValues { $0 } : [:]) { a, _ in a }
                 let drop = Set(skip.split(separator: ",").compactMap { named[String($0)] }.map(ObjectIdentifier.init))
@@ -316,6 +316,8 @@ final class ContentBlocker: ObservableObject {
            let list = compiled[BuiltInRules.httpsUpgrade.identifier] { controller.add(list) }
         if Prefs.bool(Prefs.globalPrivacyControl) { controller.addUserScript(UserScripts.globalPrivacyControl) }
         if CleanLinks.deAMPEnabled { controller.addUserScript(CleanLinks.deAMPScript) }
+        // Passwords & AutoFill: kept with Force Field off, as in Ufolio2 (it fills only what you saved for this site).
+        if AutofillScript.isEnabled { controller.addUserScript(AutofillScript.script) }
         if RemoteRules.shared.isOn("videoCodecs"), let codecs = VideoCodecs.script { controller.addUserScript(codecs) }   // hardware-decoded YouTube
         // Settings › Advanced › Style sheet. Added here, as the scripts above are set again for
         // every site a page moves to: added once when the tab was made, it was lost on the next site.

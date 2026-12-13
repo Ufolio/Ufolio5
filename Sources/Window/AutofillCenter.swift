@@ -1,0 +1,550 @@
+import AppKit
+import Contacts
+import LocalAuthentication
+import SwiftUI
+import WebKit
+
+// MARK: - Unlocking
+
+extension UserAuth {
+    private static var lastSuccess: Date?
+    private static var unlockedThisSession = false
+    private static var observing = false
+
+    /// Asks for Touch ID or the Mac's password, unless Settings › Passwords says filling needn't
+    /// (or you answered in the last minute). `completion` runs on the main thread.
+    static func confirm(_ reason: String, for purpose: Purpose = .reveal, completion: @escaping (Bool) -> Void) {
+        startObserving()
+        if purpose == .fill {
+            switch FillLock.current {
+            case .never: completion(true); return
+            case .session: if unlockedThisSession { completion(true); return }
+            case .quarterHour:
+                // Fifteen minutes since you last used it, not since you last unlocked: it used to
+                // ask again every 15 minutes even while you were signing in to things.
+                if let last = lastSuccess, Date().timeIntervalSince(last) < 15 * 60 { lastSuccess = Date(); completion(true); return }
+            case .always: if let last = lastSuccess, Date().timeIntervalSince(last) < 60 { completion(true); return }
+            }
+        } else if let last = lastSuccess, Date().timeIntervalSince(last) < 60 {
+            completion(true)
+            return
+        }
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            NSLog("Ufolio: this Mac can't ask for Touch ID or its password (\(error?.localizedDescription ?? "no reason given"))")
+            completion(false)
+            return
+        }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+            // Cancelling is an answer, not an error: nothing to log.
+            DispatchQueue.main.async {
+                if ok { lastSuccess = Date(); unlockedThisSession = true }
+                completion(ok)
+            }
+        }
+    }
+
+    static func lock() { lastSuccess = nil }
+
+    /// "Once each time Ufolio opens" also locks again when your Mac sleeps or its screen locks.
+    private static func startObserving() {
+        guard !observing else { return }
+        observing = true
+        let reset: (Notification) -> Void = { _ in unlockedThisSession = false; lastSuccess = nil }
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: reset)
+        ws.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: reset)
+        DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.screenIsLocked"),
+                                                            object: nil, queue: .main, using: reset)
+    }
+}
+
+// MARK: - Your contact card
+
+enum MyCard {
+    /// Whether Ufolio may read your contact card. Asking macOS takes a round trip to its privacy
+    /// service (about 0.2 s), so the answer is kept: worked out in the background at launch and
+    /// whenever you come back to Ufolio (you may have changed it in System Settings).
+    static var status: CNAuthorizationStatus {
+        lock.lock(); let known = cached; lock.unlock()
+        if let known { return known }
+        let fresh = CNContactStore.authorizationStatus(for: .contacts)
+        lock.lock(); cached = fresh; lock.unlock()
+        return fresh
+    }
+    private static let lock = NSLock()
+    private static var cached: CNAuthorizationStatus?
+
+    /// Looks the answer up again, off the main thread.
+    static func refreshStatus() {
+        _ = activeWatch
+        DispatchQueue.global(qos: .utility).async {
+            let fresh = CNContactStore.authorizationStatus(for: .contacts)
+            lock.lock(); cached = fresh; lock.unlock()
+        }
+    }
+    private static let activeWatch: NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in refreshStatus() }
+
+    static func requestAccess(_ completion: @escaping (Bool) -> Void) {
+        CNContactStore().requestAccess(for: .contacts) { ok, error in
+            if let error { NSLog("Ufolio: no access to your contact card (\(error.localizedDescription))") }
+            let fresh = CNContactStore.authorizationStatus(for: .contacts)
+            lock.lock(); cached = fresh; lock.unlock()
+            DispatchQueue.main.async { completion(ok) }
+        }
+    }
+
+    private static let keys: [CNKeyDescriptor] = [
+        CNContactGivenNameKey, CNContactFamilyNameKey, CNContactMiddleNameKey, CNContactOrganizationNameKey,
+        CNContactEmailAddressesKey, CNContactPhoneNumbersKey, CNContactPostalAddressesKey,
+    ].map { $0 as CNKeyDescriptor }
+
+    /// Your "Me" card from Contacts, as form-field values keyed by HTML autocomplete names.
+    /// Reads Contacts: call it off the main thread.
+    static func fields() -> [String: String]? {
+        guard status == .authorized else { return nil }
+        let me: CNContact
+        do { me = try CNContactStore().unifiedMeContactWithKeys(toFetch: keys) } catch {
+            NSLog("Ufolio: your contact card couldn't be read (\(error.localizedDescription))")
+            return nil
+        }
+        var f: [String: String] = [:]
+        f["given-name"] = me.givenName
+        f["family-name"] = me.familyName
+        f["additional-name"] = me.middleName
+        f["name"] = [me.givenName, me.familyName].filter { !$0.isEmpty }.joined(separator: " ")
+        f["organization"] = me.organizationName
+        f["email"] = me.emailAddresses.first?.value as String?
+        f["tel"] = me.phoneNumbers.first?.value.stringValue
+        f["tel-national"] = f["tel"]
+        if let address = me.postalAddresses.first?.value {
+            let lines = address.street.components(separatedBy: .newlines)
+            f["street-address"] = address.street.replacingOccurrences(of: "\n", with: ", ")
+            f["address-line1"] = lines.first
+            f["address-line2"] = lines.dropFirst().joined(separator: ", ")
+            f["address-level2"] = address.city
+            f["address-level1"] = address.state
+            f["postal-code"] = address.postalCode
+            f["country-name"] = address.country
+            f["country"] = address.isoCountryCode.uppercased()
+        }
+        return f.filter { !$0.value.isEmpty }
+    }
+
+    static var displayName: String? {
+        guard let f = fields() else { return nil }
+        return f["name"] ?? f["email"]
+    }
+}
+
+/// Work that reads the vault, the keychain or Contacts: done off the main thread, with the
+/// answer handed back on it (any of them can be slow, and the keychain can ask a question).
+enum AutofillWork {
+    static func run<T>(_ work: @escaping () -> T, then done: @escaping @MainActor (T) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let value = work()
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(value) } }
+        }
+    }
+}
+
+// MARK: - The page side
+
+/// Routes AutoFill messages from pages to the right window, and fills in what you pick.
+/// The page script (Blocker/AutofillScript.swift) runs in WebKit's isolated "client" world:
+/// pages can't see it, call it, or fake its messages.
+@MainActor
+final class AutofillCenter: NSObject, WKScriptMessageHandler {
+    static let shared = AutofillCenter()
+
+    /// What AutoFill needs to know about a page's web view.
+    private final class Page {
+        weak var window: BrowserWindowController?
+        let isPrivate: Bool
+        init(window: BrowserWindowController, isPrivate: Bool) { self.window = window; self.isPrivate = isPrivate }
+    }
+
+    private let pages = NSMapTable<WKWebView, Page>.weakToStrongObjects()
+    private let registered = NSHashTable<WKUserContentController>.weakObjects()
+    private var popover: NSPopover?
+    private var lastSaveOffer: (key: String, date: Date)?
+    /// Strong passwords Ufolio filled in this session (kept in memory only).
+    /// (Oldest first: trimming a set dropped one at random, sometimes the one just made, which
+    /// then couldn't be saved from a Stealth window.)
+    private var generatedPasswords: [String] = []
+    private var quietUntil = Date.distantPast
+
+    /// At launch: the Contacts permission is worked out in the background (it takes macOS a
+    /// moment), the vault is read ahead of the first sign-in form, and look-alike warnings learn
+    /// the sites you have passwords for.
+    static func launch() {
+        MyCard.refreshStatus()
+        Lookalike.extraSites = { Vault.loadedHosts() }
+        DispatchQueue.global(qos: .utility).async { _ = Vault.read() }
+    }
+
+    /// Connects a tab's web view (each new one, and each woken from sleep).
+    func register(_ webView: WKWebView, in window: BrowserWindowController) {
+        let isPrivate = window.isPrivate || !webView.configuration.websiteDataStore.isPersistent
+        pages.setObject(Page(window: window, isPrivate: isPrivate), forKey: webView)
+        let controller = webView.configuration.userContentController
+        if !registered.contains(controller) {
+            registered.add(controller)
+            controller.add(self, contentWorld: .defaultClient, name: AutofillScript.handlerName)
+        }
+    }
+
+    /// UFOLIO_AUTOFILL_TRACE: notes each step of offering to save (test builds only).
+    private static let trace = TestHooks.value("UFOLIO_AUTOFILL_TRACE") != nil
+    static func note(_ text: String) { if trace { FileHandle.standardError.write(Data(("autofill: " + text + "\n").utf8)) } }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        Self.note("message \((message.body as? [String: Any])?["type"] ?? "?") main=\(message.frameInfo.isMainFrame) known=\(message.webView.flatMap { pages.object(forKey: $0) } != nil)")
+        guard message.frameInfo.isMainFrame,
+              let webView = message.webView,
+              let page = pages.object(forKey: webView),
+              let body = message.body as? [String: Any],
+              let type = body["type"] as? String else { return }
+
+        // Trust the origin WebKit reports, never anything the page says about itself.
+        let origin = message.frameInfo.securityOrigin
+        let host = ContentBlocker.normalize(origin.host)
+        let secure = origin.protocol == "https" || Self.isLocal(origin.host)
+        guard secure, !host.isEmpty else { return }
+
+        switch type {
+        case "focus":
+            // Picking a suggestion hands focus back to the page, which asks again: not offered then.
+            guard Date() > quietUntil, let kind = body["kind"] as? String,
+                  let rect = body["rect"] as? [Double], rect.count == 4, rect.allSatisfy(\.isFinite) else { return }
+            offer(kind: kind, rect: rect, host: host, in: webView)
+        case "signInCheck":
+            autoFillCheck(host: host, in: webView)
+        case "signInForm":
+            autoFill(step: body["step"] as? String ?? "password", host: host, in: webView)
+        case "submit":
+            // Stealth windows promise not to remember what you type, so they don't offer to save,
+            // except a strong password Ufolio made for you there (or it would be lost for good).
+            guard Prefs.bool(Prefs.autofillPasswords),
+                  let password = body["password"] as? String, !password.isEmpty, password.count <= 512,
+                  !page.isPrivate || generatedPasswords.contains(password) else { return }
+            let username = String((body["username"] as? String ?? "").prefix(256))
+            Self.note("submit for \(host), offering to save")
+            offerToSave(username: username, password: password, host: host, in: webView)
+        default:
+            break
+        }
+    }
+
+    private static func isLocal(_ host: String) -> Bool { ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) }
+
+    /// Whether the web view still shows a secure page on `host` (it may have moved on while the
+    /// vault was read or Touch ID was up).
+    private func stillOn(_ host: String, _ webView: WKWebView) -> Bool {
+        guard let url = webView.url, let current = url.host, ContentBlocker.normalize(current) == host else { return false }
+        return url.scheme == "https" || Self.isLocal(current)
+    }
+
+    // MARK: Filling in by itself
+
+    /// The page has (or now shows) a form: if there's a saved login for this site, it's told to
+    /// watch for the sign-in box, which then fills in by itself (Settings › Passwords; the most
+    /// recently used one if you have several). Only from Ufolio's own vault (never a keychain
+    /// prompt), and not when you've chosen to be asked before filling: then clicking into the
+    /// box offers it.
+    private func autoFillCheck(host: String, in webView: WKWebView) {
+        guard Prefs.bool(Prefs.autofillPasswords), UserAuth.FillLock.current == .never else { return }
+        AutofillWork.run({ Vault.read().logins.contains { $0.host == host } }) { [weak self, weak webView] saved in
+            guard saved, let self, let webView, self.stillOn(host, webView) else { return }
+            webView.evaluateJavaScript("window.__hushWatchSignIn && window.__hushWatchSignIn()", in: nil, in: .defaultClient) { result in
+                if case .failure(let error) = result { Self.note("watch failed: \(error.localizedDescription)") }
+            }
+        }
+    }
+
+    private func autoFill(step: String, host: String, in webView: WKWebView) {
+        guard Prefs.bool(Prefs.autofillPasswords), UserAuth.FillLock.current == .never else { return }
+        AutofillWork.run({ Vault.read().logins.filter { $0.host == host }.max { $0.modified < $1.modified } }) { [weak self, weak webView] login in
+            guard let login, let self, let webView else { return }
+            var data: [String: String] = ["auto": "1", "username": login.account]
+            if step == "password" { data["password"] = login.password }
+            self.send(kind: "login", data: data, host: host, to: webView)
+        }
+    }
+
+    // MARK: Offering to fill
+
+    private enum Option: Identifiable {
+        case generate(String)
+        case login(SavedLogin)
+        case card(CardVault.Summary)
+        case contact(String?)
+
+        var id: String {
+            switch self {
+            case .generate: return "generate"
+            case .login(let l): return "l" + l.id
+            case .card(let c): return "c" + c.id.uuidString
+            case .contact: return "me"
+            }
+        }
+    }
+
+    private func offer(kind: String, rect: [Double], host: String, in webView: WKWebView) {
+        // Saved logins and cards may come from the keychain, which can be slow: looked up in the
+        // background so clicking into a form never stalls the window.
+        func lookUp(_ lookup: @escaping () -> [Option]) {
+            AutofillWork.run(lookup) { [weak self, weak webView] found in
+                guard let self, let webView, !found.isEmpty else { return }
+                self.show(found, at: rect, host: host, in: webView)
+            }
+        }
+        switch kind {
+        case "login":
+            guard Prefs.bool(Prefs.autofillPasswords) else { return }
+            lookUp { PasswordVault.logins(for: host).map(Option.login) }
+        case "newpassword":
+            guard Prefs.bool(Prefs.autofillPasswords) else { return }
+            show([.generate(PasswordGenerator.make())], at: rect, host: host, in: webView)
+        case "card":
+            guard Prefs.bool(Prefs.autofillCards) else { return }
+            lookUp { CardVault.list().map(Option.card) }
+        case "contact":
+            // Your card is read in the background too (a Contacts look-up stalled the page
+            // you were typing in).
+            guard Prefs.bool(Prefs.autofillContact) else { return }
+            lookUp {
+                let status = MyCard.status
+                guard status != .denied, status != .restricted else { return [] }
+                return [.contact(status == .authorized ? MyCard.displayName : nil)]
+            }
+        default:
+            return
+        }
+    }
+
+    private func show(_ options: [Option], at rect: [Double], host: String, in webView: WKWebView) {
+        popover?.close()
+        // Only for the page in front: a pop-up attached to a page that isn't in a window (a
+        // background tab) makes macOS raise an exception. Results looked up in the background can
+        // arrive after the tab moves on: another site's options are never shown.
+        guard webView.window != nil, let page = pages.object(forKey: webView),
+              page.window?.selectedWebView === webView, stillOn(host, webView) else { return }
+        let scale = webView.pageZoom * webView.magnification
+        let h = rect[3] * scale
+        let top = rect[1] * scale
+        var anchor = NSRect(x: rect[0] * scale, y: top, width: max(rect[2] * scale, 1), height: max(h, 1))
+        if !webView.isFlipped { anchor.origin.y = webView.bounds.height - top - h }
+        guard webView.bounds.intersects(anchor) else { return }
+
+        let pop = NSPopover()
+        pop.behavior = .transient
+        pop.animates = !Motion.reduced
+        pop.contentViewController = NSHostingController(rootView: AutofillMenu(
+            rows: options.map { option in
+                switch option {
+                case .generate(let password):
+                    return AutofillMenu.Row(id: option.id, symbol: "wand.and.stars", title: "Use Strong Password",
+                                            subtitle: password)
+                case .login(let login):
+                    return AutofillMenu.Row(id: option.id, symbol: "key.fill", title: login.account.isEmpty ? "(no username)" : login.account,
+                                            subtitle: "Password for \(login.host)")
+                case .card(let card):
+                    return AutofillMenu.Row(id: option.id, symbol: "creditcard.fill", title: card.label, subtitle: "Fill card details")
+                case .contact(let name):
+                    return AutofillMenu.Row(id: option.id, symbol: "person.crop.circle.fill",
+                                            title: name.map { "Fill with \($0)" } ?? "Fill with My Card…",
+                                            subtitle: "From your contact card")
+                }
+            },
+            onPick: { [weak self, weak webView] id in
+                guard let self else { return }
+                self.quietUntil = Date().addingTimeInterval(1.5)
+                self.popover?.close()
+                guard let webView, let option = options.first(where: { $0.id == id }) else { return }
+                self.fill(option, host: host, in: webView)
+            },
+            onManage: { [weak self] in
+                self?.popover?.close()
+                SettingsWindow.show(.passwords)
+            }).brandTint())
+        popover = pop
+        pop.show(relativeTo: anchor, of: webView, preferredEdge: webView.isFlipped ? .maxY : .minY)
+    }
+
+    private func fill(_ option: Option, host: String, in webView: WKWebView) {
+        switch option {
+        case .generate(let password):
+            // Filled into every new-password box; Ufolio offers to save it when the form is sent.
+            generatedPasswords.removeAll { $0 == password }
+            generatedPasswords.append(password)
+            if generatedPasswords.count > 20 { generatedPasswords.removeFirst() }
+            send(kind: "newpassword", data: ["password": password], host: host, to: webView)
+        case .login(let login):
+            UserAuth.confirm("fill your password for \(host)", for: .fill) { [weak self, weak webView] ok in
+                guard ok else { return }
+                AutofillWork.run({ PasswordVault.password(for: login) }) { password in
+                    guard let password, let self, let webView else { return }
+                    self.send(kind: "login", data: ["username": login.account, "password": password], host: host, to: webView)
+                }
+            }
+        case .card(let summary):
+            UserAuth.confirm("fill your card details", for: .fill) { [weak self, weak webView] ok in
+                guard ok else { return }
+                // Read in the background, like passwords: an older card still in the keychain is
+                // slow to read (or asks for your Mac password), and that froze the window.
+                AutofillWork.run({ CardVault.card(summary.id) }) { card in
+                    guard let card, let self, let webView else { return }
+                    let month2 = String(format: "%02d", card.expMonth)
+                    let monthName = DateFormatter().monthSymbols[max(0, min(11, card.expMonth - 1))]
+                    self.send(kind: "card", data: [
+                        "number": card.digits, "name": card.name, "exp": card.expiry,
+                        "month2": month2, "month": String(card.expMonth), "monthName": monthName,
+                        "year": String(card.expYear), "year2": String(format: "%02d", card.expYear % 100),
+                    ], host: host, to: webView)
+                }
+            }
+        case .contact:
+            let go = { [weak self, weak webView] in
+                AutofillWork.run({ MyCard.fields() }) { fields in
+                    guard let fields, let self, let webView else { return }
+                    self.send(kind: "contact", data: fields, host: host, to: webView)
+                }
+            }
+            if MyCard.status == .authorized { go() } else { MyCard.requestAccess { if $0 { go() } } }
+        }
+    }
+
+    /// Hands values to the page script. They travel as arguments, never pasted into code, and
+    /// only to the top-level page, if it's still a secure page on the same site.
+    private func send(kind: String, data: [String: String], host: String, to webView: WKWebView) {
+        guard stillOn(host, webView) else { return }
+        webView.callAsyncJavaScript("return window.__hushFill(kind, data);",
+                                    arguments: ["kind": kind, "data": data],
+                                    in: nil, in: .defaultClient) { result in
+            if case .failure(let error) = result { NSLog("Ufolio: AutoFill couldn't fill this page (\(error.localizedDescription))") }
+        }
+    }
+
+    // MARK: Offering to save
+
+    private func offerToSave(username: String, password: String, host: String, in webView: WKWebView) {
+        guard !PasswordVault.neverSave.contains(host) else { return }
+        let key = host + "\u{0}" + username + "\u{0}" + password
+        if let last = lastSaveOffer, last.key == key, Date().timeIntervalSince(last.date) < 60 { return }
+        lastSaveOffer = (key, Date())
+
+        // Only Ufolio's own vault is checked (in the background): comparing with an older keychain
+        // copy would make macOS ask for your Mac password in the middle of signing in.
+        AutofillWork.run({ () -> (existing: SavedLogin?, unchanged: Bool) in
+            let saved = Vault.read().logins.first { $0.host == host && $0.account == username }
+            return (saved.map { SavedLogin(host: $0.host, account: $0.account, modified: $0.modified) }, saved?.password == password)
+        }) { [weak self, weak webView] found in
+            guard let self, let webView, !found.unchanged else { return }
+            self.showSaveOffer(existing: found.existing, username: username, password: password, host: host, in: webView)
+        }
+    }
+
+    private func showSaveOffer(existing: SavedLogin?, username: String, password: String, host: String, in webView: WKWebView) {
+        Self.note("show offer: window=\(webView.window != nil) busy=\(webView.window?.attachedSheet != nil)")
+        guard let window = webView.window, window.attachedSheet == nil else { return }
+
+        let who = username.isEmpty ? "" : " for “\(username)”"
+        let alert = NSAlert()
+        alert.messageText = existing == nil ? "Save this password?" : "Update your saved password?"
+        alert.informativeText = existing == nil
+            ? "Ufolio can keep the password\(who) on \(host) encrypted on this Mac and fill it in for you next time. It’s only ever filled in on this site."
+            : "The password\(who) on \(host) has changed. Update your saved password?"
+        alert.addButton(withTitle: existing == nil ? "Save Password" : "Update Password")
+        alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
+        if existing == nil { alert.addButton(withTitle: "Never for This Website") }
+        if let icon = Favicons.shared.icon(for: webView.url) { alert.icon = icon }
+        alert.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated {
+                switch response {
+                case .alertFirstButtonReturn:
+                    AutofillWork.run({ PasswordVault.save(host: host, account: username, password: password) }) { saved in
+                        if !saved { NSLog("Ufolio: a password for \(host) couldn't be saved") }
+                    }
+                case .alertThirdButtonReturn:
+                    PasswordVault.neverSave = PasswordVault.neverSave + [host]
+                default:
+                    break
+                }
+            }
+        }
+    }
+}
+
+// MARK: - The suggestions under a field
+
+/// The little menu that appears under a login, card or address field.
+private struct AutofillMenu: View {
+    struct Row: Identifiable {
+        let id: String
+        let symbol: String
+        let title: String
+        let subtitle: String
+    }
+
+    let rows: [Row]
+    let onPick: (String) -> Void
+    let onManage: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(rows) { row in
+                AutofillRow(row: row) { onPick(row.id) }
+            }
+            Divider().padding(.vertical, 4)
+            Button(action: onManage) {
+                Text("Passwords Settings…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(6)
+        .frame(width: 280)
+    }
+}
+
+private struct AutofillRow: View {
+    let row: AutofillMenu.Row
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: row.symbol)
+                    .font(.system(size: 14))
+                    .foregroundStyle(hovering ? AnyShapeStyle(Color(nsColor: Brand.onAccent)) : AnyShapeStyle(.tint))
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                    Text(row.subtitle).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(hovering ? Color(nsColor: Brand.onAccent).opacity(0.85) : Color.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(hovering ? Color(nsColor: Brand.onAccent) : Color.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(hovering ? AnyShapeStyle(Color(nsColor: Brand.accent)) : AnyShapeStyle(Color.clear)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { over in withAnimation(Motion.hover) { hovering = over } }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(row.title), \(row.subtitle)")
+    }
+}

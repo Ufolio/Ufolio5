@@ -25,6 +25,10 @@ enum Prefs {
     static let autofillPasswords = "autofillPasswords"
     static let autofillCards = "autofillCards"
     static let autofillContact = "autofillContact"
+    /// When filling a saved login or card asks for Touch ID or your Mac password ("never" by default).
+    static let passwordFillLock = "passwordFillLock"
+    /// Sites you said never to save passwords for (Ufolio2's key).
+    static let neverSavePasswordHosts = "neverSavePasswordHosts"
     // Updates
     static let autoCheckUpdates = "autoCheckUpdates"
     static let autoInstallUpdates = "autoInstallUpdates"
@@ -109,7 +113,7 @@ enum Prefs {
         historyRetention: HistoryRetention.year.rawValue,
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
         tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, memoryLimitGB: 0.0, performanceMode: PerformanceMode.cruise.rawValue, reduceMotion: false, javaScript: true,
-        autofillPasswords: true, autofillCards: true, autofillContact: true,
+        autofillPasswords: true, autofillCards: true, autofillContact: true, passwordFillLock: "never",
         smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, appearance: "automatic", useMacAccent: false, headStartNotices: true, milestoneNotices: true, hasOnboarded: false, alwaysShowTabBar: false, compactMode: false,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
