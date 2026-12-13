@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.0.0-beta.3
+
+- ADDRESS BAR: one click selects the whole address, and a glow sweeps round it as you start typing
+- HISTORY & BOOKMARKS: imported Favorites show under Favourites, and Tidy Up never calls your home or work sites dead
+- SPLIT VIEW: redesigned, two clean side-by-side cards; Swap and Close appear at the top as you point there
+- WEBSITE DATA: managed for the profile you're using
+- Bug fixes and performance improvements
+
 ## 5.0.0-beta.2
 
 - CHROME WEB STORE: add an extension straight from its page, no trip to Settings
