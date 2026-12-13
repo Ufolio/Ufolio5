@@ -1,0 +1,194 @@
+import AppKit
+import SwiftUI
+
+/// Settings › Tabs › Orbits: name, icon and colour for each, their order, and deleting one.
+/// The Orbits shown are those of the profile of the browser window you used last.
+struct OrbitsSection: View {
+    @ObservedObject var store: OrbitStore
+    let space: ProfileSpace
+    @State private var editing: Orbit?
+    @State private var adding = false
+    @State private var deleting: Orbit?
+
+    init(space: ProfileSpace) {
+        self.space = space
+        store = space.orbits
+    }
+
+    var body: some View {
+        Section {
+            ForEach(store.orbits) { orbit in
+                HStack(spacing: 10) {
+                    OrbitBadge(orbit: orbit, size: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(orbit.name)
+                        Text(orbit.pinned.isEmpty ? "No pinned tabs" : "\(orbit.pinned.count) pinned \(orbit.pinned.count == 1 ? "tab" : "tabs")")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if store.orbits.count > 1 {
+                        Button { move(orbit, by: -1) } label: { Image(systemName: "chevron.up") }
+                            .buttonStyle(.borderless)
+                            .disabled(store.index(of: orbit.id) == 0)
+                            .help("Move Up")
+                            .accessibilityLabel("Move \(orbit.name) Up")
+                        Button { move(orbit, by: 1) } label: { Image(systemName: "chevron.down") }
+                            .buttonStyle(.borderless)
+                            .disabled(store.index(of: orbit.id) == store.orbits.count - 1)
+                            .help("Move Down")
+                            .accessibilityLabel("Move \(orbit.name) Down")
+                    }
+                    Button("Edit…") { editing = orbit }
+                    if store.orbits.count > 1 {
+                        Button("Delete…", role: .destructive) { deleting = orbit }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        } header: {
+            Text("Orbits")
+        } footer: {
+            HStack(alignment: .top) {
+                Text("Each Orbit keeps its own tabs and pinned tabs, like Arc’s Spaces. Switch with ⌃1 to ⌃9, or ⌃⌘→ and ⌃⌘←. With one Orbit, nothing about Orbits shows in the window.")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("New Orbit…") { adding = true }
+                    .disabled(store.orbits.count >= OrbitStore.limit)
+            }
+        }
+        .sheet(item: $editing) { orbit in
+            OrbitEditor(title: "Edit Orbit", orbit: orbit) { changed in
+                store.rename(orbit.id, to: changed.name)
+                store.setIcon(orbit.id, changed.icon)
+                store.setColour(orbit.id, changed.colour)
+            }
+        }
+        .sheet(isPresented: $adding) {
+            OrbitEditor(title: "New Orbit", orbit: Orbit(id: OrbitID(), name: "", icon: Orbit.symbols[store.orbits.count % Orbit.symbols.count], colour: .orange)) { made in
+                store.add(name: made.name, icon: made.icon, colour: made.colour)
+            }
+        }
+        .alert("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Delete", role: .destructive) {
+                if let id = deleting?.id { OrbitActions.delete(id, in: space, store: store) }
+                deleting = nil
+            }
+            Button("Cancel", role: .cancel) { deleting = nil }
+        } message: {
+            Text("Its open tabs move to the next Orbit, and its pinned tabs are unpinned.")
+        }
+    }
+
+    private func move(_ orbit: Orbit, by offset: Int) {
+        guard let i = store.index(of: orbit.id) else { return }
+        withAnimation(Motion.smooth) { store.move(orbit.id, to: i + offset) }
+    }
+}
+
+/// An Orbit's icon: its emoji, or its symbol on a circle of its colour.
+struct OrbitBadge: View {
+    let orbit: Orbit
+    var size: CGFloat = 22
+
+    var body: some View {
+        Group {
+            if orbit.iconIsEmoji {
+                Text(orbit.icon).font(.system(size: size * 0.62))
+            } else {
+                Image(systemName: orbit.icon)
+                    .font(.system(size: size * 0.46, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(Circle().fill(Color(nsColor: ProfileLook.color(orbit.colour)).gradient.opacity(orbit.iconIsEmoji ? 0.25 : 1)))
+        .accessibilityHidden(true)
+    }
+}
+
+/// Name, icon (a symbol or an emoji) and colour for a new or existing Orbit.
+private struct OrbitEditor: View {
+    let title: String
+    let save: (Orbit) -> Void
+    @State private var orbit: Orbit
+    @State private var emoji: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(title: String, orbit: Orbit, save: @escaping (Orbit) -> Void) {
+        self.title = title
+        self.save = save
+        _orbit = State(initialValue: orbit)
+        _emoji = State(initialValue: orbit.iconIsEmoji ? orbit.icon : "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                OrbitBadge(orbit: orbit, size: 40)
+                Text(title).font(.headline)
+            }
+            TextField("Name", text: $orbit.name, prompt: Text("Work, Study…"))
+                .textFieldStyle(.roundedBorder)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Icon").font(.subheadline).foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 8), count: 8), alignment: .leading, spacing: 8) {
+                    ForEach(Orbit.symbols, id: \.self) { symbol in
+                        Button { orbit.icon = symbol; emoji = "" } label: {
+                            Image(systemName: symbol)
+                                .font(.system(size: 14, weight: .medium))
+                                .frame(width: 34, height: 34)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(orbit.icon == symbol ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(Color.primary.opacity(0.06))))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(orbit.icon == symbol ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1.5))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.pop)
+                        .accessibilityLabel(Profiles.symbolName(symbol))
+                        .accessibilityAddTraits(orbit.icon == symbol ? .isSelected : [])
+                    }
+                }
+                HStack(spacing: 8) {
+                    Text("Or an emoji").foregroundStyle(.secondary)
+                    TextField("", text: $emoji, prompt: Text("🚀"))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 56)
+                        .onChange(of: emoji) { _, new in
+                            // Keep only the last emoji typed (the picker may add one after another).
+                            guard let last = new.last.map(String.init), Orbit.isEmoji(last) else { if new.isEmpty == false { emoji = "" }; return }
+                            if emoji != last { emoji = last }
+                            orbit.icon = last
+                        }
+                    Button("Emoji & Symbols") { NSApp.orderFrontCharacterPalette(nil) }
+                        .buttonStyle(.link)
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Colour").font(.subheadline).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    ForEach(Profile.Tint.allCases) { tint in
+                        Button { orbit.colour = tint } label: {
+                            Circle()
+                                .fill(Color(nsColor: ProfileLook.color(tint)).gradient)
+                                .frame(width: 20, height: 20)
+                                .overlay(Circle().strokeBorder(.white.opacity(orbit.colour == tint ? 0.95 : 0), lineWidth: 2).padding(2))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.pop)
+                        .accessibilityLabel(tint.rawValue.capitalized)
+                        .accessibilityAddTraits(orbit.colour == tint ? .isSelected : [])
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") { save(orbit); dismiss() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(orbit.name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+    }
+}

@@ -230,6 +230,7 @@ struct TabsPane: View {
 
     var body: some View {
         SettingsPage(pane: .tabs) {
+            OrbitsSection(space: AppDelegate.shared?.allWindows.last { !$0.isPrivate }?.space ?? .personal)
             Section {
                 Picker("Open pages in tabs instead of windows", selection: $pagesInTabs) {
                     Text("Never").tag("never")

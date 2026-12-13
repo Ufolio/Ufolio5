@@ -1,0 +1,263 @@
+import AppKit
+import SwiftUI
+
+/// How an Orbit looks in the sidebar, toolbar and menus: its emoji, or its symbol in its colour.
+@MainActor
+enum OrbitLook {
+    static func color(_ orbit: Orbit) -> NSColor { ProfileLook.color(orbit.colour) }
+
+    static func image(_ orbit: Orbit, pointSize: CGFloat = 13) -> NSImage? {
+        if orbit.iconIsEmoji {
+            let font = NSFont.systemFont(ofSize: pointSize + 1)
+            let text = NSAttributedString(string: orbit.icon, attributes: [.font: font])
+            let size = NSSize(width: ceil(text.size().width), height: ceil(text.size().height))
+            let image = NSImage(size: size, flipped: false) { rect in text.draw(in: rect); return true }
+            image.accessibilityDescription = orbit.name
+            return image
+        }
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+            .applying(.init(paletteColors: [color(orbit)]))
+        let image = NSImage(systemSymbolName: orbit.icon, accessibilityDescription: orbit.name)?.withSymbolConfiguration(config)
+        image?.isTemplate = false   // keep its colour (toolbars and menus otherwise draw it grey)
+        return image
+    }
+
+    /// Window › Orbits and the toolbar's Orbit menu: each Orbit (⌃1–⌃9), then next and previous,
+    /// then New Orbit… and Edit Orbits….
+    static func menuItems(_ store: OrbitStore, current: OrbitID?) -> [NSMenuItem] {
+        var items = store.orbits.enumerated().map { i, orbit -> NSMenuItem in
+            let item = NSMenuItem(title: orbit.name, action: #selector(BrowserWindowController.selectOrbit(_:)),
+                                  keyEquivalent: i < 9 ? "\(i + 1)" : "")
+            item.keyEquivalentModifierMask = .control
+            item.representedObject = orbit.id.raw
+            item.image = image(orbit)
+            item.state = orbit.id == current ? .on : .off
+            return item
+        }
+        items.append(.separator())
+        func add(_ title: String, _ action: Selector, _ key: String, _ mods: NSEvent.ModifierFlags) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = mods
+            items.append(item)
+        }
+        add("Next Orbit", #selector(BrowserWindowController.nextOrbit(_:)), String(UnicodeScalar(NSRightArrowFunctionKey)!), [.control, .command])
+        add("Previous Orbit", #selector(BrowserWindowController.previousOrbit(_:)), String(UnicodeScalar(NSLeftArrowFunctionKey)!), [.control, .command])
+        items.append(.separator())
+        add("New Orbit…", #selector(BrowserWindowController.newOrbit(_:)), "n", [.control, .command])
+        add("Edit Orbits…", #selector(BrowserWindowController.editOrbits(_:)), "", [])
+        return items
+    }
+
+    /// Asks for a new Orbit's name (as a sheet on the window). nil: cancelled.
+    static func askName(title: String, button: String, initial: String = "", in window: NSWindow?, done: @escaping (String) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = "An Orbit keeps its own set of tabs, like Work, Personal or Study."
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: initial)
+        field.placeholderString = "Work"
+        field.frame = NSRect(x: 0, y: 0, width: 240, height: 22)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        let finish = { (answer: NSApplication.ModalResponse) in
+            guard answer == .alertFirstButtonReturn else { return }
+            done(field.stringValue)
+        }
+        if let window { alert.beginSheetModal(for: window) { answer in MainActor.assumeIsolated { finish(answer) } } }
+        else { finish(alert.runModal()) }
+    }
+}
+
+/// Window › Orbits: filled each time it opens, so it always lists today's Orbits.
+@MainActor
+final class OrbitMenuFiller: NSObject, NSMenuDelegate {
+    static let shared = OrbitMenuFiller()
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let front = (NSApp.mainWindow?.windowController as? BrowserWindowController)
+        guard let front, !front.isPrivate else {
+            let item = NSMenuItem(title: "New Orbit…", action: #selector(BrowserWindowController.newOrbit(_:)), keyEquivalent: "n")
+            item.keyEquivalentModifierMask = [.control, .command]
+            menu.addItem(item)
+            return
+        }
+        OrbitLook.menuItems(front.orbitStore, current: front.currentOrbit).forEach(menu.addItem)
+    }
+}
+
+// MARK: The sidebar's pinned tiles and Orbit row
+
+/// What the sidebar shows of the window's Orbits: the current Orbit's pinned tabs, and the row
+/// of Orbits to switch between (shown only once there is more than one).
+@MainActor
+final class OrbitSidebarModel: ObservableObject {
+    struct Tile: Identifiable, Equatable {
+        var id: TabID
+        var title: String
+        var url: URL?
+        var asleep: Bool
+    }
+    @Published var tiles: [Tile] = []
+    @Published var selected: TabID?
+    @Published var orbits: [Orbit] = []
+    @Published var current: OrbitID?
+    /// A favicon arrived: the tiles redraw.
+    @Published var icons = 0
+
+    var onSelectTab: (TabID) -> Void = { _ in }
+    /// A pinned tile dragged onto another: it takes that tile's place.
+    var onMovePinned: (TabID, Int) -> Void = { _, _ in }
+    var menuForTab: (TabID) -> NSMenu? = { _ in nil }
+    var onSelectOrbit: (OrbitID) -> Void = { _ in }
+    var onNewOrbit: () -> Void = {}
+    var menuForOrbit: (OrbitID) -> NSMenu? = { _ in nil }
+
+    var showsOrbits: Bool { orbits.count > 1 }
+}
+
+/// Pinned tabs as a grid of tiles, four across, at the top of the sidebar.
+struct PinnedTilesView: View {
+    @ObservedObject var model: OrbitSidebarModel
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: Design.Space.s), count: 4)
+
+    var body: some View {
+        if !model.tiles.isEmpty {
+            LazyVGrid(columns: columns, spacing: Design.Space.s) {
+                ForEach(Array(model.tiles.enumerated()), id: \.element.id) { index, tile in
+                    PinnedTile(tile: tile, selected: tile.id == model.selected, icons: model.icons) { model.onSelectTab(tile.id) }
+                        .contextMenu { ContextMenuBridge(menu: model.menuForTab(tile.id)) }
+                        .draggable(tile.id.raw.uuidString)
+                        .dropDestination(for: String.self) { items, _ in
+                            guard let raw = items.first.flatMap(UUID.init(uuidString:)),
+                                  let moved = model.tiles.first(where: { $0.id.raw == raw }), moved.id != tile.id else { return false }
+                            withAnimation(Motion.spring) { model.onMovePinned(moved.id, index) }
+                            return true
+                        }
+                }
+            }
+            .padding(.horizontal, TabRowView.inset + 2)
+            .padding(.bottom, Design.Space.xs)
+        }
+    }
+}
+
+private struct PinnedTile: View {
+    let tile: OrbitSidebarModel.Tile
+    let selected: Bool
+    let icons: Int
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(nsImage: Favicons.shared.icon(for: tile.url) ?? Favicons.placeholder)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 18, height: 18)
+                .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon))
+                .opacity(tile.asleep && !selected ? 0.75 : 1)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(TileMaterial(selected: selected, hovering: hovering))
+                .contentShape(RoundedRectangle(cornerRadius: Design.Radius.item))
+        }
+        .buttonStyle(.pop)
+        .onHover { on in withAnimation(Motion.hover) { hovering = on } }
+        .help(tile.title.isEmpty ? (tile.url?.host ?? "Pinned Tab") : tile.title)
+        .accessibilityLabel(tile.title.isEmpty ? (tile.url?.host ?? "Pinned Tab") : tile.title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A pinned tile's surface: Liquid Glass on macOS 26 (clearer when selected), a soft fill before.
+private struct TileMaterial: View {
+    let selected: Bool
+    let hovering: Bool
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
+        if #available(macOS 26.0, *) {
+            shape.fill(Color(nsColor: Design.fill(.selected)).opacity(selected ? 1 : 0))
+                .glassEffect(hovering && !selected ? .regular.interactive() : .regular, in: shape)
+        } else {
+            shape.fill(Color(nsColor: Design.fill(selected ? .selected : .hover)).opacity(selected || hovering ? 1 : 0.6))
+        }
+    }
+}
+
+/// The row of Orbits along the bottom of the sidebar: the current one filled in its colour.
+struct OrbitBarView: View {
+    @ObservedObject var model: OrbitSidebarModel
+
+    var body: some View {
+        if model.showsOrbits {
+            HStack(spacing: Design.Space.xxs) {
+                ForEach(model.orbits) { orbit in
+                    OrbitDot(orbit: orbit, current: orbit.id == model.current) { model.onSelectOrbit(orbit.id) }
+                        .contextMenu { ContextMenuBridge(menu: model.menuForOrbit(orbit.id)) }
+                }
+                Button(action: model.onNewOrbit) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: Design.Size.pointerTarget, height: Design.Size.pointerTarget)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.pop)
+                .help("New Orbit (⌃⌘N)")
+                .accessibilityLabel("New Orbit")
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Design.Space.xs)
+            .transition(.opacity)
+        }
+    }
+}
+
+private struct OrbitDot: View {
+    let orbit: Orbit
+    let current: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if orbit.iconIsEmoji {
+                    Text(orbit.icon).font(.system(size: 13))
+                } else {
+                    Image(systemName: orbit.icon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(current ? Color.white : Color(nsColor: OrbitLook.color(orbit)))
+                }
+            }
+            .frame(width: Design.Size.pointerTarget, height: Design.Size.pointerTarget)
+            .background(Circle().fill(current ? Color(nsColor: OrbitLook.color(orbit)).opacity(orbit.iconIsEmoji ? 0.3 : 1)
+                                             : Color(nsColor: Design.fill(.hover)).opacity(hovering ? 1 : 0)))
+            .contentShape(Circle())
+        }
+        .buttonStyle(.pop)
+        .onHover { on in withAnimation(Motion.hover) { hovering = on } }
+        .help(orbit.name)
+        .accessibilityLabel(orbit.name)
+        .accessibilityAddTraits(current ? .isSelected : [])
+    }
+}
+
+/// An AppKit menu's items shown as a SwiftUI context menu (the tab's menu is built in AppKit).
+private struct ContextMenuBridge: View {
+    let menu: NSMenu?
+    var body: some View {
+        ForEach(Array((menu?.items ?? []).enumerated()), id: \.offset) { _, item in
+            if item.isSeparatorItem {
+                Divider()
+            } else if let submenu = item.submenu {
+                Menu(item.title) { AnyView(ContextMenuBridge(menu: submenu)) }
+            } else {
+                Button(item.title) {
+                    if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
+                }
+                .disabled(!item.isEnabled)
+            }
+        }
+    }
+}

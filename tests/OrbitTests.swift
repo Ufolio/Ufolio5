@@ -84,7 +84,7 @@ func registerOrbitTests() {
         expect(list.visible(in: store.orbit(work)!).map(\.id) == [w], "Work shows only its own")
         expect(list.ensurePinned(store.orbit(home)!, now: t0).isEmpty, "not made twice")
     }
-    test("tabs: unpinned elsewhere, the tab stays as an ordinary tab") {
+    test("tabs: unpinned elsewhere, an untouched pinned tab goes and an opened one stays") {
         let store = OrbitStore(file: nil)
         let home = store.orbits[0].id
         let list = TabList()
@@ -92,7 +92,13 @@ func registerOrbitTests() {
         let id = list.ensurePinned(store.orbit(home)!, now: t0)[0]
         store.unpin(page.id)
         list.ensurePinned(store.orbit(home)!, now: t0)
-        expect(list.tabs.first { $0.id == id }?.pinnedPage == nil, "no longer pinned, still open")
+        expect(list.tabs.first { $0.id == id } == nil, "never opened here: it goes")
+        let opened = store.pin(url("q.example"), title: "Q", to: home)!
+        let q = list.ensurePinned(store.orbit(home)!, now: t0)[0]
+        list.select(q, now: t0)
+        store.unpin(opened.id)
+        list.ensurePinned(store.orbit(home)!, now: t0)
+        expect(list.tabs.first { $0.id == q }?.pinnedPage == nil, "opened here: stays, as an ordinary tab")
     }
     test("tabs: auto-close never closes a pinned tab") {
         let store = OrbitStore(file: nil)

@@ -23,13 +23,16 @@ final class TabBar: NSView {
     private var buttons: [TabID: TabButton] = [:]
 
     private var order: [TabID] = []
+    /// Pinned tabs: icon-only, at the start of the bar, and they keep their place.
+    private var pinned: Set<TabID> = []
+    private var pinnedCount: Int { order.prefix { pinned.contains($0) }.count }
     private var selectedID: TabID?
     private var lastSelected: TabID?
     /// The tab being dragged, and where the pointer took hold of it.
     private var dragging: (id: TabID, grab: CGFloat)?
 
     static let tabHeight: CGFloat = 30
-    private let minWidth: CGFloat = 110, gap: CGFloat = 2, inset: CGFloat = 8, plusWidth: CGFloat = 30
+    private let minWidth: CGFloat = 110, gap: CGFloat = 2, inset: CGFloat = 8, plusWidth: CGFloat = 30, pinnedWidth: CGFloat = 40
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -69,7 +72,9 @@ final class TabBar: NSView {
 
     private static func title(_ tab: TabState) -> String { tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title }
 
-    func reload(_ tabs: [TabState], selected: TabID?) {
+    func reload(_ tabs: [TabState], selected: TabID?, pinned: Set<TabID> = []) {
+        let pinnedChanged = pinned != self.pinned
+        self.pinned = pinned
         let ids = tabs.map(\.id), idSet = Set(ids)
         var added = false
         for (id, button) in buttons where !idSet.contains(id) { button.removeFromSuperview(); buttons[id] = nil }
@@ -90,11 +95,12 @@ final class TabBar: NSView {
             button.update(title: Self.title(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio)
             button.isAsleep = tab.isSuspended
             button.isSelected = tab.id == selected
+            button.isPinned = pinned.contains(tab.id)
         }
         selectedID = selected
         let orderChanged = order != ids
         order = ids
-        if orderChanged { arrange(animated: !added || order.count > 1) }
+        if orderChanged || pinnedChanged { arrange(animated: !added || order.count > 1) }
         updateDividers()
         // Only when the selection moves: a title changing in another tab mustn't pull the strip back.
         if selected != lastSelected, let selected, let b = buttons[selected] {
@@ -105,13 +111,19 @@ final class TabBar: NSView {
 
     // MARK: Layout
 
+    /// The pinned tabs' share of the bar, gaps included.
+    private var pinnedSpan: CGFloat { CGFloat(pinnedCount) * (pinnedWidth + gap) }
+
     private var tabWidth: CGFloat {
-        let available = bounds.width - inset * 2 - plusWidth - 4
-        return max(minWidth, (available - gap * CGFloat(max(order.count - 1, 0))) / CGFloat(max(order.count, 1)))
+        let others = order.count - pinnedCount
+        let available = bounds.width - inset * 2 - plusWidth - 4 - pinnedSpan
+        return max(minWidth, (available - gap * CGFloat(max(others - 1, 0))) / CGFloat(max(others, 1)))
     }
 
     private func frame(at index: Int) -> NSRect {
-        NSRect(x: inset + CGFloat(index) * (tabWidth + gap), y: 4, width: tabWidth, height: Self.tabHeight)
+        let p = pinnedCount
+        if index < p { return NSRect(x: inset + CGFloat(index) * (pinnedWidth + gap), y: 4, width: pinnedWidth, height: Self.tabHeight) }
+        return NSRect(x: inset + pinnedSpan + CGFloat(index - p) * (tabWidth + gap), y: 4, width: tabWidth, height: Self.tabHeight)
     }
 
     override func layout() {
@@ -125,8 +137,8 @@ final class TabBar: NSView {
 
     /// Puts each tab in its place (gliding there, unless it's being dragged or motion is reduced).
     private func arrange(animated: Bool) {
-        let count = CGFloat(order.count)
-        strip.frame = NSRect(x: 0, y: 0, width: max(scroll.bounds.width, inset * 2 + count * tabWidth + (count - 1) * gap),
+        let others = CGFloat(order.count - pinnedCount)
+        strip.frame = NSRect(x: 0, y: 0, width: max(scroll.bounds.width, inset * 2 + pinnedSpan + others * tabWidth + max(others - 1, 0) * gap),
                              height: bounds.height)
         let glide = animated && !reduceMotion && window != nil
         NSAnimationContext.runAnimationGroup { context in
@@ -153,7 +165,8 @@ final class TabBar: NSView {
     // MARK: Dragging to reorder
 
     private func drag(_ id: TabID, _ phase: TabButton.DragPhase, _ x: CGFloat) {
-        guard let b = buttons[id], let from = order.firstIndex(of: id) else { return }
+        guard let b = buttons[id], let from = order.firstIndex(of: id), !pinned.contains(id) else { return }
+        let p = pinnedCount
         switch phase {
         case .began:
             dragging = (id, x - b.frame.minX)
@@ -161,9 +174,11 @@ final class TabBar: NSView {
             strip.addSubview(b, positioned: .above, relativeTo: nil)
         case .moved:
             guard let grab = dragging?.grab else { return }
-            let left = min(max(inset, x - grab), strip.bounds.width - inset - tabWidth)
+            // Ordinary tabs move among themselves, after the pinned ones.
+            let start = inset + pinnedSpan
+            let left = min(max(start, x - grab), strip.bounds.width - inset - tabWidth)
             b.frame.origin.x = left
-            let target = min(max(0, Int(((left - inset) + tabWidth / 2) / (tabWidth + gap))), order.count - 1)
+            let target = min(max(p, p + Int(((left - start) + tabWidth / 2) / (tabWidth + gap))), order.count - 1)
             if target != from {
                 order.remove(at: from)
                 order.insert(id, at: target)
@@ -219,6 +234,15 @@ final class TabButton: NSView {
         }
     }
     private(set) var isHovered = false
+    /// A pinned tab: just its icon, centred, and no close button (closing only puts it to sleep).
+    var isPinned = false {
+        didSet {
+            guard isPinned != oldValue else { return }
+            title.isHidden = isPinned
+            setAccessibilityHelp(isPinned ? "Pinned tab" : nil)
+            needsLayout = true
+        }
+    }
     var showsTrailingDivider = false { didSet { divider.isHidden = !showsTrailingDivider } }
     /// The hairline in the gap after this tab: its own layer, as drawing outside a view's bounds
     /// isn't reliably shown.
@@ -350,6 +374,14 @@ final class TabButton: NSView {
     override func layout() {
         super.layout()
         let h = bounds.height
+        if isPinned {
+            close.frame = .zero
+            speaker.frame = NSRect(x: bounds.width - 15, y: h - 16, width: 14, height: 14)
+            let size: CGFloat = 16
+            icon.frame = NSRect(x: (bounds.width - size) / 2, y: (h - size) / 2, width: size, height: size)
+            parked.frame = NSRect(x: icon.frame.minX + size - 6, y: icon.frame.minY - 4, width: 11, height: 11)
+            return
+        }
         close.frame = NSRect(x: 6, y: (h - 18) / 2, width: 18, height: 18)
         speaker.frame = NSRect(x: bounds.width - 24, y: (h - 18) / 2, width: 18, height: 18)
         let hairline = 1 / (window?.backingScaleFactor ?? 2)
@@ -384,7 +416,7 @@ final class TabButton: NSView {
     private func setHovered(_ on: Bool) {
         guard on != isHovered else { return }
         isHovered = on
-        close.isHidden = !on
+        close.isHidden = !on || isPinned
         updateParked()
         needsDisplay = true
         onHover(on)
@@ -414,7 +446,7 @@ final class TabButton: NSView {
         }
         pressAt = nil
     }
-    override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2 { onClose(id) } }
+    override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2, !isPinned { onClose(id) } }
 
     override func accessibilityPerformPress() -> Bool { onSelect(id); return true }
 }

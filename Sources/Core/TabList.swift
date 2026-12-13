@@ -93,14 +93,15 @@ final class TabList {
         return pinned + mine.filter { !pinnedIDs.contains($0.id) }
     }
 
-    /// Gives every pinned page of the Orbit a tab (asleep: no page loads until you click it), and
-    /// unpins tabs whose page was unpinned elsewhere. Returns the tabs it made.
+    /// Gives every pinned page of the Orbit a tab (asleep: no page loads until you click it). A
+    /// tab whose page was unpinned elsewhere goes if it was never opened here, and otherwise stays
+    /// as an ordinary tab. Returns the tabs it made.
     @discardableResult
     func ensurePinned(_ orbit: Orbit, now: Date) -> [TabID] {
         let pages = Set(orbit.pinned.map(\.id))
-        for i in tabs.indices where tabs[i].orbit == orbit.id {
-            if let page = tabs[i].pinnedPage, !pages.contains(page) { tabs[i].pinnedPage = nil }
-        }
+        let gone = { (tab: TabState) in tab.orbit == orbit.id && tab.pinnedPage.map { !pages.contains($0) } == true }
+        tabs.removeAll { gone($0) && $0.lastSelected == .distantPast && $0.id != selectedID }
+        for i in tabs.indices where gone(tabs[i]) { tabs[i].pinnedPage = nil }
         let have = Set(tabs.compactMap(\.pinnedPage))
         var made: [TabID] = []
         for page in orbit.pinned where !have.contains(page.id) {

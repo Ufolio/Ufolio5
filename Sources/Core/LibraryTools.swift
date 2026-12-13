@@ -72,8 +72,8 @@ enum BookmarkImport {
     /// Where Chrome-like browsers keep their bookmarks on this Mac, with their names.
     static var chromeLikeFiles: [(browser: String, file: URL)] {
         let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return [("Google Chrome", "Google/Chrome"), ("Microsoft Edge", "Microsoft Edge"), ("Brave", "BraveSoftware/Brave-Browser"),
-                ("Arc", "Arc/User Data")]
+        // Arc has its own import (ArcSidebar): its bookmarks file holds almost nothing.
+        return [("Google Chrome", "Google/Chrome"), ("Microsoft Edge", "Microsoft Edge"), ("Brave", "BraveSoftware/Brave-Browser")]
             .map { ($0.0, support.appendingPathComponent($0.1).appendingPathComponent("Default/Bookmarks")) }
             .filter { FileManager.default.isReadableFile(atPath: $0.1.path) }
     }

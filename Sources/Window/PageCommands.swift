@@ -153,7 +153,7 @@ extension BrowserWindowController {
         if let id = tabs.selectedID { duplicate(id) }
     }
 
-    private func pageURL(_ id: TabID) -> URL? { webView(for: id)?.url ?? tabs.tabs.first { $0.id == id }?.url }
+    func pageURL(_ id: TabID) -> URL? { webView(for: id)?.url ?? tabs.tabs.first { $0.id == id }?.url }
 
     private func duplicate(_ id: TabID) {
         guard let url = pageURL(id) else { NSSound.beep(); return }
@@ -192,7 +192,8 @@ extension BrowserWindowController {
     /// last tab shows: the start page or your homepage) and the window stays; closing that page
     /// then closes the window.
     func closeTabByUser(_ id: TabID) {
-        guard tabs.tabs.count == 1, let current = pageURL(id) else { closeTab(id); return }
+        if tab(id)?.pinnedPage != nil, !isPrivate { unloadPinned(id); return }   // a pinned tab only goes to sleep
+        guard visibleTabs.count == 1, let current = pageURL(id) else { closeTab(id); return }
         let page = Self.newPage(Prefs.lastTabPage)
         if let page, PageRules.same(page, current) { closeTab(id); return }   // already there
         _ = openTab(page, select: true)
@@ -202,7 +203,8 @@ extension BrowserWindowController {
     /// A tab's right-click menu (along the top or in the sidebar).
     func tabMenu(_ id: TabID) -> NSMenu {
         let menu = NSMenu()
-        let hasPage = pageURL(id) != nil, many = tabs.tabs.count > 1
+        let shown = visibleTabs
+        let hasPage = pageURL(id) != nil, many = shown.count > 1
         func add(_ title: String, enabled: Bool = true, _ run: @escaping () -> Void) {
             let item = ActionMenuItem(title: title, run: run)
             item.isEnabled = enabled
@@ -215,18 +217,23 @@ extension BrowserWindowController {
         add("Duplicate Tab", enabled: hasPage) { [weak self] in self?.duplicate(id) }
         add(mutedTabs.contains(id) ? "Unmute Tab" : "Mute Tab") { [weak self] in self?.toggleMute(id) }
         menu.addItem(.separator())
+        let pinning = orbitItems(for: id)
+        if !pinning.isEmpty { pinning.forEach(menu.addItem); menu.addItem(.separator()) }
         add("Move Tab to New Window", enabled: hasPage && many) { [weak self] in self?.moveToNewWindow(id) }
         menu.addItem(.separator())
         add("Close Tab") { [weak self] in self?.closeTabByUser(id) }
         add("Close Other Tabs", enabled: many) { [weak self] in
             guard let self else { return }
             if self.tabs.selectedID != id { self.select(id) }
-            self.closeTabs(self.tabs.tabs.map(\.id).filter { $0 != id })
+            // This Orbit's other tabs; pinned tabs stay.
+            self.closeTabs(self.visibleTabs.filter { $0.id != id && $0.pinnedPage == nil }.map(\.id))
         }
-        let right = tabs.index(of: id).map { tabs.tabs.count - 1 - $0 } ?? 0
+        let right = shown.firstIndex { $0.id == id }.map { shown[($0 + 1)...].filter { $0.pinnedPage == nil }.count } ?? 0
         add("Close Tabs to the Right", enabled: right > 0) { [weak self] in
-            guard let self, let i = self.tabs.index(of: id) else { return }
-            self.closeTabs(self.tabs.tabs[(i + 1)...].map(\.id))
+            guard let self else { return }
+            let now = self.visibleTabs
+            guard let i = now.firstIndex(where: { $0.id == id }) else { return }
+            self.closeTabs(now[(i + 1)...].filter { $0.pinnedPage == nil }.map(\.id))
         }
         return menu
     }
@@ -245,9 +252,9 @@ extension BrowserWindowController {
     /// This window's tabs for the next launch (nil for a private window, or one with no pages).
     var savedWindow: SavedSession.Window? {
         guard !isPrivate, let window else { return nil }
-        let pages = tabs.tabs.map { tab -> (URL?, String) in
+        let pages = tabs.tabs.map { tab -> SavedSession.Page in
             let live = webView(for: tab.id)
-            return (live?.url ?? tab.url, live?.title ?? tab.title)
+            return (live?.url ?? tab.url, live?.title ?? tab.title, tab.orbit.raw, tab.pinnedPage)
         }
         let selected = tabs.selectedID.flatMap(tabs.index(of:)) ?? 0
         return SavedSession.window(profile: space.id, tabs: pages, selected: selected, frame: window.frameDescriptor)
@@ -257,16 +264,23 @@ extension BrowserWindowController {
     /// quick) but the one you were on.
     func restore(_ saved: SavedSession.Window) {
         var ids: [TabID] = []
+        let first = orbitStore.orbits[0].id
         for page in saved.tabs {
-            let id = tabs.open(page.url, after: ids.last, select: false, now: Date())
-            tabs.update(id) { $0.title = page.title }
+            // A tab from before Orbits, or from an Orbit since deleted, belongs to the first one.
+            let orbit = page.orbit.map(OrbitID.init).flatMap { orbitStore.orbit($0)?.id } ?? first
+            let id = tabs.open(page.url, after: ids.last, select: false, now: Date(), orbit: orbit)
+            tabs.update(id) { $0.title = page.title; $0.pinnedPage = page.pinnedPage }
             ids.append(id)
             ExtensionEvents.tabOpened(id, in: self)
         }
         guard !ids.isEmpty else { return }
         tabs.markSuspended(ids)
         if !saved.frame.isEmpty { window?.setFrame(from: saved.frame) }
-        select(ids[min(max(saved.selected, 0), ids.count - 1)])
+        let selected = ids[min(max(saved.selected, 0), ids.count - 1)]
+        currentOrbit = tab(selected)?.orbit ?? first
+        tabs.ensurePinned(shownOrbit, now: Date())   // pinned since, or never opened in this window
+        select(selected)
+        refreshOrbitUI()
     }
 
     // MARK: Menus
@@ -282,7 +296,12 @@ extension BrowserWindowController {
         case #selector(zoomOut(_:)): return hasPage && (selectedWebView?.pageZoom ?? 0) > SiteZoom.levels.first! + 0.001
         case #selector(actualSize(_:)): return hasPage && abs((selectedWebView.map { Double($0.pageZoom) } ?? normalZoom) - normalZoom) > 0.001
         case #selector(stopLoading(_:)): return selectedWebView?.isLoading == true
-        case #selector(moveTabToNewWindow(_:)): return hasPage && tabs.tabs.count > 1
+        case #selector(moveTabToNewWindow(_:)): return hasPage && visibleTabs.count > 1
+        case #selector(nextOrbit(_:)), #selector(previousOrbit(_:)): return orbitStore.inUse && !isPrivate
+        case #selector(newOrbit(_:)), #selector(importFromArc(_:)): return !isPrivate
+        case #selector(selectOrbit(_:)):
+            item.state = (item.representedObject as? UUID) == currentOrbit.raw ? .on : .off
+            return true
         case #selector(showWebInspector(_:)):
             item.isHidden = !Prefs.bool(Prefs.developerFeatures)
             return hasPage

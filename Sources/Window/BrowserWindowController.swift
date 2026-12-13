@@ -72,6 +72,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private lazy var closedTabs: RecentlyClosed = isPrivate ? RecentlyClosed(file: nil) : space.recentlyClosed
     weak var profileItem: NSMenuToolbarItem?
     var profileSignature = ""
+    /// The profile's Orbits (a private window keeps a single one of its own, in memory).
+    lazy var orbitStore: OrbitStore = isPrivate ? OrbitStore(file: nil) : space.orbits
+    /// The Orbit whose tabs this window shows.
+    var currentOrbit = OrbitStore.firstID
+    let orbitModel = OrbitSidebarModel()
+    var orbitWatch: AnyCancellable?
+    weak var orbitItem: NSMenuToolbarItem?
+    var orbitSignature = ""
     /// The private window's own website data (each private window is kept apart from the others).
     private let privateStore: WKWebsiteDataStore?
     private var sidebarWidthSave: Timer?
@@ -186,7 +194,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         tabBar.onMute = { [weak self] in self?.toggleMute($0) }
         tabBar.menuFor = { [weak self] in self?.tabMenu($0) }
         tabBar.onNewTab = { [weak self] in self?.newTab(nil) }
-        tabBar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
+        tabBar.onMove = { [weak self] id, index in
+            guard let self else { return }
+            self.moveShown(id, to: index, among: self.visibleTabs.map(\.id))
+        }
         sidebar.onSelect = { [weak self] in self?.select($0) }
         sidebar.onClose = { [weak self] in self?.closeTabByUser($0) }
         sidebar.onMute = { [weak self] in self?.toggleMute($0) }
@@ -195,7 +206,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
         }
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
-        sidebar.onMove = { [weak self] id, index in self?.tabs.move(id, to: index); self?.reloadTabBar() }
+        sidebar.onMove = { [weak self] id, index in   // the sidebar's list leaves the pinned tiles out
+            guard let self else { return }
+            self.moveShown(id, to: index, among: self.visibleTabs.filter { $0.pinnedPage == nil }.map(\.id))
+        }
         // The Favourites bar first, so it sits above the tabs (as Safari's).
         favourites.onOpen = { [weak self] url, newTab in
             if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
@@ -236,7 +250,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                     guard let self else { return }
                     self.settingsCatchUpQueued = false
                     self.applyLayout(TabLayout.current()); self.applyCompactMode(); self.updateTabBarVisibility()
-                    self.applyPagePreferences(); self.placeFavourites(); self.updateProfileItem()
+                    self.applyPagePreferences(); self.placeFavourites(); self.updateProfileItem(); self.updateOrbitItem()
                 }
             }
         }
@@ -256,6 +270,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             MainActor.assumeIsolated { self?.sidebarResized(); self?.placeFavourites() }
         })
         placeFavourites()
+        // A window restored from last session makes its pinned tabs once its own tabs are back.
+        setUpOrbits(makePinned: !urls.isEmpty)
         for url in urls { openTab(url, select: true) }
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sleepIdleTabs() }
@@ -303,7 +319,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     @discardableResult
     func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil) -> TabID {
-        let id = tabs.open(url, after: tabs.selectedID, select: select, now: Date())
+        let id = tabs.open(url, after: tabs.selectedID, select: select, now: Date(), orbit: currentOrbit)
         if url != nil, configuration == nil,
            TabSleepPolicy.opensAsleep(selected: select, liveCount: container.webViews.count) {
             tabs.markSuspended([id])   // loads when first selected
@@ -321,7 +337,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// The web view for a tab created from a page (target=_blank, window.open): WebKit supplies the configuration.
     func openTabFromPage(configuration: WKWebViewConfiguration, select: Bool = true) -> WKWebView {
-        let id = tabs.open(nil, after: tabs.selectedID, select: select, now: Date())
+        let id = tabs.open(nil, after: tabs.selectedID, select: select, now: Date(), orbit: currentOrbit)
         configuration.userContentController = WKUserContentController()   // its own page rules, not the opener's
         let webView = makeWebView(for: id, configuration: configuration)
         openedByPage.insert(id)
@@ -331,6 +347,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func select(_ id: TabID) {
+        showOrbit(of: id)   // a tab in another Orbit (an extension, Recently Closed…) brings its Orbit
         let previous = tabs.selectedID
         if previous != id { hideFindBar() }   // the matches were the other tab's
         defer { if previous != id { ExtensionEvents.tabActivated(id, previous: previous, in: self) } }
@@ -359,7 +376,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// doesn't rebuild the tab bar (or wake a neighbour) for every tab it closes.
     func closeTabs(_ ids: [TabID]) {
         guard !ids.isEmpty else { return }
+        let closing = Set(ids)
         var next = tabs.selectedID
+        if let selected = next, closing.contains(selected) {
+            next = TabList.neighbour(of: selected, in: visibleTabs.map(\.id), closing: closing)
+        }
         for id in ids {
             mutedTabs.remove(id)
             if floatingTab == id { floatingTab = nil }
@@ -371,25 +392,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             ExtensionEvents.tabClosed(id, in: self)
             extensionTabs[id] = nil
             openedByPage.remove(id)
-            lightSlept[id] = nil; pendingScroll[id] = nil
-            forgetWebView(id)
-            blockCounts[id] = nil
-            next = tabs.close(id)
+            forgetTab(id)
+            tabs.close(id)
         }
-        if let next { select(next) } else { window?.close() }
+        if let next, tabs.index(of: next) != nil { select(next) }
+        else if !tabs.tabs.isEmpty { openTab(nil, select: true) }   // this Orbit is empty; others aren't
+        else { window?.close() }
         ForgetOnClose.noteChange()
     }
 
+    /// ⌘⇧[ and ⌘⇧] go through the tabs shown (this Orbit's).
     func selectTab(offset: Int) {
-        guard let id = tabs.selectedID, let i = tabs.index(of: id), !tabs.tabs.isEmpty else { return }
-        let n = tabs.tabs.count
-        select(tabs.tabs[((i + offset) % n + n) % n].id)
+        let shown = visibleTabs
+        guard let id = tabs.selectedID, let i = shown.firstIndex(where: { $0.id == id }) else { return }
+        let n = shown.count
+        select(shown[((i + offset) % n + n) % n].id)
     }
 
-    func selectTab(number: Int) {   // ⌘1–⌘8 pick that tab, ⌘9 the last one (as Safari)
-        guard !tabs.tabs.isEmpty, Prefs.bool(Prefs.commandNumberTabs) else { return }
-        let i = number == 9 ? tabs.tabs.count - 1 : number - 1
-        if tabs.tabs.indices.contains(i) { select(tabs.tabs[i].id) }
+    func selectTab(number: Int) {   // ⌘1–⌘8 pick that tab, ⌘9 the last one (as Safari), in this Orbit
+        let shown = visibleTabs
+        guard !shown.isEmpty, Prefs.bool(Prefs.commandNumberTabs) else { return }
+        let i = number == 9 ? shown.count - 1 : number - 1
+        if shown.indices.contains(i) { select(shown[i].id) }
     }
 
     private func makeWebView(for id: TabID, configuration: WKWebViewConfiguration?) -> WKWebView {
@@ -442,19 +466,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Redraws only this tab's button or row (its title, icon, sound or sleep changed).
     func refreshTabUI(_ id: TabID) {
-        guard let tab = tabs.tabs.first(where: { $0.id == id }) else { return }
-        if layout == .side { sidebar.refresh(tab) } else { tabBar.refresh(tab, selected: id == tabs.selectedID) }
+        guard let tab = tabs.tabs.first(where: { $0.id == id }), tab.orbit == currentOrbit else { return }
+        if layout != .side { tabBar.refresh(tab, selected: id == tabs.selectedID) }
+        else if tab.pinnedPage != nil { updatePinnedTiles(visibleTabs.filter { $0.pinnedPage != nil }); orbitModel.icons += 1 }
+        else { sidebar.refresh(tab) }
     }
 
+    /// Shows the current Orbit's tabs: pinned ones as tiles (down the side) or icon-only tabs
+    /// at the start of the bar (along the top), then the rest.
     func reloadTabBar() {
-        if layout == .side { sidebar.reload(tabs.tabs, selected: tabs.selectedID) } else { tabBar.reload(tabs.tabs, selected: tabs.selectedID) }
+        let shown = visibleTabs
+        let pinned = shown.filter { $0.pinnedPage != nil }
+        if layout == .side {
+            sidebar.reload(shown.filter { $0.pinnedPage == nil }, selected: tabs.selectedID)
+            updatePinnedTiles(pinned)
+        } else {
+            tabBar.reload(shown, selected: tabs.selectedID, pinned: Set(pinned.map(\.id)))
+        }
         updateTabBarVisibility()
     }
 
     /// With tabs along the top, the tab bar shows once there's a second tab (as Safari's does):
     /// one tab is the page and the toolbar, nothing more. View › Always Show Tab Bar keeps it.
     func updateTabBarVisibility() {
-        let shown = layout != .side && !chromeHidden && (tabs.tabs.count > 1 || Prefs.bool(Prefs.alwaysShowTabBar))
+        let shown = layout != .side && !chromeHidden && (visibleTabs.count > 1 || Prefs.bool(Prefs.alwaysShowTabBar))
         guard tabBarAccessory.isHidden == shown else { return }
         tabBar.isHidden = !shown   // a hidden accessory's buttons were still there for VoiceOver
         // Slides in or out with the window's own animation (straight away while it opens).
@@ -590,9 +625,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let audio: TabAudio = mutedTabs.contains(id) ? .muted : playing ? .playing : .silent
         guard let tab = tabs.tabs.first(where: { $0.id == id }), tab.audio != audio else { return }
         tabs.update(id) { $0.audio = audio }
-        if let after = tabs.tabs.first(where: { $0.id == id }) {
-            if layout == .side { sidebar.refresh(after) } else { tabBar.refresh(after, selected: id == tabs.selectedID) }
-        }
+        refreshTabUI(id)
     }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool { validatePageCommand(item) ?? true }
@@ -948,6 +981,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         refreshTabUI(id)   // it dims at once, not at the next tab switch
     }
 
+    /// Drops what this window kept about a tab's page (it closed, or a pinned tab went back to
+    /// its pinned page).
+    func forgetTab(_ id: TabID) {
+        lightSlept[id] = nil; pendingScroll[id] = nil
+        forgetWebView(id)
+        blockCounts[id] = nil
+    }
+
     /// Drops what this window kept about a tab's web view, then the web view itself.
     private func forgetWebView(_ id: TabID) {
         observations[id] = nil; audioWatchers[id] = nil
@@ -1001,6 +1042,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         windowObservers.forEach(NotificationCenter.default.removeObserver)
         windowObservers.removeAll()
         compactWatch?.invalidate()
+        orbitWatch = nil
         if layout == .side, !sidebarItem.isCollapsed {
             UserDefaults.standard.set(Double(sidebar.view.frame.width), forKey: Prefs.sideTabsWidth)
         }
@@ -1175,9 +1217,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         Favicons.shared.load(from: webView) { [weak self, weak webView] in   // its tab shows it once it arrives
             guard let self, let webView, let host = webView.url?.host else { return }
             // Every tab on that site gets the icon, not only the one that fetched it.
-            for tab in self.tabs.tabs where tab.url?.host?.lowercased() == host.lowercased() {
-                if self.layout == .side { self.sidebar.refresh(tab) } else { self.tabBar.refresh(tab, selected: tab.id == self.tabs.selectedID) }
-            }
+            for tab in self.tabs.tabs where tab.url?.host?.lowercased() == host.lowercased() { self.refreshTabUI(tab.id) }
         }
         if let id = tabID(of: webView), let y = pendingScroll.removeValue(forKey: id) {
             webView.evaluateJavaScript("window.scrollTo(0, \(y))") { _, _ in }

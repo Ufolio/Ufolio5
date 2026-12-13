@@ -401,7 +401,8 @@ final class UfolioSync: ObservableObject {
             for tab in window.tabs.tabs {
                 guard let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                       seen.insert(url.absoluteString).inserted else { continue }
-                tabs.append(.init(title: String((tab.title.isEmpty ? url.host ?? "" : tab.title).prefix(200)), url: url))
+                let orbit = window.orbitStore.inUse ? window.orbitStore.orbit(tab.orbit)?.name : nil
+                tabs.append(.init(title: String((tab.title.isEmpty ? url.host ?? "" : tab.title).prefix(200)), url: url, orbit: orbit))
                 if tabs.count == 80 { return tabs }
             }
         }

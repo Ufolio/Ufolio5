@@ -63,6 +63,7 @@ enum MainMenu {
             item("New Tab", #selector(BrowserWindowController.newTab(_:)), "t"),
             item("Open File…", #selector(BrowserWindowController.openFile(_:)), "o"),
             item("Open Location…", #selector(BrowserWindowController.openLocation(_:)), "l"),
+            item("Import from Arc…", #selector(BrowserWindowController.importFromArc(_:))),
             .separator(),
             item("Close Tab", #selector(BrowserWindowController.closeCurrentTab(_:)), "w"),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
@@ -147,6 +148,15 @@ enum MainMenu {
             item("Mute Tab", #selector(BrowserWindowController.toggleMuteTab(_:))),
             item("Move Tab to New Window", #selector(BrowserWindowController.moveTabToNewWindow(_:))),
             item("Merge All Windows", #selector(AppDelegate.mergeAllWindows(_:))),
+            .separator(),
+            {
+                // Each Orbit (⌃1–⌃9), next and previous, New Orbit… (filled as it opens).
+                let item = NSMenuItem(title: "Orbits", action: nil, keyEquivalent: "")
+                let sub = NSMenu(title: "Orbits")
+                sub.delegate = OrbitMenuFiller.shared
+                item.submenu = sub
+                return item
+            }(),
             .separator(),
         ]
         for n in 1...9 {

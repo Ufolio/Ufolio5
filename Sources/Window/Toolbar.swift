@@ -14,6 +14,8 @@ extension NSToolbarItem.Identifier {
     static let sync = Self("sync")
     /// The window's profile, when Profiles is on: its icon and name, with a menu of new windows.
     static let profile = Self("profile")
+    /// The window's Orbit, with tabs along the top and more than one Orbit: a menu of Orbits.
+    static let orbit = Self("orbit")
     /// Show or hide the tabs sidebar, and the divider the items after it line up with.
     static let tabSidebar = Self("tabSidebar")
     static let tabSidebarSeparator = Self("tabSidebarSeparator")
@@ -51,7 +53,7 @@ extension BrowserWindowController: NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // Force Field and Sync side by side in one capsule; a space starts the next group.
-        [.profile, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .downloads, .newTab, .more]
+        [.profile, .orbit, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .downloads, .newTab, .more]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .library, .tabSidebarSeparator]
@@ -168,6 +170,15 @@ extension BrowserWindowController: NSToolbarDelegate {
             profileItem = item
             profileSignature = ""
             updateProfileItem()
+            return item
+        case .orbit:
+            let item = NSMenuToolbarItem(itemIdentifier: id)
+            item.showsIndicator = true
+            item.isBordered = true
+            item.isHidden = true
+            orbitItem = item
+            orbitSignature = ""
+            updateOrbitItem()
             return item
         case .sync:
             let item = symbolItem(id.rawValue, Self.syncSymbol(UfolioSync.shared.status), "Sync", #selector(showSync(_:)))

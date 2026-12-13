@@ -9,6 +9,8 @@ final class ProfileSpace {
     let history: HistoryStore
     let bookmarks: BookmarkStore
     let recentlyClosed: RecentlyClosed
+    /// Its Orbits (named sets of tabs) and their pinned pages.
+    let orbits: OrbitStore
     /// Personal: the default store. Others: their own persistent store, kept apart by WebKit.
     let dataStore: WKWebsiteDataStore
 
@@ -37,6 +39,7 @@ final class ProfileSpace {
             history = .shared
             bookmarks = .shared
             recentlyClosed = .shared
+            orbits = OrbitStore(file: AppPaths.support.appendingPathComponent("Orbits.json"))
             dataStore = .default()
         } else {
             let folder = Self.folder(id)
@@ -44,6 +47,7 @@ final class ProfileSpace {
             history = HistoryStore(file: folder.appendingPathComponent("history.json"))
             bookmarks = BookmarkStore(file: folder.appendingPathComponent("bookmarks.json"))
             recentlyClosed = RecentlyClosed(file: folder.appendingPathComponent("recently-closed.json"))
+            orbits = OrbitStore(file: folder.appendingPathComponent("Orbits.json"))
             dataStore = WKWebsiteDataStore(forIdentifier: id)
         }
     }

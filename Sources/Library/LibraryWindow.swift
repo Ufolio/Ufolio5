@@ -132,8 +132,12 @@ final class LibraryModel: ObservableObject {
     let historyStore: HistoryStore
     let closedStore: RecentlyClosed
 
+    /// The profile whose History and Bookmarks these are.
+    let space: ProfileSpace
+
     init(space given: ProfileSpace? = nil) {
         let space = given ?? .personal
+        self.space = space
         bookmarkStore = space.bookmarks
         historyStore = space.history
         closedStore = space.recentlyClosed
@@ -578,6 +582,12 @@ private struct BookmarkList: View {
                 Button("Import from \(source.browser)") {
                     guard let data = try? Data(contentsOf: source.file) else { message = "Ufolio couldn’t read \(source.browser)’s bookmarks."; return }
                     imported(BookmarkImport.chrome(data), from: source.browser)
+                }
+            }
+            if FileManager.default.isReadableFile(atPath: ArcSidebar.file.path) {
+                Button("Import from Arc…") {
+                    let result = ArcImporter.run(space: model.space, undo: undo)
+                    message = result.detail
                 }
             }
             Button("Import Bookmarks File…") { importFile() }

@@ -1,0 +1,330 @@
+import AppKit
+import Combine
+import SwiftUI
+
+/// A window's Orbits: which one it shows, switching, pinned tabs, and the menus for them.
+extension BrowserWindowController {
+    /// The Orbit a new window opens on: the one you used last in this profile.
+    private var lastOrbitKey: String { "orbits.last.\(space.id.uuidString)" }
+
+    var shownOrbit: Orbit { orbitStore.resolve(currentOrbit) }
+    /// The tabs this window shows: the current Orbit's, its pinned tabs first.
+    var visibleTabs: [TabState] { tabs.visible(in: shownOrbit) }
+
+    func tab(_ id: TabID) -> TabState? { tabs.tabs.first { $0.id == id } }
+
+    func setUpOrbits(makePinned: Bool) {
+        if !isPrivate {
+            let last = UserDefaults.standard.string(forKey: lastOrbitKey).flatMap(UUID.init(uuidString:)).map(OrbitID.init)
+            currentOrbit = orbitStore.resolve(last).id
+        }
+        orbitModel.onSelectTab = { [weak self] in self?.select($0) }
+        orbitModel.onMovePinned = { [weak self] id, index in
+            guard let self, let page = self.tab(id)?.pinnedPage else { return }
+            self.orbitStore.movePinned(page, to: index)   // every window showing this Orbit follows
+            self.reloadTabBar()
+        }
+        orbitModel.menuForTab = { [weak self] in self?.tabMenu($0) }
+        orbitModel.onSelectOrbit = { [weak self] in self?.switchOrbit(to: $0) }
+        orbitModel.onNewOrbit = { [weak self] in self?.newOrbit(nil) }
+        orbitModel.menuForOrbit = { [weak self] in self?.orbitMenu($0) }
+        sidebar.setOrbits(orbitModel)
+        if makePinned { tabs.ensurePinned(shownOrbit, now: Date()) }
+        // Another window (or Settings) changed the Orbits: catch up once the change has landed.
+        orbitWatch = orbitStore.$orbits.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.orbitsChanged() }
+        }
+        refreshOrbitUI()
+    }
+
+    private func orbitsChanged() {
+        let known = Set(orbitStore.orbits.map(\.id))
+        for orphan in Set(tabs.tabs.map(\.orbit)).subtracting(known) { tabs.moveTabs(from: orphan, to: orbitStore.orbits[0].id) }
+        if !known.contains(currentOrbit) {
+            switchOrbit(to: orbitStore.orbits[0].id, force: true)
+            return
+        }
+        tabs.ensurePinned(shownOrbit, now: Date())
+        reloadTabBar()
+        refreshOrbitUI()
+    }
+
+    /// Selecting a tab in another Orbit shows that Orbit (without picking a tab for it).
+    func showOrbit(of id: TabID) {
+        guard let orbit = tab(id)?.orbit, orbit != currentOrbit, orbitStore.orbit(orbit) != nil else { return }
+        currentOrbit = orbit
+        if !isPrivate { UserDefaults.standard.set(orbit.raw.uuidString, forKey: lastOrbitKey) }
+        tabs.ensurePinned(shownOrbit, now: Date())
+        refreshOrbitUI()
+    }
+
+    /// Shows another Orbit's tabs: the one you last had in front there, or a new tab.
+    func switchOrbit(to id: OrbitID, force: Bool = false) {
+        guard (id != currentOrbit || force), orbitStore.orbit(id) != nil else { return }
+        currentOrbit = id
+        if !isPrivate { UserDefaults.standard.set(id.raw.uuidString, forKey: lastOrbitKey) }
+        tabs.ensurePinned(shownOrbit, now: Date())
+        if let last = tabs.lastSelected(in: id), let state = tab(last), state.lastSelected > .distantPast {
+            select(last)
+        } else {
+            openTab(nil, select: true)
+        }
+        refreshOrbitUI()
+    }
+
+    /// A tab dragged to `index` in the list the tab bar or sidebar shows (one Orbit's tabs), put
+    /// in the matching place in the window's whole list.
+    func moveShown(_ id: TabID, to index: Int, among shown: [TabID]) {
+        let others = shown.filter { $0 != id }
+        let rest = tabs.tabs.map(\.id).filter { $0 != id }
+        let target: Int
+        if index < others.count, let at = rest.firstIndex(of: others[index]) { target = at }
+        else if let last = others.last, let at = rest.firstIndex(of: last) { target = at + 1 }
+        else { return }
+        tabs.move(id, to: target)
+        reloadTabBar()
+    }
+
+    /// The sidebar's row of Orbits and the toolbar's Orbit button (with tabs along the top).
+    func refreshOrbitUI() {
+        let orbits = isPrivate ? [] : orbitStore.orbits
+        if orbitModel.orbits != orbits { withMotion { self.orbitModel.orbits = orbits } }
+        if orbitModel.current != currentOrbit { orbitModel.current = currentOrbit }
+        updateOrbitItem()
+    }
+
+    private func withMotion(_ change: @escaping () -> Void) {
+        if let animation = Motion.smooth { withAnimation(animation, change) } else { change() }
+    }
+
+    /// The pinned tiles at the top of the sidebar.
+    func updatePinnedTiles(_ pinned: [TabState]) {
+        let tiles = pinned.map { OrbitSidebarModel.Tile(id: $0.id, title: $0.title, url: $0.url, asleep: $0.isSuspended) }
+        if orbitModel.tiles != tiles { orbitModel.tiles = tiles }
+        if orbitModel.selected != tabs.selectedID { orbitModel.selected = tabs.selectedID }
+    }
+
+    func updateOrbitItem() {
+        guard let item = orbitItem else { return }
+        let shown = orbitStore.inUse && !isPrivate && TabLayout.current() != .side
+        let orbit = shownOrbit
+        let signature = shown ? "\(orbit.id.raw)|\(orbit.name)|\(orbit.icon)|\(orbit.colour)|" + orbitStore.orbits.map { "\($0.id.raw)\($0.name)\($0.icon)\($0.colour)" }.joined() : "off"
+        guard signature != orbitSignature else { return }
+        orbitSignature = signature
+        item.isHidden = !shown
+        guard shown else { return }
+        item.title = orbit.name
+        item.label = "Orbit"
+        item.toolTip = "\(orbit.name) Orbit"
+        item.image = OrbitLook.image(orbit)
+        let menu = NSMenu(title: "Orbits")
+        OrbitLook.menuItems(orbitStore, current: currentOrbit).forEach(menu.addItem)
+        item.menu = menu
+    }
+
+    // MARK: Menu commands (Window › Orbits, the toolbar, the sidebar)
+
+    @objc func selectOrbit(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? UUID else { return }
+        switchOrbit(to: OrbitID(raw))
+    }
+    @objc func nextOrbit(_ sender: Any?) {
+        guard orbitStore.inUse else { NSSound.beep(); return }
+        switchOrbit(to: orbitStore.neighbour(of: currentOrbit, offset: 1))
+    }
+    @objc func previousOrbit(_ sender: Any?) {
+        guard orbitStore.inUse else { NSSound.beep(); return }
+        switchOrbit(to: orbitStore.neighbour(of: currentOrbit, offset: -1))
+    }
+
+    /// Window › Orbits › New Orbit… (⌃⌘N): named, then shown straight away.
+    @objc func newOrbit(_ sender: Any?) {
+        guard !isPrivate else { NSSound.beep(); return }
+        guard orbitStore.orbits.count < OrbitStore.limit else {
+            let alert = NSAlert()
+            alert.messageText = "You have 12 Orbits already"
+            alert.informativeText = "Delete one in Settings › Tabs to make room for another."
+            if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+            return
+        }
+        OrbitLook.askName(title: "New Orbit", button: "Create", in: window) { [weak self] name in
+            guard let self, let orbit = self.orbitStore.add(name: name) else { return }
+            self.switchOrbit(to: orbit.id)
+        }
+    }
+
+    @objc func editOrbits(_ sender: Any?) { SettingsWindow.show(.tabs) }
+
+    /// An Orbit's right-click menu in the sidebar.
+    func orbitMenu(_ id: OrbitID) -> NSMenu {
+        let menu = NSMenu()
+        let name = orbitStore.orbit(id)?.name ?? "Orbit"
+        menu.addItem(ActionMenuItem(title: "Rename…") { [weak self] in
+            guard let self else { return }
+            OrbitLook.askName(title: "Rename “\(name)”", button: "Rename", initial: name, in: self.window) { self.orbitStore.rename(id, to: $0) }
+        })
+        menu.addItem(ActionMenuItem(title: "Edit Orbits…") { SettingsWindow.show(.tabs) })
+        menu.addItem(.separator())
+        let delete = ActionMenuItem(title: "Delete Orbit…") { [weak self] in self?.confirmDeleteOrbit(id) }
+        delete.isEnabled = orbitStore.inUse
+        menu.addItem(delete)
+        return menu
+    }
+
+    func confirmDeleteOrbit(_ id: OrbitID) {
+        guard let orbit = orbitStore.orbit(id), orbitStore.inUse else { return }
+        let target = orbitStore.resolve(orbitStore.neighbour(of: id, offset: 1))
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(orbit.name)”?"
+        alert.informativeText = "Its open tabs move to “\(target.name)”, and its pinned tabs are unpinned."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        let run = { [weak self] (answer: NSApplication.ModalResponse) in
+            guard answer == .alertFirstButtonReturn, let self else { return }
+            OrbitActions.delete(id, in: self.space, store: self.orbitStore)
+        }
+        if let window { alert.beginSheetModal(for: window) { answer in MainActor.assumeIsolated { run(answer) } } } else { run(alert.runModal()) }
+    }
+
+    // MARK: Pinned tabs
+
+    /// Pins a tab to its Orbit (its page becomes the pinned page), or unpins it.
+    func togglePin(_ id: TabID) {
+        guard let state = tab(id) else { return }
+        if let page = state.pinnedPage {
+            tabs.update(id) { $0.pinnedPage = nil }
+            orbitStore.unpin(page)
+        } else {
+            guard let url = pageURL(id), let page = orbitStore.pin(url, title: webView(for: id)?.title ?? state.title, to: state.orbit) else {
+                NSSound.beep(); return
+            }
+            tabs.update(id) { $0.pinnedPage = page.id }
+        }
+        reloadTabBar()
+    }
+
+    /// Closing a pinned tab: it goes back to its pinned page and to sleep, and stays pinned.
+    func unloadPinned(_ id: TabID) {
+        guard let pageID = tab(id)?.pinnedPage, let page = orbitStore.pinnedPage(pageID) else { closeTab(id); return }
+        if tabs.selectedID == id {
+            let others = visibleTabs.filter { $0.pinnedPage == nil }.map(\.id)
+            if let next = others.max(by: { (tab($0)?.lastSelected ?? .distantPast) < (tab($1)?.lastSelected ?? .distantPast) }) {
+                select(next)
+            } else {
+                openTab(nil, select: true)
+            }
+        }
+        forgetTab(id)
+        tabs.update(id) {
+            $0.url = page.url; $0.title = page.title; $0.scrollY = 0
+            $0.isSuspended = true; $0.lastSelected = .distantPast
+        }
+        refreshTabUI(id)
+    }
+
+    /// Back to Pinned Page: the pinned tab returns to its home page.
+    func backToPinnedPage(_ id: TabID) {
+        guard let pageID = tab(id)?.pinnedPage, let page = orbitStore.pinnedPage(pageID) else { return }
+        if let webView = webView(for: id) { webView.load(URLRequest(url: page.url)) }
+        else { tabs.update(id) { $0.url = page.url; $0.title = page.title; $0.scrollY = 0 } }
+    }
+
+    /// Moves a tab into another Orbit (the window shows the next tab here, or a new one).
+    func moveTab(_ id: TabID, to orbit: OrbitID) {
+        guard let state = tab(id), state.orbit != orbit, state.pinnedPage == nil else { return }
+        if tabs.selectedID == id {
+            if let next = TabList.neighbour(of: id, in: visibleTabs.map(\.id), closing: [id]) {
+                select(next)
+            } else {
+                tabs.update(id) { $0.orbit = orbit }
+                openTab(nil, select: true)
+                return
+            }
+        }
+        tabs.update(id) { $0.orbit = orbit }
+        reloadTabBar()
+    }
+
+    /// The Orbit items in a tab's right-click menu: Pin/Unpin, Back to Pinned Page, Move to Orbit.
+    func orbitItems(for id: TabID) -> [NSMenuItem] {
+        guard !isPrivate, let state = tab(id) else { return [] }
+        var items: [NSMenuItem] = []
+        let pin = ActionMenuItem(title: state.pinnedPage == nil ? "Pin Tab" : "Unpin Tab") { [weak self] in self?.togglePin(id) }
+        pin.isEnabled = state.pinnedPage != nil || pageURL(id) != nil
+        items.append(pin)
+        if let pageID = state.pinnedPage, let page = orbitStore.pinnedPage(pageID) {
+            let back = ActionMenuItem(title: "Back to Pinned Page") { [weak self] in self?.backToPinnedPage(id) }
+            back.isEnabled = !PageRules.same(pageURL(id) ?? page.url, page.url)
+            items.append(back)
+        }
+        if orbitStore.inUse, state.pinnedPage == nil {
+            let move = NSMenuItem(title: "Move to Orbit", action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: "Move to Orbit")
+            for orbit in orbitStore.orbits where orbit.id != state.orbit {
+                let item = ActionMenuItem(title: orbit.name) { [weak self] in self?.moveTab(id, to: orbit.id) }
+                item.image = OrbitLook.image(orbit)
+                sub.addItem(item)
+            }
+            move.submenu = sub
+            items.append(move)
+        }
+        return items
+    }
+
+    // MARK: Arc
+
+    /// File › Import from Arc…
+    @objc func importFromArc(_ sender: Any?) {
+        guard !isPrivate else { NSSound.beep(); return }
+        let message = ArcImporter.run(space: space, undo: window?.undoManager)
+        let alert = NSAlert()
+        alert.messageText = message.title
+        alert.informativeText = message.detail
+        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+    }
+}
+
+/// Changes to Orbits that every window of the profile must follow at once.
+@MainActor
+enum OrbitActions {
+    /// Deletes an Orbit; its tabs, in every window of the profile, move to the next one.
+    static func delete(_ id: OrbitID, in space: ProfileSpace, store: OrbitStore) {
+        guard let target = store.delete(id) else { return }
+        for window in AppDelegate.shared?.allWindows ?? [] where window.space === space && !window.isPrivate {
+            window.tabs.moveTabs(from: id, to: target)
+        }
+    }
+}
+
+/// Brings Arc's Spaces, pinned tabs, folders and Favourites over, as one step Undo takes back.
+@MainActor
+enum ArcImporter {
+    struct Message { var title: String; var detail: String }
+
+    static func run(space: ProfileSpace, undo: UndoManager?) -> Message {
+        guard let data = try? Data(contentsOf: ArcSidebar.file) else {
+            return Message(title: "Arc isn’t on this Mac", detail: "Ufolio couldn’t find Arc’s sidebar. If Arc is installed, open it once, then try again.")
+        }
+        guard let arc = ArcSidebar.read(data) else {
+            return Message(title: "Ufolio couldn’t read Arc’s sidebar", detail: "Arc may have changed how it saves its sidebar. Your bookmarks and Orbits are unchanged.")
+        }
+        let bookmarks = space.bookmarks.snapshot, orbits = space.orbits.snapshot
+        let summary = arc.apply(to: space.orbits, bookmarks: space.bookmarks)
+        if !summary.isEmpty { register(space: space, bookmarks: bookmarks, orbits: orbits, undo: undo) }
+        return Message(title: summary.isEmpty ? "Nothing new from Arc" : "Imported from Arc", detail: summary.message)
+    }
+
+    /// Undo puts the bookmarks and Orbits back as they were; Redo brings the import back.
+    private static func register(space: ProfileSpace, bookmarks: BookmarkStore.Snapshot, orbits: [Orbit], undo: UndoManager?) {
+        undo?.registerUndo(withTarget: space) { space in
+            MainActor.assumeIsolated {
+                let nowMarks = space.bookmarks.snapshot, nowOrbits = space.orbits.snapshot
+                space.bookmarks.restore(bookmarks)
+                space.orbits.restore(orbits)
+                register(space: space, bookmarks: nowMarks, orbits: nowOrbits, undo: undo)
+            }
+        }
+        undo?.setActionName("Import from Arc")
+    }
+}

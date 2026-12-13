@@ -40,19 +40,25 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false   // it starts below the toolbar already
-        // "+ New Tab" above the tabs, then the tabs.
+        // The pinned tiles, "+ New Tab", the tabs, then the row of Orbits along the bottom.
         let newTab = NewTabRow { [weak self] in self?.onNewTab() }
         let tabs = NSView()
-        for v in [newTab, scroll] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; tabs.addSubview(v) }
+        for v in [pinnedSlot, newTab, scroll, orbitSlot] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; tabs.addSubview(v) }
         NSLayoutConstraint.activate([
-            newTab.topAnchor.constraint(equalTo: tabs.topAnchor),
+            pinnedSlot.topAnchor.constraint(equalTo: tabs.topAnchor),
+            pinnedSlot.leadingAnchor.constraint(equalTo: tabs.leadingAnchor),
+            pinnedSlot.trailingAnchor.constraint(equalTo: tabs.trailingAnchor),
+            orbitSlot.leadingAnchor.constraint(equalTo: tabs.leadingAnchor),
+            orbitSlot.trailingAnchor.constraint(equalTo: tabs.trailingAnchor),
+            orbitSlot.bottomAnchor.constraint(equalTo: tabs.bottomAnchor),
+            newTab.topAnchor.constraint(equalTo: pinnedSlot.bottomAnchor),
             newTab.leadingAnchor.constraint(equalTo: tabs.leadingAnchor),
             newTab.trailingAnchor.constraint(equalTo: tabs.trailingAnchor),
             newTab.heightAnchor.constraint(equalToConstant: 36),
             scroll.topAnchor.constraint(equalTo: newTab.bottomAnchor, constant: 2),
             scroll.leadingAnchor.constraint(equalTo: tabs.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: tabs.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: tabs.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: orbitSlot.topAnchor),
         ])
         tabsView = tabs
         // The address field at the top (tabs down the side), then the tabs or History and
@@ -81,6 +87,27 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 
     private let addressSlot = NSView()
     private let panels = NSView()
+    /// Where the pinned tiles and the row of Orbits go (empty, and no height, until there are some).
+    private let pinnedSlot = NSView()
+    private let orbitSlot = NSView()
+
+    /// The window's Orbits: its pinned tabs as tiles above the tabs, and the Orbits along the bottom.
+    func setOrbits(_ model: OrbitSidebarModel) {
+        _ = view
+        for (slot, root) in [(pinnedSlot, AnyView(PinnedTilesView(model: model))), (orbitSlot, AnyView(OrbitBarView(model: model)))] {
+            slot.subviews.forEach { $0.removeFromSuperview() }
+            let host = NSHostingView(rootView: root.brandTint())
+            host.sizingOptions = [.intrinsicContentSize]
+            host.translatesAutoresizingMaskIntoConstraints = false
+            slot.addSubview(host)
+            NSLayoutConstraint.activate([
+                host.topAnchor.constraint(equalTo: slot.topAnchor),
+                host.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+                host.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+                host.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+            ])
+        }
+    }
     private var addressHeight: NSLayoutConstraint!
     private var addressGap: NSLayoutConstraint!
 
@@ -174,6 +201,8 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         if let selected, let row = tabs.firstIndex(where: { $0.id == selected }) {
             table.selectRowIndexes([row], byExtendingSelection: false)
             if selected != lastSelected { table.scrollRowToVisible(row) }   // not when another tab's title changes
+        } else {
+            table.deselectAll(nil)   // a pinned tile is the tab in front
         }
         lastSelected = selected
         reloading = false
