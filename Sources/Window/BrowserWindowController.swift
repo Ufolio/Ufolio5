@@ -432,7 +432,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         // A pinned tab closed any way at all (moved to a new window, Shred, closed by its page or an
         // extension) stays pinned, asleep.
-        if !isPrivate { tabs.ensurePinned(shownOrbit, now: Date()) }
+        let repinned = isPrivate ? [] : tabs.ensurePinned(shownOrbit, now: Date())
         if !closingSelected, let previous, tabs.index(of: previous) != nil {
             // Tabs closed in the background: what you're doing (typing an address, say) carries on.
             showPages()
@@ -441,6 +441,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             select(next)
             if closingSelected { hideFindBar(); ExtensionEvents.tabActivated(next, previous: nil, in: self) }
         }
+        else if let pinned = repinned.first { select(pinned) }   // only its pinned tab is left: shown
         else if !tabs.tabs.isEmpty { openTab(nil, select: true) }   // this Orbit is empty; others aren't
         else { window?.close() }
         ForgetOnClose.noteChange()

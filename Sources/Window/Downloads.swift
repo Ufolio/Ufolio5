@@ -101,13 +101,15 @@ final class DownloadItem: ObservableObject, Identifiable {
 
     private weak var download: WKDownload?
     private weak var origin: WKWebView?
-    /// Started in a private window: only a private window may fetch it again.
-    private let wasPrivate: Bool
-    /// The page it came from, or once that tab has closed, another window's page of the same kind
-    /// (private or not), so a stopped or failed download can still carry on.
+    /// The website data it was fetched with (its profile's, or a private window's).
+    private let store: WKWebsiteDataStore?
+    /// The page it came from, or once that tab has closed, another page with the same website
+    /// data (same profile, private or not), so a stopped or failed download can still carry on.
     private var webView: WKWebView? {
-        origin ?? NSApp.windows.lazy.compactMap { $0.windowController as? BrowserWindowController }
-            .first { $0.isPrivate == self.wasPrivate }?.selectedWebView
+        if let origin { return origin }
+        guard let store else { return nil }
+        return NSApp.windows.lazy.compactMap { ($0.windowController as? BrowserWindowController)?.selectedWebView }
+            .first { $0.configuration.websiteDataStore === store }
     }
     private weak var center: DownloadCenter?
     private var resumeData: Data?
@@ -119,7 +121,7 @@ final class DownloadItem: ObservableObject, Identifiable {
     init(download: WKDownload, center: DownloadCenter) {
         self.download = download
         origin = download.webView
-        wasPrivate = download.webView.map { !$0.configuration.websiteDataStore.isPersistent } ?? false
+        store = download.webView?.configuration.websiteDataStore
         self.center = center
         source = download.originalRequest?.url
         name = source?.lastPathComponent.removingPercentEncoding.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 } ?? "Download"
