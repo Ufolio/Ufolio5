@@ -29,6 +29,8 @@ struct Notice: Identifiable, Equatable {
 struct NoticeButton {
     let title: String
     var prominent = false
+    /// What it does, shown under the pointer ("No more Head Start notices for bbc.co.uk").
+    var help: String? = nil
     let action: () -> Void
 }
 
@@ -52,22 +54,23 @@ final class NoticeBoard: ObservableObject {
     func dismissUpdate() { updateDismissed = true }
 
     /// The update to tell you about: downloaded, checked, and not dismissed.
-    var readyUpdate: Update? {
-        guard let update, update.progress >= 1, !updateDismissed else { return nil }
+    var readyUpdate: Update? { Self.ready(update, dismissed: updateDismissed) }
+
+    /// The same, from values a `$update`/`$updateDismissed` subscriber is handed: @Published
+    /// announces a change before storing it, so reading `readyUpdate` there gives the old answer.
+    nonisolated static func ready(_ update: Update?, dismissed: Bool) -> Update? {
+        guard let update, update.progress >= 1, !dismissed else { return nil }
         return update
     }
 
-    /// Testing only (UFOLIO_NOTICE_TEST=update): a pretend update downloads, then is ready.
+    /// Testing only (UFOLIO_NOTICE_TEST=update): a pretend update is ready a second later, and
+    /// stays until dismissed (the updater's own reports don't clear it).
+    private(set) var showingSample = false
+
     func showSampleIfAsked() {
-        guard ProcessInfo.processInfo.environment["UFOLIO_NOTICE_TEST"] == "update", update == nil else { return }
-        update = Update(version: "5.1", progress: 0)
-        var step = 0
-        Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { timer in
-            MainActor.assumeIsolated {
-                step += 1
-                self.update?.progress = min(1, Double(step) / 50)
-                if step >= 50 { timer.invalidate() }
-            }
-        }
+        guard ProcessInfo.processInfo.environment["UFOLIO_NOTICE_TEST"] == "update", !showingSample else { return }
+        showingSample = true
+        update = Update(version: "5.1", progress: 0.5)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.update = Update(version: "5.1", progress: 1) }
     }
 }

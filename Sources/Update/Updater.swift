@@ -81,6 +81,7 @@ final class Updater: ObservableObject {
         NoticeBoard.shared.install = { Updater.shared.restartToUpdate() }
         updateNotice = $state.receive(on: RunLoop.main).sink { state in
             MainActor.assumeIsolated {
+                guard !NoticeBoard.shared.showingSample else { return }
                 switch state {
                 case .downloading(let version, let progress):
                     NoticeBoard.shared.update = .init(version: version, progress: min(progress, 0.99))

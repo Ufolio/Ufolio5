@@ -5,6 +5,24 @@ import Foundation
 enum AbductionMilestones {
     static let all = [1_000, 10_000, 100_000, 1_000_000]
     private static let key = "abductionMilestone"
+    private static let quietKey = "abductionMilestoneQuietUntil"
+
+    /// Whether a milestone may be announced now: milestone notices are on (Settings › Force Field,
+    /// or the notice's Turn Off) and haven't been muted in the last day. A milestone passed while
+    /// they're quiet is still counted, just not announced.
+    static func noticesAllowed(now: Date = Date(), store: UserDefaults = .standard) -> Bool {
+        guard store.object(forKey: Prefs.milestoneNotices) as? Bool ?? true else { return false }
+        guard let quietUntil = store.object(forKey: quietKey) as? Date else { return true }
+        return now >= quietUntil
+    }
+
+    /// The notice's Mute button: no milestone notices for 24 hours.
+    static func mute(now: Date = Date(), store: UserDefaults = .standard) {
+        store.set(now.addingTimeInterval(86_400), forKey: quietKey)
+    }
+
+    /// The notice's Turn Off button: none until switched back on in Settings › Force Field.
+    static func turnOff(store: UserDefaults = .standard) { store.set(false, forKey: Prefs.milestoneNotices) }
 
     /// The milestone just passed, if one is due (each shows once). The very first check only
     /// remembers where you are, so years of blocking don't arrive as a burst of old news.

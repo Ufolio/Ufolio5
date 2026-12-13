@@ -6,6 +6,7 @@ struct ForceFieldPane: View {
     @ObservedObject private var blocker = ContentBlocker.shared
     @AppStorage(Prefs.blockingMode) private var mode = BlockingMode.strict.rawValue
     @AppStorage(Prefs.adBlockEnabled) private var ads = true
+    @AppStorage(Prefs.milestoneNotices) private var milestoneNotices = true
     @AppStorage(Prefs.trackerBlockEnabled) private var trackers = true
     @AppStorage(Prefs.collapseAdSpace) private var collapse = true
     @AppStorage(Prefs.autoRejectCookies) private var autoReject = true
@@ -52,6 +53,8 @@ struct ForceFieldPane: View {
                               symbol: "bell.slash.fill", color: .orange, isOn: $annoyances)
                 SettingToggle(title: "Block chat widgets", detail: "Hides the support-chat bubbles many sites show in the corner.",
                               symbol: "bubble.left.and.bubble.right.fill", color: .blue, isOn: $chatWidgets)
+                SettingToggle(title: "Milestone notices", detail: "A notice in the corner when Force Field passes 1,000, 10,000 and more ads and trackers. Mute one to pause them for a day.",
+                              symbol: "bell.badge.fill", color: .red, isOn: $milestoneNotices)
             }
             Section {
                 Picker(selection: Binding(get: { hagezi }, set: { id in HaGeZi.choose(HaGeZi.levels.first { $0.id == id }) })) {

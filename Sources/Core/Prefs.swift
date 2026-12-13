@@ -70,6 +70,8 @@ enum Prefs {
     /// Off: Ufolio's alien green. On: the Mac's accent colour.
     static let useMacAccent = "useMacAccent"
     static let headStartNotices = "headStartNotices"
+    /// The notice when Force Field passes 1,000, 10,000… ads and trackers.
+    static let milestoneNotices = "milestoneNotices"
     /// Off: with tabs along the top, the tab bar shows only once there are two tabs.
     static let alwaysShowTabBar = "alwaysShowTabBar"
     /// Compact Mode (tabs along the top): the toolbar and tabs step aside until the pointer
@@ -105,7 +107,7 @@ enum Prefs {
         searchEngine: SearchEngine.google.rawValue, searchSuggestions: true, defaultZoom: 1.0,
         tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, tabSleepMinutes: 60, memorySaver: true, memoryLimitGB: 0.0, performanceMode: PerformanceMode.cruise.rawValue, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true,
-        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, appearance: "automatic", useMacAccent: false, headStartNotices: true, alwaysShowTabBar: false, compactMode: false,
+        smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, appearance: "automatic", useMacAccent: false, headStartNotices: true, milestoneNotices: true, alwaysShowTabBar: false, compactMode: false,
         autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,

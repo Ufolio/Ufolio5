@@ -92,6 +92,10 @@ pushed). The order below was agreed with the owner on 13 Dec 2026.
    - It pops in and has two buttons, Mute and Turn Off.
    - Head Start and its notices are checked end to end.
 4. **Force Field redesign**, modern and in Ufolio's branding.
+   - **4b. Setup Guide** on first launch, which v5 doesn't have yet. Port Ufolio2's guide (welcome,
+     bring your bookmarks from another browser, search, Force Field level, tabs, look, default
+     browser, Sync, done) in the new design, with the alien illustrations. It can be shown again
+     from Settings.
 5. **Speed and memory.**
    - History sync merge, Library refresh, session encode and favicon decode move off the main
      thread.

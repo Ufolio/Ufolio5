@@ -11,6 +11,7 @@ import WebKit
 enum HeadStartPicks {
     struct Pick: Equatable {
         let url: URL
+        /// What the notice calls it: the favourite's own name, else the site ("bbc.co.uk").
         let title: String
         /// You visit it a lot (rather than it simply being first in Favourites).
         let frequent: Bool
@@ -46,7 +47,7 @@ enum HeadStartPicks {
         for entry in frequent.prefix(20) {
             let host = TileIcons.host(entry.url)
             guard seen.insert(host).inserted, let used = visits[host], used >= 3 else { continue }
-            scored.append((Pick(url: entry.url, title: entry.title.isEmpty ? host : entry.title, frequent: true), used * 0.8))
+            scored.append((Pick(url: entry.url, title: host, frequent: true), used * 0.8))
         }
         return scored.sorted { $0.1 > $1.1 }.prefix(limit).map(\.0)
     }

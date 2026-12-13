@@ -31,6 +31,8 @@ registerAppVersionTests()
 registerMemoryLimitTests()
 registerPerformanceModeTests()
 registerNoticeTests()
+registerMilestoneNoticeTests()
+registerUpdateNoticeWatchTests()
 registerLibraryToolsTests()
 
 print("\(passed) passed, \(failed) failed")

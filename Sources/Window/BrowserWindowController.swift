@@ -647,9 +647,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func celebrateBlocking() {
         guard let window, window.isMainWindow else { return }
         if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == .shield }) { ForceFieldBeam.play(in: window, under: item) }
-        guard let milestone = AbductionMilestones.check(total: BlockStats.shared.total) else { return }
+        guard let milestone = AbductionMilestones.check(total: BlockStats.shared.total),
+              AbductionMilestones.noticesAllowed() else { return }
+        showMilestone(milestone)
+    }
+
+    private func showMilestone(_ milestone: Int) {
         let message = AbductionMilestones.message(milestone)
-        notices.show(Notice(id: "milestone:\(milestone)", kind: .milestone(milestone), title: message.title, detail: message.detail))
+        notices.show(Notice(id: "milestone:\(milestone)", kind: .milestone(milestone), title: message.title, detail: message.detail),
+                     buttons: [NoticeButton(title: "Mute", help: "No milestone notices for a day") { AbductionMilestones.mute() },
+                               NoticeButton(title: "Turn Off", help: "Turn milestone notices back on in Settings › Force Field") { AbductionMilestones.turnOff() }])
     }
 
     /// An update downloaded and ready: a standing notice in every window until it's dismissed in
@@ -657,7 +664,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func watchForUpdate() {
         let board = NoticeBoard.shared
         updateWatch = board.$update.combineLatest(board.$updateDismissed)
-            .map { _, _ in board.readyUpdate?.version }
+            .map { update, dismissed in NoticeBoard.ready(update, dismissed: dismissed)?.version }
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] version in
@@ -668,22 +675,33 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                                   standing: true, onDismiss: { board.dismissUpdate() })
             }
         board.showSampleIfAsked()
+        // Testing only: UFOLIO_NOTICE_TEST=headStart or milestone shows that notice as it really looks.
+        switch ProcessInfo.processInfo.environment["UFOLIO_NOTICE_TEST"] {
+        case "headStart"?: if let url = URL(string: "https://www.wikipedia.org") { showHeadStart(url, name: "Wikipedia") }
+        case "milestone"?: showMilestone(10_000)
+        default: break
+        }
     }
 
     private func announceHeadStart(_ url: URL) {
         guard let pick = startPagePick, PageRules.same(url, pick.url) || TileIcons.host(url) == TileIcons.host(pick.url) else { return }
         startPagePick = nil
         let host = TileIcons.host(pick.url)
-        guard Prefs.bool(Prefs.headStartNotices), HeadStartNotices.recordOpen(host) else { return }
-        let name = pick.title.isEmpty ? host : pick.title
+        // Only for a site Ufolio has learnt you visit often, so what the notice says is true.
+        guard pick.frequent, Prefs.bool(Prefs.headStartNotices), HeadStartNotices.recordOpen(host) else { return }
+        showHeadStart(pick.url, name: pick.title.isEmpty ? host : pick.title)
+    }
+
+    private func showHeadStart(_ url: URL, name: String) {
+        let host = TileIcons.host(url)
         notices.show(Notice(
-            id: "headStart:\(pick.url.absoluteString)", kind: .headStart(pick.url),
-            title: "Opened instantly with Head Start",
-            detail: pick.frequent
-                ? "You visit \(name) a lot, so Head Start preloaded it ahead of time for an instant open."
-                : "\(name) is first in your Favourites, so Head Start preloaded it ahead of time for an instant open."),
-            buttons: [NoticeButton(title: "Mute for This Site") { HeadStartNotices.mute(host) },
-                      NoticeButton(title: "Turn Off") { UserDefaults.standard.set(false, forKey: Prefs.headStartNotices) }])
+            id: "headStart:\(url.absoluteString)", kind: .headStart(url),
+            title: "Head Start",
+            detail: "\(name) has been preloaded for speed, since you visit this site often."),
+            buttons: [NoticeButton(title: "Mute", help: "No more Head Start notices for \(host)") { HeadStartNotices.mute(host) },
+                      NoticeButton(title: "Turn Off", help: "Turn Head Start notices back on in Settings › Performance") {
+                          UserDefaults.standard.set(false, forKey: Prefs.headStartNotices)
+                      }])
     }
 
     /// A search typed in the address field: a site's own (Quick Website Search, "wikipedia mac"),
