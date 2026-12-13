@@ -120,14 +120,17 @@ final class ShieldSettings: ObservableObject {
         change(&o)
         if privately {
             sessionSites[key] = o.isEmpty ? nil : o   // back to Default: the saved settings apply again
+            ContentBlocker.shared.refresh()   // nothing saved, so nothing else re-applies the rules
             return
         }
         sites[key] = o.isEmpty ? nil : o
         save()
     }
 
-    func reset(_ host: String) {
+    /// Back to Settings for this site; from a private window, only what was changed there.
+    func reset(_ host: String, privately: Bool = false) {
         sessionSites[Self.key(for: host)] = nil
+        guard !privately else { ContentBlocker.shared.refresh(); return }
         sites[Self.key(for: host)] = nil
         save()
     }

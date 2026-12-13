@@ -815,6 +815,7 @@ enum BuiltInRules: String, CaseIterable {
         if identifier.hasPrefix("hush-ads") || identifier.hasPrefix("hush-annoyances") || identifier.hasPrefix("hush-chatWidgets") { return .ads }
         if identifier.hasPrefix("hush-trackers") || identifier.hasPrefix("hush-strict") { return .trackers }
         if identifier.hasPrefix("hush-list-") { return .lists }
+        if identifier.hasPrefix("ufolio-remote-") { return .ads }   // the rules pack's extra blocked domains
         return .other
     }
 }

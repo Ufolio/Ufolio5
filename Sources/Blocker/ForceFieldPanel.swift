@@ -8,6 +8,8 @@ struct ForceFieldPanel: View {
     var icon: NSImage? = nil
     @ObservedObject var page: PageBlockCount
     let onToggle: (Bool) -> Void
+    /// Opened from a private window: what you change here lasts until Ufolio quits, never saved.
+    var isPrivate = false
     var onSiteChange: () -> Void = {}
     /// The gear: Settings › Force Field (opened by the window; Settings isn't part of the blocker).
     var onSettings: () -> Void = {}
@@ -19,7 +21,7 @@ struct ForceFieldPanel: View {
     @ObservedObject private var siteShields = ShieldSettings.shared
     @Environment(\.colorScheme) private var scheme
 
-    init(host: String?, icon: NSImage? = nil, page: PageBlockCount, onToggle: @escaping (Bool) -> Void,
+    init(host: String?, icon: NSImage? = nil, page: PageBlockCount, isPrivate: Bool = false, onToggle: @escaping (Bool) -> Void,
          onSiteChange: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}, tools: SiteTools = SiteTools()) {
         self.onSettings = onSettings
         self.tools = tools
@@ -27,6 +29,7 @@ struct ForceFieldPanel: View {
         self.icon = icon
         self.page = page
         self.onToggle = onToggle
+        self.isPrivate = isPrivate
         self.onSiteChange = onSiteChange
         _shieldsUp = State(initialValue: !(host.map(ContentBlocker.shared.isShieldsDown) ?? false))
     }
@@ -217,7 +220,7 @@ struct ForceFieldPanel: View {
             .accessibilityHint(showSite ? "Hides this site’s settings" : "Shows this site’s settings")
             if showSite, let host {
                 if shieldsUp {
-                    SiteSwitches(host: host, onChange: onSiteChange)
+                    SiteSwitches(host: host, isPrivate: isPrivate, onChange: onSiteChange)
                     SiteToolsRow(host: host, tools: tools, onChange: onSiteChange)
                 } else {
                     Text("Turn Force Field back on to change this site’s settings.")
@@ -359,6 +362,7 @@ final class PageBlockCount: ObservableObject {
 /// back to match Settings forgets the change, so the site follows Settings again).
 struct SiteSwitches: View {
     let host: String
+    var isPrivate = false
     let onChange: () -> Void
     @ObservedObject private var store = ShieldSettings.shared
 
@@ -387,7 +391,7 @@ struct SiteSwitches: View {
             }
             .guardCard()
             if !store.overrides(for: host).isEmpty {
-                Button("Use Settings for This Site") { store.reset(host); onChange() }
+                Button("Use Settings for This Site") { store.reset(host, privately: isPrivate); onChange() }
                     .buttonStyle(.link)
                     .font(.callout)
                     .padding(.leading, 4)
@@ -416,7 +420,7 @@ struct SiteSwitches: View {
 
     private func set<T: RawRepresentable & Equatable>(_ path: KeyPath<Shields, T>, _ value: T) where T.RawValue == String {
         let raw = value == defaults[keyPath: path] ? nil : value.rawValue
-        store.update(host) { o in
+        store.update(host, privately: isPrivate) { o in
             switch path {
             case \Shields.blocking: o.blocking = raw
             case \Shields.scripts: o.scripts = raw
@@ -437,7 +441,7 @@ struct SiteSwitches: View {
     }
     private var forget: Binding<Bool> {
         Binding(get: { now.forgetOnClose }, set: { value in
-            store.update(host) { $0.forgetOnClose = value == defaults.forgetOnClose ? nil : (value ? "on" : "off") }
+            store.update(host, privately: isPrivate) { $0.forgetOnClose = value == defaults.forgetOnClose ? nil : (value ? "on" : "off") }
             onChange()
         })
     }

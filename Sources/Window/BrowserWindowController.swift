@@ -1398,10 +1398,10 @@ extension BrowserWindowController {
         let host = selectedWebView?.url?.host
         let page = blockCounts[id] ?? PageBlockCount()
         let shieldsDown = host.map(ContentBlocker.shared.isShieldsDown) ?? false
-        shieldPopover.setSwiftUI(ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, onToggle: { [weak self] up in
-            guard let host else { return }
-            ContentBlocker.shared.setShields(up, for: host)
-            self?.selectedWebView?.reload()
+        shieldPopover.setSwiftUI(ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, isPrivate: isPrivate, onToggle: { [weak self] up in
+            guard let host, let self else { return }
+            ContentBlocker.shared.setShields(up, for: host, privately: self.isPrivate)
+            self.selectedWebView?.reload()
         }, onSiteChange: { [weak self] in self?.shieldSiteChanged = true }, onSettings: { [weak self] in
             self?.shieldPopover.performClose(nil)
             SettingsWindow.show(.forceField)
