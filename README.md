@@ -106,7 +106,8 @@ No bloat. No probing. No nonsense. Just *Ufolio*.
 - **HTTPS upgrade**: secure channels whenever a site supports them.
 - **Impostor alerts**: Ufolio spots look-alike addresses like `paypa1.com` and warns you before you
   type anything.
-- **Ufolio never uses your Mac's location.** Websites can ask, and Ufolio checks with you first.
+- **Camera and microphone on your terms**: a site that wants them asks first, and you can see
+  and stop them at any moment.
 - **Passwords & AutoFill** in Ufolio's own encrypted vault (AES-256, with its key readable only
   by your Mac account): sign in once and it just fills, with no macOS password prompts. You can
   choose to be asked first in Settings › Passwords.
