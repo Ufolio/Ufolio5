@@ -125,10 +125,10 @@ extension BrowserWindowController {
 
     /// The Orbit button's menu, gliding out of the button (GlideMenu), made as it opens.
     @objc func showOrbitMenu(_ sender: Any?) {
-        guard let item = sender as? NSToolbarItem, let anchor = toolbarView(for: item) else { return }
+        guard let item = sender as? NSToolbarItem else { return }
         let menu = NSMenu(title: "Orbits")
         OrbitLook.menuItems(orbitStore, current: currentOrbit).forEach(menu.addItem)
-        GlideMenu.show(menu, from: anchor)
+        showToolbarMenu(menu, for: item)
     }
 
     // MARK: Menu commands (Window › Orbits, the toolbar, the sidebar)

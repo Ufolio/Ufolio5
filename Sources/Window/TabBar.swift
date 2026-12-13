@@ -495,7 +495,7 @@ final class HoverIconButton: NSView {
 
     init(symbol: String, label: String, pointSize: CGFloat = 13, weight: NSFont.Weight = .medium, size: CGFloat = Design.Size.pointerTarget) {
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
-        shown = symbol + label
+        shown = symbol + "\u{0}" + label
         image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         image.symbolConfiguration = .init(pointSize: pointSize, weight: weight)
         image.contentTintColor = .secondaryLabelColor
@@ -521,8 +521,8 @@ final class HoverIconButton: NSView {
 
     /// Asked for on every page change: the picture is made again only when it changes.
     func setSymbol(_ symbol: String, label: String) {
-        guard symbol + label != shown else { return }
-        shown = symbol + label
+        guard symbol + "\u{0}" + label != shown else { return }
+        shown = symbol + "\u{0}" + label
         image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
         setAccessibilityLabel(label)
         toolTip = label

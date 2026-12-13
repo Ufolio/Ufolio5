@@ -18,10 +18,19 @@ extension BrowserWindowController {
     }
 
     @objc func showMoreMenu(_ sender: Any?) {
-        guard let item = sender as? NSToolbarItem, let anchor = toolbarView(for: item) else { return }
+        guard let item = sender as? NSToolbarItem else { return }
         let menu = NSMenu(title: "More")
-        fillMoreMenu(menu, from: anchor)
-        GlideMenu.show(menu, from: anchor)
+        let anchor = toolbarView(for: item)
+        fillMoreMenu(menu, from: anchor ?? window?.contentView ?? NSView())
+        showToolbarMenu(menu, for: item)
+    }
+
+    /// A toolbar button's menu, gliding out of its button; the system's menu under the pointer
+    /// when the button has none to glide from (moved into the toolbar's » in a narrow window).
+    func showToolbarMenu(_ menu: NSMenu, for item: NSToolbarItem) {
+        if let anchor = toolbarView(for: item) { GlideMenu.show(menu, from: anchor); return }
+        guard let view = window?.contentView, let window else { return }
+        menu.popUp(positioning: nil, at: view.convert(window.mouseLocationOutsideOfEventStream, from: nil), in: view)
     }
 
     /// The button the toolbar drew for an item (it gives no view of its own to hang a menu from),

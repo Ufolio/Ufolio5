@@ -321,7 +321,7 @@ extension BrowserWindowController {
 
     /// The profile button's menu, made as it opens so it's always current.
     @objc func showProfileMenu(_ sender: Any?) {
-        guard let item = sender as? NSToolbarItem, let anchor = toolbarView(for: item) else { return }
+        guard let item = sender as? NSToolbarItem else { return }
         let menu: NSMenu
         if isPrivate {
             menu = NSMenu(title: "Private Browsing")
@@ -331,7 +331,7 @@ extension BrowserWindowController {
             menu = NSMenu(title: "Profiles")
             ProfileLook.newWindowItems().forEach(menu.addItem)
         }
-        GlideMenu.show(menu, from: anchor)
+        showToolbarMenu(menu, for: item)
     }
 
     static func syncSymbol(_ status: UfolioSync.Status) -> String {
