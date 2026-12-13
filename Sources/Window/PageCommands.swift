@@ -175,7 +175,7 @@ extension BrowserWindowController {
     }
 
     /// Each tab's page, in order (Window › Merge All Windows); empty tabs are left out.
-    var openTabURLs: [URL] { tabs.tabs.compactMap { webView(for: $0.id)?.url ?? $0.url } }
+    var unpinnedTabURLs: [URL] { tabs.tabs.filter { $0.pinnedPage == nil }.compactMap { webView(for: $0.id)?.url ?? $0.url } }
 
     /// Window › Move Tab to New Window.
     @objc func moveTabToNewWindow(_ sender: Any?) {

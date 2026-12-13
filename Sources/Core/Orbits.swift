@@ -99,6 +99,12 @@ final class OrbitStore: ObservableObject {
 
     func setColour(_ id: OrbitID, _ colour: Profile.Tint) { change(id) { $0.colour = colour } }
 
+    /// The Orbit that takes a deleted one's open tabs: the next, or the one before if it's last.
+    func heir(of id: OrbitID) -> OrbitID? {
+        guard orbits.count > 1, let i = index(of: id) else { return nil }
+        return orbits[i < orbits.count - 1 ? i + 1 : i - 1].id
+    }
+
     /// Removes an Orbit and returns the one its open tabs move to (nil if it's the last one).
     @discardableResult
     func delete(_ id: OrbitID) -> OrbitID? {

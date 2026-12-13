@@ -45,7 +45,9 @@ extension BrowserWindowController {
         let known = Set(orbitStore.orbits.map(\.id))
         for orphan in Set(tabs.tabs.map(\.orbit)).subtracting(known) { tabs.moveTabs(from: orphan, to: orbitStore.orbits[0].id) }
         if !known.contains(currentOrbit) {
-            switchOrbit(to: orbitStore.orbits[0].id, force: true)
+            // Its tabs moved on (to the Orbit after it): the window goes with them.
+            let heir = tabs.selectedID.flatMap { id in tabs.tabs.first { $0.id == id }?.orbit }
+            switchOrbit(to: heir.flatMap { known.contains($0) ? $0 : nil } ?? orbitStore.orbits[0].id, force: true)
             return
         }
         tabs.ensurePinned(shownOrbit, now: Date())
@@ -182,7 +184,8 @@ extension BrowserWindowController {
 
     func confirmDeleteOrbit(_ id: OrbitID) {
         guard let orbit = orbitStore.orbit(id), orbitStore.inUse else { return }
-        let target = orbitStore.resolve(orbitStore.neighbour(of: id, offset: 1))
+        guard let heir = orbitStore.heir(of: id) else { return }
+        let target = orbitStore.resolve(heir)
         let alert = NSAlert()
         alert.messageText = "Delete “\(orbit.name)”?"
         alert.informativeText = "Its open tabs move to “\(target.name)”, and its pinned tabs are unpinned."

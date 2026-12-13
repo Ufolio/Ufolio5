@@ -27,6 +27,9 @@ func registerOrbitTests() {
         let a = store.orbits[0].id, b = store.add(name: "B")!.id, c = store.add(name: "C")!.id
         expect(store.neighbour(of: c, offset: 1) == a, "after the last comes the first")
         expect(store.neighbour(of: a, offset: -1) == c, "before the first comes the last")
+        // The delete warning names where the tabs will go: the same Orbit delete hands back.
+        expect(store.heir(of: c) == b, "the last one's heir is the one before (not the first)")
+        expect(store.heir(of: b) == c, "otherwise the next")
         expect(store.delete(b) == c, "B's tabs go to C")
         expect(store.delete(c) == a, "the last one's go to the one before")
     }

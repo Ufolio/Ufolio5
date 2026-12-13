@@ -303,7 +303,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func mergeAllWindows(_ sender: Any?) {
         guard let front = frontWindow else { return }
         for other in windows where other !== front && other.isPrivate == front.isPrivate && other.space.id == front.space.id {
-            for url in other.openTabURLs { _ = front.openTab(url, select: false) }
+            // In their order, after the tab you're on; pinned tabs are already in every window.
+            var after = front.tabs.selectedID
+            for url in other.unpinnedTabURLs { after = front.openTab(url, select: false, after: after) }
             other.window?.close()
         }
     }
