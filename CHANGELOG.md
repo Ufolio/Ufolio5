@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.0.0-beta.1
+
+Ufolio 5: rebuilt from the ground up.
+
+- A NEW DESIGN: native and lighter, Liquid Glass on macOS 26, with menus that glide open
+- ORBITS: groups of tabs, each with its own pinned pages, and an import from Arc
+- FORCE FIELD: redesigned, showing at a glance what it blocks on each site
+- CAMERA AND MICROPHONE: sites ask first, and you can see and stop them at any time
+- LIGHTER: sleeping tabs, smarter memory use and crisper text
+- SETUP GUIDE: a quick tour the first time you open Ufolio
+- Your tabs, pinned sites, passwords, History and Bookmarks come with you, and Split View is still here
+- Retired: Reader, translation, Link Preview, Search Tabs, tab previews and the cookie auto-cleaner
+- Bug fixes and performance improvements
+
 ## 0.66.1
 
 - PushQuick: the latest version, with new Update Ready wording
