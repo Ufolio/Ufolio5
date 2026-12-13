@@ -166,7 +166,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         // Switching tabs changes nothing but the selection: rebuilding every row for it cost a
         // frame with a long list, and reset the row under the pointer mid-click.
         let same = tabs.count == self.tabs.count && zip(tabs, self.tabs).allSatisfy {
-            $0.id == $1.id && $0.title == $1.title && $0.url == $1.url
+            $0.id == $1.id && $0.title == $1.title && $0.url == $1.url && $0.isSuspended == $1.isSuspended
         }
         self.tabs = tabs
         reloading = true

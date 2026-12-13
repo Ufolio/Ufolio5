@@ -29,6 +29,12 @@ enum MainMenu {
             return i
         }
 
+        func hiddenShortcut(_ item: NSMenuItem) -> NSMenuItem {
+            item.isHidden = true
+            item.allowsKeyEquivalentWhenHidden = true
+            return item
+        }
+
         menu("Ufolio Browser", [
             item("About Ufolio Browser", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:))),
@@ -101,6 +107,7 @@ enum MainMenu {
             item("Zoom In", #selector(BrowserWindowController.zoomIn(_:)), "+"),
             item("Zoom Out", #selector(BrowserWindowController.zoomOut(_:)), "-"),
             .separator(),
+            item("Hide Sidebar", #selector(BrowserWindowController.toggleTabSidebar(_:)), "l", [.command, .shift]),
             item("Compact Mode", #selector(BrowserWindowController.toggleCompactMode(_:)), "c", [.command, .control]),
             item("Always Show Tab Bar", #selector(AppDelegate.toggleAlwaysShowTabBar(_:))),
             item("Show Favourites Bar", #selector(AppDelegate.toggleFavouritesBar(_:)), "b", [.command, .shift]),
@@ -131,6 +138,11 @@ enum MainMenu {
             .separator(),
             item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "[", [.command, .shift]),
             item("Show Next Tab", #selector(BrowserWindowController.nextTab(_:)), "]", [.command, .shift]),
+            // ⌃Tab and ⌃⇧Tab as in Safari: they work without cluttering the menu.
+            hiddenShortcut(item("Show Next Tab", #selector(BrowserWindowController.nextTab(_:)), "\t", .control)),
+            // ⇧Tab arrives as the back-tab character; plain Tab too, in case a keyboard sends that.
+            hiddenShortcut(item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "\u{19}", [.control, .shift])),
+            hiddenShortcut(item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "\t", [.control, .shift])),
             item("Duplicate Tab", #selector(BrowserWindowController.duplicateTab(_:))),
             item("Mute Tab", #selector(BrowserWindowController.toggleMuteTab(_:))),
             item("Move Tab to New Window", #selector(BrowserWindowController.moveTabToNewWindow(_:))),

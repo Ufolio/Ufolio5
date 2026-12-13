@@ -33,6 +33,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var layout: TabLayout?
     private var defaultsObserver: NSObjectProtocol?
     private var powerObserver: NSObjectProtocol?
+    /// The window's own resize and full-screen observers, removed when it closes.
+    private var windowObservers: [NSObjectProtocol] = []
     private var sleepTimer: Timer?
     private var settingsCatchUpQueued = false
     /// When Light Sleep last freed each tab's memory (again only after you've been back to it).
@@ -238,21 +240,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         }
-        NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+        windowObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.placeFavourites() }
-        }
+        })
         applyPagePreferences()
         applyCompactMode()
         for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+            windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.applyCompactMode() }
-            }
+            })
         }
         // The sidebar's width is kept as you drag it (not only when the window closes, so a
         // crash or a new window doesn't lose it).
-        NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView, queue: .main) { [weak self] _ in
+        windowObservers.append(NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: split.splitView, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.sidebarResized(); self?.placeFavourites() }
-        }
+        })
         placeFavourites()
         for url in urls { openTab(url, select: true) }
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
@@ -351,21 +353,30 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
     }
 
-    func closeTab(_ id: TabID) {
-        mutedTabs.remove(id)
-        if floatingTab == id { floatingTab = nil }
-        // A sleeping tab has no page, only its saved address and title.
-        let state = tabs.tabs.first { $0.id == id }
-        if let url = container.webView(for: id)?.url ?? state?.url {
-            closedTabs.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
+    func closeTab(_ id: TabID) { closeTabs([id]) }
+
+    /// Closes these tabs, then selects and redraws once: Close Other Tabs with hundreds open
+    /// doesn't rebuild the tab bar (or wake a neighbour) for every tab it closes.
+    func closeTabs(_ ids: [TabID]) {
+        guard !ids.isEmpty else { return }
+        var next = tabs.selectedID
+        for id in ids {
+            mutedTabs.remove(id)
+            if floatingTab == id { floatingTab = nil }
+            // A sleeping tab has no page, only its saved address and title.
+            let state = tabs.tabs.first { $0.id == id }
+            if let url = container.webView(for: id)?.url ?? state?.url {
+                closedTabs.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
+            }
+            ExtensionEvents.tabClosed(id, in: self)
+            extensionTabs[id] = nil
+            openedByPage.remove(id)
+            lightSlept[id] = nil; pendingScroll[id] = nil
+            forgetWebView(id)
+            blockCounts[id] = nil
+            next = tabs.close(id)
         }
-        ExtensionEvents.tabClosed(id, in: self)
-        extensionTabs[id] = nil
-        openedByPage.remove(id)
-        observations[id] = nil; audioWatchers[id] = nil
-        container.remove(id)
-        blockCounts[id] = nil
-        if let next = tabs.close(id) { select(next) } else { window?.close() }
+        if let next { select(next) } else { window?.close() }
         ForgetOnClose.noteChange()
     }
 
@@ -424,9 +435,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard after?.title != before?.title || after?.url != before?.url else { return }   // KVO fires with nothing new
         // Only this tab's button or row is redrawn (redrawing all of them for one title cost
         // real CPU with hundreds of tabs and a chat site changing its title every few seconds).
-        if let after { if layout == .side { sidebar.refresh(after) } else { tabBar.refresh(after, selected: id == tabs.selectedID) } }
+        if after != nil { refreshTabUI(id) }
         if id == tabs.selectedID { refreshChrome() }
         ExtensionEvents.tabChanged(id, in: self)
+    }
+
+    /// Redraws only this tab's button or row (its title, icon, sound or sleep changed).
+    func refreshTabUI(_ id: TabID) {
+        guard let tab = tabs.tabs.first(where: { $0.id == id }) else { return }
+        if layout == .side { sidebar.refresh(tab) } else { tabBar.refresh(tab, selected: id == tabs.selectedID) }
     }
 
     func reloadTabBar() {
@@ -612,7 +629,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func closeAllTabsForShred() {
         let old = tabs.tabs.map(\.id)
         newTab(nil)
-        for id in old { closeTab(id) }
+        closeTabs(old)
         RecentlyClosed.shared.clear()   // they'd still name the sites just shredded
     }
 
@@ -869,10 +886,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Tabs playing sound and the floating tab are left open.
     private func closeUnseenTabs() {
         guard let after = TabAutoClose.after(Prefs.string(Prefs.autoCloseTabs)) else { return }
-        for id in tabs.unseenTabs(now: Date(), after: after) where id != floatingTab {
-            if let webView = container.webView(for: id), WebKitExtras.isPlayingAudio(webView) { continue }
-            closeTab(id)
-        }
+        closeTabs(tabs.unseenTabs(now: Date(), after: after).filter { id in
+            id != floatingTab && !(container.webView(for: id).map(WebKitExtras.isPlayingAudio) ?? false)   // music keeps playing
+        })
     }
 
     /// The Mac is short of memory: only the last few tabs stay awake (as Ufolio2 did).
@@ -893,7 +909,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard tabs.selectedID != id, floatingTab != id, container.webView(for: id) != nil else { return }
         tabs.update(id) { $0.scrollY = scrollY }
         tabs.markSuspended([id])
+        forgetWebView(id)
+        refreshTabUI(id)   // it dims at once, not at the next tab switch
+    }
+
+    /// Drops what this window kept about a tab's web view, then the web view itself.
+    private func forgetWebView(_ id: TabID) {
         observations[id] = nil; audioWatchers[id] = nil
+        if let webView = container.webView(for: id) { lastCleaned[ObjectIdentifier(webView)] = nil }
         container.remove(id)
     }
 
@@ -940,11 +963,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         warmTimer?.invalidate()
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let powerObserver { NotificationCenter.default.removeObserver(powerObserver) }
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers.removeAll()
+        compactWatch?.invalidate()
         if layout == .side, !sidebarItem.isCollapsed {
             UserDefaults.standard.set(Double(sidebar.view.frame.width), forKey: Prefs.sideTabsWidth)
         }
         sidebarWidthSave?.invalidate()
-        observations.removeAll()
+        observations.removeAll(); audioWatchers.removeAll()
+        extensionTabs.removeAll(); blockCounts.removeAll(); lastCleaned.removeAll()
         suggestions.hide()
         headStart.discard()
         ExtensionEvents.windowClosed(self)

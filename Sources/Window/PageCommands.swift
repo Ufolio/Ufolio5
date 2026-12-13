@@ -221,12 +221,12 @@ extension BrowserWindowController {
         add("Close Other Tabs", enabled: many) { [weak self] in
             guard let self else { return }
             if self.tabs.selectedID != id { self.select(id) }
-            for other in self.tabs.tabs.map(\.id) where other != id { self.closeTab(other) }
+            self.closeTabs(self.tabs.tabs.map(\.id).filter { $0 != id })
         }
         let right = tabs.index(of: id).map { tabs.tabs.count - 1 - $0 } ?? 0
         add("Close Tabs to the Right", enabled: right > 0) { [weak self] in
             guard let self, let i = self.tabs.index(of: id) else { return }
-            for other in self.tabs.tabs[(i + 1)...].map(\.id) { self.closeTab(other) }
+            self.closeTabs(self.tabs.tabs[(i + 1)...].map(\.id))
         }
         return menu
     }
@@ -290,6 +290,10 @@ extension BrowserWindowController {
             item.title = tabs.selectedID.map { mutedTabs.contains($0) } == true ? "Unmute Tab" : "Mute Tab"
             return hasPage
         case #selector(goHome(_:)): return !Prefs.string(Prefs.homepage).isEmpty
+        case #selector(toggleTabSidebar(_:)):   // tabs down the side only
+            let side = TabLayout.current() == .side
+            item.title = side && !sidebarItem.isCollapsed ? "Hide Sidebar" : "Show Sidebar"
+            return side
         case #selector(toggleCompactMode(_:)):   // tabs along the top only
             item.state = Prefs.bool(Prefs.compactMode) ? .on : .off
             return TabLayout.current() == .top

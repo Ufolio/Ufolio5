@@ -21,6 +21,7 @@ final class TabBar: NSView {
     private let strip = FlippedView()
     private let plus = HoverIconButton(symbol: "plus", label: "New Tab")
     private var buttons: [TabID: TabButton] = [:]
+
     private var order: [TabID] = []
     private var selectedID: TabID?
     private var lastSelected: TabID?
@@ -48,6 +49,17 @@ final class TabBar: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.tabHeight + 8) }
+
+    /// One observer for the whole bar: every button follows the window becoming or leaving main.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self)
+        guard let window else { return }
+        for name in [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowStateChanged), name: name, object: window)
+        }
+    }
+    @objc private func windowStateChanged() { for button in buttons.values { button.windowStateChanged() } }
 
     /// One tab's title or address changed: only its button.
     func refresh(_ tab: TabState, selected: Bool) {
@@ -293,15 +305,9 @@ final class TabButton: NSView {
         icon.alphaValue = isKeyWindow || isSelected ? 1 : 0.6
     }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self)
-        guard let window else { return }
-        for name in [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
-            NotificationCenter.default.addObserver(self, selector: #selector(windowStateChanged), name: name, object: window)
-        }
-    }
-    @objc private func windowStateChanged() { updateColours(); needsDisplay = true }
+    /// The window became or stopped being the main one (the tab bar tells every button: one
+    /// observer for the bar, not two for each of hundreds of tabs).
+    func windowStateChanged() { updateColours(); needsDisplay = true }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColours(); needsDisplay = true }
 
     override func draw(_ dirtyRect: NSRect) {
