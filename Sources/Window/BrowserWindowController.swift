@@ -74,6 +74,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var profileSignature = ""
     /// The profile's Orbits (a private window keeps a single one of its own, in memory).
     lazy var orbitStore: OrbitStore = isPrivate ? OrbitStore(file: nil) : space.orbits
+    /// Camera and microphone answers: a Private window reads its profile's, and keeps its own in memory.
+    lazy var permissionStore: SitePermissionStore = isPrivate ? SitePermissionStore(privateOver: space.permissions) : space.permissions
+    /// Requests waiting on an answer, per tab; each token is WebKit's decision handler.
+    let permissionQueue = PermissionQueue<@MainActor (WKPermissionDecision) -> Void>()
     /// The Orbit whose tabs this window shows.
     var currentOrbit = OrbitStore.firstID
     let orbitModel = OrbitSidebarModel()
@@ -368,6 +372,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         reloadTabBar()
         refreshChrome()
         if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
+        showPermissionBar(for: id)   // a request waiting on this tab comes back with it
     }
 
     func closeTab(_ id: TabID) { closeTabs([id]) }
@@ -997,6 +1002,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Drops what this window kept about a tab's web view, then the web view itself.
     private func forgetWebView(_ id: TabID) {
+        denyPendingPermissions(tab: id)   // it closed or went to sleep: the page that asked is gone
         observations[id] = nil; audioWatchers[id] = nil
         if let webView = container.webView(for: id) { lastCleaned[ObjectIdentifier(webView)] = nil }
         container.remove(id)
@@ -1233,6 +1239,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         CacheWarmer.pause()   // the network is yours until this page has loaded
         if let id = tabID(of: webView) { blockCounts[id]?.reset() }
+        denyPendingPermissions(in: webView)   // the page that asked is going
     }
 
     /// WebKit reports each blocked request here: part of WebKit's private navigation-delegate API

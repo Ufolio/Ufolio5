@@ -11,6 +11,8 @@ final class ProfileSpace {
     let recentlyClosed: RecentlyClosed
     /// Its Orbits (named sets of tabs) and their pinned pages.
     let orbits: OrbitStore
+    /// Which sites may use the camera and microphone (Settings › Websites).
+    let permissions: SitePermissionStore
     /// Personal: the default store. Others: their own persistent store, kept apart by WebKit.
     let dataStore: WKWebsiteDataStore
 
@@ -40,6 +42,7 @@ final class ProfileSpace {
             bookmarks = .shared
             recentlyClosed = .shared
             orbits = OrbitStore(file: AppPaths.support.appendingPathComponent("Orbits.json"))
+            permissions = SitePermissionStore(file: AppPaths.support.appendingPathComponent("SitePermissions.json"))
             dataStore = .default()
         } else {
             let folder = Self.folder(id)
@@ -48,6 +51,7 @@ final class ProfileSpace {
             bookmarks = BookmarkStore(file: folder.appendingPathComponent("bookmarks.json"))
             recentlyClosed = RecentlyClosed(file: folder.appendingPathComponent("recently-closed.json"))
             orbits = OrbitStore(file: folder.appendingPathComponent("Orbits.json"))
+            permissions = SitePermissionStore(file: folder.appendingPathComponent("SitePermissions.json"))
             dataStore = WKWebsiteDataStore(forIdentifier: id)
         }
     }
