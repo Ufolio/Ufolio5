@@ -58,10 +58,10 @@ struct ForceFieldPanel: View {
                 else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 17)).foregroundStyle(.secondary) }
             }
             .frame(width: 34, height: 34)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.07)))
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(nsColor: .quaternarySystemFill)))
             VStack(alignment: .leading, spacing: 1) {
-                Text(host.map(Domains.site) ?? "Start Page").font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                Text(status).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(host.map(Domains.site) ?? "Start Page").font(.headline).lineLimit(1)
+                Text(status).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             if host != nil {
@@ -85,34 +85,42 @@ struct ForceFieldPanel: View {
 
     // MARK: The scene
 
+    /// The saucer in its own window on the night sky, with how things stand on a frosted pill.
     private var hero: some View {
-        VStack(spacing: 0) {
-            GuardIllustration(on: shieldsUp, blocked: page.count)
-                .frame(height: 170)
-                .padding(.vertical, 6)
-                .background {
-                    let haze = scheme == .dark ? GuardPalette.night : Color(red: 0.42, green: 0.38, blue: 0.70)
-                    let depth = scheme == .dark ? (0.92, 0.6) : (0.62, 0.30)
-                    ZStack {
-                        EllipticalGradient(stops: [.init(color: haze.opacity(depth.0), location: 0),
-                                                   .init(color: haze.opacity(depth.1), location: 0.45),
-                                                   .init(color: haze.opacity(0), location: 1)],
-                                           center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
-                        EllipticalGradient(colors: [GuardPalette.violet.opacity(shieldsUp ? 0.22 : 0.06), .clear],
-                                           center: .init(x: 0.5, y: 0.38), startRadiusFraction: 0, endRadiusFraction: 0.42)
-                    }
-                    .padding(.horizontal, -20).padding(.vertical, -26)
-                    .allowsHitTesting(false)
+        GuardIllustration(on: shieldsUp, blocked: page.count)
+            .frame(height: 176)
+            .padding(.top, 4)
+            .padding(.bottom, 30)
+            .frame(maxWidth: .infinity)
+            .background {
+                ZStack {
+                    LinearGradient(colors: [Color(red: 0.16, green: 0.11, blue: 0.36), GuardPalette.night],
+                                   startPoint: .top, endPoint: .bottom)
+                    EllipticalGradient(colors: [GuardPalette.violet.opacity(shieldsUp ? 0.34 : 0.1), .clear],
+                                       center: .init(x: 0.5, y: 0.4), startRadiusFraction: 0, endRadiusFraction: 0.55)
                 }
-                .accessibilityLabel(shieldsUp ? "Force Field on" : "Force Field off")
-            HStack(spacing: 6) {
-                Circle().fill(shieldsUp ? Color.green : Color.orange).frame(width: 7, height: 7)
-                Text(shieldsUp ? "Force Field Active" : "Force Field Off for This Site")
-                    .font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
             }
-            .padding(.top, 10).padding(.bottom, 4)
+            .overlay(alignment: .bottom) { statusPill.padding(.bottom, 10) }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
+            .environment(\.colorScheme, .dark)   // the sky is night in Day and Night alike
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(shieldsUp ? "Force Field on" : "Force Field off")
+    }
+
+    private var statusPill: some View {
+        HStack(spacing: 6) {
+            Circle().fill(shieldsUp ? Color(red: 0.42, green: 0.86, blue: 0.36) : Color.orange)
+                .frame(width: 7, height: 7)
+                .shadow(color: shieldsUp ? .green.opacity(0.8) : .clear, radius: 3)
+            Text(shieldsUp ? "Force Field Active" : "Force Field Off for This Site")
+                .font(.subheadline.weight(.medium))
         }
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 12)
+        .frame(height: 26)
+        .background(Capsule().fill(.ultraThinMaterial))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        .contentTransition(.opacity)
     }
 
     // MARK: Readings
@@ -153,14 +161,14 @@ struct ForceFieldPanel: View {
         let start = Calendar.current.date(byAdding: .hour, value: -23, to: Date()) ?? Date()
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Last 24 hours").font(.system(size: 13, weight: .semibold))
+                Text("Last 24 hours").font(.headline)
                 Spacer()
-                Text("\(total.formatted()) blocked").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+                Text("\(total.formatted()) blocked").font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
             }
             HStack(alignment: .bottom, spacing: 3) {
                 ForEach(hours.indices, id: \.self) { i in
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(i >= 21 ? Color.green : Color.primary.opacity(0.18))
+                        .fill(i >= 21 ? AnyShapeStyle(Color.green.gradient) : AnyShapeStyle(Color(nsColor: .tertiaryLabelColor).opacity(0.6)))
                         .frame(height: max(3, 54 * CGFloat(hours[i]) / CGFloat(peak)))
                         .frame(maxWidth: .infinity)
                         .help("\(hours[i]) blocked")
@@ -176,7 +184,7 @@ struct ForceFieldPanel: View {
                 Spacer()
                 Text("Now")
             }
-            .font(.system(size: 11)).foregroundStyle(.secondary)
+            .font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)
         .guardCard()
@@ -191,11 +199,11 @@ struct ForceFieldPanel: View {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 26, height: 26)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.blue))
-                    Text("This site").font(.system(size: 13, weight: .semibold))
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(GuardPalette.violet.gradient))
+                    Text("This site").font(.headline)
                     Spacer()
                     if let host, !siteShields.overrides(for: host).isEmpty {
-                        Text("Custom").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        Text("Custom").font(.subheadline).foregroundStyle(.secondary)
                     }
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(showSite ? 90 : 0))
@@ -224,12 +232,14 @@ struct ForceFieldPanel: View {
     private var footer: some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("\(stats.total.formatted()) blocked in total").font(.system(size: 12.5, weight: .semibold))
-                Text("\(stats.week.formatted()) this week").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                Text("\(stats.total.formatted()) blocked in total").font(.subheadline.weight(.semibold)).monospacedDigit()
+                Text("\(stats.week.formatted()) this week").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer()
             Button { onSettings() } label: {
                 Image(systemName: "gearshape").font(.system(size: 14))
+                    .frame(width: 28, height: 28)   // the HIG's smallest pointer target
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.pop).foregroundStyle(.secondary)
             .help("Force Field Settings")
@@ -252,10 +262,10 @@ private struct StatTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                if let badge { LiveDot(label: badge) }
+                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
-                if let badge { Text(badge).font(.system(size: 11, weight: .semibold)).foregroundStyle(.green) }
             }
             Text(value)
                 .font(.system(size: 24, weight: .bold, design: .rounded))
@@ -271,13 +281,13 @@ private struct StatTile: View {
                 }
                 .frame(height: 12, alignment: .bottom)
             } else if let meter {
-                Capsule().fill(Color.primary.opacity(0.1)).frame(height: 4)
+                Capsule().fill(Color(nsColor: .quaternarySystemFill)).frame(height: 4)
                     .overlay(alignment: .leading) {
-                        GeometryReader { geo in Capsule().fill(Color.orange).frame(width: max(4, geo.size.width * meter)) }
+                        GeometryReader { geo in Capsule().fill(Color.green).frame(width: max(4, geo.size.width * meter)) }
                     }
                     .padding(.vertical, 4)
             } else if let detail {
-                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
         .padding(10)
@@ -287,11 +297,29 @@ private struct StatTile: View {
     }
 }
 
+/// A green dot that breathes while a count is live (steady with Reduce Motion).
+private struct LiveDot: View {
+    let label: String
+    @State private var on = false
+
+    var body: some View {
+        Circle().fill(Color.green)
+            .frame(width: 7, height: 7)
+            .opacity(on ? 1 : 0.35)
+            .help(label)
+            .accessibilityLabel(label)
+            .onAppear {
+                guard !Motion.reduced else { on = true; return }
+                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { on = true }
+            }
+    }
+}
+
 extension View {
     /// The panel's groups (Force Field's and Sync's): a flat fill with a hairline edge, like System Settings.
     func guardCard() -> some View {
-        background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .quaternarySystemFill)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
     }
 }
 
@@ -357,7 +385,7 @@ struct SiteSwitches: View {
                 Divider().padding(.leading, 12)
                 row("Forget when closed", "Signs you out once its last tab closes", forget)
             }
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .guardCard()
             if !store.overrides(for: host).isEmpty {
                 Button("Use Settings for This Site") { store.reset(host); onChange() }
                     .buttonStyle(.link)
@@ -453,7 +481,7 @@ private struct SiteToolsRow: View {
             .controlSize(.small)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .guardCard()
             HStack(spacing: 8) {
                 Button { tools.hideElement() } label: {
                     Label("Hide an Element…", systemImage: "eye.slash").frame(maxWidth: .infinity)

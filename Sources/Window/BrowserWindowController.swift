@@ -573,6 +573,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastStartPageHeadStart = Date.distantPast
     /// The site Head Start loaded for the start page, and why.
     private var startPagePick: HeadStartPicks.Pick?
+    /// Testing only: see showForceFieldForReview.
+    private var reviewPanel: NSWindow?
     /// Every notice this window shows: the update, Head Start, milestones.
     private lazy var notices = WindowNotices(in: container)
     private var updateWatch: AnyCancellable?
@@ -679,8 +681,31 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         switch ProcessInfo.processInfo.environment["UFOLIO_NOTICE_TEST"] {
         case "headStart"?: if let url = URL(string: "https://www.wikipedia.org") { showHeadStart(url, name: "Wikipedia") }
         case "milestone"?: showMilestone(10_000)
+        case "forceField"?: showForceFieldForReview()
         default: break
         }
+    }
+
+    /// Testing only (UFOLIO_NOTICE_TEST=forceField): the Force Field panel in a window of its own,
+    /// on the popover's own material, so it can be looked at while Ufolio is in the background
+    /// (a popover closes as soon as the app isn't in front).
+    private func showForceFieldForReview() {
+        let effect = NSVisualEffectView()
+        effect.material = .popover
+        effect.state = .active
+        let host = NSHostingView(rootView: ForceFieldPanel(host: "www.bbc.co.uk", page: PageBlockCount(), onToggle: { _ in }).brandTint())
+        host.translatesAutoresizingMaskIntoConstraints = false
+        effect.addSubview(host)
+        NSLayoutConstraint.activate([host.topAnchor.constraint(equalTo: effect.topAnchor), host.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
+                                     host.leadingAnchor.constraint(equalTo: effect.leadingAnchor), host.trailingAnchor.constraint(equalTo: effect.trailingAnchor)])
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
+        panel.title = "Force Field (review)"
+        panel.hidesOnDeactivate = false   // a panel hides while its app is in the background
+        panel.contentView = effect
+        panel.isReleasedWhenClosed = false
+        panel.center()
+        panel.orderFront(nil)
+        reviewPanel = panel
     }
 
     private func announceHeadStart(_ url: URL) {
