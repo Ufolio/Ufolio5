@@ -1,5 +1,20 @@
 # Changelog
 
+## 5.0.0-beta.5
+
+- START PAGE: everything on one screen, with Extensions, a Privacy Report, a new logo and larger text
+- SUGGESTIONS: learnt from the sites you've visited most over the last 30 days
+- FAVOURITES: each site's official logo, on a tile like an iPhone's
+- HEAD START: tells you each time a page was ready before you clicked
+- FORCE FIELD & SYNC: redesigned in frosted glass, with the UFO floating on the glass
+- MENUS: History, Bookmarks and Edit menus like Safari's, including Reopen Last Closed Window
+- CHROME WEB STORE: offers to add an extension as soon as you open its page
+- WEBSITES WITHOUT HTTPS: open again, asking first if you've chosen to be warned
+- PAGE CACHE: kept for speed, and cleared when you quit only once it passes 300 MB
+- NOTICES: Liquid Glass, gliding in smoothly, and staying 10 seconds (longer while your pointer is on one)
+- ARRIVAL SOUND: back, with a switch in Settings
+- Bug fixes and performance improvements
+
 ## 5.0.0-beta.4
 
 - APPEARANCE: Ufolio follows your Mac's Light or Dark setting
