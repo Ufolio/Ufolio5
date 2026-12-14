@@ -25,6 +25,13 @@ final class TileIcons {
     private init() {
         cache.countLimit = 256   // small images: a long History list scrolls on memory
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Marks left by the old icon search ("no icon", ".none"): those sites are looked at again,
+        // as the manifest and favicon may now find one.
+        let folder = self.folder
+        Task.detached(priority: .utility) {
+            let old = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))?.filter { $0.pathExtension == "none" } ?? []
+            for file in old { try? FileManager.default.removeItem(at: file) }
+        }
     }
 
     static func host(_ url: URL) -> String {
@@ -47,7 +54,7 @@ final class TileIcons {
     func load(_ url: URL, done: @escaping @MainActor () -> Void) {
         let host = Self.host(url)
         guard !host.isEmpty, icon(for: url) == nil, loading.insert(host).inserted else { return }
-        let none = folder.appendingPathComponent("\(host).none")
+        let none = folder.appendingPathComponent("\(host).noicon")
         if let date = (try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date,
            Date().timeIntervalSince(date) < 7 * 86_400 { loading.remove(host); return }
         Task { @MainActor in
@@ -78,19 +85,59 @@ final class TileIcons {
     private func fetch(_ host: String) async -> (NSImage?, answered: Bool) {
         guard let home = URL(string: "https://\(host)/") else { return (nil, false) }
         var candidates: [URL] = []
+        var manifestURL: URL?
         var answered = false
         if let (data, response) = try? await session.data(from: home) {
             answered = ((response as? HTTPURLResponse)?.statusCode ?? 0) < 500
             if data.count < 3_000_000,
                let html = String(data: data.prefix(400_000), encoding: .utf8) ?? String(data: data.prefix(400_000), encoding: .isoLatin1) {
                 candidates = Self.iconLinks(in: html, base: response.url ?? home)
+                manifestURL = Self.manifestLink(in: html, base: response.url ?? home)
             }
         }
+        // The web app manifest: where most sites keep their official logo, at 192 or 512 pixels.
+        if let manifest = manifestURL, let icons = await manifestIcons(manifest) { candidates.insert(contentsOf: icons.prefix(2), at: 0) }
         candidates.append(URL(string: "https://\(host)/apple-touch-icon.png")!)
-        for candidate in candidates.prefix(4) {
+        candidates.append(URL(string: "https://\(host)/favicon.ico")!)   // small: set on a tile of its own colour
+        for candidate in candidates.prefix(7) {
             if let image = await download(candidate) { return (image, true) }
         }
         return (nil, answered)
+    }
+
+    /// `<link rel="manifest" href=…>` in the page.
+    static func manifestLink(in html: String, base: URL) -> URL? {
+        guard let tag = try? NSRegularExpression(pattern: "<link\\b[^>]*rel\\s*=\\s*[\"']?manifest[^>]*>", options: .caseInsensitive),
+              let href = try? NSRegularExpression(pattern: "\\bhref\\s*=\\s*[\"']([^\"']+)[\"']", options: .caseInsensitive),
+              let m = tag.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+              let r = Range(m.range, in: html) else { return nil }
+        let link = String(html[r])
+        guard let h = href.firstMatch(in: link, range: NSRange(link.startIndex..., in: link)),
+              let hr = Range(h.range(at: 1), in: link),
+              let url = URL(string: link[hr].replacingOccurrences(of: "&amp;", with: "&"), relativeTo: base)?.absoluteURL,
+              ["http", "https"].contains(url.scheme ?? "") else { return nil }
+        return url
+    }
+
+    /// A manifest's icons, biggest first: full-bleed ("maskable") ones before the rest, as they
+    /// fill a tile the way an iPhone's do. SVGs left out.
+    private func manifestIcons(_ manifest: URL) async -> [URL]? {
+        guard let (data, response) = try? await session.data(from: manifest), data.count < 500_000,
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return Self.manifestIcons(in: data, base: response.url ?? manifest)
+    }
+
+    static func manifestIcons(in data: Data, base: URL) -> [URL] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let icons = json["icons"] as? [[String: Any]] else { return [] }
+        let found: [(url: URL, size: Int, maskable: Bool)] = icons.compactMap { icon in
+            guard let src = icon["src"] as? String, let url = URL(string: src, relativeTo: base)?.absoluteURL,
+                  ["http", "https"].contains(url.scheme ?? ""), !url.path.lowercased().hasSuffix(".svg") else { return nil }
+            let size = (icon["sizes"] as? String)?.lowercased().split(separator: " ").compactMap { Int($0.split(separator: "x").first ?? "") }.max() ?? 0
+            guard size >= 96 else { return nil }
+            return (url, size, (icon["purpose"] as? String)?.contains("maskable") == true)
+        }
+        return found.sorted { $0.maskable != $1.maskable ? $0.maskable : $0.size > $1.size }.map(\.url)
     }
 
     /// `<link rel="apple-touch-icon" | "icon" sizes=…>` in the page, biggest first (SVGs left out).
@@ -132,11 +179,53 @@ final class TileIcons {
         return NSImage(cgImage: drawn, size: NSSize(width: 64, height: 64))
     }
 
-    /// A square icon at least 48 pixels across, at 128 × 128; nil for anything else (a banner).
+    /// A square icon, at 128 × 128; nil for anything else (a banner). A big one fills the tile; a
+    /// small one (a favicon) sits in the middle of a tile in a soft wash of its own colour, as
+    /// iPhone home-screen icons do, rather than being blown up blurry.
     nonisolated private static func redraw(_ data: Data) -> CGImage? {
         guard let source = NSImage(data: data), source.isValid,
-              let rep = source.representations.max(by: { $0.pixelsWide < $1.pixelsWide }), rep.pixelsWide >= 48,
+              let rep = source.representations.max(by: { $0.pixelsWide < $1.pixelsWide }), rep.pixelsWide >= 32,
               abs(rep.pixelsWide - rep.pixelsHigh) <= rep.pixelsWide / 10 else { return nil }
-        return Favicons.draw(source, side: 128)
+        if rep.pixelsWide >= 96 { return Favicons.draw(source, side: 128) }
+        return onTile(source, side: 128)
+    }
+
+    /// A small icon centred on a tile washed in its own colour.
+    nonisolated private static func onTile(_ source: NSImage, side: Int) -> CGImage? {
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        let wash = averageColour(source).map { $0.blended(withFraction: 0.82, of: .white) ?? .white } ?? .white
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        wash.setFill()
+        NSRect(x: 0, y: 0, width: side, height: side).fill()
+        let inner = CGFloat(side) * 0.56, inset = (CGFloat(side) - inner) / 2
+        source.draw(in: NSRect(x: inset, y: inset, width: inner, height: inner), from: .zero, operation: .sourceOver, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage
+    }
+
+    /// The icon's colour: the average of its solid pixels, nil when it has hardly any colour (grey).
+    nonisolated private static func averageColour(_ source: NSImage) -> NSColor? {
+        let side = 12
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        source.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        var r = 0.0, g = 0.0, b = 0.0, n = 0.0
+        for x in 0..<side { for y in 0..<side {
+            guard let c = rep.colorAt(x: x, y: y), c.alphaComponent > 0.6 else { continue }
+            r += c.redComponent; g += c.greenComponent; b += c.blueComponent; n += 1
+        } }
+        guard n > 0 else { return nil }
+        let colour = NSColor(deviceRed: r / n, green: g / n, blue: b / n, alpha: 1)
+        return colour.saturationComponent > 0.15 ? colour : nil
     }
 }

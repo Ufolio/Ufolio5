@@ -17,13 +17,16 @@ struct ForceFieldPane: View {
     @AppStorage(Prefs.scriptPolicy) private var scripts = ScriptPolicy.allow.rawValue
     /// Until it's first chosen, what's really in force: the older on/off setting's choice.
     @AppStorage(Prefs.fingerprintMode) private var fingerprint = (Prefs.bool(Prefs.fingerprintProtection) ? FingerprintLevel.strict : .off).rawValue
-    @AppStorage(Prefs.cookiePolicy) private var cookies = CookiePolicy.blockThirdParty.rawValue
+    /// Until it's first chosen, what's really in force: Privacy's cross-site tracking switch.
+    @AppStorage(Prefs.cookiePolicy) private var cookies = (Prefs.bool(Prefs.blockThirdPartyCookies) ? CookiePolicy.blockThirdParty : .allowAll).rawValue
+    @AppStorage(Prefs.javaScript) private var javaScript = true
     @AppStorage(Prefs.forgetOnClose) private var forget = false
     @AppStorage(Prefs.autoShredOnQuit) private var shredOnQuit = false
     @ObservedObject private var hidden = HiddenElements.shared
     @State private var kept: [String] = KeptSites.all().sorted()
     @AppStorage("hagezi.level") private var hagezi = "none"
-    @AppStorage("hagezi.popupAds") private var popupAds = true
+    // Off until chosen, as HaGeZi.isWanted reads it, so the switch shows what's in force.
+    @AppStorage("hagezi.popupAds") private var popupAds = false
     @State private var webAddress = ""
     @State private var askingAddress = false
 
@@ -54,6 +57,8 @@ struct ForceFieldPane: View {
                               symbol: "bell.slash.fill", color: .orange, isOn: $annoyances)
                 SettingToggle(title: "Block chat widgets", detail: "Hides the support-chat bubbles many sites show in the corner.",
                               symbol: "bubble.left.and.bubble.right.fill", color: .blue, isOn: $chatWidgets)
+            }
+            Section("Notices") {
                 SettingToggle(title: "Milestone notices", detail: "A notice in the corner when Force Field passes 1,000, 10,000 and more ads and trackers. Mute one to pause them for a day.",
                               symbol: "bell.badge.fill", color: .red, isOn: $milestoneNotices)
             }
@@ -73,7 +78,7 @@ struct ForceFieldPane: View {
             } header: {
                 Text("Extra block list")
             } footer: {
-                Text("Lists by HaGeZi, downloaded from GitHub and kept up to date every week. Bigger lists block more but take a little longer to set up.")
+                Text("Lists by HaGeZi, downloaded from GitHub. Bigger lists block more but take a little longer to set up.")
                     .foregroundStyle(.secondary)
             }
             Section {
@@ -84,6 +89,7 @@ struct ForceFieldPane: View {
                             Text("\(list.ruleCount.formatted()) rules").font(.callout).foregroundStyle(.secondary)
                         }
                     }
+                    .controlSize(.small)
                     .contextMenu { Button("Remove List", role: .destructive) { blocker.remove(list) } }
                 }
                 HStack {
@@ -95,7 +101,7 @@ struct ForceFieldPane: View {
                 if let status = blocker.status {
                     Text(status).font(.callout).foregroundStyle(blocker.statusIsError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                 }
-                SettingToggle(title: "Keep lists up to date", detail: "Refreshes lists added from the web once a week, quietly in the background.",
+                SettingToggle(title: "Keep lists up to date", detail: "Refreshes HaGeZi and other web lists once a week, in the background.",
                               symbol: "arrow.triangle.2.circlepath", color: .green, isOn: $keepUpdated)
             } header: {
                 Text("Your filter lists")
@@ -104,7 +110,11 @@ struct ForceFieldPane: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                Picker("Scripts", selection: $scripts) { ForEach(ScriptPolicy.allCases) { Text($0.label).tag($0.rawValue) } }
+                // With JavaScript off in Privacy & Security no script runs anywhere, so the picker says so.
+                Picker("Scripts", selection: javaScript ? $scripts : .constant(ScriptPolicy.blockAll.rawValue)) {
+                    ForEach(ScriptPolicy.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .disabled(!javaScript)
                 Picker("Fingerprinting protection", selection: $fingerprint) { ForEach(FingerprintLevel.allCases) { Text($0.label).tag($0.rawValue) } }
                 Picker("Cookies", selection: $cookies) { ForEach(CookiePolicy.allCases) { Text($0.label).tag($0.rawValue) } }
             } header: {
@@ -118,7 +128,7 @@ struct ForceFieldPane: View {
                               detail: "Clears a site’s cookies and data once you close its last tab, so you’re signed out next time.",
                               symbol: "xmark.bin.fill", color: .orange, isOn: $forget)
                 SettingToggle(title: "Shred all sites when Ufolio quits",
-                              detail: "Every site forgets you each time you quit, except the sites you keep.",
+                              detail: "Every site except the ones you keep forgets you when you quit, and Ufolio starts with a new window.",
                               symbol: "flame.fill", color: .red, isOn: $shredOnQuit)
                 ForEach(kept, id: \.self) { site in
                     LabeledContent(site) {
@@ -126,8 +136,7 @@ struct ForceFieldPane: View {
                             .buttonStyle(.link)
                     }
                 }
-                HStack {
-                    Spacer()
+                LabeledContent("Cookies and data saved by websites") {
                     Button("Shred Site Data…") { Shredder.confirmShredAll(in: NSApp.keyWindow) }
                 }
             } header: {
@@ -140,8 +149,7 @@ struct ForceFieldPane: View {
             }
             Section {
                 if hidden.sites.isEmpty {
-                    Text("Use View › Hide an Element… to hide a banner, a sticky video or anything else on a page, on every page of that site.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    EmptyNote("Use View › Hide an Element… to hide a banner, a sticky video or anything else on a page, on every page of that site.")
                 } else {
                     ForEach(hidden.sites.keys.sorted(), id: \.self) { site in
                         DisclosureGroup {
@@ -164,14 +172,14 @@ struct ForceFieldPane: View {
             }
         }
         .onAppear { kept = KeptSites.all().sorted() }
+        // A site kept or let go from its Force Field panel shows up here without reopening the pane.
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            let now = KeptSites.all().sorted()
+            if now != kept { kept = now }
+        }
         .alert("Add a filter list from the web", isPresented: $askingAddress) {
             TextField("https://…", text: $webAddress)
-            Button("Add") {
-                if let url = URL(string: webAddress.trimmingCharacters(in: .whitespaces)), url.scheme?.hasPrefix("http") == true {
-                    blocker.importFromWeb(url)
-                }
-                webAddress = ""
-            }
+            Button("Add") { addFromWeb(); webAddress = "" }
             Button("Cancel", role: .cancel) { webAddress = "" }
         } message: {
             Text("Paste the address of an Adblock Plus–style list or hosts file.")
@@ -183,6 +191,20 @@ struct ForceFieldPane: View {
     }
     private func color(_ mode: BlockingMode) -> Color {
         switch mode { case .standard: .purple; case .strict: .red; case .off: .gray }
+    }
+
+    /// An address typed without its scheme gets https://; anything that still isn't a web address
+    /// says so, rather than the button doing nothing.
+    private func addFromWeb() {
+        var text = webAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.contains("://") { text = "https://" + text }
+        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              let host = url.host, host.contains(".") || host == "localhost" else {
+            blocker.status = "That isn’t a web address. It should start with https://"
+            blocker.statusIsError = true
+            return
+        }
+        blocker.importFromWeb(url)
     }
 
     private func importFile() {

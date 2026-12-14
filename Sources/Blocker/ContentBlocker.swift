@@ -203,6 +203,20 @@ final class ContentBlocker: ObservableObject {
         configure(controller)
     }
 
+    /// Sites you chose to open over plain http, this run only: they have no secure version (an
+    /// upgraded load failed), and you said Visit Website. Without this the https upgrade turns
+    /// every visit back into the failing https one.
+    private var plainHTTPHosts: Set<String> = []
+
+    /// Lets `host` load over plain http until Ufolio quits, and sets its open tabs up again.
+    func allowPlainHTTP(_ host: String) {
+        let host = host.lowercased()
+        guard plainHTTPHosts.insert(host).inserted else { return }
+        reconfigure { $0?.lowercased() == host }
+    }
+
+    func allowsPlainHTTP(_ host: String?) -> Bool { host.map { plainHTTPHosts.contains($0.lowercased()) } ?? false }
+
     /// Called as a tab starts loading a page, so per-site shields apply to it.
     func update(_ controller: WKUserContentController, forHost host: String?) {
         let old = hostOf.object(forKey: controller) as String?
@@ -215,7 +229,8 @@ final class ContentBlocker: ObservableObject {
         // judges it: shields up, your defaults, https upgrades on, no YouTube script.
         func down(_ h: String?) -> Bool { h.map(isShieldsDown) ?? false }
         if down(old) != down(host) || shields.effective(for: old) != shields.effective(for: host)
-            || YouTubeAds.applies(to: old) != YouTubeAds.applies(to: host) {
+            || YouTubeAds.applies(to: old) != YouTubeAds.applies(to: host)
+            || allowsPlainHTTP(old) != allowsPlainHTTP(host) {
             configure(controller)
         }
     }
@@ -319,7 +334,8 @@ final class ContentBlocker: ObservableObject {
             }
         }
         // Secure connections are a privacy setting of their own, kept even when Hush Guard is off.
-        if Prefs.bool(Prefs.httpsUpgrade),
+        // …except on a site you chose to open over plain http (it has no secure version).
+        if Prefs.bool(Prefs.httpsUpgrade), !allowsPlainHTTP(hostOf.object(forKey: controller) as String?),
            let list = compiled[BuiltInRules.httpsUpgrade.identifier] { controller.add(list) }
         if Prefs.bool(Prefs.globalPrivacyControl) { controller.addUserScript(UserScripts.globalPrivacyControl) }
         if CleanLinks.deAMPEnabled { controller.addUserScript(CleanLinks.deAMPScript) }

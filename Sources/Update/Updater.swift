@@ -139,7 +139,9 @@ final class Updater: ObservableObject {
     @MainActor
     func check(userInitiated: Bool, fallingBack: Bool = false) async {
         switch state {
-        case .checking, .downloading, .ready: return
+        case .checking, .downloading: return
+        // A ready update whose files the Mac cleared from the temporary folder is looked for again.
+        case .ready: guard dropVanishedUpdate() else { return }
         default: break
         }
         state = .checking
@@ -345,7 +347,7 @@ final class Updater: ObservableObject {
         var detail: String {
             switch self {
             case .stable: return "Finished releases only. Recommended for everyday browsing."
-            case .beta: return "New versions early, before everyone else. They may have rough edges, and if one won’t start, Ufolio offers to go back."
+            case .beta: return "New versions early. If one won’t start, Ufolio offers to go back."
             }
         }
     }
@@ -470,6 +472,11 @@ final class Updater: ObservableObject {
     /// Installs the downloaded version and reopens Hush.
     func restartToUpdate() {
         guard pending != nil else { return }
+        // Its files were cleared from the temporary folder while it waited: fetch it again.
+        if dropVanishedUpdate() {
+            Task { @MainActor in await Updater.shared.check(userInitiated: true) }
+            return
+        }
         // The installer starts only once Ufolio is really quitting (installOnQuit): started
         // here, a cancelled quit left it waiting to swap and reopen on some later quit.
         relaunchOnQuit = true
@@ -481,8 +488,22 @@ final class Updater: ObservableObject {
     private var relaunchOnQuit = false
 
     private func installOnQuit() {
-        guard pending != nil else { return }
+        guard pending != nil, !dropVanishedUpdate() else { return }
         launchSwap(relaunch: relaunchOnQuit)
+    }
+
+    /// Restart to Update is quitting Ufolio (so nothing should hold the quit up).
+    var isRestartingToUpdate: Bool { relaunchOnQuit }
+
+    /// macOS clears old files from the temporary folder, a downloaded update included. If that
+    /// happened, forgets it and goes back to idle so it's downloaded again. True if it was gone.
+    private func dropVanishedUpdate() -> Bool {
+        guard let pending, !FileManager.default.fileExists(atPath: pending.newApp.path) else { return false }
+        NSLog("Ufolio: the downloaded update \(pending.version) was cleared from the temporary folder; it will be downloaded again")
+        self.pending = nil
+        try? FileManager.default.removeItem(at: pending.workDir)
+        state = .idle
+        return true
     }
 
     private var currentBundle: URL { Bundle.main.bundleURL }
@@ -550,9 +571,15 @@ final class Updater: ObservableObject {
         rm -rf "$WORK"
         [ "$RELAUNCH" = "1" ] || exit 0
         # Reopened straight away: watch that the new version actually starts.
+        running() {
+          ps -axo comm= | { while IFS= read -r EXE; do
+            case "$EXE" in "$TARGET/Contents/MacOS/"*) exit 0 ;; esac
+          done; exit 1; }
+        }
         started() {
           sleep 3
-          for i in $(seq 1 17); do pgrep -f "$TARGET/Contents/MacOS/" >/dev/null || return 1; sleep 1; done
+          # Compared as plain text: pgrep -f read the path as a pattern, so ( ) + [ in it broke this.
+          for i in $(seq 1 17); do running || return 1; sleep 1; done
           return 0
         }
         open "$TARGET"

@@ -28,7 +28,6 @@ extension BrowserWindowController {
         orbitModel.onSelectOrbit = { [weak self] in self?.switchOrbit(to: $0) }
         orbitModel.onNewOrbit = { [weak self] in self?.newOrbit(nil) }
         orbitModel.menuForOrbit = { [weak self] in self?.orbitMenu($0) }
-        sidebar.setOrbits(orbitModel)
         sidebar.onSwipeOrbit = { [weak self] offset in   // silent with one Orbit (no beep for a stray swipe)
             guard let self, orbitStore.inUse else { return }
             switchOrbit(to: orbitStore.neighbour(of: currentOrbit, offset: offset))

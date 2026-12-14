@@ -141,7 +141,8 @@ final class ExtensionStore: ObservableObject {
                 throw ExtensionError("The Chrome Web Store didn’t provide this extension.")
             }
             guard data.count < 200_000_000 else { throw ExtensionError("This extension is too large to add.") }
-            let zip = try Self.zipData(fromCRX: data)
+            // Off the main thread: an extension can be tens of megabytes.
+            let zip = try await Task.detached(priority: .userInitiated) { try Self.zipData(fromCRX: data) }.value
             let staging = try await Self.unpack(zip: zip)
             // Always link to the store page itself, never to whatever text was pasted.
             await finishInstall(from: staging, id: id, source: "https://chromewebstore.google.com/detail/\(id)")
@@ -221,7 +222,9 @@ final class ExtensionStore: ObservableObject {
             return
         }
         do {
-            try FolderSafety.check(staging)
+            // The files are checked, copied and swapped in off the main thread, so a large
+            // extension never stalls the windows.
+            try await Task.detached(priority: .userInitiated) { try FolderSafety.check(staging) }.value
             let ext = try await WKWebExtension(resourceBaseURL: staging)
             let name = ext.displayName ?? "Extension"
             guard await ExtensionManager.shared.confirmInstall(ext, name: name) else {
@@ -241,16 +244,18 @@ final class ExtensionStore: ObservableObject {
             // The new files are copied in beside the old ones first: if that fails, the old copy
             // is still there and still works (it used to be deleted first, leaving it broken).
             let incoming = folder.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.copyItem(at: staging, to: incoming)
+            try await Task.detached(priority: .userInitiated) { try FileManager.default.copyItem(at: staging, to: incoming) }.value
             // Updating one that's running: stop the old copy first (it used to keep running from
             // files that had just been deleted, and broke until Ufolio restarted).
             ExtensionManager.shared.unload(id)
             do {
-                if FileManager.default.fileExists(atPath: destination.path) {
-                    _ = try FileManager.default.replaceItemAt(destination, withItemAt: incoming)
-                } else {
-                    try FileManager.default.moveItem(at: incoming, to: destination)
-                }
+                try await Task.detached(priority: .userInitiated) {
+                    if FileManager.default.fileExists(atPath: destination.path) {
+                        _ = try FileManager.default.replaceItemAt(destination, withItemAt: incoming)
+                    } else {
+                        try FileManager.default.moveItem(at: incoming, to: destination)
+                    }
+                }.value
             } catch {
                 try? FileManager.default.removeItem(at: incoming)
                 if let previous, installed[previous].enabled { await ExtensionManager.shared.load(installed[previous]) }
@@ -267,12 +272,14 @@ final class ExtensionStore: ObservableObject {
 
     /// Chrome extensions come as .crx: a small signed header followed by an ordinary zip.
     static func zipData(fromCRX data: Data) throws -> Data {
-        let bytes = [UInt8](data)
+        // Read in place (no copy of the whole download), counted from the start of the data.
+        let bytes = data[...], base = data.startIndex
+        func byte(_ offset: Int) -> UInt8 { bytes[base + offset] }
         func le32(_ offset: Int) -> Int {
-            Int(bytes[offset]) | Int(bytes[offset + 1]) << 8 | Int(bytes[offset + 2]) << 16 | Int(bytes[offset + 3]) << 24
+            Int(byte(offset)) | Int(byte(offset + 1)) << 8 | Int(byte(offset + 2)) << 16 | Int(byte(offset + 3)) << 24
         }
-        if bytes.count > 4, bytes[0] == 0x50, bytes[1] == 0x4B { return data } // already a zip
-        guard bytes.count > 16, bytes[0] == 0x43, bytes[1] == 0x72, bytes[2] == 0x32, bytes[3] == 0x34 else { // "Cr24"
+        if bytes.count > 4, byte(0) == 0x50, byte(1) == 0x4B { return data } // already a zip
+        guard bytes.count > 16, byte(0) == 0x43, byte(1) == 0x72, byte(2) == 0x32, byte(3) == 0x34 else { // "Cr24"
             throw ExtensionError("The download wasn’t a Chrome extension.")
         }
         let start: Int
@@ -281,8 +288,8 @@ final class ExtensionStore: ObservableObject {
         case 2: start = 16 + le32(8) + le32(12)
         default: throw ExtensionError("This extension uses a format Ufolio doesn’t recognise.")
         }
-        guard start < bytes.count else { throw ExtensionError("The extension download was damaged.") }
-        return data.subdata(in: start..<data.count)
+        guard start >= 0, start < bytes.count else { throw ExtensionError("The extension download was damaged.") }
+        return Data(data[(base + start)...])
     }
 
     private static func unpack(zip: Data) async throws -> URL {

@@ -56,3 +56,16 @@ private func matches(_ pattern: String, in text: String, multiline: Bool = false
         Range($0.range(at: 1), in: text).map { String(text[$0]) }
     }
 }
+
+func registerNoticeWordingTests() {
+    test("notices keep their own wording until PushQuick sends new wording with the same names") {
+        let headStart = Notice.headStart(URL(string: "https://www.wikipedia.org")!, name: "Wikipedia", often: true)
+        expect(headStart.title == "Head Start", "built-in title")
+        expect(headStart.detail == "Wikipedia is ready to go. Ufolio preloaded it because you visit it often. Mute or turn off anytime.", "built-in line, site filled in")
+        expect(Notice.headStart(URL(string: "https://bbc.co.uk")!, name: "BBC", often: false).detail.contains("before you clicked"), "not a regular site")
+        expect(Notice.milestone(10_000).title == "10,000 ads abducted", "milestone count filled in")
+        expect(Notice.update(version: "5.1").title == "Ufolio 5.1 is ready to install", "update version filled in")
+        expect(Notice.extensionOffer("abc", name: "").title == "Add this extension to Ufolio?", "unnamed offer")
+        expect(Notice.extensionDone("abc", added: false, failed: true, status: nil).title == "Couldn’t add it", "failed")
+    }
+}

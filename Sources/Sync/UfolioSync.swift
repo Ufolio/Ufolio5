@@ -235,10 +235,9 @@ final class UfolioSync: ObservableObject {
             running = false
             if again { again = false; syncSoon(after: 1) }
         }
-        // History removals and restorations taken from this Mac: handed back unless this round
-        // writes them, so a round that stops part-way (or a quit) never loses them.
+        // History removals and restorations read from this Mac: they stay saved here until this
+        // round has written them, so a round that stops part-way (or a quit) never loses them.
         var taken: (removals: [String: Date], restorations: [String: Date]) = ([:], [:])
-        var written = false
         func take() -> Here {
             let here = takeHere()
             if let history = here.history {
@@ -247,25 +246,32 @@ final class UfolioSync: ObservableObject {
             }
             return here
         }
-        defer {
-            if !written, !taken.removals.isEmpty || !taken.restorations.isEmpty {
-                HistoryStore.shared.giveBack(removals: taken.removals, restorations: taken.restorations)
-            }
-        }
         do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let key: SymmetricKey
-            switch SyncLock.state(in: folder) {
-            case .ready(let k): key = k
+            let me = deviceID
+            let known = others.mapValues(\.date)
+            // iCloud Drive is only touched off the main thread: the folder, the pairing file, then
+            // the other Macs' files. (SyncLock's wait before a first pairing is only kept here, and
+            // rounds never overlap, so it's never read and written at once.)
+            typealias Found = (lock: SyncLock.State, macs: [Date], read: (changed: [String: (date: Date, file: SyncFile)], present: Set<String>)?)
+            let found = try await Task.detached(priority: .utility) { () throws -> Found in
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let lock = SyncLock.state(in: folder)
+                switch lock {
+                case .ready(let key): return (lock, [], Self.readOthers(in: folder, except: me, known: known, key: key))
+                case .needsCode: return (lock, SyncLock.macs(in: folder, except: me), nil)
+                case .waiting: return (lock, [], nil)
+                }
+            }.value
+            guard round == generation, isOn else { return }   // turned off or started over meanwhile
+            switch found.lock {
+            case .ready: break
             case .needsCode:
-                macsInCloud = SyncLock.macs(in: folder, except: deviceID)
+                macsInCloud = found.macs
                 status = .needsCode
                 return
             case .waiting: syncSoon(after: 5); return
             }
-            let me = deviceID
-            let known = others.mapValues(\.date)
-            let read = await Task.detached(priority: .utility) { Self.readOthers(in: folder, except: me, known: known, key: key) }.value
+            guard case .ready(let key) = found.lock, let read = found.read else { return }
             for (id, entry) in read.changed { others[id] = entry }
             for id in others.keys where !read.present.contains(id) { others[id] = nil }
             let tabsNow = syncs(.tabs) ? openTabs() : nil
@@ -308,7 +314,7 @@ final class UfolioSync: ObservableObject {
             }.value
             guard round == generation, isOn else { return }
             try await writeMine(to: folder, key: key)
-            written = true
+            HistoryStore.shared.forgetSent(removals: taken.removals, restorations: taken.restorations)
             guard round == generation, isOn else { return }
             finishRound()
         } catch {
@@ -439,7 +445,7 @@ final class UfolioSync: ObservableObject {
         let marks = BookmarkStore.shared
         return Here(bookmarks: syncs(.bookmarks) && marks.isUsable ? marks.items : nil,
                     history: syncs(.history) && store.isLoaded
-                        ? .init(entries: store.entries, removals: store.takeRemovals(), restorations: store.takeRestorations(), clearedAt: store.clearedAt)
+                        ? .init(entries: store.entries, removals: store.removals, restorations: store.restorations, clearedAt: store.clearedAt)
                         : nil)
     }
 

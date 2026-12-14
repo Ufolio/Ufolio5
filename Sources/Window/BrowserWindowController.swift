@@ -77,6 +77,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Tabs closed in this window can come back (⌘⇧T): the profile's list, or in Private Browsing
     /// one kept in memory for this window alone, gone when it closes (as Safari's).
     private lazy var closedTabs: RecentlyClosed = isPrivate ? RecentlyClosed(file: nil) : space.recentlyClosed
+    /// The tabs you closed, latest first (History › Recently Closed).
+    var recentlyClosedTabs: [RecentlyClosed.Tab] { closedTabs.tabs }
     weak var profileItem: NSToolbarItem?
     var profileSignature = ""
     /// The profile's Orbits (a private window keeps a single one of its own, in memory).
@@ -135,6 +137,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var floatingTab: TabID?
     /// Sites you chose to open over plain HTTP, or despite a look-alike warning (this run).
     var allowedThisRun: Set<String> = []
+    /// Each tab's page asked for over plain http that Force Field is upgrading to https: if the
+    /// secure one won't open, the plain one is offered instead (Safari's fallback).
+    private var upgrading: [ObjectIdentifier: URL] = [:]
     var backForward: NSToolbarItemGroup?
     private var observations: [TabID: [NSKeyValueObservation]] = [:]
     var blockCounts: [TabID: PageBlockCount] = [:]
@@ -362,7 +367,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func webView(for id: TabID) -> WKWebView? { container.webView(for: id) }
     /// A tab's page closes (or sleeps): nothing about it is kept.
     private func removeWebView(_ id: TabID) {
-        if let webView = container.webView(for: id) { PageError.forget(webView); DialogGuard.forget(webView); DownloadGate.forget(webView) }
+        if let webView = container.webView(for: id) { PageError.forget(webView); DialogGuard.forget(webView); DownloadGate.forget(webView); WebsiteColorPainter.forget(webView) }
         container.remove(id)
     }
     var selectedWebView: WKWebView? { tabs.selectedID.flatMap(webView(for:)) }
@@ -436,6 +441,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         tabs.update(id) { $0.isSuspended = false }
     }
+
+    /// An extension's tabs.update or tabs.reload on a sleeping tab: it wakes where it is, without
+    /// taking you to it.
+    func wakeInBackground(_ id: TabID) { wake(id); reloadTabBar() }
 
     func closeTab(_ id: TabID) { closeTabs([id]) }
 
@@ -545,6 +554,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // real CPU with hundreds of tabs and a chat site changing its title every few seconds).
         if after != nil { refreshTabUI(id) }
         if id == tabs.selectedID { refreshChrome() }
+        offerExtension(on: webView)   // at once, not once the store's page has loaded
         ExtensionEvents.tabChanged(id, in: self)
     }
 
@@ -613,6 +623,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard new != layout else { return }
         layout = new
         let vertical = new == .side
+        if vertical { sidebar.setOrbits(orbitModel) }   // made only for tabs down the side, where they show
         // The sidebar's field is narrower: a shorter prompt, so it's never cut off.
         addressField.placeholderString = switch (isPrivate, vertical) {
         case (false, false): "Search or enter website name"
@@ -749,7 +760,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var openedByPage: Set<TabID> = []
     /// Sites you've let download more than one file, while this window is open.
     var downloadSites: Set<String> = []
-    private var lastStartPageHeadStart = Date.distantPast
+    /// The last start-page Head Start, in any window (a window opening was working it out again).
+    private static var lastStartPageHeadStart = Date.distantPast
     /// The site Head Start loaded for the start page, and why.
     private var startPagePick: HeadStartPicks.Pick?
     /// Testing only: see showForceFieldForReview.
@@ -778,11 +790,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// while the start page waits), and a few seconds later the next three are fetched into the
     /// cache one at a time, each let go once loaded, so at most two extra pages are ever in memory.
     /// At most every ten minutes, only on a fast unmetered connection, never in Low Power Mode.
+    /// Worked out once the start page is on screen, so it never holds up a new window or tab.
     private func headStartOnStartPage() {
-        guard HeadStart.enabled, Date().timeIntervalSince(lastStartPageHeadStart) > 600 else { return }
+        guard HeadStart.enabled, Date().timeIntervalSince(Self.lastStartPageHeadStart) > 600 else { return }
+        Self.lastStartPageHeadStart = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, self.startPage?.model.isShown == true else { return }
+            self.headStartOnStartPageNow()
+        }
+    }
+
+    private func headStartOnStartPageNow() {
         let picks = HeadStartPicks.likely(space: space)
         guard let top = picks.first else { return }
-        lastStartPageHeadStart = Date()
         // Said only once you open it (PageNotice), not while it waits: then it's news, not an advert.
         startPagePick = top
         HeadStartPicks.onFastConnection { [weak self] in
@@ -831,43 +851,48 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         showMilestone(milestone)
     }
 
+    /// The extension last offered (so the store's page changing its address doesn't offer it over
+    /// again), the tab's title when it was (the page before's, until the store's page names it),
+    /// and whether the notice has its name yet.
+    private var offeredExtension: (id: String, staleTitle: String?, named: Bool)?
+
     /// An extension's page in the Chrome Web Store (its own "Add to Chrome" button doesn't work
     /// outside Chrome): a notice offers to add it to Ufolio there and then.
     private func offerExtension(on webView: WKWebView) {
         guard ExtensionStore.isSupported, !isPrivate, let id = tabID(of: webView), id == tabs.selectedID, let url = webView.url,
               let extensionID = WebStoreLink.pageID(url),
               !ExtensionStore.shared.installed.contains(where: { $0.id == extensionID }) else { return }
-        let name = (webView.title ?? "").replacingOccurrences(of: " - Chrome Web Store", with: "")
-        let title = name.isEmpty ? "Add this extension to Ufolio?" : "Add “\(name)” to Ufolio?"
-        notices.show(Notice(id: "extension:\(extensionID)", kind: .extensionStore(extensionID), title: title,
-                            detail: "Chrome extensions work in Ufolio. Manage them any time in Settings › Extensions."),
-                     buttons: [NoticeButton(title: "Add to Ufolio", prominent: true) { [weak self] in
+        // The name, once the title is this page's own (not the page before's, nor the store's).
+        var name = (webView.title ?? "").replacingOccurrences(of: " - Chrome Web Store", with: "")
+        if name == "Chrome Web Store" { name = "" }
+        if let offered = offeredExtension, offered.id == extensionID {
+            // Offered already: shown again only to give it its name, the moment the page has it.
+            guard !offered.named, !name.isEmpty, webView.title != offered.staleTitle else { return }
+            offeredExtension?.named = true
+        } else {
+            offeredExtension = (extensionID, webView.title, false)
+            name = ""
+        }
+        notices.show(.extensionOffer(extensionID, name: name),
+                     buttons: [NoticeButton(title: NoticeWords.addToUfolio, prominent: true) { [weak self] in
                          Task { @MainActor in
                              let store = ExtensionStore.shared
                              // Another extension is being added (in Settings): this one waits its turn.
                              guard !store.isWorking else {
-                                 self?.notices.show(Notice(id: "extension-busy:\(extensionID)", kind: .extensionStore(extensionID),
-                                                           title: "Another extension is being added",
-                                                           detail: "Try again in a moment, once it’s done."))
+                                 self?.notices.show(.extensionBusy(extensionID))
                                  return
                              }
                              await store.install(fromWebStore: url.absoluteString)
                              let added = store.installed.contains { $0.id == extensionID }
-                             // Not added because you said no to its permissions: not a failure.
-                             let title = added ? "Added to Ufolio" : store.statusIsError ? "Couldn’t add it" : "Not added"
-                             self?.notices.show(Notice(id: "extension-done:\(extensionID)", kind: .extensionStore(extensionID),
-                                                       title: title,
-                                                       detail: store.status ?? (added ? "It’s ready in the toolbar." : "Try again from Settings › Extensions.")))
+                             self?.notices.show(.extensionDone(extensionID, added: added, failed: store.statusIsError, status: store.status))
                          }
-                     }],
-                     stays: 30)   // long enough to read the store's page first
+                     }])
     }
 
     private func showMilestone(_ milestone: Int) {
-        let message = AbductionMilestones.message(milestone)
-        notices.show(Notice(id: "milestone:\(milestone)", kind: .milestone(milestone), title: message.title, detail: message.detail),
-                     buttons: [NoticeButton(title: "Mute", help: "No milestone notices for a day") { AbductionMilestones.mute() },
-                               NoticeButton(title: "Turn Off", help: "Turn milestone notices back on in Settings › Force Field") { AbductionMilestones.turnOff() }])
+        notices.show(.milestone(milestone),
+                     buttons: [NoticeButton(title: NoticeWords.mute, help: NoticeWords.milestoneMuteHelp) { AbductionMilestones.mute() },
+                               NoticeButton(title: NoticeWords.turnOff, help: NoticeWords.milestoneTurnOffHelp) { AbductionMilestones.turnOff() }])
     }
 
     /// An update downloaded and ready: a standing notice in every window until it's dismissed in
@@ -882,13 +907,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 guard let self else { return }
                 guard let version else { self.notices.clearStanding(); return }
                 self.notices.show(.update(version: version),
-                                  buttons: [NoticeButton(title: "Restart to Update", prominent: true) { board.install() }],
+                                  buttons: [NoticeButton(title: NoticeWords.restartToUpdate, prominent: true) { board.install() }],
                                   standing: true, onDismiss: { board.dismissUpdate() })
             }
         board.showSampleIfAsked()
         // Testing only: UFOLIO_NOTICE_TEST=headStart or milestone shows that notice as it really looks.
         switch TestHooks.value("UFOLIO_NOTICE_TEST") {
-        case "headStart"?: if let url = URL(string: "https://www.wikipedia.org") { showHeadStart(url, name: "Wikipedia") }
+        case "headStart"?: if let url = URL(string: "https://www.wikipedia.org") { showHeadStart(url, name: "Wikipedia", often: true) }
         case "milestone"?: showMilestone(10_000)
         case "forceField"?: showForceFieldForReview()
         default: break
@@ -917,29 +942,31 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         reviewPanel = panel
     }
 
-    /// A page Head Start loaded ahead (the start page's pick, or a Favourite you rested on) just
-    /// opened in an instant: said so, but only for a site you visit often, so the notice is true.
+    /// The last Head Start notice, in any window.
+    private static var lastHeadStartNotice = Date.distantPast
+
+    /// A page Head Start loaded ahead (the start page's pick, a Favourite or suggestion you rested
+    /// on) was just opened: said so, as Ufolio2 did, each time one is used, at most every ten
+    /// minutes, never for a site you've muted.
     private func announceHeadStart(_ url: URL) {
         let host = TileIcons.host(url)
         let pick = startPagePick.flatMap { PageRules.same(url, $0.url) || TileIcons.host($0.url) == host ? $0 : nil }
         startPagePick = nil
-        guard pick?.frequent ?? HeadStartPicks.visitedOften(url, space: space),
-              Prefs.bool(Prefs.headStartNotices), HeadStartNotices.recordOpen(host) else { return }
+        guard Prefs.bool(Prefs.headStartNotices), !HeadStartNotices.isMuted(host),
+              Date().timeIntervalSince(Self.lastHeadStartNotice) > 600 else { return }
+        Self.lastHeadStartNotice = Date()
         let favourite = space.bookmarks.favourites.first { TileIcons.host($0.url) == host }?.title
         let name = [pick?.title, favourite].compactMap { $0 }.first { !$0.isEmpty } ?? host
-        showHeadStart(url, name: name)
+        showHeadStart(url, name: name, often: pick?.frequent ?? HeadStartPicks.visitedOften(url, space: space))
     }
 
-    private func showHeadStart(_ url: URL, name: String) {
+    private func showHeadStart(_ url: URL, name: String, often: Bool) {
         let host = TileIcons.host(url)
-        notices.show(Notice(
-            id: "headStart:\(url.absoluteString)", kind: .headStart(url),
-            title: "Head Start",
-            detail: "\(name) has been preloaded for speed, since you visit this site often."),
-            buttons: [NoticeButton(title: "Mute", help: "No more Head Start notices for \(host)") { HeadStartNotices.mute(host) },
-                      NoticeButton(title: "Turn Off", help: "Turn Head Start notices back on in Settings › Performance") {
-                          UserDefaults.standard.set(false, forKey: Prefs.headStartNotices)
-                      }])
+        notices.show(.headStart(url, name: name, often: often),
+                     buttons: [NoticeButton(title: NoticeWords.mute, help: NoticeWords.headStartMuteHelp(host)) { HeadStartNotices.mute(host) },
+                               NoticeButton(title: NoticeWords.turnOff, help: NoticeWords.headStartTurnOffHelp) {
+                                   UserDefaults.standard.set(false, forKey: Prefs.headStartNotices)
+                               }])
     }
 
     /// A search typed in the address field: a site's own (Quick Website Search, "wikipedia mac"),
@@ -1024,6 +1051,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard let url = AddressInput.resolve(text, search: searchURL(for:)) else { return }
         // Head Start already loaded it: it takes the place of an empty tab. A tab showing a page
         // loads it itself (so Back still works), from the cache Head Start just filled.
+        let loadedAhead = headStart.holds(url)
         let ready = (selectedWebView?.url == nil || selectedWebView?.backForwardList.currentItem == nil) ? headStart.take(url) : nil
         if ready == nil { headStart.discard() }
         if let id = tabs.selectedID, let ready {
@@ -1033,6 +1061,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         } else if let webView = selectedWebView {
             webView.load(URLRequest(url: url))
             window?.makeFirstResponder(webView)
+            if loadedAhead { announceHeadStart(url) }   // it comes from what Head Start just loaded
         } else {
             openTab(url, select: true)
         }
@@ -1044,8 +1073,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // The page it replaces goes, and so does all that was kept about it (a later page at the
         // same address mustn't inherit its silenced dialogs or error state).
         if let old = container.webView(for: id) {
-            lastCleaned[ObjectIdentifier(old)] = nil
-            PageError.forget(old); DialogGuard.forget(old); DownloadGate.forget(old)
+            lastCleaned[ObjectIdentifier(old)] = nil; upgrading[ObjectIdentifier(old)] = nil
+            PageError.forget(old); DialogGuard.forget(old); DownloadGate.forget(old); WebsiteColorPainter.forget(old)
         }
         container.replace(id, with: webView)
         attach(webView, for: id)
@@ -1249,7 +1278,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func forgetWebView(_ id: TabID) {
         denyPendingPermissions(tab: id)   // it closed or went to sleep: the page that asked is gone
         observations[id] = nil; audioWatchers[id] = nil
-        if let webView = container.webView(for: id) { lastCleaned[ObjectIdentifier(webView)] = nil }
+        if let webView = container.webView(for: id) { lastCleaned[ObjectIdentifier(webView)] = nil; upgrading[ObjectIdentifier(webView)] = nil }
         removeWebView(id)
         updateCapture(id)   // the page is gone, so is its camera: no red mark left behind
     }
@@ -1296,6 +1325,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        MenuFiller.shared.windowClosed(savedWindow)   // History › Reopen Last Closed Window
         denyAllPendingPermissions()   // WebKit must hear back about every request, even as the window goes
         if let privateStore { DownloadCenter.shared.closing(private: privateStore) }   // a private window's list goes with it
         sleepTimer?.invalidate()
@@ -1311,10 +1341,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         sidebarWidthSave?.invalidate()
         observations.removeAll(); audioWatchers.removeAll()
-        extensionTabs.removeAll(); blockCounts.removeAll(); lastCleaned.removeAll()
+        blockCounts.removeAll(); lastCleaned.removeAll(); upgrading.removeAll()
         suggestions.hide()
         headStart.discard()
-        ExtensionEvents.windowClosed(self)
+        ExtensionEvents.windowClosed(self)   // before its tabs go, so extensions hear of the real ones
+        extensionTabs.removeAll()
         for tab in tabs.tabs { removeWebView(tab.id) }
         onClose(self)
         DispatchQueue.main.async { ForgetOnClose.noteChange() }   // a closed window's sites are closed too
@@ -1367,7 +1398,33 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// showing gets its own site's Force Field rules back.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         restoreShields(webView)
+        if fallBackToHTTP(webView, after: error) { return }
         PageError.show(error, in: webView)   // rather than a blank page with nothing to say why
+    }
+
+    /// An upgraded page whose secure version won't open: the plain one, as Safari does, once you've
+    /// said so if you're warned before HTTP (Settings › Privacy). True when it's handled.
+    private func fallBackToHTTP(_ webView: WKWebView, after error: any Error) -> Bool {
+        guard let plain = upgrading.removeValue(forKey: ObjectIdentifier(webView)), let host = plain.host else { return false }
+        let nsError = error as NSError
+        let failing = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        let noSecureSite: Set<Int> = [NSURLErrorCannotConnectToHost, NSURLErrorSecureConnectionFailed, NSURLErrorNetworkConnectionLost,
+                                      NSURLErrorTimedOut, NSURLErrorServerCertificateUntrusted, NSURLErrorServerCertificateHasBadDate,
+                                      NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
+                                      NSURLErrorClientCertificateRejected]
+        guard nsError.domain == NSURLErrorDomain, noSecureSite.contains(nsError.code),
+              failing == nil || (failing?.scheme == "https" && failing?.host?.lowercased() == host.lowercased()) else { return false }
+        let site = Domains.site(host)
+        if Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site) {
+            PageError.show(error, in: webView)   // behind the question, so Go Back never leaves a blank tab
+            warn(webView, url: plain, site: site, title: Live.text("warning.http.title", "This website isn’t secure"),
+                 detail: Live.text("warning.http.detail", "\(host) doesn’t use an encrypted connection, so others on your network could see or change what you send it.", ["site": host]),
+                 remember: { ContentBlocker.shared.allowPlainHTTP(host) })
+        } else {
+            ContentBlocker.shared.allowPlainHTTP(host)   // first, or the plain load is upgraded again
+            webView.load(URLRequest(url: plain))
+        }
+        return true
     }
 
     private func restoreShields(_ webView: WKWebView) {
@@ -1433,9 +1490,12 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                      remember: { Lookalike.allow(site) })
                 return
             }
-            // Upgraded to https by Force Field (WebKit opens the plain page itself if the site has no secure one).
-            let upgraded = Prefs.bool(Prefs.httpsUpgrade)
-            if scheme == "http", !upgraded, Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site), !AddressInput.isLocal(url.host ?? "") {
+            // Upgraded to https by Force Field: if the secure page won't open, fallBackToHTTP offers
+            // the plain one (and warns first then, rather than here).
+            let local = AddressInput.isLocal(url.host ?? "")
+            let upgraded = Prefs.bool(Prefs.httpsUpgrade) && !ContentBlocker.shared.allowsPlainHTTP(url.host) && !local
+            if scheme == "http", upgraded { upgrading[ObjectIdentifier(webView)] = url } else { upgrading[ObjectIdentifier(webView)] = nil }
+            if scheme == "http", !upgraded, !local, Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site) {
                 decisionHandler(.cancel, preferences)
                 let host = url.host ?? site
                 warn(webView, url: url, site: site, title: Live.text("warning.http.title", "This website isn’t secure"),
@@ -1478,6 +1538,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// A page arrived: it goes in History, its title following once the page has one (the title
     /// here is still the last page's).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        upgrading[ObjectIdentifier(webView)] = nil   // the secure page opened
         applySiteZoom(webView)
         let failed = PageError.committed(webView)   // "can't open this page": not a visit
         DownloadGate.arrived(webView)
@@ -1492,7 +1553,6 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
-        offerExtension(on: webView)
         // A page titled as the one before never changes the title, so History hears it here.
         if !isPrivate, let url = webView.url, let title = webView.title { space.history.updateTitle(url, title: title) }
         if let id = tabID(of: webView), id == tabs.selectedID, (blockCounts[id]?.count ?? 0) > 0 { celebrateBlocking() }

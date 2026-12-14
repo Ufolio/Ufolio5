@@ -4,8 +4,10 @@ import SwiftUI
 // MARK: Delivering them
 
 /// A window's notices, all delivered the same way: one card in the bottom-right corner, clear of
-/// the window's edges. A passing notice stays 10 seconds (held while the pointer is on it); a
-/// standing one (an update) stays until it's dismissed or acted on, and passing ones show over it.
+/// the window's edges. A passing notice stays as long as it takes to read, counting only the
+/// time you could be reading it: the count stops while the pointer is on it, while the window
+/// isn't the one in front, and while you're away from the Mac, and you always get a few seconds
+/// more when you come back. A standing one (an update) stays until it's dismissed or acted on, and passing ones show over it.
 /// The card's view exists only while something is shown, and is only as big as the card, so the
 /// page stays clickable all round it.
 @MainActor
@@ -17,24 +19,59 @@ final class WindowNotices {
             let onDismiss: () -> Void
         }
         @Published var shown: Entry?
+        /// Goes up each time the card arrives from nothing: while anything is shown it's one card,
+        /// whose words change, rather than one card leaving as another arrives on top of it.
+        @Published var arrival = 0
+        /// Goes up when the card on screen gets news (another notice, or the same one again): it
+        /// bumps, so you notice without a second card.
+        @Published var bump = 0
     }
 
-    nonisolated static let shownFor: TimeInterval = 10
     private weak var container: NSView?
-    private var host: NSView?
-    private var hide: DispatchWorkItem?
+    private var host: NoticeHost<AnyView>?
+    /// The card is gliding away: it no longer takes clicks, and a new notice brings it straight back.
+    private var leaving = false
+    /// The passing notice's time left on screen, counted down only while it can be read.
+    private var remaining: TimeInterval = 0
+    private var countdown: Timer?
+    private var lastTick = Date()
+    private var hovering = false
+    private var wasReadable = true
     private let model = Model()
     private var standing: Model.Entry?
     private var passing: Model.Entry?
 
-    init(in container: NSView) { self.container = container }
+    init(in container: NSView) {
+        self.container = container
+        if TestHooks.value("UFOLIO_NOTICE_TEST") == "tour" { tour() }
+    }
+
+    /// Testing only (UFOLIO_NOTICE_TEST=tour): a notice pops in, another takes its place (the card
+    /// bumps and its words change), then the same one again (a bump alone), then it goes.
+    private func tour() {
+        guard let site = URL(string: "https://www.wikipedia.org") else { return }
+        let first = Notice(id: "tour:headStart", kind: .headStart(site), title: "Wikipedia is ready to go",
+                           detail: "Ufolio preloaded it because you visit it often. Mute or turn off anytime.")
+        let second = Notice(id: "tour:milestone", kind: .milestone(10_000), title: "10,000 ads and trackers blocked",
+                            detail: "Force Field has kept them all away.")
+        let steps: [(TimeInterval, @MainActor @Sendable () -> Void)] = [
+            (2, { [weak self] in self?.show(first, buttons: [NoticeButton(title: "Mute") {}, NoticeButton(title: "Turn Off") {}]) }),
+            (6, { [weak self] in self?.show(second) }),
+            (9, { [weak self] in self?.show(second) }),
+        ]
+        for (delay, step) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: step) }
+    }
 
     /// Shows `notice` with its `buttons`. `onDismiss` runs if it's closed with its ×.
-    /// A passing notice stays `shownFor`, or `stays` if it asks for longer.
-    func show(_ notice: Notice, buttons: [NoticeButton] = [], standing isStanding: Bool = false, stays: TimeInterval = shownFor, onDismiss: @escaping () -> Void = {}) {
+    /// A passing notice stays as long as it takes to read, or `stays` if it asks for a time.
+    func show(_ notice: Notice, buttons: [NoticeButton] = [], standing isStanding: Bool = false, stays: TimeInterval? = nil, onDismiss: @escaping () -> Void = {}) {
         let entry = Model.Entry(notice: notice, buttons: buttons, onDismiss: onDismiss)
-        if isStanding { standing = entry } else { passing = entry; putAway(after: stays) }
-        present()
+        let again = !isStanding && model.shown?.notice.id == notice.id
+        if isStanding { standing = entry } else {
+            passing = entry
+            startCountdown(stays ?? notice.readingTime(buttons: buttons.count))
+        }
+        present(bump: again)
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: notice.title, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
@@ -47,48 +84,169 @@ final class WindowNotices {
 
     private func remove(_ id: String) {
         if standing?.notice.id == id { standing = nil }
-        if passing?.notice.id == id { passing = nil; hide?.cancel() }
+        if passing?.notice.id == id { passing = nil; stopCountdown() }
         present()
     }
 
-    /// The passing notice goes after `delay`; with the pointer on it, it waits.
-    private func putAway(after delay: TimeInterval) {
-        hide?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.passing = nil
-            self?.present()
+    // MARK: Smart timing
+
+    private func startCountdown(_ seconds: TimeInterval) {
+        remaining = seconds
+        lastTick = Date()
+        wasReadable = readable
+        guard countdown == nil else { return }
+        // Four times a second is plenty for a count in whole seconds, and costs nothing.
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                // The window closed with a notice up: stop, or it ticks for nothing all session.
+                guard let self else { timer.invalidate(); return }
+                self.tick()
+            }
         }
-        hide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        countdown = timer
     }
 
-    private func present() {
-        let entry = passing ?? standing
-        if entry != nil { attach() }
-        model.shown = entry
-        guard entry == nil else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in   // gone once it has slid away
-            guard let self, self.model.shown == nil else { return }
-            self.host?.removeFromSuperview()
-            self.host = nil
+    private func stopCountdown() {
+        countdown?.invalidate()
+        countdown = nil
+    }
+
+    private func tick() {
+        guard passing != nil else { stopCountdown(); return }
+        let now = Date()
+        let elapsed = now.timeIntervalSince(lastTick)
+        lastTick = now
+        let canRead = readable
+        if canRead {
+            // Back from elsewhere: a moment to find it before it goes.
+            if !wasReadable { remaining = max(remaining, 3) }
+            remaining -= elapsed
         }
+        wasReadable = canRead
+        guard remaining <= 0 else { return }
+        stopCountdown()
+        passing = nil
+        present()
+    }
+
+    /// The 10 seconds count down all the time, except while the pointer is on the notice:
+    /// you're reading it, so it waits.
+    private var readable: Bool { !hovering }
+
+    private func present(bump: Bool = false) {
+        let entry = passing ?? standing
+        let before = model.shown?.notice.id
+        if let entry {
+            attach()
+            let arriving = before == nil || leaving
+            if before == nil { model.arrival += 1 }
+            model.shown = entry
+            if !arriving, let before, bump || before != entry.notice.id { model.bump += 1 }
+            if arriving { arrive() }
+        } else if before != nil, !leaving {
+            leave()
+        }
+    }
+
+    // MARK: Motion
+
+    /// How far the card travels: from beyond the window's edge into its corner, as macOS's own
+    /// notifications do.
+    private var travel: CGFloat { 360 + Design.Space.l + Design.Space.s }
+
+    /// The card springs in from the edge and settles with a hint of give, like a notification on
+    /// iPhone. Core Animation runs it, not SwiftUI, so a page busy loading can't make it stutter.
+    private func arrive() {
+        guard let host, let layer = host.layer else { return }
+        leaving = false
+        container?.layoutSubtreeIfNeeded()   // laid out first, so its first frame is already the card
+        layer.removeAllAnimations()
+        if Motion.reduced {
+            layer.add(Self.fade(from: 0, to: 1, duration: 0.2), forKey: "noticeFade")
+            return
+        }
+        let slide = CASpringAnimation(keyPath: "transform.translation.x")
+        slide.mass = 1
+        slide.stiffness = 240
+        slide.damping = 24
+        slide.fromValue = travel
+        slide.toValue = 0
+        slide.isAdditive = true
+        slide.duration = slide.settlingDuration
+        layer.add(slide, forKey: "noticeSlide")
+        layer.add(Self.fade(from: 0, to: 1, duration: 0.18), forKey: "noticeFade")
+    }
+
+    /// The card glides back out the way it came, quicker than it arrived, then goes.
+    private func leave() {
+        guard let host, let layer = host.layer else { finishLeaving(); return }
+        leaving = true
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.finishLeaving() } }
+        layer.removeAllAnimations()
+        if Motion.reduced {
+            layer.add(Self.fade(from: 1, to: 0, duration: 0.2), forKey: "noticeFade")
+        } else {
+            let slide = CABasicAnimation(keyPath: "transform.translation.x")
+            slide.fromValue = 0
+            slide.toValue = travel
+            slide.isAdditive = true
+            slide.duration = 0.34
+            slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.85, 0.4)
+            slide.fillMode = .forwards
+            slide.isRemovedOnCompletion = false
+            layer.add(slide, forKey: "noticeSlide")
+            let fade = Self.fade(from: 1, to: 0, duration: 0.22)
+            fade.beginTime = CACurrentMediaTime() + 0.12
+            layer.add(fade, forKey: "noticeFade")
+        }
+        CATransaction.commit()
+    }
+
+    private func finishLeaving() {
+        guard leaving else { return }   // a new notice came while it left
+        leaving = false
+        model.shown = nil
+        host?.removeFromSuperview()
+        host = nil
+    }
+
+    private static func fade(from: Float, to: Float, duration: CFTimeInterval) -> CABasicAnimation {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = from
+        fade.toValue = to
+        fade.duration = duration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        fade.fillMode = .both
+        fade.isRemovedOnCompletion = false
+        return fade
     }
 
     private func attach() {
         guard let container else { return }
         if let host {
-            container.addSubview(host, positioned: .above, relativeTo: nil)   // above a page added since
+            // Above a page added since. Only when one was: moving a view out of the window and
+            // back restarts its animations, and the card's arrival stuttered.
+            if container.subviews.last !== host { container.addSubview(host, positioned: .above, relativeTo: nil) }
             return
         }
-        let view = NSHostingView(rootView: WindowNoticesView(
+        let view = NoticeHost(rootView: AnyView(WindowNoticesView(
             model: model,
+            onCardFrame: { [weak self] in self?.host?.cardFrame = $0 },
             onButton: { [weak self] notice, button in button.action(); self?.remove(notice.id) },
             onClose: { [weak self] entry in entry.onDismiss(); self?.remove(entry.notice.id) },
             onHover: { [weak self] inside in
-                guard let self, self.passing != nil else { return }
-                if inside { self.hide?.cancel() } else { self.putAway(after: 4) }
-            }).brandTint())
+                guard let self else { return }
+                self.hovering = inside
+                // Pointer off it: a few seconds more, so it doesn't vanish the moment you look away.
+                if !inside, self.passing != nil { self.remaining = max(self.remaining, 3) }
+            }).brandTint()))
+        view.isShowing = { [weak self] in self?.model.shown != nil && self?.leaving == false }
+        view.wantsLayer = true
         view.translatesAutoresizingMaskIntoConstraints = false
+        view.clipsToBounds = false   // the card glides in from beyond its own bounds
         container.addSubview(view)
         NSLayoutConstraint.activate([
             view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Design.Space.l),
@@ -99,42 +257,56 @@ final class WindowNotices {
     }
 }
 
+/// The notice's own view: a click anywhere on the card is the card's. SwiftUI lets a click through
+/// wherever it has nothing to tap (the words, the frosted glass), and the page behind got it.
+final class NoticeHost<Content: View>: NSHostingView<Content> {
+    var isShowing: () -> Bool = { false }
+    /// The card's own outline, in this view (the view is a little bigger than the card).
+    var cardFrame: CGRect = .zero
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isShowing() else { return nil }
+        if let hit = super.hitTest(point), hit !== self { return hit }   // a button, the close button included
+        return cardFrame.contains(convert(point, from: superview)) ? self : nil
+    }
+}
+
 private struct WindowNoticesView: View {
     @ObservedObject var model: WindowNotices.Model
+    let onCardFrame: (CGRect) -> Void
     let onButton: (Notice, NoticeButton) -> Void
     let onClose: (WindowNotices.Model.Entry) -> Void
     let onHover: (Bool) -> Void
-    private var still: Bool { Motion.reduced }
-
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             if let entry = model.shown {
-                NoticeCard(notice: entry.notice, buttons: entry.buttons,
+                NoticeCard(notice: entry.notice, buttons: entry.buttons, bump: model.bump,
                            onButton: { onButton(entry.notice, $0) }, onClose: { onClose(entry) })
                     .onHover(perform: onHover)
-                    .id(entry.notice.id)
-                    // Arrives with a pop out of the corner, and leaves by settling back into it.
-                    .transition(still ? .opacity : .asymmetric(
-                        insertion: .scale(scale: 0.86, anchor: .bottomTrailing)
-                            .combined(with: .offset(y: 10)).combined(with: .opacity),
-                        removal: .scale(scale: 0.95, anchor: .bottomTrailing).combined(with: .opacity)))
+                    .id(model.arrival)
+                    // Its outline, so a click on it is its own and a click beside it reaches the page.
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { onCardFrame($0) }
             }
         }
         .padding(.top, Design.Space.s)   // room for the close button, which overhangs the card's corner
         .frame(maxWidth: .infinity, alignment: .bottomTrailing)
-        // A spring a little under critical: it overshoots by a hair, then settles.
-        .animation(still ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72), value: model.shown?.notice.id)
+        .coordinateSpace(.named(Self.space))
+        // Arriving and leaving are WindowNotices' (Core Animation), so here nothing animates them.
     }
+
+    private static let space = "notices"
 }
 
 // MARK: How they look
 
-/// The one notice card, close to macOS's own notifications: Liquid Glass floating over the page
-/// on macOS 26 (frosted material on 15), the icon, a short title and line, its buttons, and a
-/// close button in the corner that appears under the pointer.
+/// The one notice card, close to macOS's own notifications: flat frosted glass floating over the
+/// page (never Liquid Glass, as the rest of Ufolio), the icon, a short title and line, its buttons,
+/// and a close button in the corner that appears under the pointer. It lifts a touch under the
+/// pointer, and bumps when news arrives while it's showing.
 private struct NoticeCard: View {
     let notice: Notice
     let buttons: [NoticeButton]
+    let bump: Int
     let onButton: (NoticeButton) -> Void
     let onClose: () -> Void
 
@@ -144,6 +316,35 @@ private struct NoticeCard: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .continuous) }
 
     var body: some View {
+        ZStack(alignment: .topLeading) {
+            content
+                .id(notice.id)   // another notice's words cross-fade in the same card
+                .transition(.opacity)
+        }
+            .padding(Design.Space.l)
+            .frame(width: 360, alignment: .leading)
+            .modifier(NoticeGlass(shape: shape, hovering: hovering))
+            .scaleEffect(hovering && !Motion.reduced ? 1.012 : 1, anchor: .bottomTrailing)
+            .animation(Motion.hover, value: hovering)
+            .animation(Motion.smooth, value: notice.id)
+            // A bump: up by a hair, then back with a little give. Still with Reduce Motion.
+            .keyframeAnimator(initialValue: 1.0, trigger: bump) { view, scale in
+                view.scaleEffect(scale, anchor: .bottomTrailing)
+            } keyframes: { _ in
+                if Motion.reduced {
+                    LinearKeyframe(1.0, duration: 0.01)
+                } else {
+                    SpringKeyframe(1.035, duration: 0.11, spring: .snappy)
+                    SpringKeyframe(1.0, duration: 0.42, spring: Spring(response: 0.36, dampingRatio: 0.55))
+                }
+            }
+            .overlay(alignment: .topLeading) { closeButton }
+            .onHover { hovering = $0 }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("\(notice.title). \(notice.detail)")
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: Design.Space.l) {
             HStack(alignment: .top, spacing: Design.Space.m) {
                 NoticeArt(kind: notice.kind)
@@ -170,18 +371,16 @@ private struct NoticeCard: View {
                 }
             }
         }
-        .padding(Design.Space.l)
-        .frame(width: 360, alignment: .leading)
-        .modifier(GlassSurface(shape: shape))
-        // macOS's own close button: in the top corner, there when the pointer is over the card.
-        .overlay(alignment: .topLeading) {
+    }
+
+    /// macOS's own close button: in the top corner, there when the pointer is over the card.
+    private var closeButton: some View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(hoveringClose ? .primary : .secondary)
                     .frame(width: 18, height: 18)
-                    .background(Circle().fill(.regularMaterial))
-                    .overlay(Circle().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+                    .modifier(CloseGlass())
                     .contentShape(Circle())
             }
             .buttonStyle(.pop)
@@ -191,10 +390,6 @@ private struct NoticeCard: View {
             .animation(Motion.hover, value: hovering)
             .help("Dismiss")
             .accessibilityLabel("Dismiss")
-        }
-        .onHover { hovering = $0 }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(notice.title). \(notice.detail)")
     }
 }
 
@@ -312,5 +507,39 @@ private struct NoticeButtonStyle: ButtonStyle {
             .animation(Motion.hover, value: configuration.isPressed)
             .animation(Motion.hover, value: hovering)
             .onHover { hovering = $0 }
+    }
+}
+
+
+/// Notices are Liquid Glass on macOS 26, the owner's choice for them alone (everything else in
+/// Ufolio stays flat frosted glass): it lights up and follows the pointer, like a notification on
+/// iPhone. Earlier Macs keep the flat frosted card: a pale wash (a touch brighter under the
+/// pointer) over the material, and a hairline edge that shows on a white page and a dark one alike.
+private struct NoticeGlass: ViewModifier {
+    let shape: RoundedRectangle
+    let hovering: Bool
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: shape)
+        } else {
+            content
+                .background(shape.fill(Color.white.opacity(hovering ? 0.15 : 0.10)))
+                .background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
+                .overlay(shape.inset(by: -0.5).strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5))
+        }
+    }
+}
+
+/// The close button's little circle, glass to match its card.
+private struct CloseGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            content
+                .background(Circle().fill(.regularMaterial))
+                .overlay(Circle().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        }
     }
 }

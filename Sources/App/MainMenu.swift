@@ -15,18 +15,39 @@ enum MainMenu {
     }
     static func make() -> NSMenu {
         let main = NSMenu()
-        func menu(_ title: String, _ items: [NSMenuItem]) {
+        func menu(_ title: String, _ items: [NSMenuItem], filled: MenuFiller.Kind? = nil) {
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            let sub = NSMenu(title: title)
+            let sub = filled.map { MenuFiller.menu(title, $0) } ?? NSMenu(title: title)
             items.forEach(sub.addItem)
             item.submenu = sub
             main.addItem(item)
         }
-        func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command, tag: Int = 0) -> NSMenuItem {
-            let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
-            i.keyEquivalentModifierMask = mods
-            i.tag = tag
+        /// A command of the menu bar's own (not the window's): it goes to MenuFiller.
+        func own(_ title: String, _ action: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let i = item(title, action, key, mods)
+            i.target = MenuFiller.shared
             return i
+        }
+        /// A submenu of standard text commands (they go to the text or page you're typing in).
+        func textMenu(_ title: String, _ entries: [(String, String, NSEvent.ModifierFlags)?]) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu(title: title)
+            for entry in entries {
+                guard let (name, selector, mods) = entry else { sub.addItem(.separator()); continue }
+                let key = name == "Show Spelling and Grammar" ? ":" : name == "Check Document Now" ? ";" : ""
+                sub.addItem(Self.item(name, NSSelectorFromString(selector), key, mods))
+            }
+            item.submenu = sub
+            return item
+        }
+        /// A submenu filled as it opens.
+        func filledMenu(_ title: String, _ kind: MenuFiller.Kind) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.submenu = MenuFiller.menu(title, kind)
+            return item
+        }
+        func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command, tag: Int = 0) -> NSMenuItem {
+            Self.item(title, action, key, mods, tag: tag)
         }
 
         func hiddenShortcut(_ item: NSMenuItem) -> NSMenuItem {
@@ -67,8 +88,10 @@ enum MainMenu {
             .separator(),
             item("Close Tab", #selector(BrowserWindowController.closeCurrentTab(_:)), "w"),
             item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
+            own("Close All Windows", #selector(MenuFiller.closeAllWindows(_:)), "w", [.command, .shift, .option]),
             .separator(),
             item("Save As…", #selector(BrowserWindowController.savePage(_:)), "s"),
+            item("Share…", #selector(BrowserWindowController.sharePage(_:))),
             item("Export as PDF…", #selector(BrowserWindowController.exportPDF(_:))),
             .separator(),
             item("Print…", #selector(BrowserWindowController.printPage(_:)), "p"),
@@ -80,8 +103,13 @@ enum MainMenu {
             item("Cut", #selector(NSText.cut(_:)), "x"),
             item("Copy", #selector(NSText.copy(_:)), "c"),
             item("Paste", #selector(NSText.paste(_:)), "v"),
-            item("Paste and Go", #selector(BrowserWindowController.pasteAndGo(_:)), "v", [.command, .shift, .option]),
+            // ⌥⇧⌘V is Paste and Match Style everywhere on the Mac; Paste and Go has no key, as in Safari.
+            item("Paste and Match Style", #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .shift, .option]),
+            item("Paste and Go", #selector(BrowserWindowController.pasteAndGo(_:))),
+            item("Delete", #selector(NSText.delete(_:))),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item("AutoFill Form", #selector(BrowserWindowController.autofillForm(_:)), "a", [.command, .shift]),
             .separator(),
             {
                 let item = NSMenuItem(title: "Find", action: nil, keyEquivalent: "")
@@ -99,6 +127,20 @@ enum MainMenu {
                 item.submenu = sub
                 return item
             }(),
+            textMenu("Spelling and Grammar", [("Show Spelling and Grammar", "showGuessPanel:", .command),
+                                              ("Check Document Now", "checkSpelling:", .command), nil,
+                                              ("Check Spelling While Typing", "toggleContinuousSpellChecking:", []),
+                                              ("Check Grammar With Spelling", "toggleGrammarChecking:", []),
+                                              ("Correct Spelling Automatically", "toggleAutomaticSpellingCorrection:", [])]),
+            textMenu("Substitutions", [("Show Substitutions", "orderFrontSubstitutionsPanel:", []), nil,
+                                       ("Smart Copy/Paste", "toggleSmartInsertDelete:", []),
+                                       ("Smart Quotes", "toggleAutomaticQuoteSubstitution:", []),
+                                       ("Smart Dashes", "toggleAutomaticDashSubstitution:", []),
+                                       ("Smart Links", "toggleAutomaticLinkDetection:", []),
+                                       ("Text Replacement", "toggleAutomaticTextReplacement:", [])]),
+            textMenu("Transformations", [("Make Upper Case", "uppercaseWord:", []), ("Make Lower Case", "lowercaseWord:", []),
+                                         ("Capitalise", "capitalizeWord:", [])]),
+            textMenu("Speech", [("Start Speaking", "startSpeaking:", []), ("Stop Speaking", "stopSpeaking:", [])]),
         ])
         menu("View", [
             item("Stop", #selector(BrowserWindowController.stopLoading(_:)), "."),
@@ -106,36 +148,56 @@ enum MainMenu {
             .separator(),
             item("Actual Size", #selector(BrowserWindowController.actualSize(_:)), "0"),
             item("Zoom In", #selector(BrowserWindowController.zoomIn(_:)), "+"),
+            hiddenShortcut(item("Zoom In", #selector(BrowserWindowController.zoomIn(_:)), "=")),   // ⌘= too, as in Safari
             item("Zoom Out", #selector(BrowserWindowController.zoomOut(_:)), "-"),
             .separator(),
             item("Hide Sidebar", #selector(BrowserWindowController.toggleTabSidebar(_:)), "l", [.command, .shift]),
             item("Compact Mode", #selector(BrowserWindowController.toggleCompactMode(_:)), "c", [.command, .control]),
             item("Split View", #selector(BrowserWindowController.toggleSplitView(_:)), "s", [.command, .control]),
+            filledMenu("Tab Layout", .tabLayout),
             item("Always Show Tab Bar", #selector(AppDelegate.toggleAlwaysShowTabBar(_:))),
             item("Show Favourites Bar", #selector(AppDelegate.toggleFavouritesBar(_:)), "b", [.command, .shift]),
             item("Hide an Element…", #selector(BrowserWindowController.hideElement(_:))),
             item("Show Downloads", #selector(BrowserWindowController.showDownloads(_:)), "l", [.command, .option]),
             item("Show Web Inspector", #selector(BrowserWindowController.showWebInspector(_:)), "i", [.command, .option]),
             .separator(),
+            own("Always Show Toolbar in Full Screen", #selector(MenuFiller.toggleToolbarInFullScreen(_:))),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])
         menu("History", [
+            item("Show All History", #selector(AppDelegate.showAllHistory(_:)), "y"),
+            .separator(),
             item("Back", #selector(BrowserWindowController.goBack(_:)), "["),
             item("Forward", #selector(BrowserWindowController.goForward(_:)), "]"),
             item("Home", #selector(BrowserWindowController.goHome(_:)), "h", [.command, .shift]),
             .separator(),
+            filledMenu("Recently Closed", .recentlyClosed),
             item("Reopen Last Closed Tab", #selector(BrowserWindowController.reopenClosedTab(_:)), "t", [.command, .shift]),
+            own("Reopen Last Closed Window", #selector(MenuFiller.reopenLastClosedWindow(_:))),
+            own("Reopen All Windows from Last Session", #selector(MenuFiller.reopenLastSession(_:))),
+            {
+                // Today's pages and the days before go in after this, as the menu opens.
+                let mark = NSMenuItem.separator()
+                mark.tag = MenuFiller.historyMarkTag
+                return mark
+            }(),
             item("Shred Site Data…", #selector(BrowserWindowController.shredSiteData(_:)), "\u{8}", [.command, .shift]),
-            item("Show All History", #selector(AppDelegate.showAllHistory(_:)), "y"),
             item("Clear History…", #selector(AppDelegate.clearHistory(_:))),
-        ])
+        ], filled: .history)
         menu("Bookmarks", [
-            item("Add Bookmark", #selector(BrowserWindowController.addBookmark(_:)), "d"),
+            item("Show Start Page", #selector(BrowserWindowController.showStartPage(_:))),
             .separator(),
-            item("Show All Bookmarks", #selector(AppDelegate.showAllBookmarks(_:)), "b", [.command, .option]),
+            item("Show Bookmarks", #selector(BrowserWindowController.toggleSidebarLibrary(_:))),
+            item("Edit Bookmarks", #selector(AppDelegate.showAllBookmarks(_:)), "b", [.command, .option]),
+            .separator(),
+            item("Add Bookmark", #selector(BrowserWindowController.addBookmark(_:)), "d"),
+            item("Add Bookmarks for Open Tabs…", #selector(BrowserWindowController.addBookmarksForOpenTabs(_:))),
+            item("Add Bookmark Folder…", #selector(BrowserWindowController.addBookmarkFolder(_:))),
+            .separator(),
+            filledMenu("Favourites", .favourites),
         ])
         var windowItems: [NSMenuItem] = [
-            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Minimise", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
             item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "[", [.command, .shift]),
@@ -166,6 +228,58 @@ enum MainMenu {
         windowItems += [.separator(), item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))]
         menu("Window", windowItems)
         NSApp.windowsMenu = main.items.last?.submenu
+        menu("Help", [own("Ufolio Browser Help", #selector(MenuFiller.showHelp(_:)), "?")])
+        NSApp.helpMenu = main.items.last?.submenu   // macOS adds its search of every menu
+        if #available(macOS 26.0, *) { addSymbols(to: main) }
         return main
     }
+
+    static func item(_ title: String, _ action: Selector?, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command, tag: Int = 0) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        i.keyEquivalentModifierMask = mods
+        i.tag = tag
+        return i
+    }
+
+    /// A symbol beside each command, as macOS 26's own menus have (earlier, menus have none).
+    private static func addSymbols(to menu: NSMenu) {
+        for item in menu.items {
+            if item.image == nil, let name = symbols[item.title] {
+                item.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+            }
+            // Pages filled in as a menu opens bring their own icons.
+            if let sub = item.submenu { addSymbols(to: sub) }
+        }
+    }
+
+    private static let symbols: [String: String] = [
+        "About Ufolio Browser": "info.circle", "Check for Updates…": "arrow.triangle.2.circlepath", "Settings…": "gearshape",
+        "Hide Ufolio Browser": "eye.slash", "Quit Ufolio Browser": "power",
+        "New Window": "plus", "New Private Window": "eyeglasses", "New Window in Profile": "person.crop.rectangle.stack",
+        "New Tab": "plus.square", "Open File…": "doc", "Open Location…": "globe", "Import from Arc…": "square.and.arrow.down",
+        "Close Tab": "xmark.square", "Close Window": "xmark", "Close All Windows": "xmark.rectangle",
+        "Save As…": "square.and.arrow.down.on.square", "Share…": "square.and.arrow.up", "Export as PDF…": "doc.richtext", "Print…": "printer",
+        "Undo": "arrow.uturn.backward", "Redo": "arrow.uturn.forward", "Cut": "scissors", "Copy": "doc.on.doc", "Paste": "doc.on.clipboard",
+        "Paste and Match Style": "doc.on.clipboard.fill", "Paste and Go": "arrow.right.doc.on.clipboard", "Delete": "trash",
+        "Select All": "character.textbox", "AutoFill Form": "rectangle.and.pencil.and.ellipsis", "Find": "magnifyingglass",
+        "Spelling and Grammar": "textformat.abc", "Substitutions": "arrow.2.squarepath", "Transformations": "textformat.size",
+        "Speech": "waveform",
+        "Stop": "xmark", "Reload Page": "arrow.clockwise", "Actual Size": "1.magnifyingglass", "Zoom In": "plus.magnifyingglass",
+        "Zoom Out": "minus.magnifyingglass", "Hide Sidebar": "sidebar.left", "Compact Mode": "rectangle.compress.vertical",
+        "Split View": "rectangle.split.2x1", "Tab Layout": "rectangle.3.group", "Always Show Tab Bar": "menubar.rectangle",
+        "Show Favourites Bar": "star", "Hide an Element…": "eye.slash", "Show Downloads": "arrow.down.circle",
+        "Show Web Inspector": "hammer", "Always Show Toolbar in Full Screen": "menubar.dock.rectangle",
+        "Enter Full Screen": "arrow.up.left.and.arrow.down.right",
+        "Show All History": "clock", "Back": "chevron.left", "Forward": "chevron.right", "Home": "house",
+        "Recently Closed": "clock.arrow.circlepath", "Reopen Last Closed Tab": "arrow.uturn.backward.square",
+        "Reopen Last Closed Window": "macwindow", "Reopen All Windows from Last Session": "macwindow.on.rectangle",
+        "Shred Site Data…": "flame", "Clear History…": "trash",
+        "Show Start Page": "square.grid.3x3", "Show Bookmarks": "book", "Edit Bookmarks": "pencil",
+        "Add Bookmark": "book.badge.plus", "Add Bookmarks for Open Tabs…": "rectangle.stack.badge.plus",
+        "Add Bookmark Folder…": "folder.badge.plus", "Favourites": "star",
+        "Minimise": "minus", "Zoom": "square.resize", "Show Previous Tab": "chevron.backward.square", "Show Next Tab": "chevron.forward.square",
+        "Duplicate Tab": "plus.square.on.square", "Mute Tab": "speaker.slash", "Move Tab to New Window": "macwindow.badge.plus",
+        "Merge All Windows": "rectangle.stack", "Orbits": "circle.hexagongrid", "Bring All to Front": "square.2.layers.3d",
+        "Ufolio Browser Help": "questionmark.circle",
+    ]
 }

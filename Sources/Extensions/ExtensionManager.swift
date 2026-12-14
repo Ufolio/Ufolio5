@@ -20,8 +20,11 @@ enum ExtensionEvents {
         ExtensionManager.shared.windowOpened(window)
     }
     static func windowClosed(_ window: BrowserWindowController) {
-        guard active, window.isPersonalWindow, #available(macOS 15.4, *) else { return }
-        ExtensionManager.shared.windowClosed(window)
+        guard window.isPersonalWindow, #available(macOS 15.4, *) else { return }
+        if active { ExtensionManager.shared.windowClosed(window) }
+        // Extensions off for now: WebKit isn't told, but the window is still forgotten, or a new
+        // window at the same address would be taken for it and never announced.
+        else if ExtensionManager.isCreated { ExtensionManager.shared.forget(window) }
     }
     static func tabOpened(_ id: TabID, in window: BrowserWindowController) {
         guard active, window.isPersonalWindow, #available(macOS 15.4, *) else { return }
@@ -65,9 +68,13 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     /// app can quietly ask for more): not granted, and you're asked when you next use it.
     private var unapproved: [String: (permissions: Set<WKWebExtension.Permission>, patterns: Set<WKWebExtension.MatchPattern>)] = [:]
 
+    /// Whether extensions have been started this run (nothing to forget if not).
+    private(set) static var isCreated = false
+
     private override init() {
         super.init()
         controller.delegate = self
+        Self.isCreated = true
     }
 
     /// Only Personal windows that aren't private are shown to extensions.
@@ -200,6 +207,8 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
         for tab in window.tabs.tabs { controller.didOpenTab(window.extensionTab(tab.id)) }
         if let selected = window.tabs.selectedID { controller.didActivateTab(window.extensionTab(selected), previousActiveTab: nil) }
     }
+
+    func forget(_ window: BrowserWindowController) { announced.remove(ObjectIdentifier(window)) }
 
     func windowClosed(_ window: BrowserWindowController) {
         guard announced.remove(ObjectIdentifier(window)) != nil else { return }
@@ -336,15 +345,15 @@ extension ExtensionTab: WKWebExtensionTab {
             completionHandler(ExtensionError("That address can’t be opened by an extension."))
             return
         }
-        // tabs.update loads in place; only a sleeping tab is woken (selected) to load.
+        // tabs.update loads in place; a sleeping tab is woken to load, staying in the background.
         if let window {
-            if window.webView(for: id) == nil { window.select(id) }
+            if window.webView(for: id) == nil { window.wakeInBackground(id) }
             window.webView(for: id)?.load(URLRequest(url: url))
         }
         completionHandler(nil)
     }
     func reload(fromOrigin: Bool, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
-        if let webView = window?.webView(for: id) { _ = fromOrigin ? webView.reloadFromOrigin() : webView.reload() } else { window?.select(id) }
+        if let webView = window?.webView(for: id) { _ = fromOrigin ? webView.reloadFromOrigin() : webView.reload() } else { window?.wakeInBackground(id) }
         completionHandler(nil)
     }
 }

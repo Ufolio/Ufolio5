@@ -183,7 +183,7 @@ extension BrowserWindowController {
     }
 
     private func moveToNewWindow(_ id: TabID) {
-        guard tabs.tabs.count > 1, let url = pageURL(id) else { NSSound.beep(); return }
+        guard visibleTabs.count > 1, let url = pageURL(id) else { NSSound.beep(); return }
         onNewWindow(url, true)
         closeTab(id)
     }
@@ -297,6 +297,9 @@ extension BrowserWindowController {
         case #selector(zoomOut(_:)): return hasPage && (selectedWebView?.pageZoom ?? 0) > SiteZoom.levels.first! + 0.001
         case #selector(actualSize(_:)): return hasPage && abs((selectedWebView.map { Double($0.pageZoom) } ?? normalZoom) - normalZoom) > 0.001
         case #selector(stopLoading(_:)): return selectedWebView?.isLoading == true
+        case #selector(goBack(_:)): return selectedWebView?.canGoBack == true
+        case #selector(goForward(_:)): return selectedWebView?.canGoForward == true
+        case #selector(selectTabByNumber(_:)): return Prefs.bool(Prefs.commandNumberTabs) && !visibleTabs.isEmpty
         case #selector(moveTabToNewWindow(_:)): return hasPage && visibleTabs.count > 1
         case #selector(nextOrbit(_:)), #selector(previousOrbit(_:)): return orbitStore.inUse && !isPrivate
         case #selector(newOrbit(_:)), #selector(importFromArc(_:)): return !isPrivate

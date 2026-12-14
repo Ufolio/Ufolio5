@@ -22,24 +22,35 @@ enum SettingsWindow {
             window.isRestorable = false
             window.minSize = NSSize(width: 700, height: 480)
             window.setContentSize(NSSize(width: 780, height: 640))
+            // Where you left it last time; centred only the first time (centring after moved it every launch).
+            if !window.setFrameUsingName("Settings") { window.center() }
             window.setFrameAutosaveName("Settings")
-            controller = SettingsWindowController(window: window)
-            window.center()
+            let windowController = SettingsWindowController(window: window)
+            window.delegate = windowController
+            controller = windowController
         }
+        model.isOpen = true
         controller?.showWindow(nil)
         controller?.window?.makeKeyAndOrderFront(nil)
     }
 }
 
 /// File › Close Tab (⌘W) closes Settings, as in every Mac app.
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     @objc func closeCurrentTab(_ sender: Any?) { window?.performClose(sender) }
+
+    /// The panes stay alive behind a closed window: Passwords locks, and the memory figure stops.
+    func windowWillClose(_ notification: Notification) {
+        MainActor.assumeIsolated { SettingsWindow.model.isOpen = false }
+    }
 }
 
 @MainActor @Observable
 final class SettingsModel {
     var pane: SettingsPane = .general
     var search = ""
+    /// The window is on screen (it's kept, not released, when you close it).
+    var isOpen = false
 }
 
 /// The panes, in sidebar order, with what each one is called and how it looks.
@@ -111,7 +122,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: "How Ufolio starts, and the pages new windows and tabs open with."
         case .appearance: "How tabs are laid out, and how the toolbar looks."
-        case .tabs: "How links open, and the shortcuts for moving between tabs."
+        case .tabs: "Orbits, how links open, and the shortcuts for moving between tabs."
         case .search: "Where your searches go, and the suggestions as you type."
         case .profiles: "Keep work, school and personal browsing apart, each in its own windows."
         case .sync: "Your bookmarks, history, tabs and settings on every Mac, through your own iCloud Drive."
@@ -128,20 +139,20 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// Words a search in the sidebar matches, beyond the title.
     var keywords: String {
         switch self {
-        case .general: "default browser homepage new window new tab opens with"
-        case .appearance: "layout vertical original sidebar full address picture in picture motion zoom"
-        case .tabs: "open pages windows command click switch tabs shortcuts active"
-        case .search: "engine google duckduckgo bing suggestions quick website search private"
+        case .general: "default browser homepage new window new tab opens with setup guide last tab"
+        case .appearance: "layout vertical original sidebar full address picture in picture motion zoom compact accent colour color website colour sound arrival launch"
+        case .tabs: "open pages windows command click switch tabs shortcuts active orbits close tabs automatically pop-up"
+        case .search: "engine google duckduckgo bing suggestions quick website search private head start preload"
         case .profiles: "profile work school personal separate cookies history favourites"
-        case .sync: "icloud pairing code macs devices bookmarks history"
-        case .performance: "memory sleep tabs head start preload cache media energy"
-        case .extensions: "safari web extension add-on"
-        case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting"
-        case .privacy: "tracking https links redirects amp look-alike fraud javascript website data cookies"
+        case .sync: "icloud pairing code macs devices bookmarks history tabs settings"
+        case .performance: "memory sleep tabs head start preload cache media energy memory saver warp cruise glide low power battery"
+        case .extensions: "safari web extension add-on chrome web store unpacked"
+        case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting shred keep hidden elements milestone pop-up"
+        case .privacy: "tracking https links redirects amp look-alike fraud javascript website data cookies http warning global privacy control"
         case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save"
         case .websites: "camera microphone permissions allow deny websites"
         case .updates: "update version beta channel automatic install download release notes"
-        case .advanced: "font size tab highlight style sheet proxies developer inspector"
+        case .advanced: "font size tab highlight style sheet proxies developer inspector smooth text minimum font accessibility"
         }
     }
 
@@ -335,7 +346,8 @@ struct SettingToggle: View {
     var body: some View {
         // Not Toggle(isOn:label:): a Form lines its switch up with the title's first line, so on a
         // two-line row it sat above the icon's middle. System Settings centres it on the row.
-        SettingRow(symbol: symbol, color: color, title: title, detail: detail) {
+        // The switch carries the title and detail for VoiceOver, so the text beside it isn't read twice.
+        SettingRow(symbol: symbol, color: color, title: title, detail: detail, textIsLabel: true) {
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
@@ -352,6 +364,8 @@ struct SettingRow<Control: View>: View {
     var color: Color = .blue
     let title: String
     var detail: String? = nil
+    /// The control already says the title (a switch labelled with it): VoiceOver skips the text.
+    var textIsLabel = false
     @ViewBuilder var control: Control
 
     var body: some View {
@@ -362,10 +376,25 @@ struct SettingRow<Control: View>: View {
                 if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             .accessibilityElement(children: .combine)
+            .accessibilityHidden(textIsLabel)
             Spacer(minLength: 12)
             control
         }
     }
+}
+
+/// What a list shows when there's nothing in it: one grey sentence, on the leading edge.
+struct EmptyNote: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// "Showing your Work profile." under panes that follow the front window's profile, once there's more than one.
+@MainActor func profileNote(_ space: ProfileSpace) -> String? {
+    Profiles.all().count > 1 ? "Showing your \(space.profile.name) profile." : nil
 }
 
 /// A large choice with a tile, a title and a line (blocking modes).
@@ -388,6 +417,7 @@ struct ChoiceCard: View {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                         .font(.title3)
+                        .accessibilityHidden(true)   // the card's Selected trait says it
                 }
                 Text(title).font(.headline)
                 Text(detail).font(.callout).foregroundStyle(.secondary)
@@ -399,6 +429,7 @@ struct ChoiceCard: View {
                             Text(point).font(.callout).fixedSize(horizontal: false, vertical: true)
                         } icon: {
                             Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundStyle(color)
+                                .accessibilityHidden(true)
                         }
                     }
                 }

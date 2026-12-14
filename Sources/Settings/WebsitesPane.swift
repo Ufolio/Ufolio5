@@ -4,12 +4,15 @@ import SwiftUI
 /// what sites you haven't answered get. Follows the front window's profile, as Orbits do.
 struct WebsitesPane: View {
     var body: some View {
-        WebsitesSections(store: (AppDelegate.shared?.frontNormalWindow?.space ?? .personal).permissions)
+        let space = AppDelegate.shared?.frontNormalWindow?.space ?? .personal
+        WebsitesSections(store: space.permissions, profile: profileNote(space))
     }
 }
 
 private struct WebsitesSections: View {
     @ObservedObject var store: SitePermissionStore
+    /// "Showing your … profile." when there's more than one.
+    let profile: String?
     @State private var kind = PermissionKind.camera
 
     private var rows: [(requester: PermissionRequester, answer: PermissionAnswer)] {
@@ -33,9 +36,7 @@ private struct WebsitesSections: View {
             }
             Section {
                 if rows.isEmpty {
-                    Text("Sites that ask to use your \(noun) will appear here.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                    EmptyNote("Sites that ask to use your \(noun) will appear here.")
                 } else {
                     ForEach(rows, id: \.requester) { row in
                         SiteRow(requester: row.requester, answer: Binding(
@@ -48,12 +49,14 @@ private struct WebsitesSections: View {
                 }
             }
             Section {
-                Picker("When visiting other websites:", selection: Binding(
+                Picker("When visiting other websites", selection: Binding(
                     get: { store.defaults[kind] ?? .ask },
                     set: { store.defaults[kind] = $0 == .ask ? nil : $0 })) {
                     Text("Ask").tag(PermissionAnswer.ask)
                     Text("Deny").tag(PermissionAnswer.deny)
                 }
+            } footer: {
+                if let profile { Text(profile).foregroundStyle(.secondary) }
             }
         }
         .animation(Motion.smooth, value: kind)

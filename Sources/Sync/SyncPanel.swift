@@ -13,7 +13,6 @@ struct SyncPanel: View {
     @State private var turningOn = false
     @State private var confirmingStartOver = false
     @State private var removing: UfolioSync.Device?
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(spacing: 10) {
@@ -51,25 +50,13 @@ struct SyncPanel: View {
             }
             Spacer(minLength: 4)
             if sync.isOn {
-                Button {
-                    Task { await sync.syncNow() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(width: 26, height: 26)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.pop)
-                .foregroundStyle(.secondary)
-                .background(Circle().fill(Color.primary.opacity(0.06)))
-                .disabled(sync.status == .syncing)
-                .help("Sync Now")
-                .accessibilityLabel("Sync Now")
+                PanelIconButton(symbol: "arrow.clockwise", help: "Sync Now") { Task { await sync.syncNow() } }
+                    .disabled(sync.status == .syncing)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .guardCard()
+        .guardCard(radius: 16)
     }
 
     private var isProblem: Bool {
@@ -83,11 +70,19 @@ struct SyncPanel: View {
 
     private var welcome: some View {
         VStack(spacing: 12) {
-            Image(systemName: "lock.icloud.fill")
-                .font(.system(size: 38, weight: .regular))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(.blue)
-                .padding(.top, 6)
+            // The iCloud lock in a soft halo of frosted light.
+            ZStack {
+                Circle().fill(RadialGradient(colors: [Color.blue.opacity(0.32), .clear], center: .center, startRadius: 4, endRadius: 46))
+                    .frame(width: 92, height: 92)
+                Image(systemName: "lock.icloud.fill")
+                    .font(.system(size: 30, weight: .regular))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, LinearGradient(colors: [Color(red: 0.42, green: 0.68, blue: 1), .blue], startPoint: .top, endPoint: .bottom))
+                    .frame(width: 60, height: 60)
+                    .modifier(PanelGlass(shape: Circle(), lit: true))
+            }
+            .frame(height: 76)
+            .accessibilityHidden(true)
             Text("Your Ufolio on every Mac")
                 .font(.system(size: 15, weight: .semibold))
             Text("Bookmarks, history, open tabs and settings, kept the same on all your Macs through your own iCloud Drive. Sealed with a key only your Macs have: no account, and no one else can read it.")
@@ -100,12 +95,9 @@ struct SyncPanel: View {
                 Task { await sync.turnOn(); turningOn = false }
             } label: {
                 Text(turningOn ? "Turning On…" : "Turn On Sync")
-                    .font(.system(size: 13, weight: .semibold))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 3)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(PanelButtonStyle(prominent: true, height: 36))
             .disabled(turningOn)
             .padding(.bottom, 2)
         }
@@ -146,12 +138,17 @@ struct SyncPanel: View {
             Text("Enter the pairing code shown in Ufolio Sync on one of your other Macs.")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack {
+            HStack(spacing: 8) {
                 TextField("XXXX-XXXX-XXXX-XXXX", text: $typedCode)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
                     .font(.system(size: 13, design: .monospaced))
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 9, style: .continuous), lit: true))
                     .onSubmit(pair)
-                Button("Pair", action: pair).disabled(typedCode.filter { $0.isLetter || $0.isNumber }.count < 16)
+                Button("Pair", action: pair)
+                    .buttonStyle(PanelButtonStyle(prominent: true))
+                    .disabled(typedCode.filter { $0.isLetter || $0.isNumber }.count < 16)
             }
             if wrongCode {
                 Text("That code doesn’t match. Check it on your other Mac.")
@@ -165,7 +162,7 @@ struct SyncPanel: View {
             Spacer()
             Button("Turn Off Sync") { sync.turnOff(removeThisMac: false) }
         }
-        .controlSize(.small)
+        .buttonStyle(PanelButtonStyle(height: 26))
         .padding(.horizontal, 4)
         .alert(removing.map(UfolioSync.removeTitle) ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { device in
@@ -193,6 +190,7 @@ struct SyncPanel: View {
             Button("Open iCloud Settings…") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.systempreferences.AppleIDSettings") { NSWorkspace.shared.open(url) }
             }
+            .buttonStyle(PanelButtonStyle())
         }
         .padding(12)
         .guardCard()
@@ -211,7 +209,7 @@ struct SyncPanel: View {
             } else {
                 ForEach(sync.devices) { device in
                     DeviceRow(device: device) { removing = device }
-                    if device.id != sync.devices.last?.id { Divider().padding(.leading, 50) }
+                    if device.id != sync.devices.last?.id { Divider().padding(.leading, 48) }
                 }
                 .padding(.bottom, 4)
             }
@@ -243,12 +241,7 @@ struct SyncPanel: View {
             Text("End-to-end encrypted · AES-256")
                 .font(.system(size: 11))
             Spacer()
-            Button(action: onSettings) {
-                Image(systemName: "gearshape").font(.system(size: 14))
-            }
-            .buttonStyle(.pop)
-            .help("Sync Settings")
-            .accessibilityLabel("Sync Settings")
+            PanelIconButton(symbol: "gearshape.fill", help: "Sync Settings", action: onSettings)
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 4)
@@ -266,14 +259,15 @@ private struct SyncBadge: View {
     var body: some View {
         ZStack {
             Circle().fill(gradient)
+            Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.4), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.5)
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .symbolEffect(.rotate, options: .repeat(.continuous), isActive: status == .syncing && !Motion.reduced)
                 .contentTransition(.symbolEffect(.replace))
         }
-        .frame(width: 34, height: 34)
-        .shadow(color: tint.opacity(0.35), radius: 4, y: 1)
+        .frame(width: 36, height: 36)
+        .shadow(color: tint.opacity(0.4), radius: 5, y: 1)
         .accessibilityHidden(true)
     }
 
@@ -296,7 +290,7 @@ private struct SyncBadge: View {
     }
 
     private var gradient: LinearGradient {
-        LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
+        LinearGradient(colors: [tint.mix(with: .white, by: 0.22), tint], startPoint: .top, endPoint: .bottom)
     }
 }
 
@@ -319,12 +313,16 @@ private struct DeviceRow: View {
     var body: some View {
         HStack(spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: device.laptop ? "laptopcomputer" : "desktopcomputer")
-                    .font(.system(size: 17))
-                    .foregroundStyle(device.isThisMac ? AnyShapeStyle(.blue) : AnyShapeStyle(.secondary))
-                    .frame(width: 28)
+                SymbolTile(symbol: device.laptop ? "laptopcomputer" : "desktopcomputer", tint: device.isThisMac ? .blue : .gray)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(device.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(device.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        if device.isThisMac {
+                            Text("This Mac").font(.system(size: 10, weight: .semibold)).foregroundStyle(.blue)
+                                .padding(.horizontal, 6).frame(height: 16)
+                                .background(Capsule().fill(Color.blue.opacity(0.15)))
+                        }
+                    }
                     Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -352,7 +350,7 @@ private struct DeviceRow: View {
 
     private var detail: String {
         let tabs = device.tabs.count == 1 ? "1 tab" : "\(device.tabs.count) tabs"
-        if device.isThisMac { return "This Mac · \(tabs)" }
+        if device.isThisMac { return tabs }
         return "\(device.seen.formatted(.relative(presentation: .named))) · \(tabs)"
     }
 }
@@ -380,11 +378,7 @@ private struct KindRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(tint.gradient))
+            SymbolTile(symbol: symbol, tint: tint)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 13, weight: .medium))
                 Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)

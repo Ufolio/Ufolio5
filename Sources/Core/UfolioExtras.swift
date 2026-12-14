@@ -36,13 +36,14 @@ enum AbductionMilestones {
 
     static func message(_ milestone: Int) -> (title: String, detail: String) {
         let n = milestone.formatted()
+        let values = ["count": n]
         let detail: String = switch milestone {
-        case ..<10_000: "Ufolio’s beam has cleared \(n) ads and trackers from your pages. It’s only getting started."
-        case ..<100_000: "That’s \(n) ads and trackers beamed off your pages. The mothership has noticed."
-        case ..<1_000_000: "\(n) ads and trackers abducted. The mothership is proud."
-        default: "\(n) ads and trackers abducted. You’re an honorary alien now."
+        case ..<10_000: Live.text("notice.milestone.first", "Ufolio’s beam has cleared \(n) ads and trackers from your pages. It’s only getting started.", values)
+        case ..<100_000: Live.text("notice.milestone.second", "That’s \(n) ads and trackers beamed off your pages. The mothership has noticed.", values)
+        case ..<1_000_000: Live.text("notice.milestone.third", "\(n) ads and trackers abducted. The mothership is proud.", values)
+        default: Live.text("notice.milestone.fourth", "\(n) ads and trackers abducted. You’re an honorary alien now.", values)
         }
-        return ("\(n) ads abducted", detail)
+        return (Live.text("notice.milestone.title", "\(n) ads abducted", values), detail)
     }
 }
 

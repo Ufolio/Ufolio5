@@ -45,7 +45,7 @@ struct UpdatesPane: View {
                               detail: "New versions download in the background and install the next time you quit Ufolio.",
                               isOn: $autoInstall)
                     .disabled(!autoCheck)
-            } header: { Text("Automatic Updates") }
+            } header: { Text("Automatic updates") }
             Section {
                 // The channel in use: a beta copy follows Beta until you choose (`beta` keeps it live).
                 Picker("Update channel", selection: Binding(get: { usesBeta }, set: { wanted in
@@ -79,18 +79,22 @@ struct UpdatesPane: View {
         case .checking:
             Text("Checking for updates…").foregroundStyle(.secondary)
         case .upToDate:
-            Label("Ufolio is up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            tinted("Ufolio is up to date", "checkmark.circle.fill", .green)
         case .available(let version):
-            Label("Version \(version) is available", systemImage: "sparkles").foregroundStyle(Color.accentColor)
+            tinted("Version \(version) is available", "sparkles", Color.accentColor)
         case .downloading(let version, let progress):
             Text("Downloading \(version)… \(Int(progress * 100))%").foregroundStyle(.secondary)
         case .ready(let version):
-            Label("Version \(version) is ready to install", systemImage: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
+            tinted("Version \(version) is ready to install", "arrow.down.circle.fill", Color.accentColor)
         case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+            tinted(message, "exclamationmark.triangle.fill", .orange)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    /// A status line in the primary colour: only its icon carries the colour (green text read poorly).
+    private func tinted(_ text: String, _ symbol: String, _ color: Color) -> some View {
+        Label { Text(text) } icon: { Image(systemName: symbol).foregroundStyle(color) }
     }
 
     @ViewBuilder private var action: some View {

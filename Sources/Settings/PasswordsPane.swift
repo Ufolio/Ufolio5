@@ -91,7 +91,7 @@ struct PasswordsPane: View {
 
             Section {
                 if cardList.isEmpty {
-                    Text("No cards saved.").foregroundStyle(.secondary)
+                    EmptyNote("No cards saved.")
                 }
                 ForEach(cardList) { card in
                     HStack(spacing: 10) {
@@ -123,6 +123,7 @@ struct PasswordsPane: View {
                                 PasswordVault.neverSave = PasswordVault.neverSave.filter { $0 != host }
                                 withAnimation(Motion.smooth) { neverSave = PasswordVault.neverSave }
                             }
+                            .accessibilityLabel("Remove \(host)")
                         }
                     }
                 }
@@ -131,6 +132,8 @@ struct PasswordsPane: View {
         .animation(Motion.smooth, value: unlocked)
         .onAppear(perform: load)
         .onDisappear(perform: lock)
+        // The pane outlives its closed window, so closing Settings locks too.
+        .onChange(of: SettingsWindow.model.isOpen) { _, open in if !open { lock() } }
         // Locks again as soon as you switch to another app.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in if !asking { lock() } }
         .sheet(item: $editing) { target in
@@ -174,12 +177,10 @@ struct PasswordsPane: View {
                 Button("Lock", action: lock)
             }
             if logins.isEmpty {
-                Text("No saved passwords yet. Ufolio offers to save one when you sign in to a website.")
-                    .foregroundStyle(.secondary)
+                EmptyNote("No saved passwords yet. Ufolio offers to save one when you sign in to a website.")
             } else if filtered.isEmpty {
                 // A search that matched nothing left a blank list, as if every password had gone.
-                Text("No passwords match “\(search.trimmingCharacters(in: .whitespaces))”.")
-                    .foregroundStyle(.secondary)
+                EmptyNote("No passwords match “\(search.trimmingCharacters(in: .whitespaces))”.")
             }
             ForEach(filtered) { login in
                 LoginRow(login: login, revealed: revealed[login.id], copied: copiedID == login.id,
@@ -333,10 +334,10 @@ private struct LoginRow: View {
             .accessibilityLabel(copied ? "Copied" : "Copy password")
             Button(action: onEdit) { Image(systemName: "pencil") }
                 .help("Edit")
-                .accessibilityLabel("Edit")
+                .accessibilityLabel("Edit password for \(login.host)")
             Button(action: onDelete) { Image(systemName: "trash") }
                 .help("Delete")
-                .accessibilityLabel("Delete")
+                .accessibilityLabel("Delete password for \(login.host)")
         }
         .buttonStyle(.borderless)
         .contextMenu {

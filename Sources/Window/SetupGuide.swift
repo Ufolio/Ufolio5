@@ -397,7 +397,6 @@ private struct Choices: View {
                 .accessibilityAddTraits(selection == option.id ? .isSelected : [])
             }
         }
-        .modifier(GuideGlassGroup())
         .frame(width: 380)
     }
 }
@@ -503,28 +502,17 @@ private struct GuideButtonStyle: ButtonStyle {
     }
 }
 
-/// The guide's glass: Liquid Glass on macOS 26, a frosted fill on 15, the sky showing softly
-/// through. `lit`: the chosen row or the button to go on, a little brighter frost (no outline).
+/// The guide's glass: flat frosted, the sky showing softly through. `lit`: the chosen row or the
+/// button to go on, a little brighter.
 private struct GuideGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     let lit: Bool
 
     func body(content: Content) -> some View {
-        let held = content
-            .background(shape.fill(.white.opacity(lit ? 0.14 : 0)))
+        content
+            .background(shape.fill(.white.opacity(lit ? 0.18 : 0.08)))
+            .overlay(shape.strokeBorder(.white.opacity(lit ? 0.22 : 0.12), lineWidth: 0.5))
             .animation(Motion.hover, value: lit)
-        if #available(macOS 26.0, *) {
-            held.glassEffect(.regular.interactive(), in: shape)
-        } else {
-            held.background(shape.fill(.white.opacity(0.08)))
-        }
-    }
-}
-
-/// Glass pieces side by side share one container on macOS 26: glass can't see other glass.
-private struct GuideGlassGroup: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) { GlassEffectContainer(spacing: 6) { content } } else { content }
     }
 }
 

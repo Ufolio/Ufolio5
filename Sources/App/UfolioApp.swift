@@ -39,7 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var memoryLimitTimer: Timer?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // Before anything opens: links that launch Ufolio arrive before didFinishLaunching.
+        // Another Ufolio is already open: this copy hands its links to it and quits (two copies
+        // would write over each other's history, session and settings). Nothing else starts here.
+        if let other = Self.findOtherCopy() { otherCopy = other; return }
+        prepareLaunch()
+    }
+
+    /// Before anything opens: links that launch Ufolio arrive before didFinishLaunching.
+    private func prepareLaunch() {
         Prefs.register()
         // Ufolio follows the Mac's light or dark look; it has no setting of its own any more.
         UserDefaults.standard.removeObject(forKey: "appearance")
@@ -48,6 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let other = otherCopy { handOver(to: other); return }
+        finishLaunch()
+    }
+
+    private func finishLaunch() {
         HaGeZi.retireHushlist()
         ContentBlocker.shared.startListUpdates()
         YouTubeAds.startUpdates()
@@ -73,10 +85,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LivePack.shared.startUpdates()   // PushQuick (see LivePack.swift)
         _ = HistoryStore.shared           // read in the background now, ready for Sync and suggestions
         ForgetOnClose.start()   // sites left open at the last quit are cleared first
+        finishShredFromLastQuit()
         UfolioSync.shared.start()
         Updater.shared.start()
         UpdateGate.shared.start()
         ExtensionEvents.launch()
+        ArrivalSoundPlayer.playAtLaunch()   // the arrival sound (Settings › Appearance)
         AutofillCenter.launch()   // Passwords & AutoFill: the vault read ahead, in the background
         let restored = restoreLastSession()
         if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
@@ -86,19 +100,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard otherCopy == nil else { return false }
+        // No browser window on screen but one in the Dock: that one comes back (the last opened).
+        let onScreen = windows.contains { $0.window?.isVisible == true && $0.window?.isMiniaturized == false }
+        if !onScreen, let minimised = windows.last(where: { $0.window?.isMiniaturized == true }) {
+            minimised.window?.deminiaturize(nil)
+            return false
+        }
         // Only Settings or the Library open counts as none: a browser window opens.
-        if !flag || windows.isEmpty { newWindow(nil) }
+        if windows.isEmpty { newWindow(nil) }
         return true
+    }
+
+    // MARK: One copy at a time
+
+    /// Another Ufolio already open (same bundle ID, so test copies are never counted), if any.
+    /// One that has already quit doesn't count: the updater and Rollback reopen Ufolio only after
+    /// the old copy has gone.
+    private var otherCopy: NSRunningApplication?
+    private var handOverTicks = 0
+
+    private static func findOtherCopy() -> NSRunningApplication? {
+        guard let id = Bundle.main.bundleIdentifier else { return nil }
+        let me = ProcessInfo.processInfo.processIdentifier
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .first { $0.processIdentifier != me && !$0.isTerminated }
+    }
+
+    /// Waits a second, gathering the links this copy was opened with. If the other copy quits
+    /// meanwhile (it was quitting as this one opened), this one carries on as usual; otherwise
+    /// the links go to the other copy, it comes forward and this one quits.
+    private func handOver(to other: NSRunningApplication) {
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                self.handOverTicks += 1
+                if other.isTerminated || (kill(other.processIdentifier, 0) != 0 && errno == ESRCH) {
+                    timer.invalidate()
+                    self.otherCopy = nil
+                    self.prepareLaunch()
+                    self.finishLaunch()
+                    return
+                }
+                guard self.handOverTicks >= 10 else { return }
+                timer.invalidate()
+                let urls = self.pendingURLs
+                self.pendingURLs = []
+                other.activate(from: .current, options: [])
+                guard !urls.isEmpty, let app = other.bundleURL else { NSApp.terminate(nil); return }
+                NSWorkspace.shared.open(urls, withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+                    if let error { NSLog("Ufolio: couldn't pass links to the Ufolio already open: \(error)") }
+                    DispatchQueue.main.async { NSApp.terminate(nil) }
+                }
+            }
+        }
     }
 
     /// Links opened from other apps (and `open -a Ufolio url`) open in a new tab of the front
     /// normal window (a private window is left alone, as in Safari).
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard launched else { pendingURLs += urls; return }   // opened once launch has finished
+        // Opened once launch has finished (or, in a second copy, handed to the first: none are
+        // taken once that's done, so a link can never come back to this copy and go round).
+        guard launched else { if otherCopy == nil || handOverTicks < 10 { pendingURLs += urls }; return }
         guard let front = frontNormalWindow else {
-            openWindow(urls)
+            bringForward(openWindow(urls))
             return
         }
+        defer { bringForward(front) }
         // Several links at once (from Finder, or another app; macOS often hands them over one by
         // one, a moment apart): the first is shown, the rest go in behind it in their order, the
         // next few loading ready and the others waiting asleep until you get to them.
@@ -121,6 +189,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         linkBurst = burst
+    }
+
+    /// A link never opens in a window you can't see: it comes out of the Dock and forward.
+    private func bringForward(_ controller: BrowserWindowController) {
+        guard let window = controller.window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
     }
 
     /// Links arriving together: the window, the last tab opened, how many are behind the one shown.
@@ -151,8 +227,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sessionUnreadable = true
             NSLog("Ufolio: the last session couldn't be opened; it won't be saved over until Ufolio is opened again")
         }
-        guard Prefs.string(Prefs.opensWith) == "lastSession", !Prefs.bool(Prefs.autoShredOnQuit),
-              case .found(let session) = read, !session.windows.isEmpty else { return false }
+        guard case .found(let session) = read, !session.windows.isEmpty else { return false }
+        guard Prefs.string(Prefs.opensWith) == "lastSession", !Prefs.bool(Prefs.autoShredOnQuit) else {
+            // History › Reopen All Windows from Last Session (not when quitting shreds what you did).
+            if !Prefs.bool(Prefs.autoShredOnQuit) { MenuFiller.shared.lastSession = session }
+            return false
+        }
         savedSession = session
         for saved in session.windows {
             let profile = Prefs.bool(Prefs.profilesEnabled) ? saved.profile : Profiles.personalID
@@ -234,6 +314,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Settings › Performance › Clear page cache when Ufolio quits (sign-ins and cookies stay).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // A second copy handing over to the one already open: it read nothing and saves nothing,
+        // or it would write over the other copy's history and session.
+        guard otherCopy == nil else { return .terminateNow }
+        // Downloads under way would stop, so ask first, as Safari does (not for Restart to Update,
+        // which you've just asked for). Before anything is saved, shredded or cleared.
+        let downloading = DownloadCenter.shared.items.filter { $0.state == .running }.count
+        if downloading > 0, !Updater.shared.isRestartingToUpdate {
+            let alert = NSAlert()
+            alert.messageText = "Are you sure you want to quit Ufolio?"
+            alert.informativeText = downloading == 1 ? "1 download is in progress. Quitting will stop it."
+                : "\(downloading) downloads are in progress. Quitting will stop them."
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        }
         Rollback.launchSucceeded()   // quitting normally isn't a failed launch
         BookmarkStore.shared.saveNow(waiting: true)
         HistoryStore.shared.save(waiting: true)
@@ -246,15 +342,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let finish: @MainActor @Sendable () -> Void = { if !once.sent { once.sent = true; NSApp.reply(toApplicationShouldTerminate: true) } }
         // Never held up for long: quitting goes ahead after 4 seconds whatever is left.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: finish)
+        // The page cache only once it's over 300 MB, and only the cache (never sign-ins, cookies,
+        // passwords or AutoFill), from every profile. Measured off the main thread.
         let clearCacheThenFinish = {
             guard clearCache else { finish(); return }
-            let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
-            WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) { finish() }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let over = PageCache.needsClearing(bytes: PageCache.size(of: PageCache.folders))
+                DispatchQueue.main.async {
+                    guard over else { finish(); return }
+                    let stores = ProfileSpace.allDataStores()
+                    guard !stores.isEmpty else { finish(); return }
+                    var left = stores.count
+                    for store in stores {
+                        store.removeData(ofTypes: PageCache.types, modifiedSince: .distantPast) {
+                            left -= 1
+                            if left == 0 { finish() }
+                        }
+                    }
+                }
+            }
         }
-        // Auto-shred: every site's data but the sites you keep.
-        if shred { let keep = Shredder.kept; Shredder.remove(where: { !keep.contains($0) }, then: clearCacheThenFinish) }
-        else { clearCacheThenFinish() }
+        // Auto-shred: every site's data but the sites you keep. Marked as unfinished until it's
+        // done: if the time limit cuts it short, the next launch finishes it.
+        if shred {
+            UserDefaults.standard.set(true, forKey: Self.shredPendingKey)
+            UserDefaults.standard.synchronize()
+            Self.shredAllButKept {
+                UserDefaults.standard.removeObject(forKey: Self.shredPendingKey)
+                UserDefaults.standard.synchronize()
+                clearCacheThenFinish()
+            }
+        } else { clearCacheThenFinish() }
         return .terminateLater
+    }
+
+    /// Set while Shred on Quit runs; still set at launch means quitting didn't let it finish.
+    private static let shredPendingKey = "shred.pending"
+
+    private static func shredAllButKept(then done: @escaping () -> Void) {
+        let keep = Shredder.kept
+        Shredder.remove(where: { !keep.contains($0) }, then: done)
+    }
+
+    /// At launch, before any window opens: what Shred on Quit didn't get to (as at quit, the
+    /// sites you keep stay).
+    private func finishShredFromLastQuit() {
+        guard UserDefaults.standard.bool(forKey: Self.shredPendingKey) else { return }
+        Self.shredAllButKept { UserDefaults.standard.removeObject(forKey: Self.shredPendingKey) }
     }
 
     /// Short of memory: every window keeps only its last few tabs awake.

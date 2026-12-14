@@ -69,4 +69,23 @@ func registerLibraryTests() {
         h.clear(since: Date(timeIntervalSinceNow: -3600))
         expect(h.entries.values.map(\.title) == ["Old"], "only the old page left (\(h.entries.values.map(\.title)))")
     }
+    test("history: removals stay saved until Sync has written them") {
+        let keys = ["hiddenFrequentHosts.syncRemovals", "history.syncRestorations"]
+        let before = keys.map { UserDefaults.standard.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, before) { UserDefaults.standard.set(value, forKey: key) } }
+        keys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        let h = HistoryStore(file: nil)
+        h.record(URL(string: "https://a.com")!, title: "A", at: Date())
+        h.record(URL(string: "https://b.com")!, title: "B", at: Date())
+        let ids = Dictionary(uniqueKeysWithValues: h.entries.values.map { ($0.title, $0.id) })
+        h.remove(ids: [ids["A"]!])
+        let read = h.removals   // what a Sync round reads: nothing is cleared yet
+        expect(read.keys.contains(ids["A"]!) && h.removals == read, "reading leaves the removal saved")
+        h.remove(ids: [ids["B"]!])   // removed while the round was working
+        h.forgetSent(removals: read, restorations: [:])
+        expect(Set(h.removals.keys) == [ids["B"]!], "only what was written is forgotten (\(h.removals.keys))")
+        // Removed again after the round read it: the newer date still waits for the next round.
+        h.forgetSent(removals: [ids["B"]!: Date.distantPast], restorations: [:])
+        expect(h.removals.keys.contains(ids["B"]!), "a newer removal stays")
+    }
 }

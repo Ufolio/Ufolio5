@@ -20,10 +20,76 @@ struct Notice: Identifiable, Equatable {
     let title: String
     let detail: String
 
+    /// How long a passing notice stays on screen while you can see it: long enough to notice it
+    /// and read it at an easy pace (about 200 words a minute), and a little more to decide on a
+    /// button. Never under 5 seconds or over 15.
+    /// Every notice stays 10 seconds (the owner's choice), however long its words.
+    func readingTime(buttons: Int) -> TimeInterval { 10 }
+
     static func update(version: String) -> Notice {
         Notice(id: "update:\(version)", kind: .update(version: version),
-               title: "Ufolio \(version) is ready to install",
-               detail: "Downloaded and checked. Restart to finish: your tabs come back just as they were.")
+               title: Live.text("notice.update.title", "Ufolio \(version) is ready to install", ["version": version]),
+               detail: Live.text("notice.update.detail", "Downloaded and checked. Restart to finish: your tabs come back just as they were."))
+    }
+
+    /// The page Head Start loaded ahead, now open: `often` when you visit the site a lot.
+    static func headStart(_ url: URL, name: String, often: Bool) -> Notice {
+        Notice(id: "headStart:\(url.absoluteString)", kind: .headStart(url),
+               title: Live.text("notice.headStart.title", "Head Start"),
+               detail: often
+                   ? Live.text("notice.headStart.often", "\(name) is ready to go. Ufolio preloaded it because you visit it often. Mute or turn off anytime.", ["site": name])
+                   : Live.text("notice.headStart.ahead", "\(name) is ready to go. Ufolio preloaded it before you clicked. Mute or turn off anytime.", ["site": name]))
+    }
+
+    /// Force Field passed a milestone (1,000, 10,000…).
+    static func milestone(_ milestone: Int) -> Notice {
+        let message = AbductionMilestones.message(milestone)
+        return Notice(id: "milestone:\(milestone)", kind: .milestone(milestone), title: message.title, detail: message.detail)
+    }
+
+    /// An extension's page in the Chrome Web Store: add it to Ufolio from here (`name` empty
+    /// until the store's page names it).
+    static func extensionOffer(_ id: String, name: String) -> Notice {
+        Notice(id: "extension:\(id)", kind: .extensionStore(id),
+               title: name.isEmpty ? Live.text("notice.extension.offerUnnamed", "Add this extension to Ufolio?")
+                                   : Live.text("notice.extension.offer", "Add “\(name)” to Ufolio?", ["name": name]),
+               detail: Live.text("notice.extension.detail", "Chrome extensions work in Ufolio. Manage them any time in Settings › Extensions."))
+    }
+
+    /// Another extension is still being added: this one waits its turn.
+    static func extensionBusy(_ id: String) -> Notice {
+        Notice(id: "extension-busy:\(id)", kind: .extensionStore(id),
+               title: Live.text("notice.extension.busy.title", "Another extension is being added"),
+               detail: Live.text("notice.extension.busy.detail", "Try again in a moment, once it’s done."))
+    }
+
+    /// How adding it went. `status` is the store's own report, when it has one; not added because
+    /// you said no to its permissions isn't a failure.
+    static func extensionDone(_ id: String, added: Bool, failed: Bool, status: String?) -> Notice {
+        Notice(id: "extension-done:\(id)", kind: .extensionStore(id),
+               title: added ? Live.text("notice.extension.added", "Added to Ufolio")
+                   : failed ? Live.text("notice.extension.failed", "Couldn’t add it")
+                   : Live.text("notice.extension.notAdded", "Not added"),
+               detail: status ?? (added ? Live.text("notice.extension.addedDetail", "It’s ready in the toolbar.")
+                                        : Live.text("notice.extension.retryDetail", "Try again from Settings › Extensions.")))
+    }
+}
+
+/// The words on notices' buttons and their help tags, here so PushQuick can change them too.
+enum NoticeWords {
+    static var mute: String { Live.text("notice.button.mute", "Mute") }
+    static var turnOff: String { Live.text("notice.button.turnOff", "Turn Off") }
+    static var restartToUpdate: String { Live.text("notice.button.restart", "Restart to Update") }
+    static var addToUfolio: String { Live.text("notice.button.addExtension", "Add to Ufolio") }
+    static func headStartMuteHelp(_ site: String) -> String {
+        Live.text("notice.headStart.muteHelp", "No more Head Start notices for \(site)", ["site": site])
+    }
+    static var headStartTurnOffHelp: String {
+        Live.text("notice.headStart.turnOffHelp", "Turn Head Start notices back on in Settings › Performance")
+    }
+    static var milestoneMuteHelp: String { Live.text("notice.milestone.muteHelp", "No milestone notices for a day") }
+    static var milestoneTurnOffHelp: String {
+        Live.text("notice.milestone.turnOffHelp", "Turn milestone notices back on in Settings › Force Field")
     }
 }
 

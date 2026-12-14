@@ -31,8 +31,10 @@ struct ProfilesPane: View {
                             Spacer()
                             Button("New Window") { AppDelegate.shared?.openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)], profile: profile.id) }
                             Button("Edit…") { editing = profile }
+                                .accessibilityLabel("Edit \(profile.name)")
                             if !profile.isPersonal {
                                 Button("Delete…", role: .destructive) { deleting = profile }
+                                    .accessibilityLabel("Delete \(profile.name)")
                             }
                         }
                         .padding(.vertical, 2)

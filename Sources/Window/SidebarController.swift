@@ -132,8 +132,12 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     private let pinnedSlot = NSView()
     private let orbitSlot = NSView()
 
+    private weak var orbitModel: OrbitSidebarModel?
+
     /// The window's Orbits: its pinned tabs as tiles above the tabs, and the Orbits along the bottom.
     func setOrbits(_ model: OrbitSidebarModel) {
+        guard orbitModel !== model else { return }   // made once, the first time tabs go down the side
+        orbitModel = model
         _ = view
         for (slot, root) in [(pinnedSlot, AnyView(PinnedTilesView(model: model))), (orbitSlot, AnyView(OrbitBarView(model: model)))] {
             slot.subviews.forEach { $0.removeFromSuperview() }

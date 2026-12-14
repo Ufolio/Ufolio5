@@ -16,43 +16,28 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
         return Double(visits) * weight
     }
 
-    /// Your most-visited web pages, best first, one per site (`site` names it), leaving out sites
-    /// in `excluding`. Each page is scored once, and only the best few are kept in order rather
-    /// than sorting all of them (this runs for every new tab, over up to 10,000 pages, for 6).
-    static func top<S: Sequence>(_ entries: S, limit: Int, now: Date = Date(), site: (URL) -> String,
-                                 excluding: Set<String> = []) -> [HistoryEntry] where S.Element == HistoryEntry {
+    /// The sites you've visited most over the last `days`, best first: a site's web pages (`site`
+    /// names it) counted together, recent visits counting for more, each with its most visited page
+    /// and when you were last there; sites in `excluding` left out. One pass, so it's quick over
+    /// 10,000 pages for every new tab.
+    static func mostVisitedSites<S: Sequence>(_ entries: S, days: Int = 30, limit: Int, now: Date = Date(),
+                                              site: (URL) -> String, excluding: Set<String> = [])
+        -> [(page: HistoryEntry, lastVisit: Date)] where S.Element == HistoryEntry {
         guard limit > 0 else { return [] }
-        let scored = entries
-            .filter { ["http", "https"].contains($0.url.scheme ?? "") }
-            .map { (entry: $0, score: $0.score(at: now)) }
-        // Room for pages of the same site and left-out sites; asked again with more if that wasn't enough.
-        var room = max(limit * 4, limit + excluding.count + 8)
-        while true {
-            let ranked = best(scored, room)
-            var seen = excluding
-            var top: [HistoryEntry] = []
-            for (entry, _) in ranked where seen.insert(site(entry.url)).inserted {
-                top.append(entry)
-                if top.count == limit { return top }
+        let since = now.addingTimeInterval(-Double(days) * 86_400)
+        var sites: [String: (score: Double, page: HistoryEntry, last: Date)] = [:]
+        for entry in entries where entry.lastVisit >= since && ["http", "https"].contains(entry.url.scheme ?? "") {
+            let name = site(entry.url)
+            guard !excluding.contains(name) else { continue }
+            let score = entry.score(at: now)
+            if let found = sites[name] {
+                sites[name] = (found.score + score, entry.visits > found.page.visits ? entry : found.page, max(found.last, entry.lastVisit))
+            } else {
+                sites[name] = (score, entry, entry.lastVisit)
             }
-            if ranked.count == scored.count { return top }
-            room *= 2
         }
-    }
-
-    /// The `count` highest scores, best first; equal scores keep their order (as a stable sort would).
-    private static func best(_ scored: [(entry: HistoryEntry, score: Double)], _ count: Int) -> [(entry: HistoryEntry, score: Double)] {
-        guard count < scored.count else { return scored.sorted { $0.score > $1.score } }
-        var kept: [(entry: HistoryEntry, score: Double)] = []
-        kept.reserveCapacity(count + 1)
-        for item in scored {
-            if kept.count == count, let last = kept.last, item.score <= last.score { continue }
-            // After every kept page scoring the same or more, so ties stay in order.
-            let at = kept.firstIndex { $0.score < item.score } ?? kept.count
-            kept.insert(item, at: at)
-            if kept.count > count { kept.removeLast() }
-        }
-        return kept
+        return sites.sorted { $0.value.score != $1.value.score ? $0.value.score > $1.value.score : $0.key < $1.key }
+            .prefix(limit).map { ($0.value.page, $0.value.last) }
     }
 }
 
@@ -202,20 +187,12 @@ final class HistoryStore: ObservableObject {
         get { UserDefaults.standard.object(forKey: clearedKey) as? Date }
         set { UserDefaults.standard.set(newValue, forKey: clearedKey) }
     }
-    /// A Sync round that stopped part-way hands back what it took, so the next round sends it.
-    func giveBack(removals taken: [String: Date], restorations returned: [String: Date]) {
-        if !taken.isEmpty { removals.merge(taken) { max($0, $1) } }
-        if !returned.isEmpty { restorations.merge(returned) { max($0, $1) } }
-    }
-    func takeRemovals() -> [String: Date] {
-        let taken = removals
-        if !taken.isEmpty { removals = [:] }
-        return taken
-    }
-    func takeRestorations() -> [String: Date] {
-        let taken = restorations
-        if !taken.isEmpty { restorations = [:] }
-        return taken
+    /// Sync has written these to iCloud Drive: they're no longer waiting to be sent. Sync only
+    /// reads them before that, so a round cut short (or a quit) never loses them. One removed or
+    /// put back again since (a later date) still waits for the next round.
+    func forgetSent(removals sent: [String: Date], restorations sentBack: [String: Date]) {
+        if !sent.isEmpty { removals = removals.filter { id, at in sent[id].map { at > $0 } ?? true } }
+        if !sentBack.isEmpty { restorations = restorations.filter { id, at in sentBack[id].map { at > $0 } ?? true } }
     }
 
     func remove(ids: Set<String>) {

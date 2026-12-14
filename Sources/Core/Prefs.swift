@@ -95,6 +95,8 @@ enum Prefs {
     static let pauseBackgroundMedia = "pauseBackgroundMedia"
     static let freeMemoryAutomatically = "freeMemoryAutomatically"
     static let clearCacheOnQuit = "clearCacheOnQuit"
+    /// The arrival sound as Ufolio opens (Ufolio2's key, so its choice carries over).
+    static let arrivalSound = "launchSound"
     static let commandClickTabs = "commandClickTabs"
     static let newTabsActive = "newTabsActive"
     static let commandNumberTabs = "commandNumberTabs"
@@ -122,7 +124,7 @@ enum Prefs {
         autoUpdateLists: true, fingerprintProtection: true, deAMP: true, cleanLinks: true, debounceLinks: true, forgetOnClose: false, sessionTrackingGuard: true, autoShredOnQuit: false, blockingMode: "strict",
         lookalikeWarning: true, warnHTTP: false, minimumFontSize: 0, tabHighlightsLinks: false, styleSheet: "", developerFeatures: false,
         showFullAddress: false, autoPictureInPicture: true, autoPictureInPictureAway: true, preloadPages: true,
-        pauseBackgroundMedia: false, freeMemoryAutomatically: true, clearCacheOnQuit: true,
+        pauseBackgroundMedia: false, freeMemoryAutomatically: true, clearCacheOnQuit: true, arrivalSound: true,
         commandClickTabs: true, newTabsActive: false, commandNumberTabs: true, pagesInTabs: "automatic", homepage: "", newTabPage: "startPage", newWindowPage: "startPage", lastTabPage: "startPage", opensWith: "lastSession",
         showBookmarkBar: true,
     ]

@@ -40,6 +40,9 @@ final class TabBar: NSView {
     /// The widths kept while tabs close under the pointer.
     private var held: TabWidths.Sizes?
     private var relayoutQueued = false
+    /// The width and centre the row was last placed for: the second pass after a resize is skipped
+    /// when the address field didn't move (it was a second redraw of every tab, every frame).
+    private var placedFor: (width: CGFloat, centre: CGFloat?) = (0, nil)
     /// The size last laid out at: the row is arranged again only when it changes, so a layout
     /// pass for something else doesn't cut short tabs gliding to their places.
     private var laidOutSize: NSSize = .zero
@@ -82,6 +85,7 @@ final class TabBar: NSView {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.relayoutQueued = false
+            guard self.placedFor.width != self.bounds.width || self.placedFor.centre != self.centreX() else { return }
             self.arrange(animated: false)
         }
     }
@@ -151,9 +155,17 @@ final class TabBar: NSView {
         buttons[tab.id] = b
     }
 
-    /// The room the ordinary tabs share (pinned ones are a fixed width).
+    /// The room the ordinary tabs share (pinned ones are a fixed width). While the window is being
+    /// resized it moves in steps of 8 points, so the tabs aren't all re-drawn at a new width every
+    /// frame; it's exact again once you let go.
     private var room: Double {
-        Double(bounds.width - Self.leadingInset - 24 - CGFloat(order.filter(pinned.contains).count) * Self.pinnedWidth)
+        let exact = Double(bounds.width - Self.leadingInset - 24 - CGFloat(order.filter(pinned.contains).count) * Self.pinnedWidth)
+        return inLiveResize ? (exact / 8).rounded(.down) * 8 : exact
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        arrange(animated: false)
     }
 
     override func layout() {
@@ -182,7 +194,9 @@ final class TabBar: NSView {
         let rowWidth: CGFloat = widths.reduce(0, +) + gaps + overflowRoom
         // Centred under the address field (or in the window), never under the window buttons
         // or past the edge: with many tabs the row fills from the left.
-        let centre = centreX().map { convert(NSPoint(x: $0, y: 0), from: nil).x } ?? bounds.width / 2
+        let centreInWindow = centreX()
+        placedFor = (bounds.width, centreInWindow)
+        let centre = centreInWindow.map { convert(NSPoint(x: $0, y: 0), from: nil).x } ?? bounds.width / 2
         var x = max(Self.leadingInset + 2, min(centre - rowWidth / 2, bounds.width - rowWidth))
         let y = (bounds.height - Self.tabHeight) / 2
         var frames: [TabID: NSRect] = [:]

@@ -451,6 +451,12 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + lifetime, execute: work)
     }
 
+    /// Head Start has this address loaded (or loading) ahead.
+    func holds(_ target: URL) -> Bool {
+        guard let view, let url else { return false }
+        return PageRules.same(url, target) || view.url.map { PageRules.same($0, target) } == true
+    }
+
     /// The page loaded ahead for this address, handed over (it's no longer Head Start's).
     func take(_ target: URL) -> WKWebView? {
         guard let view, let url, PageRules.same(url, target) || view.url.map({ PageRules.same($0, target) }) == true else { return nil }

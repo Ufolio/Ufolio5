@@ -42,3 +42,23 @@ open + close windows: 299 frames at 60Hz, 20 hitches, 138 frames missed (31.6%),
   window opens: 272, 220, 274, 379 ms
 ```
 
+## 2026-12-14 13:52 · 8b481d1+changes (ButterySmooth notices, before the resize fixes) · https://en.wikipedia.org/wiki/Mars
+```
+resize (top tabs): 239 frames at 60Hz, 6 hitches, 6 frames missed (2.4%), p95 17.5 ms, worst 33.7 ms
+switch tabs: 215 frames at 60Hz, 5 hitches, 5 frames missed (2.3%), p95 22.3 ms, worst 38.4 ms
+sidebar slide: 359 frames at 60Hz, 3 hitches, 6 frames missed (1.6%), p95 16.8 ms, worst 83.3 ms
+resize (sidebar): 239 frames at 60Hz, 0 hitches, 0 frames missed (0.0%), p95 16.8 ms, worst 19.0 ms
+open + close windows: 299 frames at 60Hz, 9 hitches, 62 frames missed (17.2%), p95 19.8 ms, worst 243.0 ms
+  window opens: 183, 146, 159, 192 ms
+```
+
+## 2026-12-14 13:52 · 8b481d1+changes (ButterySmooth notices, before the resize fixes) · https://en.wikipedia.org/wiki/Mars
+```
+resize (top tabs): 239 frames at 60Hz, 1 hitches, 1 frames missed (0.4%), p95 17.2 ms, worst 33.4 ms
+switch tabs: 215 frames at 60Hz, 5 hitches, 5 frames missed (2.3%), p95 22.8 ms, worst 35.7 ms
+sidebar slide: 359 frames at 60Hz, 1 hitches, 1 frames missed (0.3%), p95 16.8 ms, worst 33.4 ms
+resize (sidebar): 239 frames at 60Hz, 0 hitches, 0 frames missed (0.0%), p95 16.7 ms, worst 18.0 ms
+open + close windows: 299 frames at 60Hz, 9 hitches, 58 frames missed (16.2%), p95 21.4 ms, worst 221.4 ms
+  window opens: 177, 159, 160, 166 ms
+```
+

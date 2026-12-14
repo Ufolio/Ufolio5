@@ -20,6 +20,9 @@ enum WebsiteColorPainter {
     /// Web views given a colour (so one is only reset when it was changed).
     private static var painted = Set<ObjectIdentifier>()
 
+    /// A tab's web view has gone: its entry goes too.
+    static func forget(_ webView: WKWebView) { painted.remove(ObjectIdentifier(webView)) }
+
     /// A theme colour that's mostly see-through says nothing about the site.
     private static func solid(_ color: NSColor) -> NSColor? {
         guard let c = color.usingColorSpace(.sRGB), c.alphaComponent >= 0.5 else { return nil }

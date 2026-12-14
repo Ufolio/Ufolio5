@@ -28,6 +28,7 @@ final class WebContainer: NSView {
     /// follows it. Showing or hiding a bar changes it without changing this view's size, which
     /// left the card a bar's height too high (over the Favourites bar) or too low.
     private var contentAreaWatch: NSKeyValueObservation?
+    private var toolbarHeight: CGFloat = -1
 
     // MARK: Split View's controls
 
@@ -84,8 +85,16 @@ final class WebContainer: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         styleFrame()
-        contentAreaWatch = window?.observe(\.contentLayoutRect) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.needsLayout = true }
+        // Only when the toolbar's height changes (Compact Mode, full screen): while the window is
+        // resized this changes every frame, and the page's own size change lays it out anyway.
+        contentAreaWatch = window?.observe(\.contentLayoutRect, options: [.initial, .new]) { [weak self] window, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let top = window.frame.height - window.contentLayoutRect.maxY
+                guard top != self.toolbarHeight else { return }
+                self.toolbarHeight = top
+                self.needsLayout = true
+            }
         }
     }
 

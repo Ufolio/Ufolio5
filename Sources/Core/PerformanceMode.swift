@@ -48,7 +48,7 @@ enum PerformanceMode: String, CaseIterable, Identifiable {
         switch self {
         case .warp: ["Scrolling at up to 120 Hz", "20 tabs kept ready", "Uses more battery and memory"]
         case .cruise: ["Pages start loading early", "10 tabs kept ready", "Fast, and light on battery"]
-        case .glide: ["Tabs rest after 15 minutes", "Background media pauses", "A cooler, quieter Mac"]
+        case .glide: ["Tabs rest after 15 minutes", "Background media pauses", "Head Start is off", "A cooler, quieter Mac"]
         }
     }
 

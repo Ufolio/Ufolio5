@@ -10,7 +10,12 @@ struct GeneralPane: View {
     @AppStorage(Prefs.newTabPage) private var newTabPage = "startPage"
     @AppStorage(Prefs.lastTabPage) private var lastTabPage = "startPage"
     @AppStorage(Prefs.homepage) private var homepage = ""
+    /// What's typed, saved on Return or when you leave the field (not a half-typed address on every key).
+    @State private var homepageDraft = ""
+    @FocusState private var homepageFocused: Bool
     @State private var isDefault = DefaultBrowser.isDefault
+    /// Never a private window's page.
+    private var currentPage: URL? { AppDelegate.shared?.frontNormalWindow?.selectedWebView?.url }
 
     var body: some View {
         SettingsPage(pane: .general) {
@@ -20,7 +25,7 @@ struct GeneralPane: View {
                         Button("Set Default…") { DefaultBrowser.set { isDefault = DefaultBrowser.isDefault } }
                     }
                 }
-                LabeledContent("Bookmarks, search, Force Field and how Ufolio looks, a step at a time.") {
+                LabeledContent("Bookmarks, search engine, Force Field and tab layout, a step at a time.") {
                     Button("Show Setup Guide…") { SetupGuide.show() }
                 }
             }
@@ -41,16 +46,20 @@ struct GeneralPane: View {
                     Text("Start Page").tag("startPage")
                     Text("Homepage").tag("homepage")
                 }
-                TextField("Homepage", text: $homepage, prompt: Text("apple.com"))
+                TextField("Homepage", text: $homepageDraft, prompt: Text("apple.com"))
+                    .focused($homepageFocused)
+                    .onSubmit { homepage = homepageDraft }
+                    .onChange(of: homepageFocused) { _, focused in if !focused { homepage = homepageDraft } }
                 LabeledContent("") {
                     HStack {
                         Button("Set to Current Page") {
-                            if let url = AppDelegate.shared?.frontWindow?.selectedWebView?.url { homepage = url.absoluteString }
+                            if let url = currentPage { setHomepage(url.absoluteString) }
                         }
+                        .disabled(currentPage == nil)
                         Menu("Choose Bookmark") {
                             ForEach(BookmarkStore.shared.items) { mark in
                                 Button(mark.title.isEmpty ? (mark.url.host ?? mark.url.absoluteString) : mark.title) {
-                                    homepage = mark.url.absoluteString
+                                    setHomepage(mark.url.absoluteString)
                                 }
                             }
                         }
@@ -60,7 +69,13 @@ struct GeneralPane: View {
                 }
             }
         }
-        .onAppear { isDefault = DefaultBrowser.isDefault }
+        .onAppear { isDefault = DefaultBrowser.isDefault; homepageDraft = homepage }
+        .onChange(of: homepage) { _, saved in if !homepageFocused { homepageDraft = saved } }   // changed by Sync
+    }
+
+    private func setHomepage(_ address: String) {
+        homepage = address
+        homepageDraft = address
     }
 }
 
@@ -93,6 +108,7 @@ struct AppearancePane: View {
     @AppStorage(Prefs.autoPictureInPictureAway) private var pipAway = true
     @AppStorage(Prefs.reduceMotion) private var reduceMotion = false
     @AppStorage(Prefs.defaultZoom) private var zoom = 1.0
+    @AppStorage(Prefs.arrivalSound) private var arrivalSound = true
 
     var body: some View {
         SettingsPage(pane: .appearance) {
@@ -110,21 +126,32 @@ struct AppearancePane: View {
             }
             Section("Toolbar and tabs") {
                 SettingToggle(title: "Show full website address", isOn: $fullAddress)
+                // Only tabs along the top have a toolbar for it to fill.
                 SettingToggle(title: "Show website colour in toolbar",
                               detail: "With tabs along the top, a site’s own colour fills the toolbar behind its glass.",
                               isOn: $websiteColor)
+                    .disabled(layout == TabLayout.side.rawValue)
                 SettingToggle(title: "Use your Mac’s accent colour",
                               detail: "Off: buttons, switches and selections are Ufolio’s alien green.",
                               isOn: $useMacAccent)
-                SettingToggle(title: "Pop playing videos out into Picture in Picture when you switch tabs",
-                              symbol: "pip.exit", color: .blue, isOn: $pip)
-                SettingToggle(title: "…and when you switch to another app or minimise the window", isOn: $pipAway)
+                // No tile: the pane's other rows have none, so this one lined up with nothing.
+                SettingToggle(title: "Pop playing videos out into Picture in Picture when you switch tabs", isOn: $pip)
+                SettingToggle(title: "Also when you switch apps or minimise the window", isOn: $pipAway)
                     .disabled(!pip)
             }
             Section("Motion and zoom") {
                 SettingToggle(title: "Reduce motion", detail: "Fewer animations, and Force Field’s saucer stays still.", isOn: $reduceMotion)
                 Picker("Page zoom", selection: $zoom) {
                     ForEach([0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
+                }
+            }
+            Section("Sound") {
+                SettingToggle(title: "Play the arrival sound when Ufolio opens",
+                              detail: "Warp Bloom: a soft rise that blooms into a shimmering chord.",
+                              isOn: $arrivalSound)
+                LabeledContent("Hear the arrival sound") {
+                    Button("Play") { ArrivalSoundPlayer.play() }
+                        .controlSize(.small)
                 }
             }
         }
@@ -227,7 +254,7 @@ struct TabsPane: View {
                     Text("Automatically").tag("automatic")
                     Text("Always").tag("always")
                 }
-                Picker("Automatically close tabs", selection: $autoClose) {
+                Picker("Close tabs", selection: $autoClose) {
                     ForEach(TabAutoClose.choices, id: \.tag) { Text($0.title).tag($0.tag) }
                 }
             } footer: {
@@ -241,17 +268,27 @@ struct TabsPane: View {
             } header: {
                 Text("Navigation")
             } footer: {
-                Grid(alignment: .leading, verticalSpacing: 3) {
-                    GridRow { Text("⌘-click").gridColumnAlignment(.trailing); Text("Opens a link in a new tab.") }
-                    GridRow { Text("⌘-Shift-click"); Text("Opens a link in a new tab and makes it the active tab.") }
-                    GridRow { Text("⌘-Option-click"); Text("Opens a link in a new window.") }
-                    GridRow { Text("⌘-Option-Shift-click"); Text("Opens a link in a new window and makes it the active window.") }
+                // Shift swaps whether the new tab comes to the front, so the table follows that switch.
+                if commandClick {
+                    Grid(alignment: .leading, verticalSpacing: 3) {
+                        GridRow { Text("⌘-click").gridColumnAlignment(.trailing); Text(newActive ? Self.tabFront : Self.tabBehind) }
+                        GridRow { Text("⌘-Shift-click"); Text(newActive ? Self.tabBehind : Self.tabFront) }
+                        GridRow { Text("⌘-Option-click"); Text(newActive ? Self.windowFront : Self.windowBehind) }
+                        GridRow { Text("⌘-Option-Shift-click"); Text(newActive ? Self.windowBehind : Self.windowFront) }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
             }
         }
     }
+}
+
+extension TabsPane {
+    static let tabBehind = "Opens a link in a new tab."
+    static let tabFront = "Opens a link in a new tab and makes it the active tab."
+    static let windowBehind = "Opens a link in a new window."
+    static let windowFront = "Opens a link in a new window and makes it the active window."
 }
 
 // MARK: Search
@@ -263,7 +300,18 @@ struct SearchPane: View {
     @AppStorage(Prefs.privateSearchSame) private var privateSame = true
     @AppStorage(Prefs.privateSearchEngine) private var privateEngine = SearchEngine.google.rawValue
     @AppStorage(Prefs.quickWebsiteSearch) private var quickSearch = true
+    @AppStorage(Prefs.performanceMode) private var performanceMode = PerformanceMode.cruise.rawValue
     @State private var managing = false
+    private var gliding: Bool { PerformanceMode.effective(chosen: performanceMode, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) == .glide }
+
+    /// Turning it off when Private Browsing's engine was never chosen: the picker showed Google
+    /// while searches went to your main engine, so it starts as that engine.
+    private var privateSameBinding: Binding<Bool> {
+        Binding(get: { privateSame }, set: { same in
+            if !same, UserDefaults.standard.object(forKey: Prefs.privateSearchEngine) == nil { privateEngine = engine }
+            privateSame = same
+        })
+    }
 
     var body: some View {
         SettingsPage(pane: .search) {
@@ -271,22 +319,23 @@ struct SearchPane: View {
                 Picker("Search engine", selection: $engine) {
                     ForEach(SearchEngine.allCases) { Text($0.name).tag($0.rawValue) }
                 }
-                Toggle("Also use in Private Browsing", isOn: $privateSame)
+                Toggle("Also use in Private Browsing", isOn: privateSameBinding)
+                    .controlSize(.small)
                 Picker("Private Browsing search engine", selection: privateSame ? $engine : $privateEngine) {
                     ForEach(SearchEngine.allCases) { Text($0.name).tag($0.rawValue) }
                 }
                 .disabled(privateSame)
-            } footer: {
-                Text("Private Browsing suggests searches from this Mac only: nothing you type there is sent to the search engine until you search.")
-                    .foregroundStyle(.secondary)
             }
-            Section("Address bar") {
+            Section {
                 SettingToggle(title: "Include search engine suggestions",
                               detail: "What you type is sent to your search engine as you type, without cookies, so it can suggest searches.",
                               symbol: "magnifyingglass", color: .blue, isOn: $suggestions)
-                SettingToggle(title: "Preload top hit in the background",
-                              detail: "Part of Head Start: the search or page you’re about to open starts loading before you press Return.",
-                              symbol: "bolt.fill", color: .orange, isOn: $headStart)
+                // Glide turns Head Start off: the switch shows that, as Performance's does.
+                SettingToggle(title: "Head Start",
+                              detail: gliding ? "Glide turns Head Start off to save battery."
+                                  : "Pages you’re about to open start loading before you press Return. More in Performance.",
+                              symbol: "bolt.fill", color: .orange, isOn: gliding ? .constant(false) : $headStart)
+                    .disabled(gliding)
                 SettingToggle(title: "Enable Quick Website Search",
                               detail: "Type a site’s name and what you’re looking for, like “wikipedia mac”, to search that site. Ufolio learns a site when you use its own search box.",
                               symbol: "text.magnifyingglass", color: .green, isOn: $quickSearch)
@@ -294,6 +343,11 @@ struct SearchPane: View {
                     Button("Manage Websites…") { managing = true }
                 }
                 .disabled(!quickSearch)
+            } header: {
+                Text("Address bar")
+            } footer: {
+                Text("Private Browsing suggests searches from this Mac only: nothing you type there is sent to the search engine until you search.")
+                    .foregroundStyle(.secondary)
             }
             .sheet(isPresented: $managing) { ManageQuickSearchSheet() }
         }
@@ -323,7 +377,7 @@ private struct ManageQuickSearchSheet: View {
             }
             .listStyle(.bordered(alternatesRowBackgrounds: true))
             .frame(minHeight: 220)
-            .overlay { if sites.isEmpty { Text("No Websites").foregroundStyle(.secondary) } }
+            .overlay(alignment: .topLeading) { if sites.isEmpty { EmptyNote("No websites yet.").padding(10) } }
             .onDeleteCommand { remove(selection) }
             HStack {
                 Button("Remove") { remove(selection) }.disabled(selection.isEmpty)
@@ -375,7 +429,9 @@ struct PerformancePane: View {
         case .glide: .green
         }
     }
-    private var gliding: Bool { PerformanceMode.effective(chosen: mode, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) == .glide }
+    /// The mode in force, as the rest of Ufolio reads it (Glide in Low Power Mode).
+    private var effectiveMode: PerformanceMode { PerformanceMode.effective(chosen: mode, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) }
+    private var gliding: Bool { effectiveMode == .glide }
 
     var body: some View {
         SettingsPage(pane: .performance) {
@@ -407,15 +463,18 @@ struct PerformancePane: View {
             }
             Section {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(usage.bytes.formatted(.byteCount(style: .memory))).font(.system(size: 30, weight: .semibold)).monospacedDigit()
-                    Text("used by Ufolio and \(usage.liveTabs) open \(usage.liveTabs == 1 ? "tab" : "tabs")").foregroundStyle(.secondary)
+                    // The figure and its words read as one; the button stays its own.
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(usage.bytes.formatted(.byteCount(style: .memory))).font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                        Text("used by Ufolio and \(usage.liveTabs) open \(usage.liveTabs == 1 ? "tab" : "tabs")").foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
                     Spacer()
                     Button("Sleep Background Tabs") {
                         AppDelegate.shared?.sleepBackgroundTabs()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { usage = MemoryUsage.now() }
                     }
                 }
-                .accessibilityElement(children: .combine)
                 Picker("Sleep inactive tabs", selection: $tabSleep) {
                     Text("Never").tag(0.0)
                     Text("After 5 minutes").tag(5.0)
@@ -425,16 +484,16 @@ struct PerformancePane: View {
                     Text("After 2 hours").tag(120.0)
                 }
                 SettingToggle(title: "Memory Saver",
-                              detail: "Ufolio keeps itself under a memory limit: past it, the background tabs you've used least go to sleep.",
+                              detail: "Ufolio keeps itself under a memory limit: past it, the background tabs you’ve used least go to sleep.",
                               symbol: "gauge.with.dots.needle.33percent", color: .purple, isOn: $memorySaver)
                 if memorySaver {
                     Picker("Memory limit", selection: $memoryLimit) {
-                        Text("Automatic (\(MemoryLimit.bytes(chosenGB: 0, installed: ProcessInfo.processInfo.physicalMemory).formatted(.byteCount(style: .memory))))").tag(0.0)
+                        Text("Automatic (\(MemoryLimit.bytes(chosenGB: 0, installed: ProcessInfo.processInfo.physicalMemory, share: effectiveMode.memoryShare).formatted(.byteCount(style: .memory))))").tag(0.0)
                         ForEach([1.0, 2, 4, 8, 16], id: \.self) { Text("\(Int($0)) GB").tag($0) }
                     }
                 }
                 SettingToggle(title: "Free up memory automatically",
-                              detail: "Background tabs you leave alone a while give back the memory they can rebuild and stay as they were. When your Mac runs low on memory, they go to sleep straight away.",
+                              detail: "Background tabs left alone give back memory they can rebuild. When your Mac runs low, they sleep straight away.",
                               symbol: "memorychip.fill", color: .blue, isOn: $freeMemory)
             } header: {
                 Text("Memory")
@@ -444,22 +503,26 @@ struct PerformancePane: View {
                     .foregroundStyle(.secondary)
             }
             Section("Speed") {
+                // Glide turns Head Start off: the switches show that rather than your own choice.
                 SettingToggle(title: "Head Start",
-                              detail: "When you’ve as good as chosen a page (the suggestion you’ve arrowed to, or the search you’ve paused on), Ufolio loads it in the background so it’s ready when you press Return. The site sees the visit as it loads.",
-                              symbol: "bolt.fill", color: .orange, isOn: $headStart)
+                              detail: gliding ? "Glide turns Head Start off to save battery."
+                                  : "Ufolio starts loading the suggestion you’ve arrowed to, or the search you’ve paused on, so it’s ready when you press Return. The site sees the visit.",
+                              symbol: "bolt.fill", color: .orange, isOn: gliding ? .constant(false) : $headStart)
+                    .disabled(gliding)
                 SettingToggle(title: "Head Start notices",
-                              detail: "Every third time a site you visit often opens instantly, a notice in the corner says Head Start preloaded it. Mute it for a site from the notice.",
+                              detail: "When a page Head Start loaded opens, a notice in the corner says so, at most every 10 minutes. Mute a site from the notice.",
                               isOn: $headStartNotices)
-                    .disabled(!headStart)
+                    .disabled(!headStart || gliding)
             }
             Section {
-                SettingToggle(title: "Clear page cache when Ufolio quits",
-                              detail: "Ufolio takes almost no disk space between sessions. Sites load a little slower the first time after you open Ufolio. Sign-ins and cookies are kept.",
+                SettingToggle(title: "Clear page cache when it’s over 300 MB",
+                              detail: "Sites open faster with their saved copies kept. When those pass 300 MB, they’re cleared as Ufolio quits. Sign-ins, cookies, passwords and AutoFill are never touched.",
                               symbol: "internaldrive.fill", color: .blue, isOn: $clearCache)
             } header: { Text("Disk") }
         }
-        .task {
-            while !Task.isCancelled {   // the figure stays current while the pane is open
+        // The figure stays current while the pane is showing, and stops when Settings closes.
+        .task(id: SettingsWindow.model.isOpen) {
+            while SettingsWindow.model.isOpen, !Task.isCancelled {
                 usage = MemoryUsage.now()
                 try? await Task.sleep(for: .seconds(3))
             }
@@ -493,6 +556,7 @@ struct MemoryUsage {
 
 struct PrivacyPane: View {
     @AppStorage(Prefs.blockThirdPartyCookies) private var crossSite = true
+    @AppStorage(Prefs.cookiePolicy) private var cookiePolicy: String?
     @AppStorage(Prefs.httpsUpgrade) private var https = true
     @AppStorage(Prefs.cleanLinks) private var cleanLinks = true
     @AppStorage(Prefs.debounceLinks) private var redirects = true
@@ -504,6 +568,18 @@ struct PrivacyPane: View {
     @AppStorage(Prefs.warnHTTP) private var warnHTTP = false
     @AppStorage(Prefs.javaScript) private var javaScript = true
     @State private var showData = false
+
+    /// Force Field's Cookies default, read as ShieldSettings does (the older switch until it's chosen).
+    private var cookies: CookiePolicy {
+        cookiePolicy.flatMap(CookiePolicy.init(rawValue:)) ?? (crossSite ? .blockThirdParty : .allowAll)
+    }
+    /// The switch is that Cookies default: once one was chosen, the old pref alone changed nothing.
+    private var preventCrossSite: Binding<Bool> {
+        Binding(get: { cookies != .allowAll }, set: { on in
+            cookiePolicy = (on ? CookiePolicy.blockThirdParty : .allowAll).rawValue
+            crossSite = on   // kept in step for the content blocker's rebuild check
+        })
+    }
 
     var body: some View {
         SettingsPage(pane: .privacy) {
@@ -517,7 +593,7 @@ struct PrivacyPane: View {
                     }
                 }
                 SettingToggle(title: "Prevent cross-site tracking", detail: "Sites can’t use cookies to follow you from one site to the next.",
-                              symbol: "eye.slash.fill", color: .indigo, isOn: $crossSite)
+                              symbol: "eye.slash.fill", color: .indigo, isOn: preventCrossSite)
                 SettingToggle(title: "Upgrade connections to HTTPS", detail: "Loads the secure version of a site whenever it exists.",
                               symbol: "lock.fill", color: .green, isOn: $https)
                 SettingToggle(title: "Clean tracking from links", detail: "Removes tags like utm_source and fbclid that follow you between sites.",
@@ -536,7 +612,8 @@ struct PrivacyPane: View {
                               symbol: "exclamationmark.triangle.fill", color: .orange, isOn: $lookalike)
                 SettingToggle(title: "Warn when visiting a fraudulent website", detail: "Uses the same Safe Browsing check as Safari.",
                               symbol: "shield.lefthalf.filled.trianglebadge.exclamationmark", color: .red, isOn: $fraud)
-                SettingToggle(title: "Warn before connecting to a website over HTTP", detail: "Plain HTTP isn’t encrypted. Your own Mac and local network are never warned about.",
+                SettingToggle(title: "Warn before connecting to a website over HTTP",
+                              detail: "When a website has no secure version, Ufolio asks before opening it over HTTP.",
                               symbol: "lock.open.fill", color: .gray, isOn: $warnHTTP)
                 SettingToggle(title: "Enable JavaScript", detail: "Most sites need it. Turn it off for one site at a time in Force Field.",
                               symbol: "curlybraces", color: .gray, isOn: $javaScript)
@@ -569,13 +646,15 @@ private struct WebsiteDataSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Text("Website Data").font(.headline)
             Text((Profiles.all().count > 1 ? "In your \(space.profile.name) profile, these" : "These")
                  + " websites have stored data that can be used to track your browsing. Removing it may sign you out of them.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             List(shown, id: \.displayName, selection: $selection) { record in
                 Text(record.displayName)
             }
-            .overlay { if loading { ProgressView() } else if shown.isEmpty { Text("No website data").foregroundStyle(.secondary) } }
+            .overlay { if loading { ProgressView() } }
+            .overlay(alignment: .topLeading) { if !loading && shown.isEmpty { EmptyNote("No website data.").padding(10) } }
             .frame(minHeight: 280)
             HStack {
                 Button("Remove") { remove(records.filter { selection.contains($0.displayName) }) }.disabled(selection.isEmpty)
@@ -621,13 +700,21 @@ struct AdvancedPane: View {
                               isOn: $smoothText)
             } header: { Text("Text") }
             Section("Accessibility") {
-                Toggle("Never use font sizes smaller than", isOn: Binding(get: { minimumFont > 0 }, set: { minimumFont = $0 ? 9 : 0 }))
-                if minimumFont > 0 {
-                    Picker("Smallest font size", selection: $minimumFont) {
+                // One row, as Safari has it: the size waits at 9 pt while the switch is off.
+                SettingRow(title: "Never use font sizes smaller than", textIsLabel: true) {
+                    Picker("Smallest font size", selection: Binding(get: { minimumFont > 0 ? minimumFont : 9 }, set: { minimumFont = $0 })) {
                         ForEach([9.0, 10, 11, 12, 14, 18, 24], id: \.self) { Text("\(Int($0)) pt").tag($0) }
                     }
+                    .labelsHidden()
+                    .fixedSize()
+                    .disabled(minimumFont == 0)
+                    Toggle("Never use font sizes smaller than", isOn: Binding(get: { minimumFont > 0 }, set: { minimumFont = $0 ? 9 : 0 }))
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                 }
-                SettingToggle(title: "Press Tab to highlight each item on a web page", detail: "Option-Tab highlights each item.", isOn: $tabLinks)
+                SettingToggle(title: "Press Tab to highlight each item on a web page",
+                              detail: tabLinks ? "Option-Tab skips links." : "Option-Tab highlights each item.", isOn: $tabLinks)
             }
             Section {
                 LabeledContent("Style sheet") {
@@ -646,7 +733,7 @@ struct AdvancedPane: View {
                 Text("A style sheet applies to pages opened after you choose it. Proxies are set for your whole Mac in System Settings › Network.")
                     .foregroundStyle(.secondary)
             }
-            Section {
+            Section("Web developers") {
                 SettingToggle(title: "Show features for web developers",
                               detail: "Inspect Element in a page’s right-click menu opens Web Inspector.",
                               symbol: "hammer.fill", color: .gray, isOn: $developer)

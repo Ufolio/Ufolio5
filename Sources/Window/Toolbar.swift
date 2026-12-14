@@ -509,6 +509,8 @@ final class ToolbarPopover: NSPopover {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    deinit { if let watch { NotificationCenter.default.removeObserver(watch) } }
+
     /// True when this click is for closing: it's open, or it closed itself a moment ago on this same click.
     func closeIfOpen() -> Bool {
         if isShown { performClose(nil); return true }

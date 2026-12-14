@@ -16,7 +16,7 @@ enum UserAuth {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .never: return "Never ask"
+            case .never: return "Never"
             case .session: return "Once each time Ufolio opens"
             case .quarterHour: return "After 15 minutes away"
             case .always: return "Every time"

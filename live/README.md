@@ -29,6 +29,34 @@ Ufolio keeps its own wording.
 | `extensions.add.button` | | Add Extension |
 | `sync.needsICloud` | | Turn on iCloud Drive in System Settings to sync. |
 | `sync.failed` | | Ufolio couldn’t reach iCloud Drive. It’ll try again shortly. |
+| `notice.headStart.title` | | Head Start |
+| `notice.headStart.often` | `{site}` | {site} is ready to go. Ufolio preloaded it because you visit it often. Mute or turn off anytime. |
+| `notice.headStart.ahead` | `{site}` | {site} is ready to go. Ufolio preloaded it before you clicked. Mute or turn off anytime. |
+| `notice.headStart.muteHelp` | `{site}` | No more Head Start notices for {site} |
+| `notice.headStart.turnOffHelp` | | Turn Head Start notices back on in Settings › Performance |
+| `notice.milestone.title` | `{count}` | {count} ads abducted |
+| `notice.milestone.first` | `{count}` | Ufolio’s beam has cleared {count} ads and trackers from your pages. It’s only getting started. (1,000) |
+| `notice.milestone.second` | `{count}` | That’s {count} ads and trackers beamed off your pages. The mothership has noticed. (10,000) |
+| `notice.milestone.third` | `{count}` | {count} ads and trackers abducted. The mothership is proud. (100,000) |
+| `notice.milestone.fourth` | `{count}` | {count} ads and trackers abducted. You’re an honorary alien now. (1,000,000) |
+| `notice.milestone.muteHelp` | | No milestone notices for a day |
+| `notice.milestone.turnOffHelp` | | Turn milestone notices back on in Settings › Force Field |
+| `notice.update.title` | `{version}` | Ufolio {version} is ready to install |
+| `notice.update.detail` | | Downloaded and checked. Restart to finish: your tabs come back just as they were. |
+| `notice.extension.offer` | `{name}` | Add “{name}” to Ufolio? |
+| `notice.extension.offerUnnamed` | | Add this extension to Ufolio? |
+| `notice.extension.detail` | | Chrome extensions work in Ufolio. Manage them any time in Settings › Extensions. |
+| `notice.extension.busy.title` | | Another extension is being added |
+| `notice.extension.busy.detail` | | Try again in a moment, once it’s done. |
+| `notice.extension.added` | | Added to Ufolio |
+| `notice.extension.failed` | | Couldn’t add it |
+| `notice.extension.notAdded` | | Not added |
+| `notice.extension.addedDetail` | | It’s ready in the toolbar. |
+| `notice.extension.retryDetail` | | Try again from Settings › Extensions. |
+| `notice.button.mute` | | Mute |
+| `notice.button.turnOff` | | Turn Off |
+| `notice.button.restart` | | Restart to Update |
+| `notice.button.addExtension` | | Add to Ufolio |
 
 ## Switches (`switches`)
 

@@ -19,7 +19,6 @@ struct ForceFieldPanel: View {
     @State private var showSite = false
     @ObservedObject private var stats = BlockStats.shared
     @ObservedObject private var siteShields = ShieldSettings.shared
-    @Environment(\.colorScheme) private var scheme
 
     init(host: String?, icon: NSImage? = nil, page: PageBlockCount, isPrivate: Bool = false, onToggle: @escaping (Bool) -> Void,
          onSiteChange: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}, tools: SiteTools = SiteTools()) {
@@ -60,8 +59,8 @@ struct ForceFieldPanel: View {
                 if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 22, height: 22) }
                 else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 17)).foregroundStyle(.secondary) }
             }
-            .frame(width: 34, height: 34)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(nsColor: .quaternarySystemFill)))
+            .frame(width: 36, height: 36)
+            .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 10, style: .continuous), lit: true))
             VStack(alignment: .leading, spacing: 1) {
                 Text(host.map(Domains.site) ?? "Start Page").font(.headline).lineLimit(1)
                 Text(status).font(.subheadline).foregroundStyle(.secondary)
@@ -78,7 +77,7 @@ struct ForceFieldPanel: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .guardCard()
+        .guardCard(radius: 16)
     }
 
     private var status: String {
@@ -88,25 +87,15 @@ struct ForceFieldPanel: View {
 
     // MARK: The scene
 
-    /// The saucer in its own window on the night sky, with how things stand on a frosted pill.
+    /// The saucer straight on the pop-up's frosted glass (no sky of its own), with how things
+    /// stand on a frosted pill.
     private var hero: some View {
         GuardIllustration(on: shieldsUp, blocked: page.count)
             .frame(height: 176)
             .padding(.top, 4)
             .padding(.bottom, 30)
             .frame(maxWidth: .infinity)
-            .background {
-                ZStack {
-                    LinearGradient(colors: [Color(red: 0.16, green: 0.11, blue: 0.36), GuardPalette.night],
-                                   startPoint: .top, endPoint: .bottom)
-                    EllipticalGradient(colors: [GuardPalette.violet.opacity(shieldsUp ? 0.34 : 0.1), .clear],
-                                       center: .init(x: 0.5, y: 0.4), startRadiusFraction: 0, endRadiusFraction: 0.55)
-                }
-            }
             .overlay(alignment: .bottom) { statusPill.padding(.bottom, 10) }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
-            .environment(\.colorScheme, .dark)   // the sky is night in Day and Night alike
             .accessibilityElement(children: .combine)
             .accessibilityLabel(shieldsUp ? "Force Field on" : "Force Field off")
     }
@@ -119,10 +108,9 @@ struct ForceFieldPanel: View {
             Text(shieldsUp ? "Force Field Active" : "Force Field Off for This Site")
                 .font(.subheadline.weight(.medium))
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 13)
         .frame(height: 26)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.ultraThinMaterial))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        .modifier(PanelGlass(shape: Capsule(), lit: true))
         .contentTransition(.opacity)
     }
 
@@ -150,8 +138,8 @@ struct ForceFieldPanel: View {
         return HStack(spacing: 8) {
             StatTile(title: "This page", badge: "Live", value: page.count.formatted(),
                      detail: "\(counted(page.ads, "ad")) · \(counted(page.trackers, "tracker"))")
-            StatTile(title: "Today", value: stats.today.formatted(), sparkline: Array(stats.hourly.suffix(12)))
-            StatTile(title: "Saved today", value: Self.bytes.string(fromByteCount: Int64(saved)),
+            StatTile(title: "Today", symbol: "calendar", value: stats.today.formatted(), sparkline: Array(stats.hourly.suffix(12)))
+            StatTile(title: "Saved", symbol: "arrow.down.circle.fill", value: Self.bytes.string(fromByteCount: Int64(saved)),
                      meter: min(1, saved / 20_000_000))
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
@@ -170,18 +158,18 @@ struct ForceFieldPanel: View {
             }
             HStack(alignment: .bottom, spacing: 3) {
                 ForEach(hours.indices, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(i >= 21 ? AnyShapeStyle(Color.green.gradient) : AnyShapeStyle(Color(nsColor: .tertiaryLabelColor).opacity(0.6)))
+                    UnevenRoundedRectangle(topLeadingRadius: 2.5, topTrailingRadius: 2.5, style: .continuous)
+                        .fill(i >= 21 ? AnyShapeStyle(Color.green.gradient) : AnyShapeStyle(Color.primary.opacity(0.18)))
                         .frame(height: max(3, 54 * CGFloat(hours[i]) / CGFloat(peak)))
                         .frame(maxWidth: .infinity)
                         .help("\(hours[i]) blocked")
                 }
             }
             .frame(height: 54, alignment: .bottom)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 0.5) }   // the baseline
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(total) blocked in the last 24 hours")
             HStack {
-                // "Yesterday, 7 pm" ("Thu, 19" read as a date).
                 // "Yesterday, 21:00" or "Yesterday, 9 pm", as the Mac tells the time (a bare "21" read as a date).
                 Text(Calendar.current.isDateInToday(start) ? Self.hour(start) : "Yesterday, \(Self.hour(start))")
                 Spacer()
@@ -199,10 +187,7 @@ struct ForceFieldPanel: View {
         VStack(spacing: 8) {
             Button { showSite.toggle() } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(GuardPalette.violet.gradient))
+                    SymbolTile(symbol: "slider.horizontal.3", tint: GuardPalette.violet)
                     Text("This site").font(.headline)
                     Spacer()
                     if let host, !siteShields.overrides(for: host).isEmpty {
@@ -239,14 +224,7 @@ struct ForceFieldPanel: View {
                 Text("\(stats.week.formatted()) this week").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer()
-            Button { onSettings() } label: {
-                Image(systemName: "gearshape").font(.system(size: 14))
-                    .frame(width: 28, height: 28)   // the HIG's smallest pointer target
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.pop).foregroundStyle(.secondary)
-            .help("Force Field Settings")
-            .accessibilityLabel("Force Field Settings")
+            PanelIconButton(symbol: "gearshape.fill", help: "Force Field Settings", action: onSettings)
         }
         .padding(.horizontal, 4)
     }
@@ -258,6 +236,7 @@ struct ForceFieldPanel: View {
 private struct StatTile: View {
     let title: String
     var badge: String? = nil
+    var symbol: String? = nil
     let value: String
     var detail: String? = nil
     var sparkline: [Int]? = nil
@@ -267,26 +246,27 @@ private struct StatTile: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 if let badge { LiveDot(label: badge) }
+                if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(.green) }
                 Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }
             Text(value)
-                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .font(.system(size: 24, weight: .semibold, design: .rounded))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
             if let sparkline {
                 let peak = max(1, sparkline.max() ?? 1)
                 HStack(alignment: .bottom, spacing: 1.5) {
                     ForEach(sparkline.indices, id: \.self) { i in
-                        Capsule().fill(i == sparkline.count - 1 ? Color.green : Color.primary.opacity(0.25))
+                        Capsule().fill(i == sparkline.count - 1 ? AnyShapeStyle(Color.green.gradient) : AnyShapeStyle(Color.primary.opacity(0.2)))
                             .frame(width: 2.5, height: max(2, 12 * CGFloat(sparkline[i]) / CGFloat(peak)))
                     }
                 }
                 .frame(height: 12, alignment: .bottom)
             } else if let meter {
-                Capsule().fill(Color(nsColor: .quaternarySystemFill)).frame(height: 4)
+                Capsule().fill(Color.primary.opacity(0.1)).frame(height: 4)
                     .overlay(alignment: .leading) {
-                        GeometryReader { geo in Capsule().fill(Color.green).frame(width: max(4, geo.size.width * meter)) }
+                        GeometryReader { geo in Capsule().fill(Color.green.gradient).frame(width: max(4, geo.size.width * meter)) }
                     }
                     .padding(.vertical, 4)
             } else if let detail {
@@ -319,10 +299,101 @@ private struct LiveDot: View {
 }
 
 extension View {
-    /// The panel's groups (Force Field's and Sync's): a flat fill with a hairline edge, like System Settings.
-    func guardCard() -> some View {
-        background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .quaternarySystemFill)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+    /// The panel's groups (Force Field's and Sync's): flat frosted glass, never Liquid Glass.
+    func guardCard(radius: CGFloat = 14) -> some View { modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: radius, style: .continuous))) }
+}
+
+/// Flat frosted glass in a pop-up: a pale wash over the pop-up's own frost, and a hairline lit
+/// from above (brighter along the top edge, as light catches glass). `lit` is a touch brighter.
+struct PanelGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    var lit = false
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let dark = scheme == .dark
+        content
+            .background(shape.fill(dark ? Color.white.opacity(lit ? 0.12 : 0.055) : Color.white.opacity(lit ? 0.85 : 0.55)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: dark ? [.white.opacity(0.16), .white.opacity(0.05)]
+                                                                    : [.black.opacity(0.06), .black.opacity(0.10)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
+    }
+}
+
+/// A button of flat frosted glass, as the rest of Ufolio's: `prominent` for the one to go on
+/// (bolder and a little brighter), `destructive` in red for one that clears something.
+struct PanelButtonStyle: ButtonStyle {
+    var prominent = false
+    var destructive = false
+    var height: CGFloat = 30
+
+    func makeBody(configuration: Configuration) -> some View { Frosted(configuration: configuration, style: self) }
+
+    private struct Frosted: View {
+        let configuration: Configuration
+        let style: PanelButtonStyle
+        @State private var hovering = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: style.height * 0.3, style: .continuous)
+            configuration.label
+                .font(.system(size: style.height >= 34 ? 13 : 12, weight: style.prominent ? .semibold : .medium))
+                .foregroundStyle(style.destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(.primary))
+                .padding(.horizontal, 12)
+                .frame(height: style.height)
+                .modifier(PanelGlass(shape: shape, lit: style.prominent || (hovering && enabled)))
+                .contentShape(shape)
+                .opacity(enabled ? 1 : 0.5)
+                .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.97 : 1)
+                .animation(Motion.hover, value: configuration.isPressed)
+                .animation(Motion.hover, value: hovering)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// A small round button of frosted glass, for a symbol alone (Settings, Sync Now).
+struct PanelIconButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)   // the HIG's smallest pointer target
+                .modifier(PanelGlass(shape: Circle(), lit: hovering))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.pop)
+        .onHover { hovering = $0 }
+        .animation(Motion.hover, value: hovering)
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// A symbol on a small coloured tile, as System Settings marks its rows: a soft top-lit gradient
+/// with a fine highlight along the top edge.
+struct SymbolTile: View {
+    let symbol: String
+    let tint: Color
+    var size: CGFloat = 26
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(shape.fill(LinearGradient(colors: [tint.mix(with: .white, by: 0.18), tint], startPoint: .top, endPoint: .bottom)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
+                                        lineWidth: 0.5))
+            .accessibilityHidden(true)
     }
 }
 
@@ -374,20 +445,21 @@ struct SiteSwitches: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("On \(site)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 4)
             VStack(spacing: 0) {
-                row("Strict blocking", "Also social widgets and tracking pings", binding(\.blocking, on: .strict, off: .standard) { $0 == .strict })
-                Divider().padding(.leading, 12)
-                row("Block other companies’ scripts", nil, scriptsFromOthers)
+                row("shield.lefthalf.filled", .red, "Strict blocking", "Also social widgets and tracking pings",
+                    binding(\.blocking, on: .strict, off: .standard) { $0 == .strict })
+                Divider().padding(.leading, 48)
+                row("curlybraces", .orange, "Block other companies’ scripts", nil, scriptsFromOthers)
                     .disabled(now.scripts == .blockAll)
-                Divider().padding(.leading, 12)
-                row("Turn off JavaScript", "Fast and private; many sites won’t work", javaScriptOff)
-                Divider().padding(.leading, 12)
-                row("Fingerprint protection", nil,
+                Divider().padding(.leading, 48)
+                row("bolt.slash.fill", .yellow, "Turn off JavaScript", "Fast and private; many sites won’t work", javaScriptOff)
+                Divider().padding(.leading, 48)
+                row("touchid", .pink, "Fingerprint protection", nil,
                     binding(\.fingerprinting, on: defaults.fingerprinting == .off ? .standard : defaults.fingerprinting, off: .off) { $0 != .off })
-                Divider().padding(.leading, 12)
-                row("Block other companies’ cookies", nil,
+                Divider().padding(.leading, 48)
+                row("hand.raised.fill", .teal, "Block other companies’ cookies", nil,
                     binding(\.cookies, on: .blockThirdParty, off: .allowAll) { $0 != .allowAll })
-                Divider().padding(.leading, 12)
-                row("Forget when closed", "Signs you out once its last tab closes", forget)
+                Divider().padding(.leading, 48)
+                row("clock.arrow.circlepath", .blue, "Forget when closed", "Signs you out once its last tab closes", forget)
             }
             .guardCard()
             if !store.overrides(for: host).isEmpty {
@@ -399,11 +471,14 @@ struct SiteSwitches: View {
         }
     }
 
-    private func row(_ title: String, _ detail: String?, _ isOn: Binding<Bool>) -> some View {
+    private func row(_ symbol: String, _ tint: Color, _ title: String, _ detail: String?, _ isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            HStack(spacing: 10) {
+                SymbolTile(symbol: symbol, tint: tint, size: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
             }
         }
         .toggleStyle(.switch)
@@ -479,9 +554,12 @@ private struct SiteToolsRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle(isOn: Binding(get: { kept }, set: { kept = $0; KeptSites.set(site, kept: $0) })) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Keep data when shredding")
-                    Text("Shred Site Data and auto-shred leave you signed in here").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    SymbolTile(symbol: "person.crop.circle.badge.checkmark", tint: .green, size: 24)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Keep data when shredding")
+                        Text("Shred Site Data and auto-shred leave you signed in here").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             .toggleStyle(.switch)
@@ -504,12 +582,11 @@ private struct SiteToolsRow: View {
                         .frame(maxWidth: .infinity)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                .tint(shredded ? .green : .red)
+                .buttonStyle(PanelButtonStyle(destructive: !shredded))
                 .disabled(shredding || shredded)
                 .help("Clears \(site)’s cookies and website data, signing you out, and loads its pages again")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(PanelButtonStyle())
             let count = hidden.selectors(for: site).count
             if count > 0 {
                 Button(count == 1 ? "Show 1 Hidden Item" : "Show \(count) Hidden Items") {

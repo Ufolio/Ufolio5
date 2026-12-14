@@ -16,7 +16,7 @@ struct ExtensionsPane: View {
             }
             Section {
                 if store.installed.isEmpty {
-                    Text("No extensions yet.").foregroundStyle(.secondary)
+                    EmptyNote("No extensions yet.")
                 }
                 ForEach(store.installed) { ext in
                     Toggle(isOn: Binding(get: { ext.enabled }, set: { store.setEnabled(ext, $0) })) {
@@ -31,6 +31,7 @@ struct ExtensionsPane: View {
                         }
                     }
                     .toggleStyle(.switch)
+                    .controlSize(.small)
                     .contextMenu { Button("Remove “\(ext.name)”", role: .destructive) { store.remove(ext) } }
                 }
                 HStack {

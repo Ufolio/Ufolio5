@@ -176,28 +176,53 @@ struct Alien: View {
     }
 }
 
-/// The Ufolio logo on its deep-space tile, as in the app icon.
+/// The Ufolio logo on its deep-space tile, as in the app icon: a deep violet sky with a faint
+/// nebula, a few stars, a fine gloss along the top and a hairline edge lit from above, as an
+/// iPhone app icon catches the light.
 struct HushLogoTile: View {
     var size: CGFloat
     var eclipse: CGFloat = 1
 
+    /// Stars: where (as a share of the tile from its centre), how big, how bright.
+    private static let stars: [(x: CGFloat, y: CGFloat, r: CGFloat, a: Double)] = [
+        (0.30, -0.32, 0.034, 0.95), (-0.33, -0.22, 0.024, 0.7), (0.36, 0.06, 0.018, 0.5), (-0.20, -0.38, 0.014, 0.45),
+    ]
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.42, green: 0.25, blue: 0.80),
-                                           Color(red: 0.20, green: 0.12, blue: 0.45),
-                                           Color(red: 0.05, green: 0.06, blue: 0.20)],
-                                     startPoint: .topTrailing, endPoint: .bottomLeading))
+            shape.fill(LinearGradient(colors: [Color(red: 0.47, green: 0.29, blue: 0.86),
+                                               Color(red: 0.24, green: 0.13, blue: 0.52),
+                                               Color(red: 0.08, green: 0.06, blue: 0.24),
+                                               Color(red: 0.03, green: 0.03, blue: 0.13)],
+                                      startPoint: .topTrailing, endPoint: .bottomLeading))
+            // A faint nebula behind the saucer.
+            shape.fill(RadialGradient(colors: [Color(red: 0.85, green: 0.45, blue: 1).opacity(0.30), .clear],
+                                      center: UnitPoint(x: 0.72, y: 0.22), startRadius: 0, endRadius: size * 0.6))
             if size >= 30 {
-                Circle().fill(.white.opacity(0.9)).frame(width: size * 0.035).offset(x: size * 0.30, y: -size * 0.32)
-                Circle().fill(.white.opacity(0.6)).frame(width: size * 0.025).offset(x: -size * 0.32, y: -size * 0.22)
+                ForEach(Self.stars.indices, id: \.self) { i in
+                    let star = Self.stars[i]
+                    Circle().fill(.white.opacity(star.a))
+                        .frame(width: size * star.r, height: size * star.r)
+                        .shadow(color: .white.opacity(star.a * 0.8), radius: size * star.r * 0.8)
+                        .offset(x: size * star.x, y: size * star.y)
+                }
                 SaucerArt(beam: eclipse).padding(size * 0.02)
             } else {
                 HushMark(eclipse: eclipse, showStars: false).padding(size * 0.14)   // tiny: the simple silhouette
             }
+            // The gloss: light on the top of the glass, fading out before the middle.
+            shape.fill(LinearGradient(colors: [.white.opacity(0.20), .white.opacity(0.04), .clear],
+                                      startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.5)))
+                .allowsHitTesting(false)
+            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.42), .white.opacity(0.08), .white.opacity(0.16)],
+                                              startPoint: .top, endPoint: .bottom), lineWidth: max(0.5, size * 0.012))
         }
         .frame(width: size, height: size)
-        .shadow(color: Color(red: 0.2, green: 0.1, blue: 0.5).opacity(0.35), radius: size * 0.12, y: size * 0.05)
+        .clipShape(shape)
+        // A close shadow for depth and a wide violet glow under it.
+        .shadow(color: .black.opacity(0.28), radius: size * 0.03, y: size * 0.02)
+        .shadow(color: Color(red: 0.35, green: 0.15, blue: 0.75).opacity(0.38), radius: size * 0.18, y: size * 0.07)
     }
 }
 
@@ -209,9 +234,10 @@ struct AlienTitle: View {
     var size: CGFloat = 50
     @Environment(\.colorScheme) private var scheme
 
+    /// Lit from the top: a pale highlight, the alien green, then a deeper green at the foot.
     private var colors: [Color] {
-        scheme == .dark ? [Color(red: 0.70, green: 1.0, blue: 0.45), Color(red: 0.25, green: 0.80, blue: 0.45)]
-                        : [Color(red: 0.35, green: 0.78, blue: 0.22), Color(red: 0.10, green: 0.58, blue: 0.30)]
+        scheme == .dark ? [Color(red: 0.86, green: 1.0, blue: 0.66), Color(red: 0.62, green: 0.98, blue: 0.42), Color(red: 0.22, green: 0.76, blue: 0.44)]
+                        : [Color(red: 0.50, green: 0.86, blue: 0.32), Color(red: 0.30, green: 0.74, blue: 0.20), Color(red: 0.08, green: 0.54, blue: 0.28)]
     }
 
     var body: some View {
@@ -225,8 +251,10 @@ struct AlienTitle: View {
                     .scaleEffect([1.0, 0.92, 1.06, 0.95, 1.04, 0.97][i % 6])
             }
         }
-        .shadow(color: scheme == .dark ? Color(red: 0.4, green: 1.0, blue: 0.5).opacity(0.45) : Color(red: 0.05, green: 0.35, blue: 0.15).opacity(0.18),
-                radius: scheme == .dark ? size * 0.14 : size * 0.06, y: scheme == .dark ? 0 : size * 0.03)
+        // A close shade under the letters for depth, then a soft glow (a faint shadow in Day).
+        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: size * 0.02, y: size * 0.025)
+        .shadow(color: scheme == .dark ? Color(red: 0.4, green: 1.0, blue: 0.5).opacity(0.38) : Color(red: 0.05, green: 0.35, blue: 0.15).opacity(0.14),
+                radius: scheme == .dark ? size * 0.16 : size * 0.07, y: scheme == .dark ? 0 : size * 0.03)
         .accessibilityLabel(text)
     }
 }

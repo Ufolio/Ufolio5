@@ -2,9 +2,9 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// What a new tab shows, as Safari's start page: Favourites (your bookmarks), Frequently Visited,
-/// the Privacy Report and your other Macs' tabs. Drawn by the app, not a web page, so it's there
-/// at once and costs next to nothing; one per window, filled again each time it's shown.
+/// What a new tab shows, as Safari's start page: Extensions, Favourites (your bookmarks), the
+/// Privacy Report, Recently Closed and Suggestions, all on one screen. Drawn by the app, not a web
+/// page, so it's there at once and costs next to nothing; one per window, filled again each time it's shown.
 @MainActor
 final class StartPageModel: ObservableObject {
     struct Site: Identifiable, Equatable {
@@ -18,7 +18,6 @@ final class StartPageModel: ObservableObject {
     @Published private(set) var favourites: [Site] = []
     @Published private(set) var frequent: [Site] = []
     @Published private(set) var report = PrivacyLog.Report()
-    @Published private(set) var otherMacs: [UfolioSync.Device] = []
     /// Bumped as icons arrive, so tiles redraw.
     @Published private(set) var icons = 0
 
@@ -48,12 +47,15 @@ final class StartPageModel: ObservableObject {
     func reload() {
         let marks = space.bookmarks.favourites
         favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: $0.title, url: $0.url, bookmark: $0) }
-        // The sites you go to most, one tile each, leaving out ones already in Favourites.
-        frequent = HistoryEntry.top(space.history.entries.values, limit: 6, site: TileIcons.host,
-                                    excluding: Set(favourites.map { TileIcons.host($0.url) }))
-            .map { Site(id: $0.id, title: $0.title.isEmpty ? TileIcons.host($0.url) : $0.title, url: $0.url, lastVisit: $0.lastVisit) }
+        // Suggestions are learnt from you: the sites you've visited most over the last 30 days.
+        // (None while History is still loading at launch, rather than from a half-read list.)
+        frequent = !space.history.isLoaded ? [] : HistoryEntry.mostVisitedSites(space.history.entries.values, limit: 6, site: TileIcons.host,
+                                                 excluding: Set(favourites.map { TileIcons.host($0.url) }))
+            .map { page, last in
+                let host = TileIcons.host(page.url)
+                return Site(id: host, title: page.title.isEmpty ? host : page.title, url: page.url, lastVisit: last)
+            }
         report = PrivacyLog.shared.report()
-        otherMacs = space.isPersonal ? UfolioSync.shared.devices.filter { !$0.isThisMac && !$0.tabs.isEmpty } : []   // Sync is Personal's
         for site in favourites + frequent {
             TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() }
         }
@@ -86,24 +88,25 @@ final class StartPageModel: ObservableObject {
 struct StartPageView: View {
     @ObservedObject var model: StartPageModel
     @ObservedObject var closed: RecentlyClosed
+    @ObservedObject private var extensions = ExtensionStore.shared
+    /// The Extensions card was put away with its ×.
+    @AppStorage("startPage.extensionsHidden") private var extensionsHidden = false
     /// The page has risen in: kept here, so it doesn't rise again as the arrangement changes.
     @State private var arrived = false
 
     /// The whole page on one screen, never a scroll: the fullest arrangement that fits the
-    /// window, letting go of the least needed first (your other Macs, then a second row of
-    /// Favourites, then Suggestions, then Recently Closed), centred in the window.
+    /// window, letting go of the least needed first (a second row of Favourites, then
+    /// Suggestions, Recently Closed, the Extensions card, the Privacy Report), centred in the window.
     var body: some View {
         GeometryReader { geo in
             let width = min(940, max(0, geo.size.width - 96))
             ViewThatFits(in: .vertical) {
-                page(width, favouriteRows: 2, suggestions: true, macs: true, recent: true)
-                page(width, favouriteRows: 2, suggestions: true, macs: false, recent: true)
-                page(width, favouriteRows: 1, suggestions: true, macs: false, recent: true)
-                page(width, favouriteRows: 1, suggestions: false, macs: false, recent: true)
-                page(width, favouriteRows: 1, suggestions: false, macs: false, recent: false)
-                // A window too short even for that: it scrolls rather than being cut off.
-                ScrollView { page(width, favouriteRows: 1, suggestions: false, macs: false, recent: false).padding(.vertical, 24) }
-                    .scrollIndicators(.automatic)
+                page(width, favouriteRows: 2, suggestions: true, recent: true, promo: true, privacy: true)
+                page(width, favouriteRows: 1, suggestions: true, recent: true, promo: true, privacy: true)
+                page(width, favouriteRows: 1, suggestions: false, recent: true, promo: true, privacy: true)
+                page(width, favouriteRows: 1, suggestions: false, recent: false, promo: true, privacy: true)
+                page(width, favouriteRows: 1, suggestions: false, recent: false, promo: false, privacy: true)
+                page(width, favouriteRows: 1, suggestions: false, recent: false, promo: false, privacy: false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -127,16 +130,22 @@ struct StartPageView: View {
     /// Suggestions: as many cards as fit across, one row.
     private static let card: CGFloat = 158, cardGap: CGFloat = 16
 
-    private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, macs: Bool, recent: Bool) -> some View {
+    /// Shown until you've added an extension or put it away.
+    private var showsExtensions: Bool { !extensionsHidden && extensions.installed.isEmpty }
+
+    private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, recent: Bool, promo: Bool, privacy: Bool) -> some View {
         let tiles = max(1, Int((width + Self.tileGap) / (Self.tile + Self.tileGap)))
         let cards = max(1, Int((width + Self.cardGap) / (Self.card + Self.cardGap)))
         // The page is as wide as what it shows, centred in the window (as Safari's), so the
         // header, the headings and the tiles all line up, however few Favourites there are.
         let across = min(tiles, max(1, model.favourites.count))
         let shownCards = suggestions ? min(cards, model.frequent.count) : 0
-        let column = min(width, max(Self.span(across, Self.tile, Self.tileGap), Self.span(shownCards, Self.card, Self.cardGap), 440))
-        return VStack(alignment: .leading, spacing: 26) {
+        let column = min(width, max(Self.span(across, Self.tile, Self.tileGap), Self.span(shownCards, Self.card, Self.cardGap), 620))
+        return VStack(alignment: .leading, spacing: 20) {
             header.riseIn(0, arrived)
+            if promo, showsExtensions {
+                ExtensionsCard(model: model) { withAnimation(Motion.smooth) { extensionsHidden = true } }.riseIn(1, arrived)
+            }
             if recent, !closed.tabs.isEmpty {
                 RecentlyClosedSection(tabs: Array(closed.tabs.prefix(3)), model: model).riseIn(1, arrived)
             }
@@ -151,18 +160,16 @@ struct StartPageView: View {
                 }
             }
             .riseIn(2, arrived)
+            if privacy, model.report.sitesVisited > 0 {
+                PrivacyReportSection(report: model.report).riseIn(3, arrived)
+            }
             if suggestions, !model.frequent.isEmpty {
                 StartSection(title: "Suggestions") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.cardGap), count: max(1, shownCards)), alignment: .leading) {
                         ForEach(model.frequent.prefix(shownCards)) { site in SuggestionCard(site: site, model: model) }
                     }
                 }
-                .riseIn(3, arrived)
-            }
-            if macs {
-                ForEach(model.otherMacs) { mac in
-                    StartSection(title: mac.name) { OtherMacTabs(device: mac, model: model, limit: 3) }
-                }
+                .riseIn(4, arrived)
             }
         }
         .frame(width: column, alignment: .leading)
@@ -181,14 +188,14 @@ struct StartPageView: View {
     /// The logo, the wordmark, then the greeting with how many ads Ufolio has blocked so far.
     private var header: some View {
         VStack(spacing: 6) {
-            HushLogoTile(size: 44).padding(.bottom, 2)
-            AlienTitle(size: 40)
+            HushLogoTile(size: 56).padding(.bottom, 4)
+            AlienTitle(size: 46)
             HStack(spacing: 8) {
                 Text(greeting)
                 Text("·").foregroundStyle(.tertiary)
                 BlockedSoFar()
             }
-            .font(.system(size: 14, design: .rounded))
+            .font(.system(size: 15, design: .rounded))
             .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -228,9 +235,9 @@ private struct StartSection<Content: View, Accessory: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.system(size: 21, weight: .semibold)).tracking(-0.45).accessibilityAddTraits(.isHeader)
+                Text(title).font(.system(size: 20, weight: .semibold)).tracking(-0.45).accessibilityAddTraits(.isHeader)
                 Spacer()
                 accessory
             }
@@ -247,7 +254,7 @@ private struct RecentlyClosedSection: View {
     var body: some View {
         StartSection(title: "Recently Closed Tabs") {
             Button { model.space.recentlyClosed.clear() } label: {
-                Label("Clear All", systemImage: "xmark.circle.fill").font(.callout.weight(.medium))
+                Label("Clear All", systemImage: "xmark.circle.fill").font(.system(size: 13, weight: .medium))
             }
             .buttonStyle(.pop)
             .foregroundStyle(.tint)
@@ -275,7 +282,7 @@ private struct ClosedTabPill: View {
                     .resizable().interpolation(.high).frame(width: 16, height: 16)
                     .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                     .foregroundStyle(.secondary)
-                Text(tab.title).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                Text(tab.title).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
@@ -308,7 +315,7 @@ private struct SiteTile: View {
                 .shadow(color: .black.opacity(0.14), radius: 3, y: 2)
                 .scaleEffect(hovering ? 1.05 : 1)
                 Text(site.title)
-                    .font(.system(size: 12))
+                    .font(.system(size: 13))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .frame(width: 92, alignment: .top)
@@ -349,10 +356,10 @@ private struct SuggestionCard: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 84)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(site.title).font(.body.weight(.semibold)).lineLimit(1)
-                    Text(TileIcons.host(site.url)).font(.subheadline).opacity(0.75).lineLimit(1)
+                    Text(site.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    Text(TileIcons.host(site.url)).font(.system(size: 12)).opacity(0.75).lineLimit(1)
                     Spacer(minLength: 10)
-                    if let date = site.lastVisit { Text(Self.when(date)).font(.subheadline).opacity(0.7) }
+                    if let date = site.lastVisit { Text(Self.when(date)).font(.system(size: 12)).opacity(0.7) }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
@@ -401,6 +408,153 @@ private struct SuggestionCard: View {
     }
 }
 
+// MARK: Extensions and the Privacy Report
+
+/// A pane of flat frosted glass, as the rest of Ufolio's surfaces (never Liquid Glass).
+private struct StartGlass: ViewModifier {
+    static let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+    func body(content: Content) -> some View {
+        content
+            .background(Self.shape.fill(Color.white.opacity(0.06)))
+            .background(.ultraThinMaterial, in: Self.shape)
+            .overlay(Self.shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+    }
+}
+
+/// A button of flat frosted glass: you can just see through it, a touch brighter under the pointer.
+private struct FrostedButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        FrostedLabel(configuration: configuration)
+    }
+
+    private struct FrostedLabel: View {
+        let configuration: Configuration
+        @State private var hovering = false
+        var body: some View {
+            let shape = ControlShape(height: 30)
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 14)
+                .frame(height: 30)
+                .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.22 : hovering ? 0.16 : 0.10)))
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+                .onHover { hovering = $0 }
+                .animation(Motion.hover, value: hovering)
+        }
+    }
+}
+
+/// Extensions, as Safari's start page offers them: a few in a cluster, a line on what they do and
+/// a way to the Chrome Web Store. Gone once you've added one, or with its ×.
+private struct ExtensionsCard: View {
+    @ObservedObject var model: StartPageModel
+    let hide: () -> Void
+
+    /// Stand-ins for the kinds of extension there are (no other company's icons).
+    private static let tiles: [(symbol: String, colours: [Color], x: CGFloat, y: CGFloat, size: CGFloat)] = [
+        ("moon.fill", [Color(red: 0.55, green: 0.25, blue: 0.95), Color(red: 0.30, green: 0.10, blue: 0.65)], 0, 22, 36),
+        ("tag.fill", [Color(red: 1.0, green: 0.84, blue: 0.25), Color(red: 0.95, green: 0.62, blue: 0.10)], 26, 0, 40),
+        ("shield.lefthalf.filled", [Color(red: 0.92, green: 0.28, blue: 0.30), Color(red: 0.66, green: 0.10, blue: 0.16)], 52, 16, 46),
+        ("clock.fill", [Color(red: 0.95, green: 0.45, blue: 0.85), Color(red: 0.70, green: 0.20, blue: 0.70)], 92, 0, 40),
+        ("command", [Color(red: 0.80, green: 0.12, blue: 0.20), Color(red: 0.55, green: 0.04, blue: 0.10)], 104, 24, 38),
+    ]
+
+    var body: some View {
+        HStack(spacing: 22) {
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(Self.tiles.enumerated()), id: \.offset) { _, tile in
+                    RoundedRectangle(cornerRadius: tile.size * 0.25, style: .continuous)
+                        .fill(LinearGradient(colors: tile.colours, startPoint: .top, endPoint: .bottom))
+                        .overlay(Image(systemName: tile.symbol).font(.system(size: tile.size * 0.44, weight: .semibold)).foregroundStyle(.white))
+                        .frame(width: tile.size, height: tile.size)
+                        .shadow(color: .black.opacity(0.22), radius: 3, y: 2)
+                        .offset(x: tile.x, y: tile.y)
+                }
+            }
+            .frame(width: 142, height: 64, alignment: .topLeading)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Extensions").font(.system(size: 18, weight: .semibold))
+                Text("Add extensions from the Chrome Web Store to find discounts, block more and do more.")
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button {
+                model.onOpen(URL(string: "https://chromewebstore.google.com/category/extensions")!, false)
+            } label: {
+                Label("Browse Extensions", systemImage: "puzzlepiece.extension")
+            }
+            .buttonStyle(FrostedButtonStyle())
+            .fixedSize()
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .modifier(StartGlass())
+        .overlay(alignment: .topLeading) {
+            Button(action: hide) {
+                Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.pop)
+            .help("Hide Extensions")
+            .accessibilityLabel("Hide Extensions")
+            .padding(8)
+        }
+    }
+}
+
+/// The Privacy Report, from Force Field's last 30 days: trackers it stopped, how many of the sites
+/// you visited tried to contact one, and the tracker seen on the most sites.
+private struct PrivacyReportSection: View {
+    let report: PrivacyLog.Report
+
+    var body: some View {
+        StartSection(title: "Privacy Report") {
+            Button("Show More") { SettingsWindow.show(.forceField) }
+                .buttonStyle(.pop)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.tint)
+        } content: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Image(systemName: "shield.lefthalf.filled")
+                        .font(.system(size: 25, weight: .semibold))
+                        .foregroundStyle(LinearGradient(colors: [Color(red: 0.45, green: 0.95, blue: 0.55), Color(red: 0.15, green: 0.70, blue: 0.40)],
+                                                        startPoint: .top, endPoint: .bottom))
+                    Text("Force Field stops trackers from profiling you.")
+                        .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                    Text("Last 30 days").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(14)
+                .modifier(StartGlass())
+                stat("Trackers stopped", report.trackers.formatted())
+                stat("Websites that contacted trackers", report.share.formatted(.percent.precision(.fractionLength(0))))
+                if let top = report.top {
+                    stat("Most contacted tracker", top.tracker, detail: top.sites == 1 ? "on 1 website" : "on \(top.sites) websites")
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func stat(_ title: String, _ value: String, detail: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+            Spacer(minLength: 0)
+            Text(value).font(.system(size: 23, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
+            if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(14)
+        .modifier(StartGlass())
+        .accessibilityElement(children: .combine)
+    }
+}
+
 // MARK: Arriving
 
 /// Each part rises in, one after another, the first time the page shows.
@@ -419,35 +573,6 @@ private struct RiseIn: ViewModifier {
 
 private extension View {
     func riseIn(_ order: Int, _ arrived: Bool) -> some View { modifier(RiseIn(order: order, arrived: arrived)) }
-}
-
-/// The tabs open on another of your Macs (Sync).
-private struct OtherMacTabs: View {
-    let device: UfolioSync.Device
-    @ObservedObject var model: StartPageModel
-    /// The most tabs shown, so the page fits on one screen.
-    let limit: Int
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(device.tabs.prefix(limit).enumerated()), id: \.offset) { index, tab in
-                if index > 0 { Divider().padding(.leading, 40) }
-                Button { model.onOpen(tab.url, NSEvent.modifierFlags.contains(.command)) } label: {
-                    HStack(spacing: 10) {
-                        Image(nsImage: Favicons.shared.icon(for: tab.url) ?? Favicons.placeholder)
-                            .resizable().frame(width: 16, height: 16).foregroundStyle(.secondary)
-                        Text(tab.title.isEmpty ? TileIcons.host(tab.url) : tab.title).lineLimit(1)
-                        Spacer()
-                        Text(TileIcons.host(tab.url)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.pop)
-            }
-        }
-        .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
 }
 
 // MARK: World UFO Day

@@ -1,0 +1,306 @@
+import AppKit
+import WebKit
+
+/// What the menu bar fills in as it opens, as Safari's does: today's pages and the days before in
+/// History, the tabs you closed, your Favourites, the tab layout. Each list is read only when its
+/// menu opens, from the window in front.
+@MainActor
+final class MenuFiller: NSObject, NSMenuDelegate {
+    static let shared = MenuFiller()
+
+    /// The History menu's pages go after the item with this tag, and are tagged `pageTag`.
+    static let historyMarkTag = 7_000
+    static let pageTag = 7_001
+
+    enum Kind: Int { case history = 1, recentlyClosed, favourites, tabLayout }
+
+    /// The browser window in front (or the last one used, when Settings or the Library is in front).
+    static var front: BrowserWindowController? {
+        (NSApp.mainWindow?.windowController as? BrowserWindowController)
+            ?? NSApp.orderedWindows.lazy.compactMap { $0.windowController as? BrowserWindowController }.first
+    }
+
+    /// A menu filled by this, as it opens.
+    static func menu(_ title: String, _ kind: Kind) -> NSMenu {
+        let menu = NSMenu(title: title)
+        menu.delegate = shared
+        menu.identifier = NSUserInterfaceItemIdentifier("filler.\(kind.rawValue)")
+        return menu
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let raw = menu.identifier?.rawValue, raw.hasPrefix("filler."),
+              let kind = Int(raw.dropFirst("filler.".count)).flatMap(Kind.init) else { return }
+        switch kind {
+        case .history: fillHistory(menu)
+        case .recentlyClosed: fillRecentlyClosed(menu)
+        case .favourites: fillFavourites(menu)
+        case .tabLayout: fillTabLayout(menu)
+        }
+    }
+
+    // MARK: History
+
+    /// Today's latest pages in the menu itself, the rest of today under Earlier Today, then a
+    /// menu for each of the six days before.
+    private func fillHistory(_ menu: NSMenu) {
+        menu.items.filter { $0.tag == Self.pageTag }.forEach(menu.removeItem)
+        guard let mark = menu.items.firstIndex(where: { $0.tag == Self.historyMarkTag }),
+              let window = Self.front, !window.isPrivate, window.space.history.isLoaded else { return }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let since = calendar.date(byAdding: .day, value: -6, to: today) ?? today
+        let entries = window.space.history.entries.values
+            .filter { $0.lastVisit >= since && ["http", "https"].contains($0.url.scheme ?? "") }
+            .sorted { $0.lastVisit > $1.lastVisit }
+        guard !entries.isEmpty else { return }
+        var items: [NSMenuItem] = []
+        let todays = entries.filter { $0.lastVisit >= today }
+        items += todays.prefix(20).map(pageItem)
+        if todays.count > 20 { items.append(dayItem("Earlier Today", Array(todays.dropFirst(20)))) }
+        for back in 1...6 {
+            guard let start = calendar.date(byAdding: .day, value: -back, to: today),
+                  let end = calendar.date(byAdding: .day, value: 1, to: start) else { continue }
+            let day = entries.filter { $0.lastVisit >= start && $0.lastVisit < end }
+            if !day.isEmpty { items.append(dayItem(start.formatted(.dateTime.weekday(.wide).day().month(.wide).year()), day)) }
+        }
+        let separator = NSMenuItem.separator()
+        items.append(separator)
+        for (offset, item) in items.enumerated() {
+            item.tag = Self.pageTag
+            menu.insertItem(item, at: mark + 1 + offset)
+        }
+    }
+
+    private func dayItem(_ title: String, _ entries: [HistoryEntry]) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let sub = NSMenu(title: title)
+        entries.prefix(60).map(pageItem).forEach(sub.addItem)
+        item.submenu = sub
+        return item
+    }
+
+    private func pageItem(_ entry: HistoryEntry) -> NSMenuItem {
+        page(entry.title.isEmpty ? TileIcons.host(entry.url) : entry.title, entry.url)
+    }
+
+    /// A page to open in the window in front, with its icon.
+    private func page(_ title: String, _ url: URL) -> NSMenuItem {
+        let item = NSMenuItem(title: Self.shortened(title), action: #selector(BrowserWindowController.openFromMenu(_:)), keyEquivalent: "")
+        item.representedObject = url
+        item.toolTip = url.absoluteString
+        item.image = Favicons.shared.icon(for: url).map(Self.menuSized)
+            ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        return item
+    }
+
+    /// Long titles shortened in the middle, as Safari's menus do.
+    static func shortened(_ title: String, limit: Int = 60) -> String {
+        guard title.count > limit else { return title }
+        let half = (limit - 1) / 2
+        return title.prefix(half) + "…" + title.suffix(half)
+    }
+
+    private static func menuSized(_ image: NSImage) -> NSImage {
+        let copy = image.copy() as? NSImage ?? image
+        copy.size = NSSize(width: 16, height: 16)
+        return copy
+    }
+
+    // MARK: Recently Closed and Favourites
+
+    private func fillRecentlyClosed(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let closed = Self.front?.recentlyClosedTabs ?? []
+        guard !closed.isEmpty else {
+            let none = NSMenuItem(title: "No Recently Closed Tabs", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.addItem(none)
+            return
+        }
+        closed.prefix(20).forEach { menu.addItem(page($0.title, $0.url)) }
+    }
+
+    private func fillFavourites(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let marks = Self.front?.space.bookmarks.favourites ?? []
+        guard !marks.isEmpty else {
+            let none = NSMenuItem(title: "No Favourites", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            menu.addItem(none)
+            return
+        }
+        marks.prefix(40).forEach { menu.addItem(page($0.title.isEmpty ? TileIcons.host($0.url) : $0.title, $0.url)) }
+    }
+
+    // MARK: View options
+
+    private func fillTabLayout(_ menu: NSMenu) {
+        menu.removeAllItems()
+        for (layout, title, symbol) in [(TabLayout.top, "Tabs on Top", "rectangle.topthird.inset.filled"),
+                                        (.side, "Tabs at the Side", "sidebar.left")] {
+            let item = NSMenuItem(title: title, action: #selector(setTabLayout(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = layout.rawValue
+            item.state = TabLayout.current() == layout ? .on : .off
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+    }
+
+    @objc private func setTabLayout(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String else { return }
+        UserDefaults.standard.set(raw, forKey: Prefs.tabLayout)
+    }
+
+    /// View › Always Show Toolbar in Full Screen (off: it slides away with the menu bar, as macOS does).
+    static let toolbarInFullScreenKey = "alwaysShowToolbarInFullScreen"
+
+    @objc func toggleToolbarInFullScreen(_ sender: Any?) {
+        let defaults = UserDefaults.standard
+        defaults.set(!defaults.bool(forKey: Self.toolbarInFullScreenKey), forKey: Self.toolbarInFullScreenKey)
+    }
+
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(toggleToolbarInFullScreen(_:)):
+            item.state = UserDefaults.standard.bool(forKey: Self.toolbarInFullScreenKey) ? .on : .off
+        case #selector(reopenLastClosedWindow(_:)): return !closedWindows.isEmpty
+        case #selector(reopenLastSession(_:)): return lastSession != nil
+        default: break
+        }
+        return true
+    }
+
+    // MARK: Windows
+
+    /// File › Close All Windows.
+    @objc func closeAllWindows(_ sender: Any?) {
+        NSApp.windows.filter { $0.windowController is BrowserWindowController && $0.isVisible }.forEach { $0.performClose(nil) }
+    }
+
+    /// The windows you closed this run, latest last (not private ones).
+    private(set) var closedWindows: [SavedSession.Window] = []
+    /// The windows open when Ufolio last quit, when it didn't open with them (set at launch).
+    var lastSession: SavedSession?
+
+    func windowClosed(_ saved: SavedSession.Window?) {
+        guard let saved, !saved.tabs.isEmpty else { return }
+        closedWindows.append(saved)
+        if closedWindows.count > 10 { closedWindows.removeFirst() }
+    }
+
+    /// History › Reopen Last Closed Window.
+    @objc func reopenLastClosedWindow(_ sender: Any?) {
+        guard let saved = closedWindows.popLast() else { NSSound.beep(); return }
+        reopen([saved])
+    }
+
+    /// History › Reopen All Windows from Last Session.
+    @objc func reopenLastSession(_ sender: Any?) {
+        guard let session = lastSession else { NSSound.beep(); return }
+        lastSession = nil
+        reopen(session.windows)
+    }
+
+    private func reopen(_ windows: [SavedSession.Window]) {
+        guard let app = NSApp.delegate as? AppDelegate else { return }
+        let profiles = Set(Profiles.all().map(\.id))
+        for saved in windows {
+            let profile = Prefs.bool(Prefs.profilesEnabled) && profiles.contains(saved.profile) ? saved.profile : Profiles.personalID
+            app.openWindow([], profile: profile).restore(saved)
+        }
+    }
+
+    // MARK: Help
+
+    @objc func showHelp(_ sender: Any?) {
+        if let url = URL(string: "https://github.com/\(Signing.repo)#readme") { NSWorkspace.shared.open(url) }
+    }
+}
+
+@MainActor
+extension MenuFiller: NSMenuItemValidation {}
+
+// MARK: The window's menu commands
+
+extension BrowserWindowController {
+    /// A page picked from History, Recently Closed or Favourites: in this tab, or a new one with ⌘.
+    @objc func openFromMenu(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        if NSEvent.modifierFlags.contains(.command) { openTab(url, select: true) } else { go(to: url.absoluteString) }
+    }
+
+    /// Bookmarks › Show Start Page: a new tab on the start page (this one, if it's already empty).
+    @objc func showStartPage(_ sender: Any?) {
+        window?.makeKeyAndOrderFront(nil)
+        guard !selectedTabIsEmpty else { return }
+        openTab(nil, select: true)
+    }
+
+    /// File › Share…: the system's picker, under the address field.
+    @objc func sharePage(_ sender: Any?) {
+        guard let url = selectedWebView?.url, ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }
+        NSSharingServicePicker(items: [url]).show(relativeTo: addressField.bounds, of: addressField, preferredEdge: .minY)
+    }
+
+    /// Bookmarks › Add Bookmarks for Open Tabs…: every page open here into a new folder you name.
+    @objc func addBookmarksForOpenTabs(_ sender: Any?) {
+        let pages = tabs.tabs.compactMap { tab -> (URL, String)? in
+            guard let url = webView(for: tab.id)?.url ?? tab.url, ["http", "https"].contains(url.scheme ?? "") else { return nil }
+            return (url, webView(for: tab.id)?.title ?? tab.title)
+        }
+        guard !pages.isEmpty else { NSSound.beep(); return }
+        askName(title: "Add Bookmarks for \(pages.count == 1 ? "1 Tab" : "\(pages.count) Tabs")",
+                message: "They go into a new folder in your bookmarks.", placeholder: "Saved Tabs", button: "Add Bookmarks") { [weak self] name in
+            guard let self else { return }
+            self.space.bookmarks.addFolder(name)
+            for (url, title) in pages { self.space.bookmarks.add(url: url, title: title.isEmpty ? TileIcons.host(url) : title, folder: name) }
+        }
+    }
+
+    /// Bookmarks › Add Bookmark Folder.
+    @objc func addBookmarkFolder(_ sender: Any?) {
+        askName(title: "New Bookmark Folder", message: "", placeholder: "Untitled Folder", button: "Add Folder") { [weak self] name in
+            self?.space.bookmarks.addFolder(name)
+        }
+    }
+
+    /// A sheet asking for a name (the placeholder if left empty).
+    private func askName(title: String, message: String, placeholder: String, button: String, done: @escaping (String) -> Void) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = placeholder
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            done(name.isEmpty ? placeholder : name)
+        }
+    }
+
+    /// Edit › AutoFill Form (⇧⌘A): offers what fits the box you're typing in, as clicking into it does.
+    @objc func autofillForm(_ sender: Any?) {
+        guard let webView = selectedWebView else { NSSound.beep(); return }
+        let ask = """
+            (() => { const el = document.activeElement;
+              if (!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return false;
+              el.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); return true; })()
+            """
+        webView.evaluateJavaScript(ask, in: nil, in: .defaultClient) { result in
+            if case .success(let offered) = result, offered as? Bool == true { return }
+            NSSound.beep()
+        }
+    }
+
+    /// Full screen keeps the toolbar showing when you've asked for it (View › Always Show Toolbar).
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
+        UserDefaults.standard.bool(forKey: MenuFiller.toolbarInFullScreenKey) ? proposed.subtracting(.autoHideToolbar) : proposed
+    }
+}
