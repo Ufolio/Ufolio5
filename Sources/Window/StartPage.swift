@@ -47,19 +47,30 @@ final class StartPageModel: ObservableObject {
     func reload() {
         let marks = space.bookmarks.favourites
         favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: $0.title, url: $0.url, bookmark: $0) }
+        report = PrivacyLog.shared.report()
+        for site in favourites { TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() } }
         // Suggestions are learnt from you: the sites you've visited most over the last 30 days.
         // (None while History is still loading at launch, rather than from a half-read list.)
-        frequent = !space.history.isLoaded ? [] : HistoryEntry.mostVisitedSites(space.history.entries.values, limit: 6, site: TileIcons.host,
-                                                 excluding: Set(favourites.map { TileIcons.host($0.url) }))
-            .map { page, last in
-                let host = TileIcons.host(page.url)
-                return Site(id: host, title: page.title.isEmpty ? host : page.title, url: page.url, lastVisit: last)
-            }
-        report = PrivacyLog.shared.report()
-        for site in favourites + frequent {
-            TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() }
+        // Scoring all of history takes a moment, so it's done off the main thread and the last
+        // suggestions stay on screen until the new ones are ready.
+        guard space.history.isLoaded else { frequent = []; return }
+        let entries = Array(space.history.entries.values)
+        let taken = Set(favourites.map { TileIcons.host($0.url) })
+        suggesting?.cancel()
+        suggesting = Task { [weak self] in
+            let found = await Task.detached(priority: .userInitiated) {
+                HistoryEntry.mostVisitedSites(entries, limit: 6, site: TileIcons.host, excluding: taken)
+                    .map { page, last in
+                        let host = TileIcons.host(page.url)
+                        return Site(id: host, title: page.title.isEmpty ? host : page.title, url: page.url, lastVisit: last)
+                    }
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            if frequent != found { frequent = found }
+            for site in found { TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() } }
         }
     }
+    private var suggesting: Task<Void, Never>?
 
     /// Icons arriving together redraw the page once, not once each.
     func bumpIcons() {

@@ -3,6 +3,7 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
+import os
 
 // MARK: Downloads
 
@@ -142,7 +143,7 @@ final class DownloadItem: ObservableObject, Identifiable {
     private var watch: NSKeyValueObservation?
     private var lastTick = Date()
     private var lastBytes: Int64 = 0
-    private var pending = false
+    private let latest = OSAllocatedUnfairLock(initialState: (done: Int64(0), all: Int64(0), queued: false))
 
     init(download: WKDownload, center: DownloadCenter) {
         self.download = download
@@ -162,30 +163,38 @@ final class DownloadItem: ObservableObject, Identifiable {
     }
 
     private func watch(_ download: WKDownload) {
+        // Bytes arrive with every network chunk, thousands of times a second on a fast link: the
+        // newest count is kept off the main thread, which picks it up ten times a second at most.
+        let latest = latest
         watch = download.progress.observe(\.completedUnitCount) { [weak self] progress, _ in
             let done = progress.completedUnitCount, all = progress.totalUnitCount
-            Task { @MainActor in self?.moved(done, of: all) }
+            let first = latest.withLock { counts in
+                counts.done = done; counts.all = all
+                defer { counts.queued = true }
+                return !counts.queued
+            }
+            guard first else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { self?.catchUp() } }
         }
     }
 
-    /// Bytes arrive many times a second: the list and the ring take them ten times a second at most.
-    private func moved(_ done: Int64, of all: Int64) {
-        received = done
-        if all > 0 { total = all }
-        guard !pending else { return }
-        pending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            guard let self else { return }
-            self.pending = false
-            let now = Date(), gap = now.timeIntervalSince(self.lastTick)
-            if gap >= 0.5 {
-                let speed = Double(self.received - self.lastBytes) / gap
-                // Smoothed, so "time left" doesn't jump about.
-                self.bytesPerSecond = self.bytesPerSecond == 0 ? speed : self.bytesPerSecond * 0.7 + speed * 0.3
-                self.lastTick = now; self.lastBytes = self.received
-            }
-            self.center?.refresh()
+    /// The list and the toolbar take the newest count, and the speed is worked out from it.
+    private func catchUp() {
+        let counts = latest.withLock { counts in
+            counts.queued = false
+            return counts
         }
+        guard state == .running else { return }
+        if received != counts.done { received = counts.done }
+        if counts.all > 0, total != counts.all { total = counts.all }
+        let now = Date(), gap = now.timeIntervalSince(lastTick)
+        if gap >= 0.5 {
+            let speed = Double(received - lastBytes) / gap
+            // Smoothed, so "time left" doesn't jump about.
+            bytesPerSecond = bytesPerSecond == 0 ? speed : bytesPerSecond * 0.7 + speed * 0.3
+            lastTick = now; lastBytes = received
+        }
+        center?.refresh()
     }
 
     func started(file: URL, expected: Int64) {
