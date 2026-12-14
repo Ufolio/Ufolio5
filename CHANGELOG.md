@@ -13,6 +13,8 @@
 - PAGE CACHE: kept for speed, and cleared when you quit only once it passes 300 MB
 - NOTICES: Liquid Glass, gliding in smoothly, and staying 10 seconds (longer while your pointer is on one)
 - ARRIVAL SOUND: back, with a switch in Settings
+- BACK & FORWARD: more reliable, and a tab woken from sleep keeps its history
+- SMOOTHER BROWSING: less work while you browse and scroll, less memory, and quieter in the background
 - Bug fixes and performance improvements
 
 ## 5.0.0-beta.4
