@@ -19,4 +19,28 @@ func registerSpeedTests() {
                "by score, one per site, web only, excluded left out: \(top.map(\.url.absoluteString))")
         expect(HistoryEntry.top(entries, limit: 0, now: now, site: { $0.host ?? "" }).isEmpty, "limit 0")
     }
+    test("speed: top sites picked from the best few match a full sort, ties included") {
+        let now = Date()
+        var rng = SystemRandomNumberGenerator()
+        for round in 0..<40 {
+            // Few hosts and few distinct scores, so pages share sites and tie often.
+            let entries = (0..<Int.random(in: 0...400, using: &rng)).map { i in
+                HistoryEntry(url: URL(string: "\(Bool.random(using: &rng) ? "https" : "ftp")://h\(Int.random(in: 0..<30, using: &rng)).example/\(i)")!,
+                             title: "", visits: Int.random(in: 1...6, using: &rng),
+                             lastVisit: now.addingTimeInterval(-Double([0, 10, 20, 50, 200].randomElement(using: &rng)!) * 86_400))
+            }
+            let excluding = Set((0..<Int.random(in: 0...12, using: &rng)).map { _ in "h\(Int.random(in: 0..<30, using: &rng)).example" })
+            let limit = Int.random(in: 1...12, using: &rng)
+            // As it was: every page sorted.
+            var seen = excluding, expected: [HistoryEntry] = []
+            for (entry, _) in entries.filter({ ["http", "https"].contains($0.url.scheme ?? "") })
+                .map({ (entry: $0, score: $0.score(at: now)) }).sorted(by: { $0.score > $1.score })
+                where seen.insert(entry.url.host ?? "").inserted {
+                expected.append(entry)
+                if expected.count == limit { break }
+            }
+            let top = HistoryEntry.top(entries, limit: limit, now: now, site: { $0.host ?? "" }, excluding: excluding)
+            expect(top == expected, "round \(round): \(top.map(\.url)) vs \(expected.map(\.url))")
+        }
+    }
 }

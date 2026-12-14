@@ -93,6 +93,14 @@ final class UpdateGate: ObservableObject {
         let updater = Updater.shared
         if case .ready = updater.state { updater.restartToUpdate(); return }
         await updater.check(userInitiated: true)
+        // Already checking or downloading by itself: check() returns at once, so wait for it.
+        while true {
+            switch updater.state {
+            case .checking, .downloading: try? await Task.sleep(nanoseconds: 250_000_000); continue
+            default: break
+            }
+            break
+        }
         if case .available = updater.state { await updater.download() }
         switch updater.state {
         case .ready: updater.restartToUpdate()

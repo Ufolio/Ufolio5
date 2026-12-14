@@ -10,8 +10,8 @@ import CryptoKit
 /// to no one. The code itself stays on each Mac, in Ufolio's support folder, readable only by
 /// your Mac account (Ufolio isn't signed in a way that lets it use iCloud Keychain).
 ///
-/// Files from a Mac still on an older Ufolio (plain JSON) are still read, so mixing versions
-/// works while your Macs update.
+/// Plain (unsealed) files aren't read once this Mac has a key: anyone who can write to iCloud
+/// Drive (icloud.com, another app) could otherwise plant one that turns off your protections.
 enum SyncLock {
     /// Every sealed file starts with this.
     static let magic = Data("UFSYNC1\n".utf8)
@@ -44,9 +44,9 @@ enum SyncLock {
         (try? String(contentsOf: codeFile, encoding: .utf8)).flatMap { normalized($0) }
     }
 
-    private static func save(_ code: String) {
-        try? Data(code.utf8).write(to: codeFile, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: codeFile.path)
+    private static func save(_ code: String, to file: URL = codeFile) {
+        try? Data(code.utf8).write(to: file, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
     static func newCode() -> String {
@@ -83,6 +83,15 @@ enum SyncLock {
                                info: Data("Ufolio Sync v1".utf8), outputByteCount: 32)
     }
 
+    /// Whether a pairing could be a real one (some code would open it), as against junk.
+    private static func isWellFormed(_ pairing: Pairing) -> Bool {
+        guard let salt = Data(base64Encoded: pairing.salt), !salt.isEmpty, let check = Data(base64Encoded: pairing.check) else { return false }
+        return (try? AES.GCM.SealedBox(combined: check)) != nil
+    }
+
+    /// The last pairing this Mac's code opened, kept beside the code (never in iCloud Drive).
+    private static func lastGoodFile(for codeFile: URL) -> URL { codeFile.appendingPathExtension("pairing") }
+
     private static func opens(_ pairing: Pairing, with code: String) -> SymmetricKey? {
         guard let salt = Data(base64Encoded: pairing.salt), let check = Data(base64Encoded: pairing.check),
               let box = try? AES.GCM.SealedBox(combined: check) else { return nil }
@@ -92,12 +101,30 @@ enum SyncLock {
 
     // MARK: Pairing
 
+    /// How long a Mac with no code waits on an empty folder before making the first pairing.
+    static let firstPairingWait: TimeInterval = 60
+    /// When each folder was first seen empty by a Mac with no code.
+    private static var emptySince: [String: Date] = [:]
+
     /// Before each sync round. The first Mac to sync makes the code; the others need it typed.
-    static func state(in folder: URL) -> State {
+    static func state(in folder: URL, codeFile: URL = codeFile, now: Date = Date()) -> State {
         let url = pairingFile(in: folder)
+        let saved = (try? String(contentsOf: codeFile, encoding: .utf8)).flatMap { normalized($0) }
+        let lastGood = lastGoodFile(for: codeFile)
         if let data = try? Data(contentsOf: url) {
-            guard let pairing = try? JSONDecoder().decode(Pairing.self, from: data) else { return .needsCode }
-            if let code, let key = opens(pairing, with: code) { return .ready(key) }
+            let pairing = try? JSONDecoder().decode(Pairing.self, from: data)
+            if let pairing, let saved, let key = opens(pairing, with: saved) {
+                if (try? Data(contentsOf: lastGood)) != data { try? data.write(to: lastGood, options: .atomic) }
+                return .ready(key)
+            }
+            // A damaged or foreign file (not a pairing at all) would stop Sync on every Mac: this
+            // one carries on with the last pairing that opened. A real new pairing (Set Up New
+            // Sync on another Mac) still asks for its code.
+            if pairing.map(isWellFormed) != true, let saved, let old = try? Data(contentsOf: lastGood),
+               let before = try? JSONDecoder().decode(Pairing.self, from: old), let key = opens(before, with: saved) {
+                NSLog("Ufolio: Sync's pairing.json couldn't be read as a pairing; carrying on with this Mac's last good one")
+                return .ready(key)
+            }
             return .needsCode
         }
         // Not downloaded yet ("…/.pairing.json.icloud"): ask for it, and wait.
@@ -106,15 +133,25 @@ enum SyncLock {
             try? FileManager.default.startDownloadingUbiquitousItem(at: url)
             return .waiting
         }
+        // A new Mac sees an empty folder: iCloud may not have listed your other Macs' files yet.
+        // Wait a while before making a second pairing, but not for ever (it may be the first Mac).
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        if saved == nil, !names.contains(where: { $0.hasSuffix(".json") || $0.hasSuffix(".json.icloud") }) {
+            let since = emptySince[folder.path] ?? now
+            emptySince[folder.path] = since
+            if now.timeIntervalSince(since) < firstPairingWait { return .waiting }
+        }
+        emptySince[folder.path] = nil
         // No pairing yet: this Mac starts it (keeping its code if it had one).
-        let code = code ?? newCode()
+        let code = saved ?? newCode()
         var salt = [UInt8](repeating: 0, count: 16)
         _ = SecRandomCopyBytes(kSecRandomDefault, salt.count, &salt)
         let key = key(code: code, salt: Data(salt))
         guard let check = try? AES.GCM.seal(checkPhrase, using: key).combined,
               let data = try? JSONEncoder().encode(Pairing(salt: Data(salt).base64EncodedString(), check: check.base64EncodedString())),
               (try? data.write(to: url, options: .atomic)) != nil else { return .waiting }
-        save(code)
+        save(code, to: codeFile)
+        try? data.write(to: lastGood, options: .atomic)
         return .ready(key)
     }
 
@@ -161,9 +198,11 @@ enum SyncLock {
 
     static func isSealed(_ data: Data) -> Bool { data.starts(with: magic) }
 
-    /// A file's JSON: opened if sealed (nil if this key can't), as it is if plain (an older Ufolio).
+    /// A file's JSON: opened if sealed (nil if this key can't). A plain one is refused once there's
+    /// a key: only your Macs can seal, and anyone with iCloud Drive access can write plain JSON.
+    /// (Sync only reads other Macs' files once paired, so in practice plain files are never read.)
     static func open(_ data: Data, with key: SymmetricKey?) -> Data? {
-        guard isSealed(data) else { return data }
+        guard isSealed(data) else { return key == nil ? data : nil }
         guard let key, let box = try? AES.GCM.SealedBox(combined: data.dropFirst(magic.count)) else { return nil }
         return try? AES.GCM.open(box, using: key)
     }

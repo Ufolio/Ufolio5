@@ -36,4 +36,29 @@ func registerPrivacyReportTests() {
         let again = PrivacyLog(file: file)
         expect(again.report(now: now).trackers == 1, "read back")
     }
+    test("privacy report: many blocked requests count as before, the daily cap included") {
+        let log = PrivacyLog(file: nil)
+        var pairs: [String: Set<String>] = [:], visited: Set<String> = []
+        var rng = SystemRandomNumberGenerator()
+        for i in 0..<20_000 {
+            let tracker = "t\(Int.random(in: 0..<300, using: &rng)).net", site = "s\(Int.random(in: 0..<200, using: &rng)).com"
+            log.blocked(tracker: tracker, on: site, at: now)
+            if pairs.values.reduce(0, { $0 + $1.count }) < 5_000 { pairs[tracker, default: []].insert(site) }
+            if i % 50 == 0 { log.visited(site, at: now); visited.insert(site) }
+        }
+        let r = log.report(now: now)
+        let contacting = pairs.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        let top = pairs.max { a, b in a.value.count == b.value.count ? a.key > b.key : a.value.count < b.value.count }
+        expect(pairs.values.reduce(0, { $0 + $1.count }) == 5_000, "the cap was reached")
+        expect(r.trackers == pairs.count && r.sitesContactingTrackers == contacting.count
+                   && r.sitesVisited == visited.union(contacting).count,
+               "counts (\(r.trackers)/\(pairs.count), \(r.sitesContactingTrackers)/\(contacting.count))")
+        expect(r.top?.tracker == top?.key && r.top?.sites == top?.value.count, "top tracker")
+        log.blocked(tracker: "new.net", on: "a.com", at: now)
+        expect(log.report(now: now) == r, "nothing more once the day is full")
+        log.blocked(tracker: "new.net", on: "a.com", at: now + day)
+        expect(log.report(now: now + day).trackers == r.trackers + (pairs["new.net"] == nil ? 1 : 0), "a new day counts again")
+        log.clear()
+        expect(log.report(now: now).trackers == 0, "cleared")
+    }
 }

@@ -76,9 +76,66 @@ func registerSyncTests() {
         expect(SyncLock.isSealed(sealed) && !sealed.contains(Data("Test Mac".utf8)), "sealed")
         expect(SyncLock.open(sealed, with: key) == plain, "opens with the key")
         expect(SyncLock.open(sealed, with: SymmetricKey(size: .bits256)) == nil, "not with another")
-        expect(SyncLock.open(plain, with: key) == plain, "a plain file from an older Ufolio reads")
+        expect(SyncLock.open(plain, with: key) == nil, "a plain file is refused once paired")
+        expect(SyncLock.open(plain, with: nil) == plain, "and read only with no key yet")
         expect(SyncLock.normalized("k7qd 3mxp-9wta-hf2r") == "K7QD-3MXP-9WTA-HF2R", "typed code tidied")
         expect(SyncLock.normalized("short") == nil, "wrong length")
+    }
+}
+
+func registerSyncSafetyTests() {
+    let url = URL(string: "https://example.com/")!
+    test("a history clear dated in the future doesn't wipe history visited since") {
+        let now = Date()
+        var mine = SyncFile(), planted = SyncFile()
+        SyncEngine.collectHistory([url.absoluteString: .init(url: url, title: "T", visits: 1, lastVisit: now.addingTimeInterval(60))],
+                                  removals: [:], clearedAt: nil, into: &mine, now: now)
+        planted.historyCleared = now.addingTimeInterval(47 * 3600)
+        SyncEngine.merge([planted.repairingDates(now: now)], into: &mine, kinds: [.history], now: now)
+        SyncEngine.merge([planted], into: &mine, kinds: [.history], now: now)   // and straight into merge
+        expect(SyncEngine.history(from: mine, now: now)[url.absoluteString] != nil, "still there")
+        expect((mine.historyCleared ?? .distantPast) <= now, "no clear in the future: \(String(describing: mine.historyCleared))")
+    }
+    test("a change dated in the future doesn't beat a real one; a little clock skew is fine") {
+        let now = Date()
+        expect(abs(SyncFile.repaired(now.addingTimeInterval(60), now: now).timeIntervalSince(now) - 60) < 0.01, "a minute ahead is kept")
+        expect(SyncFile.repaired(now.addingTimeInterval(47 * 3600), now: now) == SyncFile.beginning, "two days ahead counts as old")
+        let fast = now.addingTimeInterval(6 * 3600)
+        expect(abs(SyncFile.repaired(fast, now: now).timeIntervalSince(fast)) < 0.01, "a Mac hours fast keeps its changes")
+        expect(SyncFile.repaired(now.addingTimeInterval(25 * 3600), now: now) == SyncFile.beginning, "over a day ahead counts as old")
+        var mine = SyncFile(), planted = SyncFile()
+        mine.settings = [Prefs.fraudWarning: .init(value: .init(text: "b:1"), modified: now.addingTimeInterval(-60))]
+        planted.settings = [Prefs.fraudWarning: .init(value: .init(text: "b:0"), modified: now.addingTimeInterval(47 * 3600))]
+        SyncEngine.merge([planted], into: &mine, kinds: [.settings], now: now)
+        expect(mine.settings?[Prefs.fraudWarning]?.value.text == "b:1", "the real change stays")
+    }
+    test("only web addresses come from another Mac: homepage and bookmarks") {
+        let now = Date()
+        let defaults = UserDefaults(suiteName: "ufolio.test.syncsafety")!
+        defaults.set("https://home.example/", forKey: Prefs.homepage)
+        for bad in ["javascript:alert(1)", "data:text/html,<b>hi</b>", "file:///etc/passwd"] {
+            var mine = SyncFile(), theirs = SyncFile()
+            SyncEngine.collectSettings(defaults, chosen: [Prefs.homepage], into: &mine, now: now)
+            theirs.settings = [Prefs.homepage: .init(value: .init(text: "s:" + bad), modified: now)]
+            SyncEngine.merge([theirs], into: &mine, kinds: [.settings], now: now)
+            expect(SyncEngine.settingsToApply(from: mine, defaults: defaults)[Prefs.homepage] == nil, "\(bad) not taken")
+        }
+        for good in ["https://news.example/", "example.org", "example.org:8080/home", ""] {
+            var mine = SyncFile(), theirs = SyncFile()
+            theirs.settings = [Prefs.homepage: .init(value: .init(text: "s:" + good), modified: now)]
+            SyncEngine.merge([theirs], into: &mine, kinds: [.settings], now: now)
+            expect(SyncEngine.settingsToApply(from: mine, defaults: defaults)[Prefs.homepage] as? String == good, "\(good) taken")
+        }
+        var mine = SyncFile(), theirs = SyncFile()
+        theirs.bookmarks = [
+            "a": .init(title: "Fine", url: URL(string: "https://fine.example/")!, folder: nil, modified: now),
+            "b": .init(title: "Bad", url: URL(string: "javascript:alert(1)")!, folder: nil, modified: now),
+        ]
+        theirs.history = ["javascript:x": .init(url: URL(string: "javascript:x")!, title: "Bad", visits: 1, last: now)]
+        SyncEngine.merge([theirs], into: &mine, kinds: [.bookmarks, .history], now: now)
+        expect(SyncEngine.bookmarks(from: mine, current: []).map(\.title) == ["Fine"], "only the web bookmark")
+        expect(SyncEngine.history(from: mine, now: now).isEmpty, "no script in history")
+        defaults.removePersistentDomain(forName: "ufolio.test.syncsafety")
     }
 }
 
@@ -99,6 +156,42 @@ func registerSyncStartOverTests() {
         let macs = SyncLock.macs(in: f, except: "ME")
         expect(macs.count == 2, "two other Macs")
         expect(macs.first.map { $0 > Date(timeIntervalSinceNow: -120) } == true, "the newest first")
+    }
+    test("A new Mac waits a while on an empty folder before making a pairing of its own") {
+        let f = folder(), codeFile = f.appendingPathComponent("code")
+        let t0 = Date()
+        if case .waiting = SyncLock.state(in: f, codeFile: codeFile, now: t0) {} else { expect(false, "waits at first") }
+        if case .waiting = SyncLock.state(in: f, codeFile: codeFile, now: t0.addingTimeInterval(30)) {} else { expect(false, "still waits") }
+        let later = SyncLock.state(in: f, codeFile: codeFile, now: t0.addingTimeInterval(SyncLock.firstPairingWait + 1))
+        if case .ready = later {} else { expect(false, "makes the first pairing in the end") }
+        expect(FileManager.default.fileExists(atPath: f.appendingPathComponent("pairing.json").path), "pairing written")
+    }
+    test("A Mac with other Macs' files, or a code of its own, doesn't wait") {
+        let f = folder(), codeFile = f.appendingPathComponent("code")
+        try? Data("x".utf8).write(to: f.appendingPathComponent(".A.json.icloud"))
+        if case .ready = SyncLock.state(in: f, codeFile: codeFile) {} else { expect(false, "other Macs listed: no wait") }
+        let g = folder(), gCode = g.appendingPathComponent("code")
+        try? Data(SyncLock.newCode().utf8).write(to: gCode)
+        if case .ready = SyncLock.state(in: g, codeFile: gCode) {} else { expect(false, "has a code (Set Up New Sync): no wait") }
+    }
+    test("A damaged pairing file doesn't stop Sync; a real new pairing still asks for its code") {
+        let f = folder(), codeFile = f.appendingPathComponent("code")
+        try? Data(SyncLock.newCode().utf8).write(to: codeFile)
+        guard case .ready(let key) = SyncLock.state(in: f, codeFile: codeFile) else { expect(false, "paired"); return }
+        let pairing = f.appendingPathComponent("pairing.json")
+        for junk in ["not json", #"{"version":1,"salt":"","check":""}"#] {
+            try? Data(junk.utf8).write(to: pairing)
+            if case .ready(let still) = SyncLock.state(in: f, codeFile: codeFile) {
+                expect(still == key, "the same key")
+            } else { expect(false, "carries on with \(junk)") }
+        }
+        // Another Mac's Set Up New Sync: a real pairing with a code this Mac doesn't have.
+        let g = folder(), gCode = g.appendingPathComponent("code")
+        try? Data(SyncLock.newCode().utf8).write(to: gCode)
+        _ = SyncLock.state(in: g, codeFile: gCode)
+        try? FileManager.default.removeItem(at: pairing)
+        try? FileManager.default.copyItem(at: g.appendingPathComponent("pairing.json"), to: pairing)
+        if case .needsCode = SyncLock.state(in: f, codeFile: codeFile) {} else { expect(false, "asks for the new code") }
     }
     test("Setting up a new Sync clears the old sealed files and makes a new code") {
         let f = folder()

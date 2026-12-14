@@ -336,7 +336,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         // Only for the page in front: a pop-up attached to a page that isn't in a window (a
         // background tab) makes macOS raise an exception. Results looked up in the background can
         // arrive after the tab moves on: another site's options are never shown.
-        guard webView.window != nil, let page = pages.object(forKey: webView),
+        guard webView.window != nil, !webView.isHiddenOrHasHiddenAncestor, let page = pages.object(forKey: webView),
               page.window?.selectedWebView === webView, stillOn(host, webView) else { return }
         let scale = webView.pageZoom * webView.magnification
         let h = rect[3] * scale
@@ -461,7 +461,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     private func showSaveOffer(existing: SavedLogin?, username: String, password: String, host: String, in webView: WKWebView) {
         Self.note("show offer: window=\(webView.window != nil) busy=\(webView.window?.attachedSheet != nil)")
         // Not shown (the tab went, or another sheet is up): signing in again offers it again.
-        guard let window = webView.window, window.attachedSheet == nil else { lastSaveOffer = nil; return }
+        guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil else { lastSaveOffer = nil; return }
 
         let who = username.isEmpty ? "" : " for “\(PasswordVault.shownName(username))”"
         let alert = NSAlert()

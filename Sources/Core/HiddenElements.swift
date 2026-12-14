@@ -14,6 +14,13 @@ final class HiddenElements: ObservableObject {
         sites = defaults?.dictionary(forKey: Self.key) as? [String: [String]] ?? [:]
     }
 
+    /// A private window's: what you'd hidden already still hidden there, and anything hidden in
+    /// it forgotten when it closes (never saved, nor listed in Settings).
+    init(privateOver base: HiddenElements) {
+        defaults = nil
+        sites = base.sites
+    }
+
     func selectors(for site: String) -> [String] { sites[site] ?? [] }
 
     func add(_ selector: String, site: String) {

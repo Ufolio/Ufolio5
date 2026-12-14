@@ -123,8 +123,14 @@ enum Vault {
         if let cache { return cache }
         var contents = Contents()
         // The key can't be read at the moment: leave the vault exactly as it is (and don't remember
-        // it as empty), so it opens normally next time. Saving is refused meanwhile.
-        if FileManager.default.fileExists(atPath: dataFile.path), key() == nil { return contents }
+        // it as empty), so it opens normally next time. Saving is refused meanwhile. It's read
+        // once and kept: read again below, a second read failing just then would have had a good
+        // vault put aside as damaged.
+        var vaultKey: SymmetricKey?
+        if FileManager.default.fileExists(atPath: dataFile.path) {
+            guard let read = key() else { return contents }
+            vaultKey = read
+        }
         // Likewise a vault that's there but can't be read just now: only one that reads but won't
         // open is damaged.
         var sealed: Data?
@@ -134,7 +140,7 @@ enum Vault {
                 return contents
             }
         }
-        if let sealed, let key = key(),
+        if let sealed, let key = vaultKey,
            let box = try? AES.GCM.SealedBox(combined: sealed),
            let plain = try? AES.GCM.open(box, using: key),
            let decoded = try? JSONDecoder().decode(Contents.self, from: plain) {

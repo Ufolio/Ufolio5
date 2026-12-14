@@ -121,8 +121,8 @@ struct ForceFieldPanel: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 26)
-        .background(Capsule().fill(.ultraThinMaterial))
-        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.ultraThinMaterial))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
         .contentTransition(.opacity)
     }
 
@@ -449,6 +449,8 @@ struct SiteSwitches: View {
 
 /// What the popup can ask the window to do to the page.
 struct SiteTools {
+    /// What's hidden on sites, as the window sees it (a private window's own, never saved).
+    var hidden: HiddenElements = .shared
     var hideElement: () -> Void = {}
     /// Clears the site's data, then calls back.
     var shred: (@escaping () -> Void) -> Void = { $0() }
@@ -459,7 +461,7 @@ private struct SiteToolsRow: View {
     let host: String
     let tools: SiteTools
     let onChange: () -> Void
-    @ObservedObject private var hidden = HiddenElements.shared
+    @ObservedObject private var hidden: HiddenElements
     @State private var kept: Bool
     @State private var shredded = false
     @State private var shredding = false
@@ -468,6 +470,7 @@ private struct SiteToolsRow: View {
         self.host = host
         self.tools = tools
         self.onChange = onChange
+        hidden = tools.hidden
         _kept = State(initialValue: KeptSites.contains(Domains.site(host)))
     }
 

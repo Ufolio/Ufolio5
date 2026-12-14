@@ -6,7 +6,12 @@ import WebKit
 /// card inset from the window, beside the sidebar (in Split View each side is a card of its own).
 @MainActor
 final class WebContainer: NSView {
-    private(set) var webViews: [TabID: WKWebView] = [:]
+    private(set) var webViews: [TabID: WKWebView] = [:] {
+        didSet { tabIDs = Dictionary(uniqueKeysWithValues: webViews.map { (ObjectIdentifier($0.value), $0.key) }) }
+    }
+    /// Which tab a page belongs to, without searching every tab (asked for each blocked request).
+    private var tabIDs: [ObjectIdentifier: TabID] = [:]
+    func tabID(of webView: WKWebView) -> TabID? { tabIDs[ObjectIdentifier(webView)] }
     /// Clips the page to the card's rounded corners.
     private let frameView = NSView()
     /// The left side (the only one without Split View) and the right side.
@@ -145,28 +150,55 @@ final class WebContainer: NSView {
         onRatioChanged(splitRatio)
     }
 
-    /// The start page, over the page area (the active side's, in Split View) while an empty tab is selected.
-    private weak var overlay: NSView?
-    var overlayShown: Bool { overlay != nil }
+    /// The start page over an empty tab's side. In Split View each empty side has its own (one
+    /// start page moving to whichever side was active left the other side a blank panel).
+    private var overlays: [TabID: NSView] = [:]
+    /// The selected tab's side shows a start page.
+    var overlayShown: Bool { activeID.flatMap { overlays[$0] } != nil }
+    /// The tabs on screen now: the selected one, or Split View's two (left first).
+    var shownTabIDs: [TabID] { sides.compactMap { $0.isHidden ? nil : $0.tabID } }
 
+    /// The selected tab's start page (nil: none). Outside Split View it's the only one there is.
     func setOverlay(_ view: NSView?) {
-        if view !== overlay { overlay?.removeFromSuperview() }
-        overlay = view
-        placeOverlay()
+        guard let id = activeID else { clearOverlays(); return }
+        if split == nil {
+            for (other, shown) in overlays where other != id { shown.removeFromSuperview() }
+            overlays = overlays.filter { $0.key == id }
+        }
+        setOverlay(view, forTab: id)
     }
 
-    /// Puts the start page over the active side (it moves with the selection between sides).
-    private func placeOverlay() {
-        guard let overlay else { return }
-        let host = activeSide.content
-        guard overlay.superview !== host else { return }
-        overlay.removeFromSuperview()
-        overlay.frame = host.bounds
-        overlay.autoresizingMask = [.width, .height]
-        host.addSubview(overlay, positioned: .below, relativeTo: activeSide.dropHighlight)
+    /// A start page over one tab's side (nil takes it away). A view is over one side at a time.
+    func setOverlay(_ view: NSView?, forTab id: TabID) {
+        if let old = overlays[id], old !== view { old.removeFromSuperview() }
+        if let view { for (other, shown) in overlays where shown === view && other != id { overlays[other] = nil } }
+        overlays[id] = view
+        placeOverlays()
     }
 
-    private var activeSide: SplitSide { split.map { $0.right == activeID } == true ? sides[1] : sides[0] }
+    func overlay(forTab id: TabID) -> NSView? { overlays[id] }
+
+    private func clearOverlays() {
+        overlays.values.forEach { $0.removeFromSuperview() }
+        overlays = [:]
+    }
+
+    /// Each start page over its own tab's side, and off screen while its tab isn't showing.
+    private func placeOverlays() {
+        for (id, overlay) in overlays {
+            guard let side = sides.first(where: { !$0.isHidden && $0.tabID == id }) else {
+                overlay.removeFromSuperview()
+                continue
+            }
+            let host = side.content
+            guard overlay.superview !== host else { continue }
+            overlay.removeFromSuperview()
+            overlay.frame = host.bounds
+            overlay.autoresizingMask = [.width, .height]
+            host.addSubview(overlay, positioned: .below, relativeTo: side.dropHighlight)
+        }
+    }
+
 
     func webView(for id: TabID) -> WKWebView? { webViews[id] }
 
@@ -195,6 +227,11 @@ final class WebContainer: NSView {
         self.split = split
         activeID = id
         let ids: [TabID?] = split.map { [$0.left, $0.right] } ?? [id, nil]
+        // The page you were typing in, so it keeps the keyboard if it's still showing (Swap Sides
+        // takes both pages out and puts them back).
+        var focusedView = window?.firstResponder as? NSView
+        while let view = focusedView, !(view is WKWebView) { focusedView = view.superview }
+        let focused = (focusedView as? WKWebView).flatMap { tabIDs[ObjectIdentifier($0)] == nil ? nil : $0 }
         // Pages leave first, so one swapping sides is never in two places.
         for (side, tab) in zip(sides, ids) where side.webView !== tab.flatMap({ webViews[$0] }) { leave(side) }
         for (side, tab) in zip(sides, ids) {
@@ -210,10 +247,12 @@ final class WebContainer: NSView {
         divider.isHidden = split == nil
         for side in sides {
             side.inSplit = split != nil
-            side.isActive = split != nil && side.tabID == id
             side.needsLayout = true
         }
-        placeOverlay()
+        placeOverlays()
+        if let focused, focused.superview != nil, !focused.isHidden, window?.firstResponder !== focused {
+            window?.makeFirstResponder(focused)
+        }
         if changed { styleFrame() }
         needsLayout = true
     }
@@ -276,6 +315,7 @@ final class WebContainer: NSView {
     func remove(_ id: TabID) {
         guard let webView = webViews.removeValue(forKey: id) else { return }
         for side in sides where side.webView === webView { leave(side) }
+        for side in sides { side.forget(webView) }
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
         webView.stopLoading()
@@ -297,7 +337,6 @@ private final class SplitSide: NSView {
     let dropHighlight = NSView()
     private(set) weak var webView: WKWebView?
     var tabID: TabID?
-    var isActive = false { didSet { if isActive != oldValue { updateBorder() } } }
     var inSplit = false {
         didSet {
             guard inSplit != oldValue else { return }
@@ -331,13 +370,41 @@ private final class SplitSide: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Pages you were just on stay in the window, hidden, rather than leaving it: putting a page
+    /// back into a window makes WebKit wait for its process to draw it again (up to a quarter of a
+    /// second, on the main thread), which was most of the stutter switching tabs. A few at most:
+    /// each page in the window hears about every change of the window's state.
+    private var kept: [WKWebView] = []
+    private static let keptLimit = 3
+
     func setPage(_ page: WKWebView?) {
-        webView?.removeFromSuperview()
+        if let old = webView, old !== page {
+            // Typing must never go to a page you can't see.
+            if let window, let responder = window.firstResponder as? NSView, responder === old || responder.isDescendant(of: old) {
+                window.makeFirstResponder(page)
+            }
+            old.isHidden = true
+            old.autoresizingMask = []   // not resized with the window while hidden
+            kept.removeAll { $0 === old }
+            kept.insert(old, at: 0)
+        }
         webView = page
-        guard let page else { return }
-        page.frame = content.bounds
-        page.autoresizingMask = [.width, .height]
-        content.addSubview(page, positioned: .below, relativeTo: nil)
+        if let page {
+            kept.removeAll { $0 === page }
+            page.frame = content.bounds
+            page.autoresizingMask = [.width, .height]
+            if page.superview !== content { content.addSubview(page, positioned: .below, relativeTo: nil) }
+            page.isHidden = false
+        }
+        // Beyond the last few, and any that moved to the other side meanwhile, let go as before.
+        kept.removeAll { $0.superview !== content }
+        while kept.count > Self.keptLimit, let last = kept.popLast() { last.removeFromSuperview() }
+    }
+
+    /// A page closing or going to sleep: gone from this side altogether.
+    func forget(_ page: WKWebView) {
+        kept.removeAll { $0 === page }
+        if webView === page { webView = nil }
     }
 
     /// Each side its own rounded card in Split View.
@@ -349,8 +416,8 @@ private final class SplitSide: NSView {
 
     private func updateBorder() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.borderWidth = isCard ? (isActive ? 1.5 : 1) : 0
-            layer?.borderColor = (isActive ? NSColor.controlAccentColor.withAlphaComponent(0.7) : Design.divider).cgColor
+            layer?.borderWidth = isCard ? 1 : 0
+            layer?.borderColor = Design.divider.cgColor
             dropHighlight.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.75).cgColor
             dropHighlight.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.10).cgColor
         }
@@ -362,11 +429,19 @@ private final class SplitSide: NSView {
     }
 
     func showDropHighlight(_ on: Bool) {
-        guard on == dropHighlight.isHidden else { return }
+        guard on != highlightOn else { return }
+        highlightOn = on
         if on { dropHighlight.isHidden = false }
-        Motion.animate(Motion.quick) { [dropHighlight] in dropHighlight.animator().alphaValue = on ? 1 : 0 }
-        if !on { dropHighlight.isHidden = true }
+        // Hidden only once it has faded (hiding it at once cut the fade-out short), and not if
+        // the drag came back meanwhile.
+        NSAnimationContext.runAnimationGroup({ [dropHighlight] context in
+            context.duration = Motion.reduced ? 0 : Motion.quick
+            dropHighlight.animator().alphaValue = on ? 1 : 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated { if let self, !self.highlightOn { self.dropHighlight.isHidden = true } }
+        })
     }
+    private var highlightOn = false
 
     // MARK: The control, near the top edge
 
@@ -398,8 +473,11 @@ private final class SplitSide: NSView {
         // infinity, which Auto Layout complains about: an empty side has an empty highlight.
         let inset = content.bounds.insetBy(dx: 3, dy: 3)
         dropHighlight.frame = inset.isNull ? .zero : inset
-        updateTrackingAreas()
+        // The top band moves only when the side's size does: remaking it on every layout (every
+        // frame of a window resize) was work for nothing, and flickered the control.
+        if bounds.size != bandSize { bandSize = bounds.size; updateTrackingAreas() }
     }
+    private var bandSize = NSSize.zero
 }
 
 /// A Split View side's floating control: Swap Sides and Close This Side on a small frosted

@@ -162,7 +162,14 @@ final class ContentBlocker: ObservableObject {
             DispatchQueue.main.async {
                 for old in self.compiled.keys where old.hasPrefix("ufolio-remote-") && old != identifier {
                     self.compiled[old] = nil
-                    self.store.removeContentRuleList(forIdentifier: old) { _ in }
+                }
+                // Every older pack, including ones from earlier runs that were never loaded this
+                // time (they stayed in WebKit's store for good, one per pack version).
+                guard list != nil else { completion(false); self.refresh(); return }
+                self.store.getAvailableContentRuleListIdentifiers { ids in
+                    for old in ids ?? [] where old.hasPrefix("ufolio-remote-") && old != identifier {
+                        self.store.removeContentRuleList(forIdentifier: old) { _ in }
+                    }
                 }
                 if let list { self.compiled[identifier] = list }
                 completion(list != nil)
@@ -449,10 +456,15 @@ final class ContentBlocker: ObservableObject {
     /// Refreshes web lists more than a week old, one at a time, spaced out so nothing slows down.
     func updateStaleLists() {
         guard Prefs.bool(Prefs.autoUpdateLists) else { return }
-        let stale = lists.filter { $0.enabled && $0.sourceURL != nil && Date().timeIntervalSince($0.updatedAt) > 7 * 86_400 }
+        // A HaGeZi level you no longer want isn't fetched again (it would only be removed).
+        let stale = lists.filter {
+            $0.enabled && $0.sourceURL != nil && Date().timeIntervalSince($0.updatedAt) > 7 * 86_400
+                && !(HaGeZi.isManaged($0) && !HaGeZi.isWanted($0.sourceURL))
+        }
         for (i, list) in stale.prefix(10).enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 45) { [weak self] in
-                guard let self, Prefs.bool(Prefs.autoUpdateLists), !self.isWorking else { return }
+                guard let self, Prefs.bool(Prefs.autoUpdateLists), !self.isWorking,
+                      self.lists.contains(where: { $0.id == list.id }) else { return }   // removed while it waited: it stays removed
                 self.update(list)
             }
         }
@@ -545,9 +557,14 @@ final class ContentBlocker: ObservableObject {
                 }
                 // A HaGeZi list that finished after you'd chosen another (or none) goes straight away:
                 // both used to end up installed.
-                if HaGeZi.isHaGeZi(finished), !HaGeZi.isWanted(finished.sourceURL) {
+                // Only the lists HaGeZi's settings look after: one you added yourself stays.
+                if HaGeZi.isManaged(finished), !HaGeZi.isWanted(finished.sourceURL) {
                     self.lists.removeAll { $0.id == finished.id }
-                    for id in finished.identifiers { self.compiled[id] = nil; self.store.removeContentRuleList(forIdentifier: id) { _ in } }
+                    for (part, id) in finished.identifiers.enumerated() {
+                        self.compiled[id] = nil
+                        self.store.removeContentRuleList(forIdentifier: id) { _ in }
+                        try? FileManager.default.removeItem(at: self.jsonFile(for: finished, part: part))
+                    }
                 }
                 self.saveLists()
                 self.refresh()
@@ -609,6 +626,7 @@ final class ContentBlocker: ObservableObject {
 
     func remove(_ list: FilterList) {
         lists.removeAll { $0.id == list.id }
+        if let url = list.sourceURL { waiting.removeAll { $0.url == url } }   // nor fetched again from the queue
         for id in list.identifiers { compiled[id] = nil }
         saveLists()
         refresh()
@@ -813,7 +831,8 @@ enum BuiltInRules: String, CaseIterable {
 
     static func category(of identifier: String) -> Category {
         if identifier.hasPrefix("hush-ads") || identifier.hasPrefix("hush-annoyances") || identifier.hasPrefix("hush-chatWidgets") { return .ads }
-        if identifier.hasPrefix("hush-trackers") || identifier.hasPrefix("hush-strict") { return .trackers }
+        // Third-party scripts count as trackers (they used to fall under "other" and weren't counted).
+        if identifier.hasPrefix("hush-trackers") || identifier.hasPrefix("hush-strict") || identifier.hasPrefix("hush-thirdPartyScripts") { return .trackers }
         if identifier.hasPrefix("hush-list-") { return .lists }
         if identifier.hasPrefix("ufolio-remote-") { return .ads }   // the rules pack's extra blocked domains
         return .other
@@ -1230,10 +1249,13 @@ final class BlockStats: ObservableObject {
         save()
     }
 
+    /// Every 30 seconds at most while ads are blocked (and as Ufolio quits). Each save writes seven
+    /// settings, and every window, Sync and the blocker catch up on each write: every 3 seconds
+    /// that was steady background work on a busy page.
     private func scheduleSave() {
         guard !saveScheduled else { return }
         saveScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
             self?.saveScheduled = false
             self?.save()
         }

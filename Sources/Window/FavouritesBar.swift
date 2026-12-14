@@ -37,19 +37,9 @@ private struct FavouritesBarView: View {
             case .leading(let x): max(0, min(x - 6, geo.size.width - rowWidth))
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 2) {
-                    let marks = store.favourites
-                    if marks.isEmpty && store.otherFolders.isEmpty {
-                        Text("Press ⌘D to add a page to Favourites")
-                            .font(.subheadline).foregroundStyle(.tertiary).padding(.horizontal, 8)
-                    }
-                    ForEach(marks) { mark in Chip(bookmark: mark, store: store, open: model.onOpen, rest: model.onRest) }
-                    ForEach(store.otherFolders, id: \.self) { folder in
-                        FolderChip(folder: folder, marks: store.items.filter { $0.folder == folder }, open: model.onOpen)
-                    }
-                }
-                .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+                FavouritesRow(model: model, store: store)
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
                 .padding(.leading, lead)
                 .frame(height: geo.size.height)
             }
@@ -57,6 +47,29 @@ private struct FavouritesBarView: View {
         }
         .frame(height: FavouritesBar.height)
         .padding(.bottom, 2)
+    }
+}
+
+/// The chips themselves. Its own view, not watching the model: the bar following the address
+/// field while the window is resized moves the row, without building every chip again each frame.
+private struct FavouritesRow: View {
+    let model: FavouritesBarModel
+    @ObservedObject var store: BookmarkStore
+
+    var body: some View {
+        HStack(spacing: 2) {
+            let marks = store.favourites
+            let folders = store.otherFolders
+            if marks.isEmpty && folders.isEmpty {
+                Text("Press ⌘D to add a page to Favourites")
+                    .font(.subheadline).foregroundStyle(.tertiary).padding(.horizontal, 8)
+            }
+            ForEach(marks) { mark in Chip(bookmark: mark, store: store, open: model.onOpen, rest: model.onRest) }
+            let inFolder = Dictionary(grouping: store.items.filter { $0.folder != nil }, by: { $0.folder ?? "" })
+            ForEach(folders, id: \.self) { folder in
+                FolderChip(folder: folder, marks: inFolder[folder] ?? [], open: model.onOpen)
+            }
+        }
     }
 }
 

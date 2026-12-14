@@ -9,8 +9,9 @@ import SwiftUI
 @MainActor
 enum Design {
     enum Radius {
-        /// Fully round ends for a control this tall (the address field, pill buttons).
-        static func capsule(_ height: CGFloat) -> CGFloat { height / 2 }
+        /// A control this tall (the address field, buttons, choice rows): softly rounded corners,
+        /// as macOS's own chips and fields, not round ends.
+        static func control(_ height: CGFloat) -> CGFloat { min(height / 2, (height * 0.28).rounded()) }
         /// A tab, a sidebar row, a list row's highlight.
         static let item: CGFloat = 10
         /// A small card or pop-up list (the address suggestions).
@@ -26,8 +27,6 @@ enum Design {
         static let addressHeight: CGFloat = 34
         /// The smallest a button is clickable (Apple's pointer target).
         static let pointerTarget: CGFloat = 28
-        /// A button inside a field or a tab (reload, close, mute).
-        static let inlineButton: CGFloat = 18
         static let favicon: CGFloat = 16
     }
 
@@ -61,14 +60,6 @@ enum Design {
         }
     }
 
-    /// The selected tab along the top: raised in white in Light, a lighter layer in Dark, as
-    /// Safari's. Follows the appearance by itself.
-    static let selectedTab = NSColor(name: "ufolioSelectedTab") { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor.white.withAlphaComponent(contrast(0.13))
-            : NSColor.white
-    }
-
     /// The hairline between tabs and under bars.
     static var divider: NSColor { .separatorColor }
 
@@ -79,7 +70,7 @@ enum Design {
 
     enum Font {
         /// A tab's title along the top.
-        static func tab(selected: Bool) -> NSFont { .systemFont(ofSize: 12, weight: selected ? .medium : .regular) }
+        static func tab(selected: Bool) -> NSFont { .systemFont(ofSize: 12.5, weight: selected ? .medium : .regular) }
         /// A row in the sidebar (13 points: the Mac's body size).
         static func row(selected: Bool) -> NSFont { .systemFont(ofSize: NSFont.systemFontSize, weight: selected ? .medium : .regular) }
     }
@@ -172,6 +163,17 @@ extension Motion {
         animation.isRemovedOnCompletion = !down   // held dipped until the mouse comes up
         layer.add(animation, forKey: "press")
     }
+}
+
+/// A control's shape in SwiftUI: a continuous rounded rectangle at Design.Radius.control.
+struct ControlShape: InsettableShape {
+    let height: CGFloat
+    var inset: CGFloat = 0
+    func path(in rect: CGRect) -> Path {
+        RoundedRectangle(cornerRadius: max(0, Design.Radius.control(height) - inset), style: .continuous)
+            .path(in: rect.insetBy(dx: inset, dy: inset))
+    }
+    func inset(by amount: CGFloat) -> ControlShape { ControlShape(height: height, inset: inset + amount) }
 }
 
 /// What floats over the page (notices, the permission bar): Liquid Glass on macOS 26, the layer

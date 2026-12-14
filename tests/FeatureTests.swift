@@ -26,6 +26,24 @@ func registerFeatureTests() {
         expect(Lookalike.check(host: "paypa1.com")?.real == "paypal.com", "letter swap")
         expect(Lookalike.check(host: "www.paypal.com") == nil, "the real site")
         expect(Lookalike.check(host: "example.org") == nil, "unrelated")
+        // The same name under another ending.
+        for fake in ["paypal.net", "paypal.co", "apple.support", "amazon.xyz", "g00gle.com", "paypa1.github.io", "g00gle.github.io", "paypa1.co.uk"] {
+            expect(Lookalike.check(host: fake) != nil, "\(fake) flagged")
+        }
+        expect(Lookalike.check(host: "paypal.co")?.real == "paypal.com", "paypal.co is paypal.com's")
+        expect(Lookalike.check(host: "amazon.co")?.real == "amazon.com", "amazon.co is amazon.com's")
+        for real in ["google.co.uk", "apple.com.au", "amazon.de", "ebay.de", "hsbc.com", "google.org", "facebook.net",
+                     "weather.gov", "office.net", "x.ai", "paypal.me",
+                     // The brands' own pages on free hosts, and their own other endings.
+                     "google.github.io", "microsoft.github.io", "paypal.github.io", "apple.co", "github.blog",
+                     "spotify.link", "amazon.science", "discord.gift", "discord.new"] {
+            expect(Lookalike.check(host: real) == nil, "\(real) not flagged")
+        }
+        // Look-alike letters from other scripts.
+        for fake in ["g\u{0585}\u{0585}gle.com", "yo\u{057D}tube.com", "\u{13AA}pple.com", "\u{AB7A}pple.com",
+                     "\u{A4D1}aypal.com", "\u{13DA}potify.com"] {
+            expect(Lookalike.check(host: fake) != nil, "\(fake) flagged")
+        }
         UserDefaults.standard.set(false, forKey: Prefs.lookalikeWarning)
         expect(Lookalike.check(host: "paypa1.com") == nil, "off")
         UserDefaults.standard.removeObject(forKey: Prefs.lookalikeWarning)

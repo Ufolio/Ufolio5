@@ -85,14 +85,20 @@ final class SitePermissionStore: ObservableObject {
 
     private let file: URL?
     private let base: SitePermissionStore?
+    /// The file is there but couldn't be opened: never saved over, so your answers aren't lost.
+    private var unreadable = false
 
     /// `file` nil keeps everything in memory.
     init(file: URL?) {
         self.file = file
         base = nil
-        if let file, let saved = AppPaths.load(Saved.self, from: file) {
+        guard let file else { return }
+        switch AppPaths.read(Saved.self, from: file) {
+        case .found(let saved):
             answers = saved.answersByKind
             defaults = saved.defaultsByKind
+        case .none, .damaged: break   // a damaged file is kept as a copy
+        case .unreadable: unreadable = true
         }
     }
 
@@ -176,7 +182,7 @@ final class SitePermissionStore: ObservableObject {
     }
 
     private func save() {
-        guard let file else { return }
+        guard let file, !unreadable else { return }
         let saved = Saved(
             defaults: Dictionary(uniqueKeysWithValues: defaults.map { ($0.key.rawValue, $0.value) }),
             answers: Dictionary(uniqueKeysWithValues: answers.map { kind, byRequester in

@@ -110,7 +110,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var subtitle: String {
         switch self {
         case .general: "How Ufolio starts, and the pages new windows and tabs open with."
-        case .appearance: "Light or dark, how tabs are laid out, and how the toolbar looks."
+        case .appearance: "How tabs are laid out, and how the toolbar looks."
         case .tabs: "How links open, and the shortcuts for moving between tabs."
         case .search: "Where your searches go, and the suggestions as you type."
         case .profiles: "Keep work, school and personal browsing apart, each in its own windows."

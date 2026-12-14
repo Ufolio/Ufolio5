@@ -103,6 +103,45 @@ func registerOrbitTests() {
         list.ensurePinned(store.orbit(home)!, now: t0)
         expect(list.tabs.first { $0.id == q }?.pinnedPage == nil, "opened here: stays, as an ordinary tab")
     }
+    test("tabs: a pinned tab shown in Split View, never selected, isn't removed when unpinned") {
+        let store = OrbitStore(file: nil)
+        let home = store.orbits[0].id
+        let list = TabList()
+        let front = list.open(url("a.example"), after: nil, select: true, now: t0)
+        let page = store.pin(url("p.example"), title: "P", to: home)!
+        let pinned = list.ensurePinned(store.orbit(home)!, now: t0)[0]
+        expect(list.openSplit(with: pinned, now: t0), "split opens")
+        expect(list.tabs.first { $0.id == pinned }?.lastSelected == t0, "shown beside: it's been seen")
+        store.unpin(page.id)
+        list.ensurePinned(store.orbit(home)!, now: t0)
+        expect(list.tabs.contains { $0.id == pinned }, "still open: it's on screen")
+        expect(list.split == SplitPair(left: front, right: pinned), "the split stays")
+    }
+    test("orbits: a file that's there but can't be opened is never saved over") {
+        let fm = FileManager.default
+        let file = fm.temporaryDirectory.appendingPathComponent("orbits-\(UUID()).json")
+        defer { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path); try? fm.removeItem(at: file) }
+        let original = try JSONEncoder().encode([OrbitStore.first, Orbit(id: OrbitID(), name: "Work", icon: "star.fill", colour: .blue)])
+        try original.write(to: file)
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let store = OrbitStore(file: file)
+        expect(store.unreadable, "known as unreadable")
+        store.add(name: "New")
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        expect(try Data(contentsOf: file) == original, "left as it was")
+    }
+    test("bookmarks: a file that's there but can't be opened isn't usable (Sync leaves it out)") {
+        let fm = FileManager.default
+        let file = fm.temporaryDirectory.appendingPathComponent("bookmarks-\(UUID()).json")
+        defer { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path); try? fm.removeItem(at: file) }
+        let original = try JSONEncoder().encode([Bookmark(title: "Apple", url: URL(string: "https://apple.com")!)])
+        try original.write(to: file)
+        expect(BookmarkStore(file: file).isUsable, "a readable file is usable")
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        let store = BookmarkStore(file: file)
+        expect(!store.isUsable && store.items.isEmpty, "unreadable: not usable")
+        expect(BookmarkStore(file: nil).isUsable, "no file: usable")
+    }
     test("tabs: auto-close never closes a pinned tab") {
         let store = OrbitStore(file: nil)
         let list = TabList()
@@ -170,5 +209,32 @@ func registerArcImportTests() {
         let again = arc.apply(to: orbits, bookmarks: marks)
         expect(again.isEmpty, "nothing new the second time: \(again)")
         expect(again.message == "You have everything from Arc already.", again.message)
+    }
+    test("arc: a folder inside itself, or two inside each other, doesn't loop forever") {
+        // "top" is its own parent; "x" sits in "top" and in "y", which sits in "x".
+        let json = """
+        { "sidebar": { "containers": [ { "global": {} }, {
+          "topAppsContainerIDs": [ { "default": true }, "top" ],
+          "spaces": [],
+          "items": [
+            "top", { "id": "top", "parentID": "top", "data": { "list": {} } },
+            "x", { "id": "x", "parentID": "top", "data": { "list": {} } },
+            "y", { "id": "y", "parentID": "x", "data": { "list": {} } },
+            "x", { "id": "x", "parentID": "y", "data": { "list": {} } },
+            "m", { "id": "m", "parentID": "y", "title": "Music", "data": { "tab": { "savedURL": "https://music.example/" } } }
+          ] } ] } }
+        """
+        let arc = ArcSidebar.read(Data(json.utf8))
+        expect(arc?.favourites.map(\.title) == ["Music"], "each page once: \(String(describing: arc?.favourites))")
+    }
+    test("arc: a Space named with spaces around it joins the Orbit made last time") {
+        let orbits = OrbitStore(file: nil)
+        _ = orbits.merge(name: "  Work  ", icon: nil, colour: nil, pinned: [])
+        _ = orbits.merge(name: "  Work  ", icon: nil, colour: nil, pinned: [])
+        expect(orbits.orbits.map(\.name) == ["Personal", "Work"], "one Work: \(orbits.orbits.map(\.name))")
+        let long = String(repeating: "L", count: 50)
+        _ = orbits.merge(name: long, icon: nil, colour: nil, pinned: [])
+        _ = orbits.merge(name: long, icon: nil, colour: nil, pinned: [])
+        expect(orbits.orbits.count == 3, "a name past 40 matches its shortened self")
     }
 }

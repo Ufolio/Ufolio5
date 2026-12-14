@@ -1,0 +1,203 @@
+import AppKit
+import WebKit
+
+/// What a page asks of you: choosing files to upload, its alert, confirm and prompt boxes, and a
+/// site's own sign-in. Each is a sheet on the window, headed with the site's name so you know who
+/// is asking (as Safari's), and each answers the page once, even if the window closes first.
+extension BrowserWindowController {
+    /// `<input type="file">`: the Mac's open panel.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+        guard let window, isShowing(webView) else { return completionHandler(nil) }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.canChooseFiles = true
+        panel.message = "Choose a file for \(Self.asker(frame))"
+        panel.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated { completionHandler(response == .OK ? panel.urls : nil) }
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
+        guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return completionHandler() }
+        let alert = Self.pageAlert(message, from: frame, in: webView)
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window) { _ in
+            MainActor.assumeIsolated { DialogGuard.answered(alert, in: webView); completionHandler() }
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return completionHandler(false) }
+        let alert = Self.pageAlert(message, from: frame, in: webView)
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated {
+                DialogGuard.answered(alert, in: webView)
+                completionHandler(response == .alertFirstButtonReturn)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
+        guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return completionHandler(nil) }
+        let alert = Self.pageAlert(prompt, from: frame, in: webView)
+        let field = NSTextField(string: defaultText ?? "")
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated {
+                DialogGuard.answered(alert, in: webView)
+                completionHandler(response == .alertFirstButtonReturn ? field.stringValue : nil)
+            }
+        }
+    }
+
+    /// A site's own sign-in (a name and password the server asks for): you type them in a sheet.
+    /// Everything else (certificates and the like) is left to WebKit, as before.
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let method = challenge.protectionSpace.authenticationMethod
+        guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM].contains(method),
+              challenge.previousFailureCount < 3, let window,
+              // Only for the page you're looking at: a tab in the background can't put a sign-in
+              // over another site.
+              isShowing(webView) else {
+            return completionHandler(.performDefaultHandling, nil)
+        }
+        let host = challenge.protectionSpace.host
+        let page = webView.url?.host() ?? ""
+        let alert = NSAlert()
+        alert.messageText = "Sign in to \(host)"
+        // Asked for by something else on the page (a picture, a frame): say which site you're on.
+        let asking = !page.isEmpty && page != host ? "You’re on \(page). " : ""
+        alert.informativeText = asking + (challenge.previousFailureCount > 0
+            ? "That name or password wasn’t right. Try again."
+            : challenge.protectionSpace.receivesCredentialSecurely
+                ? "This site needs your name and password."
+                : "This site needs your name and password. Your password will be sent unencrypted.")
+        let name = NSTextField(string: challenge.proposedCredential?.user ?? "")
+        name.placeholderString = "Name"
+        let password = NSSecureTextField(string: "")
+        password.placeholderString = "Password"
+        let stack = NSStackView(views: [name, password])
+        stack.orientation = .vertical
+        stack.spacing = 8
+        stack.frame = NSRect(x: 0, y: 0, width: 260, height: 56)
+        for field in [name, password] { field.widthAnchor.constraint(equalToConstant: 260).isActive = true }
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Sign In")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = name.stringValue.isEmpty ? name : password
+        alert.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated {
+                guard response == .alertFirstButtonReturn else { return completionHandler(.cancelAuthenticationChallenge, nil) }
+                completionHandler(.useCredential, URLCredential(user: name.stringValue, password: password.stringValue, persistence: .forSession))
+            }
+        }
+    }
+
+    /// A page's first download goes ahead, as you'd expect from a click. If the same page starts
+    /// more before you leave it, you're asked once whether that site may download files (as
+    /// Safari asks): a page can't fill your Downloads folder by itself. A tab in the background
+    /// gets no more than its first.
+    func mayDownload(from webView: WKWebView, _ answer: @escaping @MainActor (Bool) -> Void) {
+        let site = webView.url?.host() ?? ""
+        guard DownloadGate.counts(webView) else { return answer(true) }
+        if downloadSites.contains(site) { return answer(true) }
+        guard let window, isShowing(webView), window.attachedSheet == nil else { return answer(false) }
+        let alert = NSAlert()
+        alert.messageText = site.isEmpty ? "Allow this page to download more files?" : "Allow downloads from \(site)?"
+        alert.informativeText = "This page is trying to download another file."
+        alert.addButton(withTitle: "Allow")
+        alert.addButton(withTitle: "Don’t Allow")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                let yes = response == .alertFirstButtonReturn
+                if yes { self?.downloadSites.insert(site) }
+                answer(yes)
+            }
+        }
+    }
+
+    /// Only the page you're looking at may put up a box (a tab in the background answers "no").
+    private func isShowing(_ webView: WKWebView) -> Bool {
+        guard let id = tabID(of: webView) else { return false }
+        return tabs.isOnScreen(id)
+    }
+
+    private static func asker(_ frame: WKFrameInfo) -> String {
+        frame.securityOrigin.host.isEmpty ? "this page" : frame.securityOrigin.host
+    }
+
+    private static func pageAlert(_ message: String, from frame: WKFrameInfo, in webView: WKWebView) -> NSAlert {
+        let alert = NSAlert()
+        let host = frame.securityOrigin.host
+        alert.messageText = host.isEmpty ? "This page says" : "\(host) says"
+        alert.informativeText = String(message.prefix(2_000))   // a page can't fill the screen with text
+        DialogGuard.offerSilence(on: alert, for: webView)
+        return alert
+    }
+}
+
+/// How many downloads each page has started since it arrived.
+@MainActor
+enum DownloadGate {
+    private static var started: [ObjectIdentifier: Int] = [:]
+
+    /// One more from this page: true if it isn't its first.
+    static func counts(_ webView: WKWebView) -> Bool {
+        let id = ObjectIdentifier(webView)
+        started[id, default: 0] += 1
+        return started[id, default: 0] > 1
+    }
+    static func arrived(_ webView: WKWebView) { started[ObjectIdentifier(webView)] = nil }
+    static func forget(_ webView: WKWebView) { started[ObjectIdentifier(webView)] = nil }
+}
+
+/// A page that keeps putting up boxes (an alert in a loop, to hold the window): from the third
+/// in a short while, each box offers to stop them, as Safari's does. Stopped, the page's boxes
+/// answer themselves until you go to another site.
+@MainActor
+enum DialogGuard {
+    private static var recent: [ObjectIdentifier: [Date]] = [:]
+    private static var silenced: [ObjectIdentifier: String] = [:]
+    private static let window: TimeInterval = 10
+
+    static func isSilenced(_ webView: WKWebView) -> Bool {
+        guard let stopped = silenced[ObjectIdentifier(webView)] else { return false }
+        if stopped == site(of: webView) { return true }
+        silenced[ObjectIdentifier(webView)] = nil   // you've gone somewhere else
+        return false
+    }
+
+    static func offerSilence(on alert: NSAlert, for webView: WKWebView) {
+        let now = Date()
+        let times = (recent[ObjectIdentifier(webView)] ?? []).filter { now.timeIntervalSince($0) < window } + [now]
+        recent[ObjectIdentifier(webView)] = times
+        guard times.count >= 3 else { return }
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Don’t let this page show more messages"
+    }
+
+    static func answered(_ alert: NSAlert, in webView: WKWebView) {
+        guard alert.showsSuppressionButton, alert.suppressionButton?.state == .on else { return }
+        silenced[ObjectIdentifier(webView)] = site(of: webView)
+    }
+
+    /// A web view closed.
+    static func forget(_ webView: WKWebView) {
+        recent[ObjectIdentifier(webView)] = nil
+        silenced[ObjectIdentifier(webView)] = nil
+    }
+
+    private static func site(of webView: WKWebView) -> String { webView.url?.host() ?? "" }
+}

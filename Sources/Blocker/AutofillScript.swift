@@ -1,6 +1,6 @@
 import WebKit
 
-/// AutoFill's page script (Ufolio2 0.66.1's, unchanged). It runs in WebKit's isolated "client"
+/// AutoFill's page script (Ufolio2 0.66.1's, plus a held-back password and stricter field checks). It runs in WebKit's isolated "client"
 /// world, in the top-level page only: pages can't see it, call it, or fake its messages. What it
 /// finds goes to AutofillCenter (Window/AutofillCenter.swift) through the "hushAutofill" handler;
 /// values come back as arguments to `window.__hushFill`, never pasted into its source.
@@ -66,9 +66,9 @@ enum AutofillScript {
         return null;
       }
 
-      // A sign-in form on the page: Ufolio fills your saved login in straight away (once per
-      // field, only visible empty ones), so it's typed in and waiting for you. Forms that appear
-      // a moment later (web apps, two-step sign-ins) are noticed for the first fifteen seconds.
+      // A sign-in form on the page: Ufolio fills your saved username in straight away (once per
+      // field, only visible empty ones); the password waits for you (see `held` below). Forms that
+      // appear a moment later (web apps, two-step sign-ins) are noticed for the first fifteen seconds.
       var asked = [];
       function lookForSignIn() {
         var pw = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), function (el) {
@@ -123,6 +123,8 @@ enum AutofillScript {
       var lastOffered = null, filling = false;
       document.addEventListener('focusin', function (e) {
         if (filling) return;
+        // Tabbing into the waiting password box fills it (before it's offered as an empty box).
+        if (held && e.isTrusted && e.target === held.el && Date.now() - lastTab < 1000) release(e.target);
         var k = kindOf(e.target);
         if (!k) return;
         if (e.target === lastOffered && e.target.value) return;
@@ -198,9 +200,54 @@ enum AutofillScript {
         if (location.href !== typed.href || !boxes.length) flush();
       }
 
-      // Filling, in a way that frameworks like React notice.
+      // A password filled in by itself waits until you touch that sign-in form: a real click or
+      // key press (isTrusted, which a page can't fake) on one of its fields. Otherwise any script
+      // on the site (an injected one, a tracker) could add a login box and read your password
+      // out of it without you ever seeing the page. Filling the username at once is fine.
+      // Sign-in boxes with no <form> (many single-page sites) count from the nearest box that
+      // holds the username and a button, and a "Sign in" can be a link or a div acting as a button.
+      var held = null, lastTab = 0;
+      var CONTROLS = 'input, select, textarea, button, a, [role=button], [type=submit]';
+      function heldScope(pw, user) {
+        if (pw.form) return pw.form;
+        var top = document.body || document.documentElement;
+        for (var c = pw.parentElement; c && c !== top; c = c.parentElement) {
+          if ((!user || c.contains(user)) && c.querySelector('button, a, [role=button], [type=submit]')) return c;
+        }
+        return top;
+      }
+      function heldFor(t) {
+        if (!held || !t || !t.closest) return false;
+        if (t === held.el || t === held.user) return true;
+        var c = t.closest(CONTROLS);
+        if (!c) return false;
+        return held.scope.contains(c) || !!(held.el.form && c.form === held.el.form);
+      }
+      function release(target) {
+        var h = held;
+        held = null;
+        // Checked again now: a box made invisible and slid under your click afterwards isn't filled.
+        if (!h || !document.contains(h.el) || h.el.value || h.el.disabled || h.el.readOnly || !onScreen(h.el)) return;
+        put(h.el, h.password, true);
+        if (target === h.el) lastOffered = h.el;   // just filled: no suggestions over it
+      }
+      window.addEventListener('pointerdown', function (e) {
+        if (e.isTrusted && heldFor(e.target)) release(e.target);
+      }, true);
+      window.addEventListener('keydown', function (e) {
+        if (!e.isTrusted) return;
+        if (e.key === 'Tab') lastTab = Date.now();
+        if (!heldFor(e.target)) return;
+        // Typing your own password into the box: yours wins, nothing is filled.
+        if (e.target === held.el && e.key && e.key.length === 1) { held = null; return; }
+        release(e.target);
+      }, true);
+      window.addEventListener('pagehide', function () { held = null; }, true);
+
+      // Filling, in a way that frameworks like React notice. `quiet`: without moving focus (a
+      // waiting password filled as you click elsewhere in the form).
       var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      function put(el, values) {
+      function put(el, values, quiet) {
         values = [].concat(values).filter(function (v) { return v != null && v !== ''; });
         if (!el || !values.length) return false;
         if (el instanceof HTMLSelectElement) {
@@ -217,17 +264,24 @@ enum AutofillScript {
           }
           return false;
         }
-        filling = true;   // focusing it to fill it isn't you clicking into it: no suggestions
-        try { el.focus(); } finally { filling = false; }
-        lastOffered = el;
+        if (!quiet) {
+          filling = true;   // focusing it to fill it isn't you clicking into it: no suggestions
+          try { el.focus(); } finally { filling = false; }
+          lastOffered = el;
+        }
         setter.call(el, String(values[0]));
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
         return true;
       }
-      function fields(scope) {
+      // `strict`: only fields you can really see (onScreen), so a 1x1, see-through or off-screen
+      // box can't quietly collect your address, phone or card. New-password boxes keep the
+      // looser check: what goes in them is a password Ufolio just made. Lists (<select>) keep it
+      // too: sites hide the real one, see-through, under their own drop-down (country, expiry),
+      // and a list only ever takes one of its own options.
+      function fields(scope, strict) {
         return Array.prototype.filter.call(scope.querySelectorAll('input, select'), function (el) {
-          return visible(el) && !el.disabled && !el.readOnly;
+          return (strict && !(el instanceof HTMLSelectElement) ? onScreen(el) : visible(el)) && !el.disabled && !el.readOnly;
         });
       }
       function contactKey(el) {
@@ -250,7 +304,9 @@ enum AutofillScript {
 
       window.__hushFill = function (kind, data) {
         var active = document.activeElement;
-        var list = fields((active && active.form) || document);
+        // Only the form you're in, when there is one.
+        var list = fields((active && active.form) || document, kind !== 'newpassword');
+        held = null;   // anything filled now replaces a password still waiting
         if (kind === 'newpassword') {
           var boxes = list.filter(function (el) { return el.type === 'password' && ac(el) !== 'current-password' && !el.value; });
           boxes.forEach(function (el) { put(el, data.password); });
@@ -268,8 +324,9 @@ enum AutofillScript {
               return isTextInput(el) && onScreen(el) && !el.disabled && !el.readOnly && !el.value &&
                 (pw ? (kindOf(el) === 'login' && (!pw.form || el.form === pw.form)) : (/\b(username|webauthn)\b/.test(ac(el)) || el.type === 'email'));
             })[0] || null;
-            if (pw && data.password) put(pw, data.password);
             if (user && data.username) put(user, data.username);
+            // The password waits for you to click or type in this form (see `held`).
+            if (pw && data.password) held = { el: pw, user: user, password: data.password, scope: heldScope(pw, user) };
             return !!(pw || user);
           }
           if (user) put(user, data.username);

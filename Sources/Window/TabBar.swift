@@ -1,59 +1,69 @@
 import AppKit
-import SwiftUI
 
-/// Safari-style tabs along the top, under the toolbar, in the window's own titlebar.
-///
-/// The tabs share the bar's width equally (narrowing to a minimum, then scrolling). The selected
-/// tab is a soft raised pill; the others are plain, divided by short hairlines, with a faint
-/// highlight under the pointer. Each shows its site icon and title centred; the close button
-/// appears at the leading edge on hover. Drag a tab to reorder, double-click the empty bar or
-/// press + for a new tab, middle-click a tab to close it.
+/// The tabs along the top, under the toolbar: a row of pills centred under the address field.
+/// The selected tab is a pill of glass (Liquid Glass on macOS 26, frosted before); the others are
+/// quiet titles, with a soft pill under the pointer. How they share the row is `TabWidths`'s, with
+/// "+N" for those that don't fit. Closing tabs one after another keeps the widths while the
+/// pointer stays in the row, so the next close button is right under it. Drag a tab to reorder,
+/// middle-click to close it; the empty row moves the window, and a double-click does what a
+/// title bar's does.
 @MainActor
 final class TabBar: NSView {
     var onSelect: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
-    var onNewTab: () -> Void = {}
     var onMove: (TabID, Int) -> Void = { _, _ in }
     var onMute: (TabID) -> Void = { _ in }
     var menuFor: (TabID) -> NSMenu? = { _ in nil }
+    /// The middle of the address field, in window coordinates: the tabs centre under it.
+    var centreX: () -> CGFloat? = { nil }
 
-    private let scroll = NSScrollView()
-    private let strip = FlippedView()
-    private let plus = HoverIconButton(symbol: "plus", label: "New Tab")
+    /// Buttons only for the tabs on show: with hundreds open, those in the "+N" menu have none
+    /// (each button is a dozen views), and get one when they come into the row.
     private var buttons: [TabID: TabButton] = [:]
-
+    /// Every tab's last known state, to make its button from when it comes into the row.
+    private var states: [TabID: TabState] = [:]
+    private var split: Set<TabID> = []
     private var order: [TabID] = []
-    /// Pinned tabs: icon-only, at the start of the bar, and they keep their place.
+    /// Pinned tabs: icon-only, at the start of the row, and they keep their place.
     private var pinned: Set<TabID> = []
-    private var pinnedCount: Int { order.prefix { pinned.contains($0) }.count }
     private var selectedID: TabID?
-    private var lastSelected: TabID?
+    /// The tabs in the "+N" menu.
+    private var overflowing: [TabID] = []
+    private let glass = TabGlass()
+    private let overflow = OverflowButton()
     /// The tab being dragged, and where the pointer took hold of it.
     private var dragging: (id: TabID, grab: CGFloat)?
+    /// Where the ordinary tabs on show begin and end (a dragged tab stays between).
+    private var dragSpan: ClosedRange<CGFloat> = 0...0
+    private var pointerInRow = false
+    private var pointerArea: NSTrackingArea?
+    /// The widths kept while tabs close under the pointer.
+    private var held: TabWidths.Sizes?
+    private var relayoutQueued = false
+    /// The size last laid out at: the row is arranged again only when it changes, so a layout
+    /// pass for something else doesn't cut short tabs gliding to their places.
+    private var laidOutSize: NSSize = .zero
 
-    static let tabHeight: CGFloat = 30
-    private let minWidth: CGFloat = 110, gap: CGFloat = 2, inset: CGFloat = 8, plusWidth: CGFloat = 30, pinnedWidth: CGFloat = 40
+    static let height: CGFloat = 38
+    static let tabHeight: CGFloat = 28
+    private static let pinnedWidth: CGFloat = 46, spacing: CGFloat = 2, leadingInset: CGFloat = 10
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        scroll.drawsBackground = false
-        scroll.hasHorizontalScroller = false
-        scroll.horizontalScrollElasticity = .allowed
-        scroll.verticalScrollElasticity = .none
-        scroll.documentView = strip
-        addSubview(scroll)
-        plus.action = { [weak self] in self?.onNewTab() }
-        plus.toolTip = "New Tab (⌘T)"
-        addSubview(plus)
+        addSubview(glass)
+        overflow.onClick = { [weak self] in self?.showOverflow() }
+        overflow.isHidden = true
+        addSubview(overflow)
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel("Tabs")
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.tabHeight + 8) }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.height) }
 
-    /// One observer for the whole bar: every button follows the window becoming or leaving main.
+    /// One observer for the whole row: every tab follows the window becoming or leaving main,
+    /// and the row follows the address field as the window resizes.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self)
@@ -61,11 +71,24 @@ final class TabBar: NSView {
         for name in [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(windowStateChanged), name: name, object: window)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(queueRelayout), name: NSWindow.didResizeNotification, object: window)
     }
     @objc private func windowStateChanged() { for button in buttons.values { button.windowStateChanged() } }
 
+    /// The toolbar places the address field after this row is laid out: once more on the next turn.
+    @objc private func queueRelayout() {
+        guard !relayoutQueued else { return }
+        relayoutQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.relayoutQueued = false
+            self.arrange(animated: false)
+        }
+    }
+
     /// One tab's title or address changed: only its button.
     func refresh(_ tab: TabState, selected: Bool) {
+        if states[tab.id] != nil { states[tab.id] = tab }
         buttons[tab.id]?.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio, capture: tab.capture)
         buttons[tab.id]?.isAsleep = tab.isSuspended
     }
@@ -79,146 +102,350 @@ final class TabBar: NSView {
 
     /// `split`: Split View's two tabs, marked so the pair can be found.
     func reload(_ tabs: [TabState], selected: TabID?, pinned: Set<TabID> = [], split: Set<TabID>) {
-        let pinnedChanged = pinned != self.pinned
-        self.pinned = pinned
         let ids = tabs.map(\.id), idSet = Set(ids)
-        var added = false
-        for (id, button) in buttons where !idSet.contains(id) { button.removeFromSuperview(); buttons[id] = nil }
-        for tab in tabs {
-            let button = buttons[tab.id] ?? {
-                let b = TabButton(id: tab.id)
-                b.onSelect = { [weak self] in self?.onSelect($0) }
-                b.onClose = { [weak self] in self?.onClose($0) }
-                b.onMute = { [weak self] in self?.onMute($0) }
-                b.menuFor = { [weak self] in self?.menuFor($0) }
-                b.onHover = { [weak self] _ in self?.updateDividers() }
-                b.onDrag = { [weak self] id, phase, x in self?.drag(id, phase, x) }
-                strip.addSubview(b)
-                buttons[tab.id] = b
-                added = true
-                return b
-            }()
-            button.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio, capture: tab.capture)
-            button.isAsleep = tab.isSuspended
-            button.isSelected = tab.id == selected
-            button.isPinned = pinned.contains(tab.id)
-            button.isInSplit = split.contains(tab.id)
-            button.isSplitPartner = button.isInSplit && tab.id != selected
+        let before = order.filter { !self.pinned.contains($0) }.count
+        let pinsChanged = self.pinned != pinned
+        self.pinned = pinned
+        if let dragged = dragging?.id, !idSet.contains(dragged) { dragging = nil }   // closed while dragged
+        let added = ids.contains { states[$0] == nil }
+        for (id, button) in buttons where !idSet.contains(id) {
+            buttons[id] = nil
+            button.fadeAway()
         }
+        states = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        self.split = split
+        for (id, button) in buttons { if let tab = states[id] { configure(button, tab, selected: selected) } }
+        let after = ids.filter { !pinned.contains($0) }.count
+        if added {
+            held = nil
+        } else if after < before, pointerInRow, held == nil, overflowing.isEmpty,
+                  TabWidths.fit(count: after, selected: nil, room: room).shown.count == after {
+            // A tab closed under the pointer: keep the sizes from before (they still fit).
+            held = TabWidths.widths(room: room, count: before)
+        }
+        let changed = order != ids || selectedID != selected
         selectedID = selected
-        let orderChanged = order != ids
         order = ids
-        if orderChanged || pinnedChanged { arrange(animated: !added || order.count > 1) }
-        updateDividers()
-        // Only when the selection moves: a title changing in another tab mustn't pull the strip back.
-        if selected != lastSelected, let selected, let b = buttons[selected] {
-            strip.scrollToVisible(b.frame.insetBy(dx: -inset, dy: 0))
-        }
-        lastSelected = selected
+        if changed || added || pinsChanged { arrange(animated: window != nil) }
     }
 
     // MARK: Layout
 
-    /// The pinned tabs' share of the bar, gaps included.
-    private var pinnedSpan: CGFloat { CGFloat(pinnedCount) * (pinnedWidth + gap) }
-
-    private var tabWidth: CGFloat {
-        let others = order.count - pinnedCount
-        let available = bounds.width - inset * 2 - plusWidth - 4 - pinnedSpan
-        return max(minWidth, (available - gap * CGFloat(max(others - 1, 0))) / CGFloat(max(others, 1)))
+    private func configure(_ button: TabButton, _ tab: TabState, selected: TabID?) {
+        button.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio, capture: tab.capture)
+        button.isAsleep = tab.isSuspended
+        button.isSelected = tab.id == selected
+        button.isPinned = pinned.contains(tab.id)
+        button.isInSplit = split.contains(tab.id)
     }
 
-    private func frame(at index: Int) -> NSRect {
-        let p = pinnedCount
-        if index < p { return NSRect(x: inset + CGFloat(index) * (pinnedWidth + gap), y: 4, width: pinnedWidth, height: Self.tabHeight) }
-        return NSRect(x: inset + pinnedSpan + CGFloat(index - p) * (tabWidth + gap), y: 4, width: tabWidth, height: Self.tabHeight)
+    private func makeButton(_ tab: TabState) {
+        let b = TabButton(id: tab.id)
+        b.onSelect = { [weak self] in self?.onSelect($0) }
+        b.onClose = { [weak self] in self?.onClose($0) }
+        b.onMute = { [weak self] in self?.onMute($0) }
+        b.menuFor = { [weak self] in self?.menuFor($0) }
+        b.onDrag = { [weak self] id, phase, x in self?.drag(id, phase, x) }
+        addSubview(b, positioned: .below, relativeTo: overflow)
+        configure(b, tab, selected: selectedID)
+        buttons[tab.id] = b
+    }
+
+    /// The room the ordinary tabs share (pinned ones are a fixed width).
+    private var room: Double {
+        Double(bounds.width - Self.leadingInset - 24 - CGFloat(order.filter(pinned.contains).count) * Self.pinnedWidth)
     }
 
     override func layout() {
         super.layout()
-        scroll.frame = NSRect(x: 0, y: 0, width: bounds.width - plusWidth - 4, height: bounds.height)
-        plus.frame = NSRect(x: bounds.width - plusWidth - inset + 2, y: (bounds.height - 28) / 2, width: 28, height: 28)
+        guard bounds.size != laidOutSize else { return }
+        laidOutSize = bounds.size
         arrange(animated: false)
+        queueRelayout()
     }
 
-    private var reduceMotion: Bool { Motion.reduced }
-
-    /// Puts each tab in its place (gliding there, unless it's being dragged or motion is reduced).
+    /// Puts each tab in its place, gliding there (unless it's being dragged, or motion is reduced).
     private func arrange(animated: Bool) {
-        let others = CGFloat(order.count - pinnedCount)
-        strip.frame = NSRect(x: 0, y: 0, width: max(scroll.bounds.width, inset * 2 + pinnedSpan + others * tabWidth + max(others - 1, 0) * gap),
-                             height: bounds.height)
-        let glide = animated && !reduceMotion && window != nil
+        let pins = order.filter(pinned.contains)
+        let others = order.filter { !pinned.contains($0) }
+        let fit = TabWidths.fit(count: others.count, selected: selectedID.flatMap(others.firstIndex(of:)), room: room)
+        let showing = Array(others[fit.shown])
+        overflowing = Array(others[..<fit.shown.lowerBound] + others[fit.shown.upperBound...])
+        let sizes = overflowing.isEmpty ? (held ?? fit.sizes) : fit.sizes
+        let row = pins + showing
+        let widths = row.map { id -> CGFloat in
+            pinned.contains(id) ? Self.pinnedWidth : CGFloat(id == selectedID ? sizes.selected : sizes.other)
+        }
+        overflow.count = overflowing.count
+        let overflowRoom = overflowing.isEmpty ? 0 : 6 + overflow.width
+        let gaps: CGFloat = Self.spacing * CGFloat(max(row.count - 1, 0))
+        let rowWidth: CGFloat = widths.reduce(0, +) + gaps + overflowRoom
+        // Centred under the address field (or in the window), never under the window buttons
+        // or past the edge: with many tabs the row fills from the left.
+        let centre = centreX().map { convert(NSPoint(x: $0, y: 0), from: nil).x } ?? bounds.width / 2
+        var x = max(Self.leadingInset + 2, min(centre - rowWidth / 2, bounds.width - rowWidth))
+        let y = (bounds.height - Self.tabHeight) / 2
+        var frames: [TabID: NSRect] = [:]
+        for (id, width) in zip(row, widths) {
+            frames[id] = backingAlignedRect(NSRect(x: x, y: y, width: width, height: Self.tabHeight), options: .alignAllEdgesNearest)
+            x += width + Self.spacing
+        }
+        let firstOther = showing.first.flatMap { frames[$0] }, lastOther = showing.last.flatMap { frames[$0] }
+        dragSpan = (firstOther?.minX ?? 0)...max(firstOther?.minX ?? 0, lastOther?.maxX ?? 0)
+
+        // A tab that left the row for the "+N" menu lets go of its button; one coming in gets one.
+        for (id, b) in buttons where frames[id] == nil && id != dragging?.id {
+            buttons[id] = nil
+            b.removeFromSuperview()
+        }
+        for id in row where buttons[id] == nil { if let tab = states[id] { makeButton(tab) } }
+
+        let glide = animated && !Motion.reduced && window != nil
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = glide ? Motion.standard : 0
+            context.duration = glide ? 0.28 : 0
             context.timingFunction = Motion.glide
             context.allowsImplicitAnimation = glide
-            for (i, id) in order.enumerated() where id != dragging?.id {
-                guard let b = buttons[id] else { continue }
-                if glide, b.frame.width > 0 { b.animator().frame = frame(at: i) } else { b.frame = frame(at: i) }
+            for (id, b) in buttons {
+                guard let frame = frames[id] else { b.isHidden = true; continue }
+                b.isHidden = false
+                guard id != dragging?.id else { continue }
+                if b.frame.width == 0 {
+                    b.frame = frame
+                    if glide { b.growIn() }
+                } else if glide {
+                    b.animator().frame = frame
+                } else {
+                    b.frame = frame
+                }
             }
+            overflow.isHidden = overflowing.isEmpty
+            let overflowFrame = backingAlignedRect(NSRect(x: x + 4, y: (bounds.height - 26) / 2, width: overflow.width, height: 26),
+                                                   options: .alignAllEdgesNearest)
+            if glide && overflow.frame.width > 0 { overflow.animator().frame = overflowFrame } else { overflow.frame = overflowFrame }
+        }
+        placeGlass(animated: glide)
+    }
+
+    /// The glass sits under the selected tab. Choosing another tab, it glides there (stretching
+    /// or narrowing to fit), on the same curve as the tabs themselves; it moves with its tab as the
+    /// row rearranges, rides along under a tab being dragged, and grows in the first time it
+    /// shows. Never faded (faded glass loses its refraction); still with Reduce Motion.
+    private func placeGlass(animated: Bool) {
+        guard let id = selectedID, let b = buttons[id], !b.isHidden, b.frame.width > 0 else {
+            glass.isHidden = true
+            return
+        }
+        let appearing = glass.isHidden
+        glass.isHidden = false
+        if animated && !appearing && dragging == nil {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.28
+                context.timingFunction = Motion.glide
+                glass.animator().frame = b.frame
+            }
+        } else {
+            glass.frame = b.frame
+            if appearing && animated { glass.growIn(fading: false) }
         }
     }
 
-    /// A hairline between two plain tabs: none beside the selected tab, or the one under the pointer.
-    private func updateDividers() {
-        for (i, id) in order.enumerated() {
-            guard let b = buttons[id] else { continue }
-            let next = i + 1 < order.count ? buttons[order[i + 1]] : nil
-            let plain: (TabButton?) -> Bool = { $0.map { !$0.isSelected && !$0.isSplitPartner && !$0.isHovered } ?? false }
-            b.showsTrailingDivider = plain(b) && plain(next)
+    // MARK: The "+N" menu
+
+    private func showOverflow() {
+        let menu = NSMenu()
+        for id in overflowing {
+            guard let tab = states[id] else { continue }
+            let item = NSMenuItem(title: Self.title(tab), action: #selector(chooseHidden(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = id
+            menu.addItem(item)
         }
+        GlideMenu.show(menu, from: overflow)
     }
+    @objc private func chooseHidden(_ item: NSMenuItem) { if let id = item.representedObject as? TabID { onSelect(id) } }
 
     // MARK: Dragging to reorder
 
     private func drag(_ id: TabID, _ phase: TabButton.DragPhase, _ x: CGFloat) {
-        guard let b = buttons[id], let from = order.firstIndex(of: id), !pinned.contains(id) else { return }
-        let p = pinnedCount
+        guard let b = buttons[id], !pinned.contains(id) else { return }
         switch phase {
         case .began:
             dragging = (id, x - b.frame.minX)
-            b.layer?.zPosition = 1
-            strip.addSubview(b, positioned: .above, relativeTo: nil)
+            addSubview(b, positioned: .below, relativeTo: overflow)
         case .moved:
             guard let grab = dragging?.grab else { return }
-            // Ordinary tabs move among themselves, after the pinned ones.
-            let start = inset + pinnedSpan
-            let left = min(max(start, x - grab), strip.bounds.width - inset - tabWidth)
-            b.frame.origin.x = left
-            let target = min(max(p, p + Int(((left - start) + tabWidth / 2) / (tabWidth + gap))), order.count - 1)
-            if target != from {
-                order.remove(at: from)
-                order.insert(id, at: target)
-                arrange(animated: true)
-                updateDividers()
-            }
-        case .ended:
-            let index = order.firstIndex(of: id) ?? from
-            dragging = nil
-            b.layer?.zPosition = 0
+            b.frame.origin.x = min(max(dragSpan.lowerBound, x - grab), dragSpan.upperBound - b.frame.width)
+            placeGlass(animated: false)
+            // Past halfway over a neighbour: it takes its place.
+            let others = order.filter { !pinned.contains($0) }
+            let hidden = Set(overflowing)
+            let showing = others.filter { !hidden.contains($0) }
+            let rest = showing.filter { $0 != id }
+            let slot = rest.filter { (buttons[$0]?.frame.midX ?? 0) < b.frame.midX }.count
+            var reordered = rest
+            reordered.insert(id, at: slot)
+            guard reordered != showing, let start = others.firstIndex(of: showing[0]) else { return }
+            var all = others
+            all.replaceSubrange(start..<start + showing.count, with: reordered)
+            order = order.filter(pinned.contains) + all
             arrange(animated: true)
-            onMove(id, index)
+        case .ended:
+            dragging = nil
+            arrange(animated: true)
+            if let index = order.firstIndex(of: id) { onMove(id, index) }
         }
     }
 
-    // MARK: The empty bar
+    // MARK: The empty row
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        // Only its own: the others are AppKit's (a tooltip's, the text cursor's).
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(pointerArea!)
+    }
+    /// The row is going away: widths held for closing under the pointer are let go.
+    func letGo() {
+        pointerInRow = false
+        held = nil
+    }
+
+    override func mouseEntered(with event: NSEvent) { pointerInRow = true }
+    override func mouseExited(with event: NSEvent) {
+        pointerInRow = false
+        // Closing done: the tabs settle into their new widths.
+        if held != nil { held = nil; arrange(animated: true) }
+    }
+
+    /// A double-click on the empty row does what you chose in System Settings › Desktop & Dock
+    /// (zoom, minimise or nothing), as a title bar does.
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { onNewTab() } else { super.mouseDown(with: event) }
+        guard event.clickCount == 2, let window else { return super.mouseDown(with: event) }
+        let defaults = UserDefaults.standard   // includes the Mac-wide settings
+        switch defaults.string(forKey: "AppleActionOnDoubleClick") {
+        case "Minimize": window.performMiniaturize(nil)
+        case "None": break
+        case nil where defaults.bool(forKey: "AppleMiniaturizeOnDoubleClick"): window.performMiniaturize(nil)   // older setting
+        default: window.performZoom(nil)
+        }
     }
 }
 
-final class FlippedView: NSView {
-    override var isFlipped: Bool { true }
-    /// Double-clicking the empty part of the strip opens a new tab too.
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2, let bar = enclosingScrollView?.superview as? TabBar { bar.mouseDown(with: event) }
-        else { super.mouseDown(with: event) }
+/// The selected tab's pill: Liquid Glass on macOS 26; before, the frosted material with a
+/// hairline edge. A soft fill lies under it, so the glass has something to bend and the selected
+/// tab still stands out in a window in the background (where the Mac flattens glass and frost).
+/// Only drawn: clicks go to the tab on top of it.
+@MainActor
+final class TabGlass: NSView {
+    private let edge = CALayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let radius = TabBar.tabHeight / 2
+        layer?.cornerRadius = radius
+        layer?.cornerCurve = .continuous
+        let material: NSView
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = radius
+            material = glass
+        } else {
+            let frost = NSVisualEffectView()
+            frost.material = .popover
+            frost.blendingMode = .withinWindow
+            frost.state = .followsWindowActiveState
+            frost.wantsLayer = true
+            frost.layer?.cornerRadius = radius
+            frost.layer?.cornerCurve = .continuous
+            frost.layer?.masksToBounds = true
+            material = frost
+            edge.cornerRadius = radius
+            edge.cornerCurve = .continuous
+            edge.borderWidth = 1
+            layer?.addSublayer(edge)
+        }
+        material.frame = bounds
+        material.autoresizingMask = [.width, .height]
+        addSubview(material, positioned: .below, relativeTo: nil)
+        isHidden = true
     }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edge.frame = bounds
+        CATransaction.commit()
+    }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); updateLook() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateLook() }
+    private func updateLook() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.1 : 0.7).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance { edge.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor }
+    }
+}
+
+/// "+N": the tabs that don't fit in the row, as a menu.
+@MainActor
+final class OverflowButton: NSView {
+    var onClick: () -> Void = {}
+    var count = 0 {
+        didSet {
+            guard count != oldValue else { return }
+            label.stringValue = "+\(count)"
+            setAccessibilityLabel(count == 1 ? "1 more tab" : "\(count) more tabs")
+        }
+    }
+    private let label = NSTextField(labelWithString: "")
+    private var hovering = false { didSet { needsDisplay = true } }
+    private var pointerArea: NSTrackingArea?
+
+    /// At least 30 points, wider for a long count.
+    var width: CGFloat { max(30, ceil(label.attributedStringValue.size().width) + 10) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        let base = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        label.font = base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: 11.5) } ?? base
+        label.textColor = .secondaryLabelColor
+        label.alignment = .center
+        addSubview(label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menuButton)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func layout() {
+        super.layout()
+        let h = ceil(label.intrinsicContentSize.height)
+        label.frame = NSRect(x: 0, y: (bounds.height - h) / 2, width: bounds.width, height: h)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(hovering ? 0.08 : 0.04).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        // Only its own: the others are AppKit's (a tooltip's, the text cursor's).
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(pointerArea!)
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseDown(with event: NSEvent) { onClick() }
+    override func accessibilityPerformPress() -> Bool { onClick(); return true }
 }
 
 /// One tab: drawn by hand so every state is exactly right in light and dark, active and inactive.
+/// Its icon and title sit at the leading edge; the close button shows on the selected tab and
+/// under the pointer, once the tab is wide enough for it.
 @MainActor
 final class TabButton: NSView {
     enum DragPhase { case began, moved, ended }
@@ -228,101 +455,103 @@ final class TabButton: NSView {
     var onClose: (TabID) -> Void = { _ in }
     var onMute: (TabID) -> Void = { _ in }
     var menuFor: (TabID) -> NSMenu? = { _ in nil }
-    var onHover: (Bool) -> Void = { _ in }
     var onDrag: (TabID, DragPhase, CGFloat) -> Void = { _, _, _ in }
 
     var isSelected = false {
         didSet {
             guard isSelected != oldValue else { return }
-            title.font = Self.font(selected: isSelected)
+            // The title eases into its new weight and colour, with the glass gliding under it.
+            if bounds.width > 0, window != nil, !Motion.reduced {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = 0.2
+                layer?.add(fade, forKey: "selection")
+            }
+            title.font = Design.Font.tab(selected: isSelected)
+            measured = nil
             updateColours()
+            updateWash()
             setAccessibilityValue(isSelected)
-            needsDisplay = true
             needsLayout = true
         }
     }
-    private(set) var isHovered = false
+    private var isHovered = false
     /// A pinned tab: just its icon, centred, and no close button (closing only puts it to sleep).
     var isPinned = false {
         didSet {
             guard isPinned != oldValue else { return }
-            title.isHidden = isPinned
-            splitMark.isHidden = !isInSplit || isPinned
             setAccessibilityHelp(isPinned ? "Pinned tab" : nil)
             updateMark()
             needsLayout = true
         }
     }
-    /// The other half of Split View from the selected tab: shaded too, more lightly, so the two
-    /// read as one pair showing side by side.
-    var isSplitPartner = false { didSet { if isSplitPartner != oldValue { needsDisplay = true } } }
-
     /// One of Split View's two tabs: a small split mark before its title.
     var isInSplit = false {
         didSet {
             guard isInSplit != oldValue else { return }
-            splitMark.isHidden = !isInSplit || isPinned   // a pinned tab is its icon alone
             updateLabel()
             needsLayout = true
         }
     }
-    private let splitMark = NSImageView()
-    var showsTrailingDivider = false { didSet { divider.isHidden = !showsTrailingDivider } }
-    /// The hairline in the gap after this tab: its own layer, as drawing outside a view's bounds
-    /// isn't reliably shown.
-    private let divider = CALayer()
+    /// Asleep to save memory: its title fades back, and its tooltip and VoiceOver say so.
+    var isAsleep = false { didSet { if isAsleep != oldValue { updateAsleep() } } }
 
     private let icon = NSImageView()
     private let title = NSTextField(labelWithString: "")
+    private let splitMark = NSImageView()
     private struct TitleMeasure: Equatable { let text: String; let font: NSFont? }
-    private var measured: (key: TitleMeasure, width: CGFloat, height: CGFloat)?
-    private let close = HoverIconButton(symbol: "xmark", label: "Close Tab", pointSize: 9, weight: .bold, size: Design.Size.inlineButton)
-    /// At the trailing edge while the tab plays sound (crossed out when muted): click to mute.
-    private let speaker = HoverIconButton(symbol: "speaker.wave.2.fill", label: "Mute Tab", pointSize: 10, weight: .medium, size: Design.Size.inlineButton)
+    private var measured: (key: TitleMeasure, height: CGFloat)?
+    private let close = HoverIconButton(symbol: "xmark", label: "Close Tab", pointSize: 8.5, weight: .bold, size: 16,
+                                        restingFill: NSColor.labelColor.withAlphaComponent(0.08))
+    /// Before the close button while the tab plays sound (crossed out when muted): click to mute.
+    /// The camera or microphone mark takes its place while one is in use.
+    private let speaker = HoverIconButton(symbol: "speaker.wave.2.fill", label: "Mute Tab", pointSize: 10, weight: .semibold, size: 18)
+    /// Sound, or the camera or microphone, on a tab too narrow for its title: a small dot on its icon.
+    private let dot = CALayer()
+    /// The soft pill under the pointer.
+    private let wash = CALayer()
     private var audio = TabAudio.silent
-    /// The camera or microphone in use (or asked for): its mark takes the speaker's place.
     private var capture = TabCapture.none
     private var favicon: NSImage?
-    /// Asleep to save memory: its tooltip and VoiceOver say so; it looks as any other tab.
-    var isAsleep = false { didSet { if isAsleep != oldValue { updateAsleep() } } }
     private var tracking: NSTrackingArea?
     private var pressAt: NSPoint?
     private var isDragging = false
-
-    private static func font(selected: Bool) -> NSFont { Design.Font.tab(selected: selected) }
 
     init(id: TabID) {
         self.id = id
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
-        divider.isHidden = true
-        divider.actions = ["hidden": NSNull(), "position": NSNull(), "bounds": NSNull()]
-        layer?.addSublayer(divider)
+        wash.opacity = 0
+        wash.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull()]
+        layer?.addSublayer(wash)
         icon.imageScaling = .scaleProportionallyUpOrDown
-        title.font = Self.font(selected: false)
+        title.font = Design.Font.tab(selected: false)
         title.lineBreakMode = .byTruncatingTail
         title.usesSingleLineMode = true
         title.cell?.truncatesLastVisibleLine = true
         close.action = { [weak self] in guard let self else { return }; self.onClose(self.id) }
-        close.isHidden = true
         // The speaker mutes; a camera or microphone mark brings its tab forward, where it can be stopped.
         speaker.action = { [weak self] in
             guard let self else { return }
             if self.capture == .none { self.onMute(self.id) } else { self.onSelect(self.id) }
         }
-        speaker.isHidden = true
         splitMark.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
-        splitMark.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+        splitMark.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold)
         splitMark.contentTintColor = .controlAccentColor
-        splitMark.isHidden = true
         splitMark.setAccessibilityElement(false)   // said in the tab's label instead
-        for v in [icon, title, close, speaker, splitMark] as [NSView] { addSubview(v) }
+        for v in [icon, splitMark, title, speaker, close] as [NSView] { addSubview(v) }
+        dot.cornerRadius = 3
+        dot.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull()]
+        layer?.addSublayer(dot)
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
         updateColours()
+        updateMark()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
 
     func update(title text: String, icon image: NSImage?, audio: TabAudio, capture: TabCapture) {
         if audio != self.audio || capture != self.capture {
@@ -334,7 +563,7 @@ final class TabButton: NSView {
         updateIcon()
         guard title.stringValue != text else { return }
         title.stringValue = text
-        toolTip = text
+        toolTip = isAsleep ? "\(text)\nAsleep to save memory" : text
         updateLabel()
         needsLayout = true
     }
@@ -344,19 +573,28 @@ final class TabButton: NSView {
     }
 
     /// The speaker's slot: the camera or microphone mark when there is one (red while in use),
-    /// otherwise the speaker while the tab makes sound.
+    /// otherwise the speaker while the tab makes sound (in the accent colour, grey when muted).
     private func updateMark() {
         if let symbol = capture.symbol, let label = capture.label {
-            speaker.isHidden = isPinned && capture.isLive   // a pinned tab's icon has become the mark
             speaker.setSymbol(symbol, label: label)
             speaker.tint = capture.isLive ? .systemRed : .secondaryLabelColor
         } else {
-            speaker.isHidden = audio == .silent
-            speaker.tint = .secondaryLabelColor
             if audio == .muted { speaker.setSymbol("speaker.slash.fill", label: "Unmute Tab") }
             if audio == .playing { speaker.setSymbol("speaker.wave.2.fill", label: "Mute Tab") }
+            speaker.tint = audio == .playing ? .controlAccentColor : .secondaryLabelColor
         }
+        updateDotColour()
         updateIcon()
+        needsLayout = true
+    }
+
+    private var hasMark: Bool { capture.symbol != nil || audio != .silent }
+
+    private func updateDotColour() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let live = capture.isLive || (capture == .none && audio == .playing)
+            dot.backgroundColor = (capture.isLive ? NSColor.systemRed : live ? NSColor.controlAccentColor : NSColor.secondaryLabelColor).cgColor
+        }
     }
 
     /// The favicon; on a pinned tab (icon only) the red camera or microphone takes its place while in use.
@@ -375,12 +613,12 @@ final class TabButton: NSView {
     }
 
     private func updateAsleep() {
-        let text = title.stringValue
-        toolTip = isAsleep ? "\(text)\nAsleep to save memory" : text
-        setAccessibilityHelp(isAsleep ? "Asleep to save memory" : nil)
+        toolTip = isAsleep ? "\(title.stringValue)\nAsleep to save memory" : title.stringValue
+        setAccessibilityHelp(isAsleep ? "Asleep to save memory" : isPinned ? "Pinned tab" : nil)
+        title.alphaValue = isAsleep ? 0.55 : 1
     }
 
-    // MARK: Drawing
+    // MARK: Look
 
     private var isKeyWindow: Bool { window?.isMainWindow ?? true }
 
@@ -388,77 +626,94 @@ final class TabButton: NSView {
         title.textColor = isSelected ? (isKeyWindow ? .labelColor : .secondaryLabelColor)
                                      : (isKeyWindow ? .secondaryLabelColor : .tertiaryLabelColor)
         icon.alphaValue = isKeyWindow || isSelected ? 1 : 0.6
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            wash.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+        }
+        updateDotColour()
     }
 
-    /// The window became or stopped being the main one (the tab bar tells every button: one
-    /// observer for the bar, not two for each of hundreds of tabs).
-    func windowStateChanged() { updateColours(); needsDisplay = true }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColours(); needsDisplay = true }
+    /// The pill under the pointer fades in and out (not on the selected tab: that's glass).
+    private func updateWash() {
+        let shown: Float = (isHovered || isDragging) && !isSelected ? 1 : 0
+        guard wash.opacity != shown else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = wash.presentation()?.opacity ?? wash.opacity
+        fade.duration = Motion.reduced ? 0 : 0.16
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        wash.opacity = shown
+        wash.add(fade, forKey: "opacity")
+    }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: Design.Radius.item, yRadius: Design.Radius.item)
-        if isSelected {
-            // Raised a little from the bar (quieter in a window in the background), edged with
-            // the system hairline: no hand-made shadow.
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current?.cgContext.setAlpha(isKeyWindow ? 1 : 0.6)
-            Design.selectedTab.setFill()
-            shape.fill()
-            Design.divider.setStroke()
-            shape.lineWidth = 0.5
-            shape.stroke()
-            NSGraphicsContext.restoreGraphicsState()
-        } else if isSplitPartner {
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current?.cgContext.setAlpha(isKeyWindow ? 0.5 : 0.3)
-            Design.selectedTab.setFill()
-            shape.fill()
-            NSGraphicsContext.restoreGraphicsState()
-            if isHovered || isDragging { Design.fill(.hover).setFill(); shape.fill() }
-        } else if isHovered || isDragging {
-            Design.fill(.hover).setFill()
-            shape.fill()
-        }
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            divider.backgroundColor = Design.divider.cgColor
-        }
+    /// The window became or stopped being the main one (the tab row tells every tab: one
+    /// observer for the row, not two for each of hundreds of tabs).
+    func windowStateChanged() { updateColours() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); updateColours() }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColours() }
+
+    /// A closed tab fades away (a new one grows in: `growIn`).
+    func fadeAway() {
+        guard window != nil, !Motion.reduced else { removeFromSuperview(); return }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.12
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 0
+        }, completionHandler: { [weak self] in MainActor.assumeIsolated { self?.removeFromSuperview() } })
     }
 
     // MARK: Layout
 
+    /// Narrow tabs show just their icon, rather than a couple of letters and "…".
+    private var showsTitle: Bool { bounds.width > 84 && !isPinned }
+    private var showsClose: Bool { (isSelected || isHovered) && bounds.width > 96 && !isPinned }
+
     override func layout() {
         super.layout()
-        let h = bounds.height
-        if isPinned {
-            close.frame = .zero
-            speaker.frame = NSRect(x: bounds.width - 15, y: h - 16, width: 14, height: 14)
-            let size: CGFloat = 16
-            icon.frame = NSRect(x: (bounds.width - size) / 2, y: (h - size) / 2, width: size, height: size)
+        let w = bounds.width, h = bounds.height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wash.frame = bounds
+        wash.cornerRadius = h / 2
+        CATransaction.commit()
+
+        let slot: CGFloat = 16, gap: CGFloat = 7, padding: CGFloat = 12
+        guard showsTitle else {
+            // Just the icon, centred; sound or the camera shows as a dot on it.
+            let iconFrame = NSRect(x: ((w - slot) / 2).rounded(), y: ((h - slot) / 2).rounded(), width: slot, height: slot)
+            icon.frame = iconFrame.insetBy(dx: 0.5, dy: 0.5)
+            title.isHidden = true
+            splitMark.isHidden = true
+            close.isHidden = true
+            speaker.isHidden = true
+            dot.isHidden = !hasMark || (isPinned && capture.isLive)   // a pinned tab's icon has become the mark
+            dot.frame = NSRect(x: iconFrame.maxX - 3, y: iconFrame.minY - 3, width: 6, height: 6)
             return
         }
-        close.frame = NSRect(x: 6, y: (h - 18) / 2, width: 18, height: 18)
-        speaker.frame = NSRect(x: bounds.width - 24, y: (h - 18) / 2, width: 18, height: 18)
-        let hairline = 1 / (window?.backingScaleFactor ?? 2)
-        divider.frame = NSRect(x: bounds.maxX + 1 - hairline / 2, y: (h - 16) / 2, width: hairline, height: 16)
-        // Icon and title centred together, clear of the close button on both sides.
-        let side: CGFloat = 28
-        let room = max(0, bounds.width - side * 2)
-        let iconSize: CGFloat = 16, spacing: CGFloat = 6
-        // Measured from the text itself (a label's own size shrinks to its last frame), and only
-        // when the text or its weight changed: every tab is laid out again as one opens or closes.
-        let measuring = TitleMeasure(text: title.stringValue, font: title.font)
-        if measured?.key != measuring {
-            measured = (measuring, ceil(title.attributedStringValue.size().width) + 4, ceil(title.intrinsicContentSize.height))
+        dot.isHidden = true
+        var x = padding
+        icon.frame = NSRect(x: x, y: ((h - slot) / 2).rounded(), width: slot, height: slot).insetBy(dx: 0.5, dy: 0.5)
+        x += slot + gap
+        splitMark.isHidden = !isInSplit
+        if isInSplit {
+            splitMark.frame = NSRect(x: x, y: ((h - 12) / 2).rounded(), width: 12, height: 12)
+            x += 12 + gap
         }
-        let natural = measured?.width ?? 0
-        let mark: CGFloat = isInSplit ? 12 + Design.Space.xxs : 0
-        let textWidth = min(natural, max(0, room - iconSize - spacing - mark))
-        let group = iconSize + spacing + mark + textWidth
-        let start = side + max(0, (room - group) / 2)
-        icon.frame = NSRect(x: start, y: (h - iconSize) / 2, width: iconSize, height: iconSize)
-        splitMark.frame = NSRect(x: start + iconSize + spacing, y: (h - 12) / 2, width: 12, height: 12)
-        let textHeight = measured?.height ?? 0
-        title.frame = NSRect(x: start + iconSize + spacing + mark, y: (h - textHeight) / 2, width: textWidth, height: textHeight)
+        var trailing = w - padding
+        close.isHidden = !showsClose
+        if showsClose {
+            close.frame = NSRect(x: trailing - 16, y: ((h - 16) / 2).rounded(), width: 16, height: 16)
+            trailing -= 16 + gap
+        }
+        speaker.isHidden = !hasMark
+        if hasMark {
+            speaker.frame = NSRect(x: trailing - 18, y: ((h - 18) / 2).rounded(), width: 18, height: 18)
+            trailing -= 18 + gap
+        }
+        // Measured only when the text or its weight changed: every tab is laid out again as one opens or closes.
+        let key = TitleMeasure(text: title.stringValue, font: title.font)
+        if measured?.key != key { measured = (key, ceil(title.intrinsicContentSize.height)) }
+        let textHeight = measured?.height ?? 16
+        title.isHidden = false
+        title.frame = NSRect(x: x, y: ((h - textHeight) / 2).rounded(), width: max(0, trailing - x), height: textHeight)
     }
 
     // MARK: Pointer
@@ -476,9 +731,8 @@ final class TabButton: NSView {
     private func setHovered(_ on: Bool) {
         guard on != isHovered else { return }
         isHovered = on
-        close.isHidden = !on || isPinned
-        needsDisplay = true
-        onHover(on)
+        updateWash()
+        needsLayout = true
     }
 
     /// Selected as the button goes down, as Safari's tabs; dragging past a few points moves it.
@@ -487,21 +741,21 @@ final class TabButton: NSView {
         if !isSelected { onSelect(id) }
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let start = pressAt, let strip = superview else { return }
-        let x = strip.convert(event.locationInWindow, from: nil).x
+        guard let start = pressAt, let row = superview else { return }
+        let x = row.convert(event.locationInWindow, from: nil).x
         if !isDragging {
-            guard abs(event.locationInWindow.x - start.x) > 4 else { return }
+            guard abs(event.locationInWindow.x - start.x) > 6 else { return }
             isDragging = true
-            onDrag(id, .began, strip.convert(start, from: nil).x)
-            needsDisplay = true
+            updateWash()
+            onDrag(id, .began, row.convert(start, from: nil).x)
         }
         onDrag(id, .moved, x)
     }
     override func mouseUp(with event: NSEvent) {
         if isDragging {
             isDragging = false
+            updateWash()
             onDrag(id, .ended, 0)
-            needsDisplay = true
         }
         pressAt = nil
     }
@@ -510,16 +764,22 @@ final class TabButton: NSView {
     override func accessibilityPerformPress() -> Bool { onSelect(id); return true }
 }
 
-/// A small borderless symbol button with a soft round highlight under the pointer (the tab's
-/// close button, the bar's +).
+/// A small borderless symbol button with a soft round highlight under the pointer (a tab's
+/// close button, the address field's reload button, Split View's controls). `restingFill`: a faint
+/// circle it always sits in (a tab's close button).
 @MainActor
 final class HoverIconButton: NSView {
     var action: () -> Void = {}
     private let image = NSImageView()
     private var hovering = false { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
+    private var pointerArea: NSTrackingArea?
 
-    init(symbol: String, label: String, pointSize: CGFloat = 13, weight: NSFont.Weight = .medium, size: CGFloat = Design.Size.pointerTarget) {
+    private let restingFill: NSColor?
+
+    init(symbol: String, label: String, pointSize: CGFloat = 13, weight: NSFont.Weight = .medium, size: CGFloat = Design.Size.pointerTarget,
+         restingFill: NSColor? = nil) {
+        self.restingFill = restingFill
         super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
         shown = symbol + "\u{0}" + label
         image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
@@ -554,19 +814,23 @@ final class HoverIconButton: NSView {
         toolTip = label
     }
 
+    override var mouseDownCanMoveWindow: Bool { false }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard hovering || pressed else { return }
-        Design.fill(pressed ? .pressed : .iconHover).setFill()
+        guard let fill = pressed ? Design.fill(.pressed) : hovering ? Design.fill(.iconHover) : restingFill else { return }
+        fill.setFill()
         NSBezierPath(ovalIn: bounds).fill()
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+        // Only its own: the others are AppKit's (a tooltip's, the text cursor's).
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(pointerArea!)
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true; image.contentTintColor = .labelColor }
-    override func mouseExited(with event: NSEvent) { hovering = false; image.contentTintColor = .secondaryLabelColor }
+    override func mouseEntered(with event: NSEvent) { hovering = true; image.contentTintColor = tint == .secondaryLabelColor ? .labelColor : tint }
+    override func mouseExited(with event: NSEvent) { hovering = false; image.contentTintColor = tint }   // its own colour back (a playing speaker's accent)
     override func mouseDown(with event: NSEvent) { pressed = true; Motion.press(image, down: true) }
     override func mouseUp(with event: NSEvent) {
         pressed = false
@@ -574,4 +838,29 @@ final class HoverIconButton: NSView {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }
     override func accessibilityPerformPress() -> Bool { action(); return true }
+}
+
+extension NSView {
+    /// A new tab (and its glass) grows in from the row: from 85% about the middle of its bottom
+    /// edge, gliding to full size. `fading`: it fades in as well (never the glass: faded glass
+    /// loses its refraction).
+    func growIn(fading: Bool = true) {
+        guard let layer, !Motion.reduced else { return }
+        let b = layer.bounds
+        // The layer's origin is its bottom-left corner.
+        let shrunk = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-b.midX, 0, 0),
+                                                             CATransform3DMakeScale(0.85, 0.85, 1)),
+                                         CATransform3DMakeTranslation(b.midX, 0, 0))
+        let grow = CABasicAnimation(keyPath: "transform")
+        grow.fromValue = NSValue(caTransform3D: shrunk)
+        grow.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        let group = CAAnimationGroup()
+        group.animations = fading ? [grow, fade] : [grow]
+        group.duration = 0.28
+        group.timingFunction = Motion.glide
+        layer.add(group, forKey: "growIn")
+    }
 }

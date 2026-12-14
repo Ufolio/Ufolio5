@@ -13,6 +13,10 @@ enum SetupGuide {
     /// The frost over each browser window while the guide is open: Ufolio waits behind it.
     private static var covers: [GuideCover] = []
     private static var keyWatch: NSObjectProtocol?
+    /// The browser window's resizes (full screen included): the guide stays at its centre.
+    private static var resizeWatch: NSObjectProtocol?
+    private static var closeWatch: NSObjectProtocol?
+    private static let closing = GuideClosing()
 
     /// Shows the guide if Ufolio hasn't been set up on this Mac yet (or UFOLIO_SETUP_TEST=1).
     static func showIfNeeded() {
@@ -23,24 +27,39 @@ enum SetupGuide {
 
     static func show() {
         if let window { window.makeKeyAndOrderFront(nil); return }
-        let host = NSHostingView(rootView: SetupGuideView(onDone: { close() }).brandTint())
-        let made = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 640),
+        let made = GuideWindow(contentRect: NSRect(origin: .zero, size: SetupGuideView.size),
                             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         made.titlebarAppearsTransparent = true
+        // Its content runs under the title bar, so the whole window is the guide's size.
+        made.setFrame(NSRect(origin: .zero, size: SetupGuideView.size), display: false)
         made.titleVisibility = .hidden
         made.title = "Set Up Ufolio"
-        made.isMovableByWindowBackground = true
+        // Fixed in the middle of Ufolio's window: it can't be dragged away, only answered.
+        made.isMovable = false
+        // Only its close button: it isn't minimised or made full screen, it's answered.
+        made.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        made.standardWindowButton(.zoomButton)?.isHidden = true
         made.isReleasedWhenClosed = false
-        made.appearance = NSAppearance(named: .darkAqua)   // the night sky, in Day and Night alike
+        made.delegate = closing
+        made.appearance = NSAppearance(named: .darkAqua)   // the same dark glass in Day and Night alike
+        let host = NSHostingView(rootView: SetupGuideView(onDone: { close() }).brandTint())
+        host.sizingOptions = []   // the window's size is set above; the title bar isn't added to it
         made.contentView = host
         let browsers = NSApp.windows.filter { $0.windowController is BrowserWindowController && $0.isVisible }
         window = made
         browsers.forEach(cover)
-        // Over the browser window, and kept above it (it moves with it).
+        // Over the browser window, kept above it and centred on it: it moves with it, and comes
+        // back to the middle when it's resized.
         if let parent = browsers.first(where: \.isMainWindow) ?? browsers.first {
-            made.setFrameOrigin(NSPoint(x: parent.frame.midX - made.frame.width / 2,
-                                        y: parent.frame.midY - made.frame.height / 2))
+            centre(made, on: parent)
             parent.addChildWindow(made, ordered: .above)
+            // Either window changing size (the guide settles its own once its first step is laid out).
+            resizeWatch = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated {
+                    guard let window, let changed = note.object as? NSWindow, changed === window || changed === parent else { return }
+                    centre(window, on: parent)
+                }
+            }
         } else {
             made.center()
         }
@@ -55,17 +74,25 @@ enum SetupGuide {
                 guide.makeKeyAndOrderFront(nil)
             }
         }
-        // Closed with its close button: count it as set up (the answers so far are kept).
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: made, queue: .main) { _ in
+        if !Prefs.bool(Prefs.hasOnboarded) { made.standardWindowButton(.closeButton)?.toolTip = "Quit Ufolio" }
+        // Finished: Ufolio is yours.
+        closeWatch = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: made, queue: .main) { [unowned made] _ in
             MainActor.assumeIsolated {
-                UserDefaults.standard.set(true, forKey: Prefs.hasOnboarded)
                 made.parent?.removeChildWindow(made)
-                if let keyWatch { NotificationCenter.default.removeObserver(keyWatch) }
+                // Every watch goes with the guide, this one too (it held the window otherwise).
+                for watch in [keyWatch, resizeWatch, closeWatch].compactMap({ $0 }) { NotificationCenter.default.removeObserver(watch) }
                 keyWatch = nil
+                resizeWatch = nil
+                closeWatch = nil
                 window = nil
                 uncoverAll()
             }
         }
+    }
+
+    private static func centre(_ guide: NSWindow, on parent: NSWindow) {
+        guide.setFrameOrigin(NSPoint(x: (parent.frame.midX - guide.frame.width / 2).rounded(),
+                                     y: (parent.frame.midY - guide.frame.height / 2).rounded()))
     }
 
     /// Frosts a browser window over everything in it, toolbar included.
@@ -101,10 +128,35 @@ enum SetupGuide {
     }
 }
 
+/// The guide takes your typing but never becomes the main window: the browser behind stays
+/// active, its glass clear and in colour rather than greyed as a window in the background's is.
+private final class GuideWindow: NSWindow {
+    override var canBecomeMain: Bool { false }
+}
+
+/// The first time, closing the guide (its close button, ⌘W, File › Close) quits Ufolio: the
+/// window behind isn't yours until the guide is done. The answers so far are kept, and it carries
+/// on next time Ufolio opens. Finished, or opened again from Settings, it just closes.
+@MainActor
+private final class GuideClosing: NSObject, NSWindowDelegate {
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard Prefs.bool(Prefs.hasOnboarded) else {
+            NSApp.terminate(nil)
+            return false
+        }
+        return true
+    }
+}
+
 // MARK: The steps
 
+/// The night sky edge to edge, over Ufolio's window frosted evenly behind it (GuideCover).
 private struct SetupGuideView: View {
     enum Step: Int, CaseIterable { case welcome, bookmarks, search, forceField, look, defaultBrowser, done }
+
+    static let size = NSSize(width: 680, height: 700)
+    /// Room at the top for the close button.
+    private static let titleBand: CGFloat = 32
 
     let onDone: () -> Void
     @State private var step: Step = .welcome
@@ -113,7 +165,6 @@ private struct SetupGuideView: View {
     @AppStorage(Prefs.searchEngine) private var engine = SearchEngine.google.rawValue
     @AppStorage(Prefs.blockingMode) private var blocking = BlockingMode.strict.rawValue
     @AppStorage(Prefs.tabLayout) private var layout = TabLayout.top.rawValue
-    @AppStorage(Prefs.appearance) private var appearance = "automatic"
     @State private var isDefault = DefaultBrowser.isDefault
     @State private var imported: [String: Int] = [:]
     @State private var importMessage: String?
@@ -131,10 +182,13 @@ private struct SetupGuideView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
+            .padding(.top, Self.titleBand)
             footer
         }
-        .frame(width: 680, height: 640)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .ignoresSafeArea()
         .background(SetupSky())
+
         .foregroundStyle(.white)
     }
 
@@ -143,7 +197,7 @@ private struct SetupGuideView: View {
     @ViewBuilder private func page(_ step: Step) -> some View {
         switch step {
         case .welcome:
-            StepPage(title: nil, detail: "A fast, private browser from another planet. Let’s get you set up: it takes about a minute.", pictureHeight: 350) {
+            StepPage(title: nil, detail: "The coolest browser you’ll ever own. Let’s get you set up: it only takes a minute.", pictureHeight: 350) {
                 VStack(spacing: 0) {
                     Mothership().frame(height: 290)
                     AlienTitle(text: "Ufolio", size: 54)
@@ -176,14 +230,7 @@ private struct SetupGuideView: View {
                     LayoutPicture(side: true, chosen: layout == TabLayout.side.rawValue) { layout = TabLayout.side.rawValue }
                 }
             } extra: {
-                Picker("Appearance", selection: $appearance) {
-                    Text("Automatic").tag("automatic")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 300)
+                EmptyView()
             }
         case .defaultBrowser:
             StepPage(title: "Make Ufolio your browser", detail: "Links from Mail, Messages and other apps then open here.") {
@@ -250,16 +297,18 @@ private struct SetupGuideView: View {
 
     private var footer: some View {
         HStack {
-            Button("Back") { go(by: -1) }
-                .buttonStyle(GuideButtonStyle(prominent: false))
-                .frame(width: 110)
-                .opacity(step == .welcome ? 0 : 1)
-                .disabled(step == .welcome)
+            ZStack {
+                if step != .welcome {
+                    Button("Back") { go(by: -1) }
+                        .buttonStyle(GuideButtonStyle(prominent: false))
+                }
+            }
+            .frame(width: 110)
             Spacer()
             HStack(spacing: 7) {
                 ForEach(Step.allCases, id: \.self) { s in
                     Capsule()
-                        .fill(s == step ? Color.green : Color.white.opacity(0.25))
+                        .fill(.white.opacity(s == step ? 0.9 : 0.25))
                         .frame(width: s == step ? 18 : 7, height: 7)
                 }
             }
@@ -274,8 +323,8 @@ private struct SetupGuideView: View {
             .frame(width: 150)
             .keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, 28)
-        .padding(.bottom, 24)
+        .padding(.horizontal, 20)
+        .frame(height: 64)
     }
 
     private func go(by delta: Int) {
@@ -318,6 +367,7 @@ private struct StepPage<Picture: View, Extra: View>: View {
 
 /// A short list to pick one from, each a frosted row with a tick on the chosen one.
 private struct Choices: View {
+    private static let row = RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
     @Binding var selection: String
     let options: [(id: String, title: String, detail: String?)]
 
@@ -335,19 +385,19 @@ private struct Choices: View {
                         Spacer()
                         Image(systemName: selection == option.id ? "checkmark.circle.fill" : "circle")
                             .font(.title3)
-                            .foregroundStyle(selection == option.id ? Color.green : .white.opacity(0.3))
+                            .foregroundStyle(.white.opacity(selection == option.id ? 0.95 : 0.3))
                             .contentTransition(.symbolEffect(.replace))
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, option.detail == nil ? 7 : 9)
-                    .background(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
-                        .fill(.white.opacity(selection == option.id ? 0.14 : 0.06)))
-                    .contentShape(Rectangle())
+                    .padding(.vertical, option.detail == nil ? 8 : 10)
+                    .modifier(GuideGlass(shape: Self.row, lit: selection == option.id))
+                    .contentShape(Self.row)
                 }
                 .buttonStyle(.pop)
                 .accessibilityAddTraits(selection == option.id ? .isSelected : [])
             }
         }
+        .modifier(GuideGlassGroup())
         .frame(width: 380)
     }
 }
@@ -381,58 +431,116 @@ private struct LayoutPicture: View {
     let chosen: Bool
     let pick: () -> Void
 
+    /// The page: an inset card, as in the window itself.
+    private var pageCard: some View {
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.17, blue: 0.48), GuardPalette.night],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+    }
+
     var body: some View {
         Button(action: pick) {
             VStack(spacing: Design.Space.s) {
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.1))
+                Group {
                     if side {
-                        VStack(alignment: .leading, spacing: 5) {
-                            ForEach(0..<5, id: \.self) { i in
-                                Capsule().fill(.white.opacity(i == 1 ? 0.55 : 0.25)).frame(width: 40, height: 7)
+                        HStack(alignment: .top, spacing: 5) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 9)   // the address
+                                ForEach(0..<4, id: \.self) { i in
+                                    Capsule().fill(.white.opacity(i == 1 ? 0.5 : 0.18)).frame(width: 40, height: 6)
+                                }
                             }
+                            .padding(.top, 14)
+                            pageCard
                         }
-                        .padding(10).padding(.top, 8)
                     } else {
-                        HStack(spacing: 5) {
-                            ForEach(0..<4, id: \.self) { i in
-                                Capsule().fill(.white.opacity(i == 1 ? 0.55 : 0.25)).frame(width: 34, height: 7)
+                        VStack(spacing: 5) {
+                            Capsule().fill(.white.opacity(0.3)).frame(width: 82, height: 9)   // the address
+                            HStack(spacing: 4) {
+                                ForEach(0..<4, id: \.self) { i in
+                                    Capsule().fill(.white.opacity(i == 1 ? 0.5 : 0.18)).frame(width: 30, height: 6)
+                                }
                             }
+                            pageCard
                         }
-                        .padding(10)
                     }
                 }
+                .padding(5)
                 .frame(width: 180, height: 120)
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(chosen ? Color.green : .white.opacity(0.15), lineWidth: chosen ? 2.5 : 1))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(chosen ? 0.2 : 0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(chosen ? 0.35 : 0.12), lineWidth: 0.5))
                 Text(side ? "Vertical" : "Original").font(.callout.weight(.medium))
             }
         }
         .buttonStyle(.pop)
+        .animation(Motion.hover, value: chosen)
         .accessibilityLabel(side ? "Tabs down the side" : "Tabs along the top")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 
-/// The guide's buttons: green capsules to go on, frosted ones for everything else.
+/// The guide's buttons: frosted glass, softly rounded as macOS's own; the one to go on a little
+/// brighter frost.
 private struct GuideButtonStyle: ButtonStyle {
     let prominent: Bool
     @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let label = configuration.label
             .font(.body.weight(prominent ? .semibold : .regular))
-            .foregroundStyle(prominent ? Color(nsColor: Brand.onAccent) : .white)
+            .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity)
             .frame(height: 36)
-            .background(Capsule().fill(prominent ? AnyShapeStyle(Color(nsColor: Brand.accent).opacity(hovering ? 0.9 : 1))
-                                                 : AnyShapeStyle(Color.white.opacity(hovering ? 0.18 : 0.1))))
-            .contentShape(Capsule())
+        label
+            .modifier(GuideGlass(shape: ControlShape(height: 36), lit: prominent || hovering))
+            .contentShape(ControlShape(height: 36))
             .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.96 : 1)
             .animation(Motion.hover, value: configuration.isPressed)
             .animation(Motion.hover, value: hovering)
             .onHover { hovering = $0 }
+    }
+}
+
+/// The guide's glass: Liquid Glass on macOS 26, a frosted fill on 15, the sky showing softly
+/// through. `lit`: the chosen row or the button to go on, a little brighter frost (no outline).
+private struct GuideGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    let lit: Bool
+
+    func body(content: Content) -> some View {
+        let held = content
+            .background(shape.fill(.white.opacity(lit ? 0.14 : 0)))
+            .animation(Motion.hover, value: lit)
+        if #available(macOS 26.0, *) {
+            held.glassEffect(.regular.interactive(), in: shape)
+        } else {
+            held.background(shape.fill(.white.opacity(0.08)))
+        }
+    }
+}
+
+/// Glass pieces side by side share one container on macOS 26: glass can't see other glass.
+private struct GuideGlassGroup: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) { GlassEffectContainer(spacing: 6) { content } } else { content }
+    }
+}
+
+/// A scatter of stars, the same every time (the guide's sky, and the start page's).
+struct SetupStars: View {
+    var body: some View {
+        Canvas { ctx, size in
+            for i in 0..<60 {
+                let d = Double(i)
+                let x = (d * 0.618).truncatingRemainder(dividingBy: 1) * size.width
+                let y = (d * 0.377 + 0.05).truncatingRemainder(dividingBy: 1) * size.height
+                let r = 0.5 + (d * 0.29).truncatingRemainder(dividingBy: 1.1)
+                ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r * 2, height: r * 2)),
+                         with: .color(.white.opacity(0.25 + (d * 0.13).truncatingRemainder(dividingBy: 0.5))))
+            }
+        }
     }
 }
 
@@ -444,34 +552,27 @@ private struct SetupSky: View {
                            startPoint: .top, endPoint: .bottom)
             EllipticalGradient(colors: [GuardPalette.violet.opacity(0.3), .clear],
                                center: .init(x: 0.5, y: 0.3), startRadiusFraction: 0, endRadiusFraction: 0.6)
-            Canvas { ctx, size in
-                for i in 0..<60 {
-                    let d = Double(i)
-                    let x = (d * 0.618).truncatingRemainder(dividingBy: 1) * size.width
-                    let y = (d * 0.377 + 0.05).truncatingRemainder(dividingBy: 1) * size.height
-                    let r = 0.5 + (d * 0.29).truncatingRemainder(dividingBy: 1.1)
-                    ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r * 2, height: r * 2)),
-                             with: .color(.white.opacity(0.25 + (d * 0.13).truncatingRemainder(dividingBy: 0.5))))
-                }
-            }
+            SetupStars()
         }
         .ignoresSafeArea()
     }
 }
 
-
-/// The frost over a browser window while the Setup Guide is open: Ufolio blurred behind it, and
-/// every click and scroll stopped (a click brings the guide forward). Solid with Reduce
-/// Transparency, as the system does for any frosted view.
+/// The frost over a browser window while the Setup Guide is open: the window's own glass
+/// (WindowFrost's) over all of it, page included, so the whole window is one even frost and the
+/// guide sits on it. Every click and scroll is stopped (a click brings the guide forward). Solid
+/// with Reduce Transparency, as the system makes any frosted view.
 @MainActor
 private final class GuideCover: NSVisualEffectView {
     var onClick: () -> Void = {}
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        material = .fullScreenUI
-        blendingMode = .withinWindow
-        state = .active
+        material = .sidebar
+        blendingMode = .behindWindow
+        state = .followsWindowActiveState
+        // Dark glass in Light and Dark alike, as the guide's sky is (light frost turned it white).
+        appearance = NSAppearance(named: .darkAqua)
         setAccessibilityElement(false)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -482,4 +583,28 @@ private final class GuideCover: NSVisualEffectView {
     override func mouseDown(with event: NSEvent) { onClick() }
     override func rightMouseDown(with event: NSEvent) { onClick() }
     override func scrollWheel(with event: NSEvent) {}
+}
+
+/// Ufolio's sky, see-through over frost: the guide's violet to night, its glow and stars. Over the
+/// window while the guide is open, and behind the start page, so the guide and Ufolio match.
+/// Solid with Reduce Transparency.
+struct GuideNebula: View {
+    let solid: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let light = scheme == .light
+        ZStack {
+            // In light mode a pale lavender of the same violet, so the window's text stays dark on it.
+            LinearGradient(colors: light ? [Color(red: 0.90, green: 0.87, blue: 0.98), Color(red: 0.95, green: 0.94, blue: 0.98)]
+                                         : [Color(red: 0.16, green: 0.10, blue: 0.36), GuardPalette.night],
+                           startPoint: .top, endPoint: .bottom)
+                .opacity(solid ? 1 : 0.72)
+            EllipticalGradient(colors: [GuardPalette.violet.opacity(light ? 0.18 : 0.3), .clear],
+                               center: .init(x: 0.5, y: 0.3), startRadiusFraction: 0, endRadiusFraction: 0.6)
+            if !light { SetupStars().opacity(0.7) }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
 }

@@ -1,21 +1,19 @@
 import AppKit
 import WebKit
 
-/// The address field: the site's name centred while you browse (as Safari), the whole address,
-/// left-aligned, once you click in to type.
+/// The address field: the site's name while you browse, the whole address while the pointer is
+/// over it or once you click in to type.
 final class AddressField: NSTextField {
     /// The page's full address (shown while editing).
     var fullAddress = "" { didSet { if !isTyping { showResting(); clickedIn = false } } }
     /// Whether you've clicked in since the field took focus or its page changed: the first
     /// click selects everything, so the address (or what's there) goes with one keystroke.
     private var clickedIn = false
-    /// Centred site name while you browse (the toolbar), or left-aligned (the sidebar).
-    var centredWhenResting = true { didSet { if !isTyping { showResting() } } }
     private(set) var isEditing = false { didSet { if isEditing != oldValue { onEditingChange(isEditing) } } }
-    /// Typing starts or ends (the capsule shows its focus ring).
+    /// Typing starts or ends.
     var onEditingChange: (Bool) -> Void = { _ in }
 
-    /// In a capsule that draws its own ring round the whole thing. The system's box round the
+    /// In the toolbar's glass, which shows no focus outline at all. The system's box round the
     /// text was still drawn inside it at times (an empty field on the start page), whatever
     /// focusRingType said: with no outline to draw, there's nothing to draw.
     var capsuleDrawsFocus = false { didSet { noteFocusRingMaskChanged() } }
@@ -67,10 +65,11 @@ final class AddressField: NSTextField {
         // what you typed fell through to the page.
         let resting = (stringValue, alignment)
         alignment = .natural
+        keepEnd(false)
         stringValue = fullAddress
         let ok = super.becomeFirstResponder()
         clickedIn = false
-        if !ok { (stringValue, alignment) = resting }
+        if !ok { (stringValue, alignment) = resting; showResting() }
         if ok {
             isEditing = true
             crossFade()
@@ -106,8 +105,37 @@ final class AddressField: NSTextField {
     }
 
     func showResting() {
-        alignment = centredWhenResting ? .center : .natural
-        stringValue = Self.resting(fullAddress)
+        alignment = .natural
+        let name = hovering ? fullAddress : Self.resting(fullAddress)
+        // A site's name too long for the field loses its start, never its end: the end is the
+        // real site ("paypal.com.sign-in.…" can't push "evil.com" out of sight).
+        keepEnd(name != fullAddress)
+        stringValue = name
+    }
+
+    /// Cut the text short at its start (a site's name) or its end (a whole address, as typed).
+    private func keepEnd(_ on: Bool) {
+        cell?.isScrollable = !on
+        lineBreakMode = on ? .byTruncatingHead : .byTruncatingTail
+    }
+
+    /// The pointer over the field: the whole address shows, with the same quick fade.
+    private var hovering = false
+    private var pointerArea: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        // Only its own: the others are AppKit's (a tooltip's, the text cursor's).
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(pointerArea!)
+    }
+    override func mouseEntered(with event: NSEvent) { setHovering(true) }
+    override func mouseExited(with event: NSEvent) { setHovering(false) }
+    private func setHovering(_ on: Bool) {
+        hovering = on
+        guard !isTyping, Self.resting(fullAddress) != fullAddress else { return }
+        crossFade()
+        showResting()
     }
 
     /// The name shown while you browse: "apple.com", or the whole address if you asked for it.
@@ -204,6 +232,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         typed = raw
         let q = raw.trimmingCharacters(in: .whitespaces)
         fetch?.cancel()
+        preloadWork?.cancel()   // a row rested on before you typed again
         guard !q.isEmpty else { hide(); onPreload(nil); return }
         let looksLikeAddress = AddressInput.isAddress(q)
         var local = [Suggestion(kind: .search, text: q)]
@@ -264,8 +293,15 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         if next < 0 { table.deselectAll(nil) } else { table.selectRowIndexes([next], byExtendingSelection: false); table.scrollRowToVisible(next) }
         show(selected?.text ?? typed)
         (field?.currentEditor() as? NSTextView)?.moveToEndOfDocument(nil)
-        onPreload(selected.flatMap { AddressInput.resolve($0.text, search: searchURL) })
+        // Loaded ahead once you rest on a row: holding an arrow down the list doesn't build a
+        // page for every row it passes.
+        preloadWork?.cancel()
+        let url = selected.flatMap { AddressInput.resolve($0.text, search: searchURL) }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.onPreload(url) } }
+        preloadWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
+    private var preloadWork: DispatchWorkItem?
 
     @objc private func clicked() {
         guard let pick = selected else { return }
@@ -276,10 +312,13 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     // MARK: Panel
 
     private func show(_ list: [Suggestion]) {
-        let picked = selected
-        items = list
-        table.reloadData()
-        if let picked, let row = items.firstIndex(of: picked) { table.selectRowIndexes([row], byExtendingSelection: false) }
+        // The same list again (typing often gives one): the rows stay as they are.
+        if list != items || !isShown {
+            let picked = selected
+            items = list
+            table.reloadData()
+            if let picked, let row = items.firstIndex(of: picked) { table.selectRowIndexes([row], byExtendingSelection: false) }
+        }
         guard let shape = anchor ?? field, let window = shape.window else { return }
         let rect = window.convertToScreen(shape.convert(shape.bounds, to: nil))
         // Measured from the table itself: its inset style pads above and below the rows, which
@@ -288,7 +327,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let rows = table.rect(ofRow: items.count - 1).maxY + table.rect(ofRow: 0).minY
         let height = ceil(rows) + 8
         // At least wide enough to read (the field in the sidebar is narrow).
-        panel.setFrame(NSRect(x: rect.minX, y: rect.minY - height - 6, width: max(rect.width, 460), height: height), display: true)
+        let frame = NSRect(x: rect.minX, y: rect.minY - height - 6, width: max(rect.width, 460), height: height)
+        if panel.frame != frame { panel.setFrame(frame, display: false) }
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
         let appearing = !isShown
         isShown = true
@@ -303,6 +343,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     func hide() {
         fetch?.cancel()
+        preloadWork?.cancel()
         table.deselectAll(nil)
         guard isShown else { return }
         isShown = false
@@ -318,26 +359,23 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     // MARK: Table
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+    private static let searchIcon = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage()
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = items[row]
-        let cell = NSTableCellView()
-        let image: NSImage = switch item.kind {
+        // Rows are reused as you type, not built afresh for every keystroke.
+        let cell = tableView.makeView(withIdentifier: SuggestionCell.id, owner: nil) as? SuggestionCell ?? SuggestionCell()
+        cell.icon.image = switch item.kind {
         case .history: Favicons.shared.icon(for: URL(string: item.text)) ?? Favicons.placeholder
         case .website: Favicons.placeholder
-        case .search: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage()
+        case .search: Self.searchIcon
         case .quickSearch: QuickSearch.match(item.text).flatMap { Favicons.shared.icon(for: URL(string: "https://\($0.site.host)")) }
-            ?? NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage()
+            ?? Self.searchIcon
         }
-        let icon = NSImageView(image: image)
-        icon.contentTintColor = .secondaryLabelColor
-        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        let label = NSTextField(labelWithString: "")
         switch item.kind {
-        case .website: label.stringValue = "Go to \(item.text)"
-        case .search: label.stringValue = item.text
-        case .quickSearch: label.stringValue = item.title
+        case .website: cell.label.stringValue = "Go to \(item.text)"
+        case .search: cell.label.stringValue = item.text
+        case .quickSearch: cell.label.stringValue = item.title
         case .history:
             // The page's title, then its site in grey, as Safari shows a Top Hit.
             let host = URL(string: item.text)?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? item.text
@@ -346,19 +384,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             if !item.title.isEmpty {
                 line.append(NSAttributedString(string: " — \(host)", attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
             }
-            label.attributedStringValue = line
+            cell.label.attributedStringValue = line
         }
-        label.lineBreakMode = .byTruncatingTail
-        let stack = NSStackView(views: [icon, label])
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        cell.addSubview(stack)
-        cell.textField = label
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor, constant: -6),
-            stack.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-        ])
         return cell
     }
 
@@ -476,4 +503,31 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) { completionHandler() }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) { completionHandler(false) }
+}
+
+/// One suggestion: the site's icon (or a magnifying glass), then the line.
+private final class SuggestionCell: NSTableCellView {
+    static let id = NSUserInterfaceItemIdentifier("suggestion")
+    let icon = NSImageView()
+    let label = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.id
+        icon.contentTintColor = .secondaryLabelColor
+        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        label.lineBreakMode = .byTruncatingTail
+        let stack = NSStackView(views: [icon, label])
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        textField = label
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
 }

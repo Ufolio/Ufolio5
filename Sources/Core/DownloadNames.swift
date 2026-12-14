@@ -12,11 +12,19 @@ enum DownloadNames {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         while name.hasPrefix(".") { name.removeFirst() }
         if name.isEmpty { name = "Download" }
-        // Long names: keep the end (the extension) and stay within what the disk allows.
+        // Long names: keep the end (the extension) and stay within what the disk allows (255 bytes,
+        // which Chinese or Japanese names reach in far fewer characters), cut between characters.
         if name.utf8.count > 200 {
-            let ext = (name as NSString).pathExtension
-            let stem = String((name as NSString).deletingPathExtension.prefix(150))
-            name = ext.isEmpty ? stem : "\(stem).\(ext)"
+            var ext = (name as NSString).pathExtension
+            var stem = (name as NSString).deletingPathExtension
+            if ext.utf8.count > 20 { ext = ""; stem = name }   // too long to be a real extension
+            var kept = "", bytes = 0
+            for character in stem {
+                bytes += character.utf8.count
+                if bytes > 150 - ext.utf8.count { break }
+                kept.append(character)
+            }
+            name = ext.isEmpty ? kept : "\(kept).\(ext)"
         }
         return name
     }

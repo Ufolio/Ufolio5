@@ -31,6 +31,8 @@ enum ForgetOnClose {
     /// A tab or window closed, or a page moved to another site: looks again once things settle
     /// (a page passing through a sign-in site and back mustn't lose its sign-in on the way).
     static func noteChange() {
+        // Not on anywhere (the usual case): nothing to look at on every page you open.
+        guard inUse else { lastOpen = []; return }
         lastOpen.formUnion(openSites())   // a site opened and closed within the pause still counts
         pending?.cancel()
         let work = DispatchWorkItem { MainActor.assumeIsolated { check() } }
@@ -57,6 +59,10 @@ enum ForgetOnClose {
             }
         }
         return result
+    }
+
+    private static var inUse: Bool {
+        Prefs.bool(Prefs.forgetOnClose) || ShieldSettings.shared.sites.values.contains { $0.forgetOnClose == "on" }
     }
 
     static func shouldForget(_ site: String) -> Bool { ShieldSettings.shared.effective(for: site).forgetOnClose }

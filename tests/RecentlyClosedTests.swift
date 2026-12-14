@@ -25,4 +25,25 @@ func registerRecentlyClosedTests() {
         r.clear(since: Date(timeIntervalSinceNow: -3600))
         expect(r.tabs.map(\.title) == ["Old"], "kept the older one (\(r.tabs.map(\.title)))")
     }
+    test("recently closed and site permissions: a file that can't be opened is never saved over") {
+        let fm = FileManager.default
+        for name in ["recent", "permissions"] {
+            let file = fm.temporaryDirectory.appendingPathComponent("\(name)-\(UUID()).json")
+            defer { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path); try? fm.removeItem(at: file) }
+            let original = Data("{\"kept\": true}".utf8)
+            try original.write(to: file)
+            try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+            if name == "recent" {
+                let r = RecentlyClosed(file: file)
+                r.add(URL(string: "https://a.com")!, title: "A")
+                r.clear()
+            } else {
+                let store = SitePermissionStore(file: file)
+                store.defaults[.camera] = .deny
+            }
+            Thread.sleep(forTimeInterval: 0.2)   // RecentlyClosed saves on a queue
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+            expect(try Data(contentsOf: file) == original, "\(name): left as it was")
+        }
+    }
 }

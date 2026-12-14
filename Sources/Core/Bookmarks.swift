@@ -19,14 +19,25 @@ final class BookmarkStore: ObservableObject {
     /// `file` nil: kept in memory only (tests).
     init(file: URL?) {
         self.file = file
+        emptyFoldersKey = file.map { file in
+            let personal = AppPaths.support.appendingPathComponent("bookmarks.json")
+            return file.standardizedFileURL == personal.standardizedFileURL ? "bookmarks.emptyFolders" : "bookmarks.emptyFolders." + file.standardizedFileURL.path
+        }
         guard let file else { return }
-        if FileManager.default.fileExists(atPath: file.path) {
-            items = AppPaths.load([Bookmark].self, from: file) ?? []   // an unreadable file is kept as a copy
-        } else {
+        switch AppPaths.read([Bookmark].self, from: file) {
+        case .found(let saved): items = saved
+        case .damaged: items = []   // an unreadable file is kept as a copy
+        case .unreadable: keepFile = true   // there but couldn't be opened: never saved over
+        case .none:
             items = Self.starters.map { Bookmark(title: $0.title, url: $0.url) }   // first launch only
             save()
         }
     }
+    /// The file is there but couldn't be read, so saving would wipe the bookmarks in it.
+    private var keepFile = false
+    /// Whether `items` are really your bookmarks. Not when the file couldn't be read: the list is
+    /// empty then, and Sync would tell your other Macs every bookmark was deleted.
+    var isUsable: Bool { !keepFile }
 
     /// The bookmarks a new Ufolio starts with (as Ufolio2: Sync leaves them out when joining).
     static let starters: [(title: String, url: URL)] = [
@@ -70,7 +81,8 @@ final class BookmarkStore: ObservableObject {
 
     /// Drag to reorder within one folder (nil: not in a folder); the rest keep their places.
     func reorder(in folder: String?, from source: IndexSet, to destination: Int) {
-        let slots = items.indices.filter { items[$0].folder == folder }
+        // Favourites (nil) lists the bookmarks in no folder and those in a Favourites folder, as the window does.
+        let slots = items.indices.filter { folder == nil ? Self.isFavouritesFolder(items[$0].folder) : items[$0].folder == folder }
         var group = slots.map { items[$0] }
         let moving = source.sorted().map { group[$0] }
         let before = source.filter { $0 < destination }.count
@@ -100,13 +112,17 @@ final class BookmarkStore: ObservableObject {
     /// Folders with nothing in them yet: the bookmarks file (Ufolio2's) only knows folders through
     /// the bookmarks in them, so these are kept beside it.
     private(set) var emptyFolders: [String] {
-        get { file == nil ? memoryFolders : (UserDefaults.standard.stringArray(forKey: "bookmarks.emptyFolders") ?? []) }
+        get { emptyFoldersKey.map { UserDefaults.standard.stringArray(forKey: $0) ?? [] } ?? memoryFolders }
         set {
-            if file == nil { memoryFolders = newValue } else { UserDefaults.standard.set(newValue, forKey: "bookmarks.emptyFolders") }
+            if let key = emptyFoldersKey { UserDefaults.standard.set(newValue, forKey: key) } else { memoryFolders = newValue }
             objectWillChange.send()
         }
     }
     private var memoryFolders: [String] = []
+    /// Each profile keeps its own: one key for every profile showed a folder made in one in all
+    /// of them (and deleting it anywhere deleted it everywhere). Personal keeps the old key.
+    /// Worked out once: the Favourites bar reads the folders on every frame.
+    private let emptyFoldersKey: String?
 
     /// A name of only spaces made a folder with no name you could see.
     func addFolder(_ name: String) {
@@ -193,7 +209,7 @@ final class BookmarkStore: ObservableObject {
     func saveNow(waiting: Bool = false) {
         saveWork?.cancel()
         saveWork = nil
-        guard let file else { return }
+        guard let file, !keepFile else { return }
         let snapshot = items
         let write = {
             let encoder = JSONEncoder()

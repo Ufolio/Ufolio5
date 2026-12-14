@@ -341,6 +341,9 @@ enum FilterConverter {
             if negated { exclude.append("*" + domain) } else { include.append("*" + domain) }
         }
         if include.isEmpty && exclude.isEmpty { return nil }
+        // "a.com,~b.a.com": WebKit takes if-domain or unless-domain, never both, and dropping
+        // either half would hide or block on pages the rule leaves alone. Skipped and counted.
+        if !include.isEmpty && !exclude.isEmpty { return nil }
         return (include, exclude)
     }
 

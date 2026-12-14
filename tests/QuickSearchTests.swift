@@ -35,4 +35,12 @@ func registerQuickSearchTests() {
         QuickSearch.removeAll(defaults: d)
         expect(QuickSearch.all(defaults: d).isEmpty, "all removed")
     }
+    test("quick search: sites saved elsewhere (Sync) are seen at once") {
+        let d = fresh()
+        expect(QuickSearch.url(forTyped: "github mac", defaults: d) != nil, "a starter, read once")
+        let synced = [QuickSearch.Site(host: "duckduckgo.com", template: "https://duckduckgo.com/?q={query}")]
+        d.set(try! JSONEncoder().encode(synced), forKey: QuickSearch.key)
+        expect(QuickSearch.all(defaults: d) == synced, "the synced list")
+        expect(QuickSearch.url(forTyped: "github mac", defaults: d) == nil, "the old list isn't kept")
+    }
 }

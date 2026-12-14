@@ -49,11 +49,21 @@ final class OrbitStore: ObservableObject {
 
     @Published private(set) var orbits: [Orbit]
     private let file: URL?
+    /// The file is there but couldn't be opened: it's never saved over, or every Orbit and
+    /// pinned page in it would go.
+    private(set) var unreadable = false
 
     /// nil: kept in memory only (tests, private windows).
     init(file: URL?) {
         self.file = file
-        let saved = file.flatMap { AppPaths.load([Orbit].self, from: $0) } ?? []
+        var saved: [Orbit] = []
+        if let file {
+            switch AppPaths.read([Orbit].self, from: file) {
+            case .found(let read): saved = read
+            case .none, .damaged: break   // a damaged file is kept as a copy
+            case .unreadable: unreadable = true
+            }
+        }
         orbits = saved.isEmpty ? [Self.first] : saved
     }
 
@@ -164,7 +174,10 @@ final class OrbitStore: ObservableObject {
     /// (pages it pins already are skipped). Pages past the 24-pin limit are returned, unpinned.
     @discardableResult
     func merge(name: String, icon: String?, colour: Profile.Tint?, pinned: [PinnedPage]) -> (orbit: OrbitID?, overflow: [PinnedPage]) {
-        let target = orbits.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.id
+        // Names are stored cleaned (trimmed, at most 40), so compare them that way, or importing
+        // twice would make a second Orbit of the same name.
+        let wanted = Self.clean(name) ?? name
+        let target = orbits.first { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }?.id
             ?? add(name: name, icon: icon, colour: colour)?.id
         guard let target, let orbit = orbit(target) else { return (nil, pinned) }
         var known = Set(orbit.pinned.map { BookmarkStore.key($0.url) })
@@ -187,13 +200,13 @@ final class OrbitStore: ObservableObject {
         save()
     }
 
-    private static func clean(_ name: String) -> String? {
+    static func clean(_ name: String) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : String(trimmed.prefix(40))
     }
 
     private func save() {
-        guard let file, let data = try? JSONEncoder().encode(orbits) else { return }
+        guard let file, !unreadable, let data = try? JSONEncoder().encode(orbits) else { return }
         do { try data.write(to: file, options: .atomic) }
         catch { NSLog("Ufolio: Orbits couldn't be saved: \(error.localizedDescription)") }
     }

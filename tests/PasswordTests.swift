@@ -183,12 +183,31 @@ func registerPasswordTests() {
 
     test("AutoFill: a login on this Mac belongs to its port, not to every local server") {
         expect(PasswordVault.site(host: "www.Example.com", port: 443, secure: true) == "example.com", "a website by its name")
-        expect(PasswordVault.site(host: "example.com", port: 8443, secure: true) == "example.com", "whatever its port")
+        expect(PasswordVault.site(host: "example.com", port: 0, secure: true) == "example.com", "no port given: the usual one")
+        expect(PasswordVault.site(host: "example.com", port: 8443, secure: true) == "example.com:8443", "another port is another site")
+        expect(PasswordVault.site(host: "example.com", port: 8443, secure: true) != PasswordVault.site(host: "example.com", port: 443, secure: true),
+               "a login saved for example.com doesn't fill on example.com:8443")
         expect(PasswordVault.site(host: "localhost", port: 3000, secure: false) == "localhost:3000", "this Mac's server on 3000")
         expect(PasswordVault.site(host: "localhost", port: 3000, secure: false) != PasswordVault.site(host: "localhost", port: 8080, secure: false),
                "isn't the one on 8080")
         expect(PasswordVault.site(host: "127.0.0.1", port: 0, secure: false) == "127.0.0.1:80", "no port given: 80")
         expect(PasswordVault.site(host: "example.com", port: 80, secure: false) == nil, "a website over plain http: never")
+    }
+
+    test("AutoFill: logins saved before ports counted are offered to pick on example.com:8443, never filled by themselves") {
+        expect(PasswordVault.withoutPort("example.com:8443") == "example.com", "the port taken off")
+        expect(PasswordVault.withoutPort("[2001:db8::1]:8443") == "2001:db8::1", "an IPv6 address")
+        expect(PasswordVault.withoutPort("example.com") == nil, "no port: nothing more")
+        expect(PasswordVault.withoutPort("localhost:3000") == nil, "this Mac's servers keep their port")
+        withVaultFolder { _ in
+            PasswordVault.save(host: "example.com", account: "old", password: "a")
+            PasswordVault.save(host: "example.com:8443", account: "new", password: "b")
+            PasswordVault.save(host: "localhost", account: "x", password: "c")
+            expect(PasswordVault.logins(for: "example.com:8443").map(\.account) == ["old", "new"], "both offered on :8443")
+            expect(PasswordVault.logins(for: "example.com").map(\.account) == ["old"], "never the other way round")
+            expect(PasswordVault.logins(for: "localhost:3000").isEmpty, "a local server's port always counts")
+            expect(PasswordVault.logins().count == 3, "all of them in Settings")
+        }
     }
 
     test("AutoFill: the username a page sends is shown plainly, on one line, never as a message of its own") {
@@ -222,6 +241,8 @@ func registerPasswordTests() {
         // A server on this Mac is saved with its port, the way AutoFill matches its pages.
         expect(PasswordVault.host(from: "localhost:8080") == "localhost:8080", "localhost with its port")
         expect(PasswordVault.host(from: "http://127.0.0.1:3000/login") == "127.0.0.1:3000", "a local address")
+        expect(PasswordVault.host(from: "https://example.com:8443/login") == "example.com:8443", "a website on its own port")
+        expect(PasswordVault.host(from: "https://example.com:443/") == "example.com", "the usual port isn't written")
         expect(PasswordVault.host(from: "http://localhost") == PasswordVault.site(host: "localhost", port: 0, secure: false), "matches AutoFill")
         expect(PasswordVault.host(from: "") == nil && PasswordVault.host(from: "not a site") == nil && PasswordVault.host(from: "word") == nil, "not websites")
         expect(PasswordVault.host(from: "WWW.example.co.uk") == ContentBlocker.normalize("www.example.co.uk"), "as pages are matched")

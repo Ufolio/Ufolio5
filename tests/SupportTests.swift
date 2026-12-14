@@ -9,6 +9,10 @@ func registerSupportTests() {
         expect(Domains.site("WWW.Example.com") == "example.com", "example.com")
         expect(Domains.site("a.b.example.com") == "example.com", "example.com from a.b")
         expect(Domains.site("192.168.1.1") == "192.168.1.1", "IP kept whole")
+        expect(Domains.site("shop.example.com.vn") == "example.com.vn", "com.vn")
+        expect(Domains.site("alice.github.io") == "alice.github.io", "each github.io site its own")
+        expect(Domains.site("docs.app.vercel.app") == "app.vercel.app", "vercel.app")
+        expect(Domains.site("github.io") == "github.io", "github.io alone")
     }
     test("layout defaults to tabs along the top") {
         let d = UserDefaults(suiteName: "ufolio-tests-\(UUID().uuidString)")!
@@ -25,6 +29,7 @@ func registerSupportTests() {
     }
     test("search URL") {
         expect(SearchEngine.duckduckgo.searchURL("a b")?.absoluteString == "https://duckduckgo.com/?q=a%20b", "ddg")
+        expect(SearchEngine.google.searchURL("c++")?.absoluteString == "https://www.google.com/search?q=c%2B%2B", "plus kept")
     }
     test("signed forcefield accepted, tampered rejected") {
         let file = URL(fileURLWithPath: "rules/forcefield.json")

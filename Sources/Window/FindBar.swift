@@ -71,7 +71,9 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         countWork?.cancel()
         let work = DispatchWorkItem { [weak self, weak webView] in
             let script = "(function(q){var t=(document.body&&document.body.innerText||'').toLowerCase();var n=0,i=0;q=q.toLowerCase();while((i=t.indexOf(q,i))!==-1){n++;i+=q.length;if(n>9999)break}return n})(q)"
-            webView?.callAsyncJavaScript("return " + script, arguments: ["q": text], in: nil, in: .page) { result in
+            // In Ufolio's own script world: in the page's, a page could patch its string functions
+            // and read every word you look for.
+            webView?.callAsyncJavaScript("return " + script, arguments: ["q": text], in: nil, in: .defaultClient) { result in
                 MainActor.assumeIsolated {
                     guard let self, self.field.stringValue == text, let n = try? result.get() as? Int else { return }
                     self.count.stringValue = n == 0 ? "Not found" : n == 1 ? "1 match" : "\(n.formatted()) matches"
@@ -84,9 +86,9 @@ final class FindBar: NSView, NSSearchFieldDelegate {
 
     /// Edit › Use Selection for Find (⌘E).
     func useSelection() {
-        webView()?.evaluateJavaScript("window.getSelection().toString()") { [weak self] value, _ in
+        webView()?.evaluateJavaScript("window.getSelection().toString()", in: nil, in: .defaultClient) { [weak self] result in
             MainActor.assumeIsolated {
-                guard let self, let text = value as? String, !text.isEmpty else { return }
+                guard let self, let text = try? result.get() as? String, !text.isEmpty else { return }
                 self.field.stringValue = String(text.prefix(200))
                 self.find()
             }

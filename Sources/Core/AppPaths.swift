@@ -15,11 +15,38 @@ enum AppPaths {
     /// Reads a saved JSON file. If it exists but can't be read, a copy is kept beside it first,
     /// so a damaged file never quietly costs anyone their data.
     static func load<T: Decodable>(_ type: T.Type, from file: URL, decoder: JSONDecoder = JSONDecoder()) -> T? {
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        if let value = try? decoder.decode(type, from: data) { return value }
+        if case .found(let value) = read(type, from: file, decoder: decoder) { return value }
+        return nil
+    }
+
+    /// What reading a saved file found.
+    enum Saved<T> {
+        /// No file yet.
+        case none
+        case found(T)
+        /// It read but made no sense; a copy was kept, so it's safe to write over.
+        case damaged
+        /// It's there but couldn't be opened (locked, iCloud not ready…): don't write over it.
+        case unreadable
+    }
+
+    /// As `load`, but tells "no file yet" from "a file that couldn't be opened", so a store never
+    /// saves an empty list over data it just failed to read. A failed read is tried a few times.
+    static func read<T: Decodable>(_ type: T.Type, from file: URL, decoder: JSONDecoder = JSONDecoder()) -> Saved<T> {
+        var data: Data?
+        for attempt in 0..<3 {
+            if let read = try? Data(contentsOf: file) { data = read; break }
+            guard FileManager.default.fileExists(atPath: file.path) else { return .none }
+            if attempt < 2 { Thread.sleep(forTimeInterval: 0.05) }
+        }
+        guard let data else {
+            NSLog("Ufolio: \(file.lastPathComponent) is there but couldn't be opened; it won't be written over")
+            return .unreadable
+        }
+        if let value = try? decoder.decode(type, from: data) { return .found(value) }
         let backup = file.deletingPathExtension().appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970)).json")
         try? FileManager.default.copyItem(at: file, to: backup)
         NSLog("Ufolio: \(file.lastPathComponent) couldn't be read; a copy was kept at \(backup.path)")
-        return nil
+        return .damaged
     }
 }

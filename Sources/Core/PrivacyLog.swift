@@ -52,28 +52,52 @@ final class PrivacyLog {
 
     private static func key(_ date: Date) -> String { dayFormat.string(from: date) }
 
+    /// A page load can block hundreds of requests: the day's key is worked out once a day,
+    /// not for each of them.
+    private var dayKey: (key: String, day: DateInterval)?
+    private var cutoffKey: (key: String, day: DateInterval)?
+    private static let dayCalendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = dayFormat.timeZone
+        return c
+    }()
+
+    private static func key(_ date: Date, cached: inout (key: String, day: DateInterval)?) -> String {
+        if let cached, cached.day.start <= date, date < cached.day.end { return cached.key }
+        let k = key(date)
+        if let day = dayCalendar.dateInterval(of: .day, for: date) { cached = (k, day) }
+        return k
+    }
+    private func key(_ date: Date) -> String { Self.key(date, cached: &dayKey) }
+
+    /// Pairs kept each day, counted as they're added (not by adding up the whole day each time).
+    private var pairCounts: [String: Int] = [:]
+    /// Older days are dropped when the oldest day kept moves on (once a day), not on every change.
+    private var prunedTo: String?
+    /// The start page asks on every new tab; worked out again only after something changes.
+    private var cachedReport: (recent: Set<String>, report: Report)?
+
     func blocked(tracker: String, on site: String, at date: Date = Date()) {
         guard !tracker.isEmpty, !site.isEmpty, tracker != site else { return }
-        let k = Self.key(date)
-        var day = days[k] ?? Day()
-        if day.trackers[tracker]?.contains(site) == true { return }   // nothing new: no save
-        guard day.trackers.values.reduce(0, { $0 + $1.count }) < Self.maxPairsPerDay else { return }
-        day.trackers[tracker, default: []].insert(site)
-        days[k] = day
+        let k = key(date)
+        if days[k]?.trackers[tracker]?.contains(site) == true { return }   // nothing new: no save
+        let pairs = pairCounts[k] ?? days[k].map { $0.trackers.values.reduce(0) { $0 + $1.count } } ?? 0
+        guard pairs < Self.maxPairsPerDay else { return }
+        days[k, default: Day()].trackers[tracker, default: []].insert(site)   // in place, no copies
+        pairCounts[k] = pairs + 1
         changed(date)
     }
 
     func visited(_ site: String, at date: Date = Date()) {
         guard !site.isEmpty else { return }
-        let k = Self.key(date)
-        var day = days[k] ?? Day()
-        guard day.visited.insert(site).inserted else { return }
-        days[k] = day
+        let k = key(date)
+        guard days[k, default: Day()].visited.insert(site).inserted else { return }
         changed(date)
     }
 
     func report(now: Date = Date()) -> Report {
         let recent = Set((0..<30).map { Self.key(now.addingTimeInterval(-Double($0) * 86_400)) })
+        if let cachedReport, cachedReport.recent == recent { return cachedReport.report }
         var trackerSites: [String: Set<String>] = [:]
         var visited: Set<String> = []
         for (k, day) in days where recent.contains(k) {
@@ -83,16 +107,28 @@ final class PrivacyLog {
         let contacting = trackerSites.values.reduce(into: Set<String>()) { $0.formUnion($1) }
         visited.formUnion(contacting)
         let top = trackerSites.max { a, b in a.value.count == b.value.count ? a.key > b.key : a.value.count < b.value.count }
-        return Report(trackers: trackerSites.count, sitesVisited: visited.count,
-                      sitesContactingTrackers: contacting.count, top: top.map { ($0.key, $0.value.count) })
+        let report = Report(trackers: trackerSites.count, sitesVisited: visited.count,
+                            sitesContactingTrackers: contacting.count, top: top.map { ($0.key, $0.value.count) })
+        cachedReport = (recent, report)
+        return report
     }
 
     /// Forgets everything (Settings › Privacy › Clear History also clears this).
-    func clear() { days = [:]; scheduleSave() }
+    func clear() {
+        days = [:]; pairCounts = [:]; prunedTo = nil; cachedReport = nil
+        scheduleSave()
+    }
 
+    /// Days added since the last prune are all after its cutoff, so pruning again to the same
+    /// cutoff would drop nothing.
     private func changed(_ date: Date) {
-        let cutoff = Self.key(date.addingTimeInterval(-29 * 86_400))
-        days = days.filter { $0.key >= cutoff }
+        cachedReport = nil
+        let cutoff = Self.key(date.addingTimeInterval(-29 * 86_400), cached: &cutoffKey)
+        if prunedTo != cutoff {
+            days = days.filter { $0.key >= cutoff }
+            pairCounts = pairCounts.filter { $0.key >= cutoff }
+            prunedTo = cutoff
+        }
         scheduleSave()
     }
 

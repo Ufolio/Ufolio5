@@ -277,12 +277,13 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     }
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
-        op == .above ? .move : []
+        // Only its own rows: the drag names a row, which means another tab in another window's list.
+        op == .above && info.draggingSource as? NSTableView === tableView ? .move : []
     }
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
         guard let s = info.draggingPasteboard.pasteboardItems?.first?.string(forType: Self.dragType),
-              let from = Int(s), tabs.indices.contains(from) else { return false }
+              info.draggingSource as? NSTableView === tableView, let from = Int(s), tabs.indices.contains(from) else { return false }
         onMove(tabs[from].id, from < row ? row - 1 : row)
         return true
     }

@@ -17,6 +17,15 @@ func registerSavedSessionTests() {
         session.save(to: file, waiting: true)
         expect(SavedSession.load(from: file) == session, "round trip")
     }
+    test("A session file that's there but can't be opened reads as unreadable, not missing") {
+        let fm = FileManager.default
+        let file = fm.temporaryDirectory.appendingPathComponent("session-\(UUID()).json")
+        defer { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path); try? fm.removeItem(at: file) }
+        if case .none = SavedSession.read(from: file) {} else { expect(false, "no file: none") }
+        SavedSession(windows: []).save(to: file, waiting: true)
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        if case .unreadable = SavedSession.read(from: file) {} else { expect(false, "there but locked: unreadable") }
+    }
     test("Orbits: a tab keeps its Orbit and pinned page, and older session files still load") {
         let orbit = UUID(), page = UUID()
         let w = SavedSession.window(profile: Profiles.personalID, tabs: [(a, "Apple", orbit, page)], selected: 0, frame: "")

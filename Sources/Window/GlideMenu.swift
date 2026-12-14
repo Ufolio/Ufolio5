@@ -85,8 +85,9 @@ final class GlideMenu: NSObject {
         let size = content.frame.size
         let rowRect = panel.convertToScreen(row.convert(row.bounds, to: nil))
         let screen = (window.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
-        let fitsRight = panel.frame.maxX + size.width - Self.inset < screen.maxX
-        var origin = NSPoint(x: fitsRight ? panel.frame.maxX - Self.inset : panel.frame.minX - size.width + Self.inset,
+        let body = panel.body
+        let fitsRight = body.maxX + size.width - Self.inset < screen.maxX
+        var origin = NSPoint(x: fitsRight ? body.maxX - Self.inset : body.minX - size.width + Self.inset,
                              y: rowRect.maxY + Self.inset - size.height)
         origin.y = max(origin.y, screen.minY + 4)
         glide.present(content, at: origin, growingFrom: NSPoint(x: fitsRight ? 0 : size.width, y: size.height), in: window)
@@ -94,15 +95,13 @@ final class GlideMenu: NSObject {
 
     private func present(_ content: NSView, at origin: NSPoint, growingFrom point: NSPoint, in window: NSWindow) {
         panel.appearance = window.effectiveAppearance   // Light or Dark as its window, not the Mac's
-        panel.setFrame(NSRect(origin: origin, size: content.frame.size), display: false)
-        panel.contentView = content
+        // The menu, with room round it for its own shadow (the panel's is off: see GlidePanel).
+        let room = GlideSurface.shadowRoom
+        panel.setFrame(NSRect(origin: origin, size: content.frame.size).insetBy(dx: -room, dy: -room), display: false)
+        panel.contentView = GlideSurface.shadowed(content, radius: Self.radius)
         window.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
-        // The shadow follows the rounded glass, not the panel's square frame: worked out once the
-        // glass is drawn, and again when the glide settles.
-        panel.displayIfNeeded()
-        panel.invalidateShadow()
-        glideIn(from: point)
+        glideIn(from: NSPoint(x: point.x + room, y: point.y + room))
         if parent == nil { watch() }
     }
 
@@ -112,7 +111,7 @@ final class GlideMenu: NSObject {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Motion.quick
             panel.animator().alphaValue = 1
-        } completionHandler: { [weak panel] in panel?.invalidateShadow() }
+        }
         guard !Motion.reduced, let layer = panel.contentView?.layer else { return }
         let start = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-point.x, -point.y, 0),
                                                             CATransform3DMakeScale(0.9, 0.9, 1)),
@@ -123,10 +122,7 @@ final class GlideMenu: NSObject {
         spring.stiffness = 420
         spring.damping = 30   // settles with a hint of give
         spring.duration = spring.settlingDuration
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak panel = self.panel] in panel?.invalidateShadow() }
         layer.add(spring, forKey: "glide")
-        CATransaction.commit()
     }
 
     /// Closes this menu and its submenu (not the menu it came from).
@@ -155,11 +151,20 @@ final class GlideMenu: NSObject {
     /// A click anywhere else, or leaving Ufolio, closes it, as a menu does.
     private func watch() {
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self, !(event.window is GlidePanel) else { return }
-                self.closeAll()
+            // A click on a menu, not the clear room round it for its shadow, leaves it open.
+            // A submenu's room lies over its parent's edge: a click there goes to the parent.
+            let inWindow = event.locationInWindow, number = event.windowNumber
+            let retarget = MainActor.assumeIsolated { () -> (window: Int, at: NSPoint)? in
+                let clicked = NSApp.window(withWindowNumber: number)
+                let point = clicked.map { $0.convertPoint(toScreen: inWindow) } ?? NSEvent.mouseLocation
+                let menus = NSApp.windows.compactMap { $0 as? GlidePanel }.filter { $0.isVisible && $0.body.contains(point) }
+                guard let hit = menus.first(where: { $0 === clicked }) ?? menus.first else { self?.closeAll(); return nil }
+                return hit === clicked ? nil : (hit.windowNumber, hit.convertPoint(fromScreen: point))
             }
-            return event
+            guard let retarget else { return event }
+            return NSEvent.mouseEvent(with: event.type, location: retarget.at, modifierFlags: event.modifierFlags,
+                                      timestamp: event.timestamp, windowNumber: retarget.window, context: nil,
+                                      eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure) ?? event
         }
         resign = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.closeAll() }
@@ -280,13 +285,17 @@ final class GlidePanel: NSPanel {
         super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // No window shadow: macOS works one out for the panel's square frame (and on 26 edges it
+        // with a line), which showed at the rounded corners. The menu draws its own instead.
+        hasShadow = false
         level = .popUpMenu
         becomesKeyOnlyIfNeeded = false
         worksWhenModal = true
         isReleasedWhenClosed = false
         animationBehavior = .none
     }
+    /// The menu itself, inside the clear room for its shadow (in screen points).
+    var body: NSRect { frame.insetBy(dx: GlideSurface.shadowRoom, dy: GlideSurface.shadowRoom) }
     override func keyDown(with event: NSEvent) {
         if MainActor.assumeIsolated({ glide?.handleKey(event) }) != true { super.keyDown(with: event) }
     }
@@ -300,6 +309,29 @@ private final class GlideContent: NSView {
 
 /// Liquid Glass on macOS 26, the menu material on 15, round-cornered.
 private enum GlideSurface {
+    /// Clear space round a menu for its shadow to fall in.
+    static let shadowRoom: CGFloat = 24
+
+    /// The menu with a soft shadow under it, shaped exactly to its rounded corners.
+    @MainActor static func shadowed(_ menu: NSView, radius: CGFloat) -> NSView {
+        let body = NSRect(origin: NSPoint(x: shadowRoom, y: shadowRoom), size: menu.frame.size)
+        let whole = NSView(frame: NSRect(origin: .zero, size: body.insetBy(dx: -shadowRoom, dy: -shadowRoom).size))
+        whole.wantsLayer = true
+        let shadow = NSView(frame: body)
+        shadow.wantsLayer = true
+        if let layer = shadow.layer {
+            layer.shadowPath = CGPath(roundedRect: shadow.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = 0.25
+            layer.shadowRadius = 14
+            layer.shadowOffset = CGSize(width: 0, height: -5)
+        }
+        menu.frame = body
+        whole.addSubview(shadow)
+        whole.addSubview(menu)
+        return whole
+    }
+
     @MainActor static func wrap(_ content: NSView, radius: CGFloat) -> NSView {
         let frame = NSRect(origin: .zero, size: content.frame.size)
         if #available(macOS 26.0, *) {

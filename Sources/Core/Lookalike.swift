@@ -11,7 +11,7 @@ enum Lookalike {
     }
 
     /// A site you use, with its look-alike "skeleton" worked out once rather than per page.
-    private struct Known { let site: String; let skeleton: String; let label: String }
+    private struct Known { let site: String; let skeleton: String; let label: String; let ending: String; let popular: Bool }
     private static var known: [Known] = []
     private static var knownSet: Set<String> = []
     private static var builtAt = Date.distantPast
@@ -35,9 +35,10 @@ enum Lookalike {
     static func refreshKnown() {
         var sites = Set(wellKnown + extraSites().map(Domains.site))
         sites.remove("")
+        let popular = Set(wellKnown)
         known = sites.map { site in
             let skeleton = skeleton(site)
-            return Known(site: site, skeleton: skeleton, label: label(of: skeleton))
+            return Known(site: site, skeleton: skeleton, label: label(of: skeleton), ending: ending(of: site), popular: popular.contains(site))
         }
         knownSet = sites
         builtAt = Date()
@@ -85,6 +86,14 @@ enum Lookalike {
                distance(visitedLabel, realLabel) == 1, isTypoSlip(visitedLabel, of: realLabel) {
                 return Match(visited: decoded, real: real.site)
             }
+            // The same name under another ending (paypal.net, apple.support, paypal.co), or spelt
+            // with look-alike letters under any ending (g00gle.github.io, paypa1.co.uk): the brand
+            // never spells its own name that way.
+            if real.popular, visitedLabel == realLabel, realLabel.count >= 4, !ordinaryWords.contains(label(of: real.site)),
+               !brandsOwn.contains(site),
+               label(of: decoded.lowercased()) != label(of: real.site) || isSuspicious(ending: ending(of: decoded), for: real.ending) {
+                return Match(visited: decoded, real: real.site)
+            }
         }
         return nil
     }
@@ -93,6 +102,43 @@ enum Lookalike {
     private static func label(of site: String) -> String {
         String(site.split(separator: ".").first ?? "")
     }
+
+    /// The ending after the name: "com" for paypal.com, "co.uk" for bbc.co.uk.
+    private static func ending(of site: String) -> String {
+        site.split(separator: ".").dropFirst().joined(separator: ".")
+    }
+
+    /// Whether a popular site's name under another ending looks like a fake. Only the popular
+    /// sites are checked: your own sites include everyday words (a bookmarked weather.com isn't
+    /// weather.gov). Country sites aren't flagged: big brands run their own (google.co.uk,
+    /// amazon.de, apple.com.au), so warning there would mostly stop the real thing. So are .com
+    /// (a brand's main site, hsbc.com for hsbc.co.uk) and endings only governments and
+    /// universities can have. Nor are free hosts anyone can sign up to: the brands keep real pages
+    /// there too (google.github.io, microsoft.github.io), so the name alone says nothing; a
+    /// misspelt name there is still caught by the letter checks. Flagged: other generic endings
+    /// (.net, .support, .xyz) and the country endings that are one slip from .com (paypal.co,
+    /// paypal.cm, paypal.om).
+    private static func isSuspicious(ending: String, for realEnding: String) -> Bool {
+        guard !ending.isEmpty, ending != realEnding else { return false }
+        if sharedHosts.contains(ending) { return false }
+        if ending == "com" || restricted.contains(ending) { return false }
+        let last = ending.split(separator: ".").last.map(String.init) ?? ending
+        if last.count == 2 { return realEnding == "com" && ["co", "cm", "om"].contains(ending) }
+        return !restricted.contains(last)
+    }
+
+    /// Hosts where anyone gets a name of their own (as in Domains).
+    private static let sharedHosts: Set<String> = ["github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "herokuapp.com", "blogspot.com", "web.app"]
+    /// Endings only governments, universities and the like can have.
+    private static let restricted: Set<String> = ["gov", "edu", "mil", "int"]
+    /// Popular sites' names that are everyday words, used by many unrelated sites.
+    private static let ordinaryWords: Set<String> = ["live", "office"]
+    /// The brands' own sites under other endings.
+    private static let brandsOwn: Set<String> = ["google.org", "google.dev", "github.dev", "facebook.net", "whatsapp.net",
+                                                  "netflix.net", "apple.news", "amazon.jobs", "dropbox.tech",
+                                                  // Their short links, blogs and the like.
+                                                  "apple.co", "github.blog", "spotify.link", "amazon.science",
+                                                  "discord.gift", "discord.new"]
 
     /// Characters that look alike, mapped to the letter they imitate.
     private static let confusables: [Character: String] = [
@@ -104,10 +150,36 @@ enum Lookalike {
         // Latin look-alikes and accents
         "ı": "i", "ɑ": "a", "ɡ": "g", "ⅼ": "l", "à": "a", "á": "a", "â": "a", "ä": "a", "å": "a", "è": "e", "é": "e",
         "ê": "e", "ë": "e", "ì": "i", "í": "i", "î": "i", "ï": "i", "ò": "o", "ó": "o", "ô": "o", "ö": "o", "ù": "u",
-        "ú": "u", "û": "u", "ü": "u", "ñ": "n", "ç": "c",
+        "ú": "u", "û": "u", "ü": "u", "ñ": "n", "ç": "c", "ɩ": "i",
+        // More Cyrillic and Greek
+        "ү": "y", "ϲ": "c", "ϳ": "j",
+        // Armenian
+        "\u{0585}": "o", "\u{057D}": "u", "\u{0570}": "h", "\u{0578}": "n", "\u{0581}": "g", "\u{0566}": "q",
+        // Lisu (capitals only, so no lower case to add)
+        "\u{A4EE}": "a", "\u{A4D0}": "b", "\u{A4DA}": "c", "\u{A4D3}": "d", "\u{A4F0}": "e", "\u{A4DD}": "f",
+        "\u{A4D6}": "g", "\u{A4E7}": "h", "\u{A4F2}": "i", "\u{A4D9}": "j", "\u{A4D7}": "k", "\u{A4E1}": "l",
+        "\u{A4DF}": "m", "\u{A4E0}": "n", "\u{A4F3}": "o", "\u{A4D1}": "p", "\u{A4E3}": "r", "\u{A4E2}": "s",
+        "\u{A4D4}": "t", "\u{A4F4}": "u", "\u{A4E6}": "v", "\u{A4EA}": "w", "\u{A4EB}": "x", "\u{A4EC}": "y", "\u{A4DC}": "z",
         // Digits used as letters
         "0": "o", "1": "l", "3": "e", "5": "s", "|": "l",
-    ]
+    ].merging(cherokee) { a, _ in a }
+
+    /// Cherokee capitals that read as Latin ones, in both cases: an address is lower-cased before
+    /// it's compared, and Cherokee has small letters of its own (Ꭺ becomes ꭺ).
+    private static let cherokee: [Character: String] = {
+        let capitals: [(Unicode.Scalar, String)] = [
+            ("\u{13AA}", "a"), ("\u{13F4}", "b"), ("\u{13DF}", "c"), ("\u{13A0}", "d"), ("\u{13AC}", "e"), ("\u{13C0}", "g"),
+            ("\u{13BB}", "h"), ("\u{13AB}", "j"), ("\u{13E6}", "k"), ("\u{13DE}", "l"), ("\u{13B7}", "m"), ("\u{13E2}", "p"),
+            ("\u{13A1}", "r"), ("\u{13DA}", "s"), ("\u{13A2}", "t"), ("\u{13D9}", "v"), ("\u{13B3}", "w"), ("\u{13A9}", "y"), ("\u{13C3}", "z"),
+        ]
+        var map: [Character: String] = [:]
+        for (scalar, latin) in capitals {
+            let capital = Character(scalar)
+            map[capital] = latin
+            for small in String(capital).lowercased() { map[small] = latin }
+        }
+        return map
+    }()
 
     static func skeleton(_ s: String) -> String {
         var out = ""

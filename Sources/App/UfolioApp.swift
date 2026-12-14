@@ -17,11 +17,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var windows: [BrowserWindowController] = []
     static var shared: AppDelegate? { NSApp.delegate as? AppDelegate }
     var allWindows: [BrowserWindowController] { windows }
-    var frontWindow: BrowserWindowController? { windows.first { $0.window?.isMainWindow == true } ?? windows.last }
+    /// The frontmost browser window, even when Settings or the Library is in front of it.
+    var frontWindow: BrowserWindowController? { frontmost { _ in true } ?? windows.last }
     /// The front normal window: where links from other apps, Sync's tabs and the Library open
     /// (never into Private Browsing, as in Safari). The windows list runs oldest first.
     var frontNormalWindow: BrowserWindowController? {
-        windows.first { $0.window?.isMainWindow == true && !$0.isPrivate } ?? windows.last { !$0.isPrivate }
+        frontmost { !$0.isPrivate } ?? windows.last { !$0.isPrivate }
+    }
+    /// Browser windows in screen order (front first), the first that fits.
+    private func frontmost(where fits: (BrowserWindowController) -> Bool) -> BrowserWindowController? {
+        for window in NSApp.orderedWindows {
+            if let match = windows.first(where: { $0.window === window && fits($0) }) { return match }
+        }
+        return nil
     }
     /// Settings › Performance › Sleep Background Tabs.
     func sleepBackgroundTabs() { windows.forEach { $0.sleepTabs(keepRecent: 0, idleAfter: 0) } }
@@ -29,26 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var pendingURLs: [URL] = []
     private var memoryWatch: DispatchSourceMemoryPressure?
     private var memoryLimitTimer: Timer?
-    private var appearanceWatch: NSObjectProtocol?
-
-    /// Settings › Appearance: Automatic, Light or Dark, for the whole app and the websites in it
-    /// (pages see it as their light or dark colour scheme). Private windows stay dark regardless.
-    private func applyAppearance() {
-        let wanted: NSAppearance? = switch Prefs.string(Prefs.appearance) {
-        case "light": NSAppearance(named: .aqua)
-        case "dark": NSAppearance(named: .darkAqua)
-        default: nil
-        }
-        if NSApp.appearance?.name != wanted?.name { NSApp.appearance = wanted }
-    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Before anything opens: links that launch Ufolio arrive before didFinishLaunching.
         Prefs.register()
-        applyAppearance()
-        appearanceWatch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyAppearance() }
-        }
+        // Ufolio follows the Mac's light or dark look; it has no setting of its own any more.
+        UserDefaults.standard.removeObject(forKey: "appearance")
         Rollback.checkAtLaunch()   // before any window: if this version failed to start twice, offer the previous one
         ContentBlocker.shared.prepare()
     }
@@ -63,6 +57,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--measure-scroll"), i + 1 < CommandLine.arguments.count,
            let url = URL(string: CommandLine.arguments[i + 1]) {
             measureScroll(url)
+            return
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--measure-glide"), i + 1 < CommandLine.arguments.count,
+           let url = URL(string: CommandLine.arguments[i + 1]) {
+            let meter = GlideMeter(url: url, outPath: i + 2 < CommandLine.arguments.count ? CommandLine.arguments[i + 2] : nil)
+            glideMeter = meter
+            meter.start()
             return
         }
         #endif
@@ -85,7 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag { newWindow(nil) }
+        // Only Settings or the Library open counts as none: a browser window opens.
+        if !flag || windows.isEmpty { newWindow(nil) }
         return true
     }
 
@@ -136,12 +138,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var savedSession: SavedSession?
     private var sessionTimer: Timer?
+    /// Session.json is there but couldn't be opened (locked, iCloud not ready…). It isn't saved
+    /// this run, or the fresh window opened instead would be written over your real session.
+    private var sessionUnreadable = false
 
     /// Settings › General › Ufolio opens with: All windows from last session.
     private func restoreLastSession() -> Bool {
         bringUfolio2Tabs()
+        // Read whatever the setting, so a session that couldn't be opened is never saved over.
+        let read = SavedSession.read()
+        if case .unreadable = read {
+            sessionUnreadable = true
+            NSLog("Ufolio: the last session couldn't be opened; it won't be saved over until Ufolio is opened again")
+        }
         guard Prefs.string(Prefs.opensWith) == "lastSession", !Prefs.bool(Prefs.autoShredOnQuit),
-              let session = SavedSession.load(), !session.windows.isEmpty else { return false }
+              case .found(let session) = read, !session.windows.isEmpty else { return false }
         savedSession = session
         for saved in session.windows {
             let profile = Prefs.bool(Prefs.profilesEnabled) ? saved.profile : Profiles.personalID
@@ -157,8 +168,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let old = SavedSession.takeUfolio2Tabs(from: .standard)
         let orbits = ProfileSpace.personal.orbits
         let already = Set(orbits.resolve(OrbitStore.firstID).pinned.map(\.url))
-        for page in old.pinned where !already.contains(page.url) { orbits.pin(page.url, title: page.title, to: OrbitStore.firstID) }
-        old.session?.save(waiting: true)
+        // An Orbit holds 24 pinned pages (and none are saved if Orbits.json couldn't be opened):
+        // the rest come back as ordinary tabs, as the old keys are gone after this.
+        var unpinned: [SavedSession.Tab] = []
+        for page in old.pinned where !already.contains(page.url) {
+            if orbits.unreadable || orbits.pin(page.url, title: page.title, to: OrbitStore.firstID) == nil {
+                unpinned.append(SavedSession.Tab(url: page.url, title: page.title))
+            }
+        }
+        var session = old.session
+        if !unpinned.isEmpty {
+            if session == nil || session!.windows.isEmpty {
+                session = SavedSession(windows: [SavedSession.Window(profile: Profiles.personalID, tabs: unpinned, selected: 0, frame: "")])
+            } else {
+                session!.windows[0].tabs = unpinned + session!.windows[0].tabs
+                session!.windows[0].selected += unpinned.count
+            }
+        }
+        session?.save(waiting: true)
     }
 
     /// Your windows and tabs, written when they change (checked every half minute, and when you
@@ -182,6 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        guard !sessionUnreadable else { return }
         let session = SavedSession(windows: windows.compactMap(\.savedWindow))
         guard session != savedSession else { return }
         savedSession = session
@@ -211,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HistoryStore.shared.save(waiting: true)
         saveSession(waiting: true)
         PrivacyLog.shared.saveNow(waiting: true)
+        BlockStats.shared.save()   // its counts save every 30 s; quitting would lose the rest
         let shred = Prefs.bool(Prefs.autoShredOnQuit), clearCache = Prefs.bool(Prefs.clearCacheOnQuit)
         guard shred || clearCache else { return .terminateNow }
         let once = QuitReply()
@@ -319,8 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌘T from a window that isn't a browser window (Settings, the Library): the tab opens in the
     /// frontmost browser window, which comes forward, as in Safari. With none open, a new window.
     @objc func newTab(_ sender: Any?) {
-        let front = NSApp.orderedWindows.lazy.compactMap { window in self.windows.first { $0.window === window } }.first
-        guard let front else { newWindow(sender); return }
+        guard let front = frontmost(where: { _ in true }) else { newWindow(sender); return }
         front.newTab(sender)
     }
     /// File › New Window in Profile, and the profile button's menu.
@@ -362,6 +390,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     #if UFOLIO_TESTS
+    private var glideMeter: GlideMeter?
+
     /// For scripts/measure-scroll.sh: loads the page in a visible window, scrolls it smoothly
     /// down and back for 20 seconds (as a trackpad would, one step a frame), then quits.
     private func measureScroll(_ url: URL) {

@@ -24,10 +24,20 @@ struct SyncFile: Codable {
     /// Deletions are remembered for 90 days (a Mac away for longer may bring something back).
     static let keepDeletions: TimeInterval = 90 * 86_400
 
+    /// How far ahead of this Mac's clock another Mac's times may be. A day: a Mac whose clock was
+    /// set by hand, or is on the wrong time zone, is often minutes or hours out, and with only five
+    /// minutes everything it changed was thrown away as "from the future".
+    static let clockSkew: TimeInterval = 86_400
+
     /// Undoes the old launch bug: a time saved in milliseconds since 1970 was read back as seconds
     /// since 2001, so each launch moved it about a thousand times further on. Undone a step at a
     /// time until it's no longer in the future (one that started out "old" ends up in 2001, still
     /// older than any real change).
+    ///
+    /// Then a time still ahead of this Mac's clock by more than `clockSkew` counts as older than
+    /// anything. It isn't brought down to "now": that would move on with the clock, so a file dated
+    /// days ahead would win every merge (and a future "history cleared" would wipe history every
+    /// round) until that day came.
     static func repaired(_ date: Date, now: Date = Date()) -> Date {
         let limit = now.timeIntervalSince1970 + 2 * 86_400
         var t = date.timeIntervalSince1970
@@ -36,15 +46,16 @@ struct SyncFile: Codable {
             t = (t - Date.timeIntervalBetween1970AndReferenceDate) / 1000
             steps += 1
         }
-        return t > limit || !t.isFinite ? beginning : Date(timeIntervalSince1970: t)
+        return t > now.timeIntervalSince1970 + clockSkew || !t.isFinite ? beginning : Date(timeIntervalSince1970: t)
     }
 
-    /// This file with any time from the old launch bug brought back (see `repaired`).
-    func repairingDates() -> SyncFile {
-        let now = Date()
+    /// This file with any time from the old launch bug brought back, and none in the future
+    /// (see `repaired`).
+    func repairingDates(now: Date = Date()) -> SyncFile {
         func fix(_ d: Date) -> Date { Self.repaired(d, now: now) }
         var file = self
-        file.updated = updated.map(fix)
+        // When it last synced is only shown, so a time ahead of the clock just reads as now.
+        file.updated = updated.map { let d = fix($0); return d == Self.beginning ? min($0, now) : d }
         file.bookmarkOrderModified = bookmarkOrderModified.map(fix)
         file.historyCleared = historyCleared.map(fix)
         file.bookmarks = bookmarks?.mapValues { var r = $0; r.modified = fix(r.modified); return r }
@@ -238,30 +249,61 @@ enum SyncEngine {
 
     // MARK: Other Macs → records
 
-    static func merge(_ files: [SyncFile], into mine: inout SyncFile, kinds: Set<SyncKind>) {
+    /// Only web pages come from another Mac: a bookmark, tab or homepage that runs script
+    /// (javascript:) or carries a page of its own (data:) could be planted to fool you.
+    static func isWeb(_ url: URL?) -> Bool { ["http", "https"].contains(url?.scheme?.lowercased() ?? "") }
+
+    /// Settings that hold an address, and whether another Mac's value for one is safe to take:
+    /// none, or a web page (homepage is typed text, like the address bar: "example.com" is fine).
+    static let addressSettings: Set<String> = [Prefs.homepage]
+    static func acceptable(_ key: String, _ value: SyncFile.Setting.Value) -> Bool {
+        guard addressSettings.contains(key) else { return true }
+        guard let text = (value.decoded as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        if text.isEmpty { return true }
+        // Any other scheme is refused outright (javascript:, data:, file:), even one the address
+        // bar would read as a search; a port ("example.org:8080") isn't a scheme.
+        if let colon = text.firstIndex(of: ":"), let scheme = URL(string: text)?.scheme, !isWeb(URL(string: scheme + ":")),
+           text[text.index(after: colon)...].first?.isNumber != true { return false }
+        return isWeb(AddressInput.resolve(text, search: { _ in URL(string: "https://search.invalid/")! }))
+    }
+
+    static func merge(_ files: [SyncFile], into mine: inout SyncFile, kinds: Set<SyncKind>, now: Date = Date()) {
+        // Another Mac's times: none far ahead of this Mac's clock (see `SyncFile.repaired`).
+        func fix(_ d: Date) -> Date { SyncFile.repaired(d, now: now) }
         for file in files {
             if kinds.contains(.bookmarks), let theirs = file.bookmarks {
                 var records = mine.bookmarks ?? [:]
-                for (key, r) in theirs where records[key].map({ SyncFile.newer(r.modified, r.title, than: $0.modified, $0.title) }) ?? true { records[key] = r }
+                for (key, theirs) in theirs where isWeb(theirs.url) {
+                    var r = theirs
+                    r.modified = fix(r.modified)
+                    if records[key].map({ SyncFile.newer(r.modified, r.title, than: $0.modified, $0.title) }) ?? true { records[key] = r }
+                }
                 mine.bookmarks = records
-                if let order = file.bookmarkOrder, let when = file.bookmarkOrderModified,
+                if let order = file.bookmarkOrder, let when = file.bookmarkOrderModified.map(fix),
                    SyncFile.newer(when, order.joined(separator: " "), than: mine.bookmarkOrderModified ?? .distantPast, (mine.bookmarkOrder ?? []).joined(separator: " ")) {
                     mine.bookmarkOrder = order
                     mine.bookmarkOrderModified = when
                 }
             }
             if kinds.contains(.history) {
-                if let cleared = file.historyCleared, cleared > (mine.historyCleared ?? .distantPast) { mine.historyCleared = cleared }
+                if let cleared = file.historyCleared.map(fix), cleared > (mine.historyCleared ?? .distantPast) { mine.historyCleared = cleared }
                 if let theirs = file.history {
                     var records = mine.history ?? [:]
-                    for (id, r) in theirs { records[id] = records[id].map { SyncFile.HistoryRecord.newer($0, r) } ?? r }
+                    for (id, theirs) in theirs where isWeb(theirs.url) {
+                        var r = theirs
+                        r.last = fix(r.last); r.deleted = r.deleted.map(fix); r.restored = r.restored.map(fix)
+                        records[id] = records[id].map { SyncFile.HistoryRecord.newer($0, r) } ?? r
+                    }
                     mine.history = records
                 }
             }
             if kinds.contains(.settings), let theirs = file.settings {
                 var records = mine.settings ?? [:]
-                for (key, r) in theirs where settings.contains(key) && (records[key].map { SyncFile.newer(r.modified, r.value.text, than: $0.modified, $0.value.text) } ?? true) {
-                    records[key] = r
+                // An address setting that isn't a web page is left out: this Mac keeps its own.
+                for (key, theirs) in theirs where settings.contains(key) && acceptable(key, theirs.value) {
+                    var r = theirs
+                    r.modified = fix(r.modified)
+                    if records[key].map({ SyncFile.newer(r.modified, r.value.text, than: $0.modified, $0.value.text) }) ?? true { records[key] = r }
                 }
                 mine.settings = records
             }
@@ -298,7 +340,7 @@ enum SyncEngine {
     /// Settings to change here (key → value), where the merged record differs.
     static func settingsToApply(from mine: SyncFile, defaults: UserDefaults) -> [String: Any] {
         var changes: [String: Any] = [:]
-        for (key, record) in mine.settings ?? [:] where settings.contains(key) {
+        for (key, record) in mine.settings ?? [:] where settings.contains(key) && acceptable(key, record.value) {
             guard SyncFile.Setting.encode(defaults.object(forKey: key)) != record.value, let value = record.value.decoded else { continue }
             changes[key] = value
         }

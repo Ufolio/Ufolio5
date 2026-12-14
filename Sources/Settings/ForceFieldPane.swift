@@ -15,7 +15,8 @@ struct ForceFieldPane: View {
     @AppStorage(Prefs.blockChatWidgets) private var chatWidgets = false
     @AppStorage(Prefs.autoUpdateLists) private var keepUpdated = true
     @AppStorage(Prefs.scriptPolicy) private var scripts = ScriptPolicy.allow.rawValue
-    @AppStorage(Prefs.fingerprintMode) private var fingerprint = FingerprintLevel.strict.rawValue
+    /// Until it's first chosen, what's really in force: the older on/off setting's choice.
+    @AppStorage(Prefs.fingerprintMode) private var fingerprint = (Prefs.bool(Prefs.fingerprintProtection) ? FingerprintLevel.strict : .off).rawValue
     @AppStorage(Prefs.cookiePolicy) private var cookies = CookiePolicy.blockThirdParty.rawValue
     @AppStorage(Prefs.forgetOnClose) private var forget = false
     @AppStorage(Prefs.autoShredOnQuit) private var shredOnQuit = false

@@ -7,6 +7,9 @@ enum Domains {
         "com.au", "net.au", "org.au", "edu.au", "gov.au", "co.nz", "org.nz", "co.jp", "ne.jp", "or.jp",
         "co.in", "co.za", "com.br", "com.mx", "com.ar", "com.tr", "com.cn", "com.hk", "com.sg", "com.tw",
         "co.kr", "co.id", "com.my", "com.ph", "co.il", "com.ua", "com.pl", "co.at", "com.es", "com.co",
+        "com.vn", "co.th", "com.pk", "com.ng", "ac.jp", "org.in",
+        // Hosts where everyone gets a subdomain: each one is its own site.
+        "github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "herokuapp.com", "blogspot.com", "web.app",
     ]
 
     static func site(_ host: String) -> String {

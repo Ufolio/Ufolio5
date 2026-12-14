@@ -25,6 +25,8 @@ enum HaGeZi {
         list.sourceURL?.host == "raw.githubusercontent.com" && list.sourceURL?.path.hasPrefix("/hagezi/dns-blocklists/") == true
     }
     static func level(of list: FilterList) -> Level? { levels.first { $0.url == list.sourceURL } }
+    /// One of the lists the dropdown and pop-up switch look after (not one you added yourself).
+    static func isManaged(_ list: FilterList) -> Bool { level(of: list) != nil || list.sourceURL == popupAds.url }
 
     /// The level you chose, remembered the moment you choose it: the dropdown shows it straight
     /// away (it used to wait for the list to download and be built, snapping back to None meanwhile).

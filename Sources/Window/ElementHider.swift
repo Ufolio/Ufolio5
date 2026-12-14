@@ -9,9 +9,9 @@ import WebKit
 enum ElementHider {
     /// The site's hidden things, styled away as the page arrives (in Ufolio's own script world,
     /// out of the page's reach; the style itself is part of the page, as any style is).
-    static func apply(in webView: WKWebView) {
+    static func apply(in webView: WKWebView, from store: HiddenElements) {
         guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { return }
-        let css = HiddenElements.shared.css(for: Domains.site(host))
+        let css = store.css(for: Domains.site(host))
         // Nothing hidden on this site: no script at all (a page that showed them again reloads).
         guard !css.isEmpty else { return }
         let js = """
@@ -26,14 +26,14 @@ enum ElementHider {
     }
 
     /// Starts picking on the page; what you click is hidden and remembered for its site.
-    static func pick(in webView: WKWebView) {
+    static func pick(in webView: WKWebView, into store: HiddenElements) {
         guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { NSSound.beep(); return }
         let site = Domains.site(host)
         webView.window?.makeFirstResponder(webView)
         webView.callAsyncJavaScript(pickerScript, arguments: [:], in: nil, in: .defaultClient) { result in
             guard case .success(let value) = result, let selector = value as? String, !selector.isEmpty else { return }
-            HiddenElements.shared.add(selector, site: site)
-            apply(in: webView)
+            store.add(selector, site: site)
+            apply(in: webView, from: store)
         }
     }
 

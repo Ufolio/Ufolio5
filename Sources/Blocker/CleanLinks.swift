@@ -51,15 +51,17 @@ enum CleanLinks {
 
     // MARK: Debouncing and De-AMP
 
-    /// Tracking redirects: the real address is in a parameter, so go straight there.
+    /// Tracking redirects: the real address is in a parameter, so go straight there. Not a site's
+    /// own "you're leaving" safety page (LinkedIn's /safety/go, Steam's /linkfilter, YouTube's
+    /// /redirect): those warn you about risky links, so you still see them.
     private static let redirectors: [(host: String, path: String, params: [String])] = [
         ("google.com", "/url", ["q", "url"]),
         ("l.facebook.com", "/l.php", ["u"]), ("lm.facebook.com", "/l.php", ["u"]),
         ("l.instagram.com", "/", ["u"]), ("l.threads.net", "/", ["u"]),
-        ("out.reddit.com", "/", ["url"]), ("youtube.com", "/redirect", ["q"]),
-        ("t.umblr.com", "/redirect", ["z"]), ("steamcommunity.com", "/linkfilter", ["url", "u"]),
+        ("out.reddit.com", "/", ["url"]),
+        ("t.umblr.com", "/redirect", ["z"]),
         ("slack-redir.net", "/link", ["url"]), ("away.vk.com", "/away.php", ["to"]),
-        ("linkedin.com", "/safety/go", ["url"]), ("disq.us", "/url", ["url"]),
+        ("disq.us", "/url", ["url"]),
         ("exit.sc", "/", ["url"]), ("href.li", "/", []), ("deref-gmx.net", "/mail/client", ["redirectUrl"]),
         ("deref-web.de", "/mail/client", ["redirectUrl"]), ("click.linksynergy.com", "/", ["murl"]),
     ]

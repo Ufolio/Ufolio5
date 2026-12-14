@@ -15,10 +15,17 @@ final class RecentlyClosed: ObservableObject {
     @Published private(set) var tabs: [Tab] = []
     private let file: URL?
     private static let limit = 20
+    /// The file is there but couldn't be opened: never saved over.
+    private var unreadable = false
 
     init(file: URL?) {
         self.file = file
-        if let file, let saved = AppPaths.load([Tab].self, from: file) { tabs = saved }
+        guard let file else { return }
+        switch AppPaths.read([Tab].self, from: file) {
+        case .found(let saved): tabs = saved
+        case .none, .damaged: break   // a damaged file is kept as a copy
+        case .unreadable: unreadable = true
+        }
     }
 
     func add(_ url: URL, title: String, closed: Date = Date()) {
@@ -45,7 +52,7 @@ final class RecentlyClosed: ObservableObject {
     private let saveQueue = DispatchQueue(label: "Ufolio.recentlyClosed.save", qos: .utility)
 
     private func save() {
-        guard let file else { return }
+        guard let file, !unreadable else { return }
         let snapshot = tabs
         // One save at a time, in order: on a shared queue two could run at once and an older
         // list could land on disk after a newer one.

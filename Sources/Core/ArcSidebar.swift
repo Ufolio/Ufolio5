@@ -61,8 +61,15 @@ struct ArcSidebar: Equatable {
             return Page(title: title, url: url)
         }
         func isFolder(_ id: String) -> Bool { (items[id]?["data"] as? [String: Any])?["tab"] == nil }
+        /// Every page in a folder and the folders inside it. Each folder is visited once, so a
+        /// damaged file with a folder inside itself (or two inside each other) can't loop forever.
         func everything(in id: String) -> [Page] {
-            children(id).flatMap { isFolder($0) ? everything(in: $0) : page($0).map { [$0] } ?? [] }
+            var seen = Set<String>()
+            func walk(_ id: String) -> [Page] {
+                guard seen.insert(id).inserted else { return [] }
+                return children(id).flatMap { isFolder($0) ? walk($0) : page($0).map { [$0] } ?? [] }
+            }
+            return walk(id)
         }
 
         var result: [Space] = []
@@ -133,7 +140,8 @@ extension ArcSidebar {
         var folderNames = Set<String>()
         for space in spaces {
             let before = orbits.orbits.count
-            let existing = orbits.orbits.first { $0.name.caseInsensitiveCompare(space.title) == .orderedSame }
+            let name = OrbitStore.clean(space.title) ?? space.title   // as merge compares it
+            let existing = orbits.orbits.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
             let pinnedBefore = existing?.pinned.count ?? 0
             let result = orbits.merge(name: space.title, icon: space.emoji, colour: nil,
                                       pinned: space.pinned.map { PinnedPage(url: $0.url, title: $0.title) })

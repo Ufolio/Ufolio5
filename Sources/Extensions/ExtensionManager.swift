@@ -59,6 +59,11 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     let controller = WKWebExtensionController()
     @Published private(set) var contexts: [String: WKWebExtensionContext] = [:]
     private var announced: Set<ObjectIdentifier> = []
+    /// Extensions part-way through loading (a second load of the same one used to fail).
+    private var loading: Set<String> = []
+    /// What an extension asks for beyond what you agreed to when you added it (an update of its
+    /// app can quietly ask for more): not granted, and you're asked when you next use it.
+    private var unapproved: [String: (permissions: Set<WKWebExtension.Permission>, patterns: Set<WKWebExtension.MatchPattern>)] = [:]
 
     private override init() {
         super.init()
@@ -74,7 +79,8 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     }
 
     func load(_ record: InstalledExtension) async {
-        guard contexts[record.id] == nil else { return }
+        guard contexts[record.id] == nil, loading.insert(record.id).inserted else { return }
+        defer { loading.remove(record.id) }
         do {
             let ext: WKWebExtension
             if let appex = record.safariBundleURL {
@@ -85,15 +91,29 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
             }
             let context = WKWebExtensionContext(for: ext)
             context.uniqueIdentifier = record.id
-            // You saw and accepted what it asks for when you added it.
-            for permission in ext.requestedPermissions { context.setPermissionStatus(.grantedExplicitly, for: permission) }
-            for pattern in ext.allRequestedMatchPatterns { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+            // Only what you saw and accepted when you added it. Anything more it asks for now (after
+            // an update) waits until you say yes.
+            let approved = ExtensionStore.shared.grantedAccess(for: record.id, requested: (
+                ext.requestedPermissions.map(\.rawValue), ext.allRequestedMatchPatterns.map(\.string)))
+            let extraPermissions = ext.requestedPermissions.filter { !approved.permissions.contains($0.rawValue) }
+            let extraPatterns = ext.allRequestedMatchPatterns.filter { !approved.patterns.contains($0.string) }
+            for permission in ext.requestedPermissions.subtracting(extraPermissions) { context.setPermissionStatus(.grantedExplicitly, for: permission) }
+            for pattern in ext.allRequestedMatchPatterns.subtracting(extraPatterns) { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+            if extraPermissions.isEmpty && extraPatterns.isEmpty {
+                unapproved[record.id] = nil
+            } else {
+                unapproved[record.id] = (extraPermissions, extraPatterns)
+                NSLog("Ufolio: \(record.name) now asks for more access than you agreed to; not granted until you allow it: \((extraPermissions.map(\.rawValue) + extraPatterns.map(\.string)).sorted())")
+            }
+            // Turned off or removed while it was loading: it stays off (it used to run until relaunch).
+            guard ExtensionStore.shared.installed.contains(where: { $0.id == record.id && $0.enabled }) else { return }
             try controller.load(context)
             contexts[record.id] = context
             for window in windows {
                 window.rebuildForExtensions()
                 if announced.contains(ObjectIdentifier(window)) {
-                    for tab in window.tabs.tabs { controller.didOpenTab(window.extensionTab(tab.id)) }
+                    // Only the new extension hears about tabs already open: the others were told before.
+                    for tab in window.tabs.tabs { context.didOpenTab(window.extensionTab(tab.id)) }
                 } else {
                     windowOpened(window)
                 }
@@ -104,14 +124,24 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     }
 
     func unload(_ id: String) {
+        unapproved[id] = nil
         guard let context = contexts.removeValue(forKey: id) else { return }
         try? controller.unload(context)
     }
 
     /// Shows what an extension wants before it's added, as Safari and Chrome do.
     func confirmInstall(_ ext: WKWebExtension, name: String) async -> Bool {
+        let lines = accessLines(permissions: ext.requestedPermissions, patterns: ext.allRequestedMatchPatterns)
+        let message = lines.isEmpty ? "This extension doesn’t ask for any special access."
+            : "It will be able to:\n" + lines.map { "• " + $0 }.joined(separator: "\n")
+        return ask(title: Live.text("extensions.add.title", "Add “\(name)” to Ufolio?", ["name": name]), message: message,
+                   yes: Live.text("extensions.add.button", "Add Extension"), icon: ext.icon(for: CGSize(width: 64, height: 64)))
+    }
+
+    /// What access means, in words (for adding an extension, and for an update that wants more).
+    private func accessLines(permissions: Set<WKWebExtension.Permission>, patterns matchPatterns: Set<WKWebExtension.MatchPattern>) -> [String] {
         var lines: [String] = []
-        let patterns = ext.allRequestedMatchPatterns.map(\.string)
+        let patterns = matchPatterns.map(\.string).sorted()
         if patterns.contains(where: { $0 == "<all_urls>" || $0.hasPrefix("*://*/") || $0.hasPrefix("http://*/") || $0.hasPrefix("https://*/") }) {
             lines.append("Read and change all your data on all websites")
         } else if !patterns.isEmpty {
@@ -125,13 +155,25 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
             "clipboardWrite": "Change what you copy", "webNavigation": "See the pages you visit",
             "nativeMessaging": "Talk to other apps on your Mac", "notifications": "Show notifications",
         ]
-        for permission in ext.requestedPermissions.map(\.rawValue).sorted() {
+        for permission in permissions.map(\.rawValue).sorted() {
             if let text = readable[permission] { lines.append(text) }
         }
-        let message = lines.isEmpty ? "This extension doesn’t ask for any special access."
-            : "It will be able to:\n" + lines.map { "• " + $0 }.joined(separator: "\n")
-        return ask(title: Live.text("extensions.add.title", "Add “\(name)” to Ufolio?", ["name": name]), message: message,
-                   yes: Live.text("extensions.add.button", "Add Extension"), icon: ext.icon(for: CGSize(width: 64, height: 64)))
+        return lines
+    }
+
+    /// An extension that now wants more than you agreed to (see `unapproved`): asked when you use
+    /// it. Yes grants it and remembers; no leaves it without, and it asks again after a relaunch.
+    private func askForMoreAccess(_ id: String, context: WKWebExtensionContext) {
+        guard let extra = unapproved.removeValue(forKey: id) else { return }
+        let name = context.webExtension.displayName ?? "This extension"
+        var lines = accessLines(permissions: extra.permissions, patterns: extra.patterns)
+        if lines.isEmpty { lines = (extra.permissions.map(\.rawValue) + extra.patterns.map(\.string)).sorted() }
+        guard ask(title: "“\(name)” wants more access since it was updated",
+                  message: "It’s now asking to:\n" + lines.map { "• " + $0 }.joined(separator: "\n"),
+                  yes: "Allow", icon: context.webExtension.icon(for: CGSize(width: 64, height: 64))) else { return }
+        for permission in extra.permissions { context.setPermissionStatus(.grantedExplicitly, for: permission) }
+        for pattern in extra.patterns { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+        ExtensionStore.shared.addGrantedAccess(for: id, permissions: extra.permissions.map(\.rawValue), patterns: extra.patterns.map(\.string))
     }
 
     /// A native alert (on the front window when there is one).
@@ -148,6 +190,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     /// The toolbar's Extensions button: the extension's pop-up, or its action.
     func performAction(_ id: String) {
         guard let context = contexts[id], let window = front else { return }
+        askForMoreAccess(id, context: context)
         context.performAction(for: window.tabs.selectedID.map(window.extensionTab))
     }
 

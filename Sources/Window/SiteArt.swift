@@ -34,9 +34,15 @@ enum SiteArt {
     /// An icon's main colour (kept per icon): the average of its most common hue, so a many-coloured
     /// icon such as Google's gives one of its own colours rather than a muddy mix of them all.
     /// See-through and near-white pixels are ignored; an icon with no real colour gives its grey.
-    private static var colours: [ObjectIdentifier: NSColor] = [:]
+    /// Held by the image itself (an address can be reused by another image once one is freed, and
+    /// give its site the wrong colour), and trimmed by the system as memory gets short.
+    private static let colours: NSCache<NSImage, NSColor> = {
+        let cache = NSCache<NSImage, NSColor>()
+        cache.countLimit = 256
+        return cache
+    }()
     static func averageColour(_ image: NSImage) -> NSColor? {
-        if let known = colours[ObjectIdentifier(image)] { return known }
+        if let known = colours.object(forKey: image) { return known }
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
                                          hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
         else { return nil }
@@ -57,7 +63,7 @@ enum SiteArt {
         let coloured = sums[0..<12].max { $0.n < $1.n }
         let pick = if let coloured, coloured.n >= 3 { coloured } else { sums[12] }
         let colour = pick.n > 0 ? NSColor(deviceRed: pick.r / pick.n, green: pick.g / pick.n, blue: pick.b / pick.n, alpha: 1) : NSColor(white: 0.5, alpha: 1)
-        colours[ObjectIdentifier(image)] = colour
+        colours.setObject(colour, forKey: image)
         return colour
     }
 }

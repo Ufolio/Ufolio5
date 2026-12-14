@@ -14,6 +14,17 @@ func registerBlockerTests() {
         expect(!want.isEmpty && got == want, "converted rules differ from Ufolio2's")
         expect(out.ruleCount == 20 && out.skipped == 8, "20 rules, 8 skipped (got \(out.ruleCount), \(out.skipped))")
     }
+    test("converter skips rules both on and off a domain (WebKit can't say both)") {
+        let list = """
+        a.example,~shop.a.example##.ad
+        ||ads.example^$domain=a.example|~shop.a.example
+        a.example##.banner
+        ||track.example^$domain=~safe.example
+        """
+        let out = try FilterConverter.convert(list)
+        expect(out.ruleCount == 2 && out.skipped == 2, "2 rules, 2 skipped (got \(out.ruleCount), \(out.skipped))")
+        expect(!out.json.contains("shop.a.example") && !out.json.contains(".ad\""), "neither mixed rule half-kept: \(out.json)")
+    }
     test("YouTube scripts' signatures accepted, tampered rejected") {
         for (name, script) in [("youtube-ads", YouTubeAds.shared), ("youtube-shield", YouTubeAds.shield)] {
             let data = try file("rules/\(name).js"), sig = try text("rules/\(name).js.sig")
@@ -37,7 +48,31 @@ func registerBlockerTests() {
         expect(BuiltInRules.ads.json == BuiltInRules.ads.json, "same rules give the same text")
         expect(BuiltInRules.ads.identifier == "hush-ads-" + BuiltInRules.fingerprint(BuiltInRules.ads.json), "ads id")
     }
+    test("only HaGeZi's own lists are cleaned up, not ones you added") {
+        func list(_ url: String) -> FilterList {
+            FilterList(name: "x", sourceURL: URL(string: url), ruleCount: 0, skippedCount: 0, format: "adblock")
+        }
+        let base = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/"
+        expect(HaGeZi.isManaged(list(base + "pro.txt")), "a level is managed")
+        expect(HaGeZi.isManaged(list(base + "popupads.txt")), "pop-up ads is managed")
+        expect(HaGeZi.isHaGeZi(list(base + "tif.txt")) && !HaGeZi.isManaged(list(base + "tif.txt")), "tif.txt you added is yours")
+    }
+    test("blocked third-party scripts are counted as trackers") {
+        expect(BuiltInRules.category(of: "hush-thirdPartyScripts-abc") == .trackers, "third-party scripts")
+        expect(BuiltInRules.category(of: "hush-thirdPartyCookies-abc") == .other, "cookies still not counted")
+    }
     test("shields down covers subdomains") {
         expect(ContentBlocker.normalize("WWW.Example.com") == "example.com", "normalize")
+    }
+    test("Clean Links skips tracking redirects, never a site's own safety warning") {
+        UserDefaults.standard.register(defaults: [Prefs.debounceLinks: true])
+        guard Prefs.bool(Prefs.debounceLinks) else { return }   // switched off on this Mac
+        let skipped = CleanLinks.skipRedirect(URL(string: "https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2F")!)
+        expect(skipped?.absoluteString == "https://example.com/", "a tracking redirect goes straight there")
+        for warning in ["https://www.linkedin.com/safety/go?url=https%3A%2F%2Fexample.com",
+                        "https://steamcommunity.com/linkfilter/?url=https://example.com",
+                        "https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.com"] {
+            expect(CleanLinks.skipRedirect(URL(string: warning)!) == nil, "the site's warning page stays: \(warning)")
+        }
     }
 }

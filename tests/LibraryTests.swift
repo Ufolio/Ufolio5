@@ -47,6 +47,12 @@ func registerLibraryTests() {
         expect(s.items.filter { $0.folder == "F" }.map(\.title) == ["C", "A", "B"], "F order (\(s.items.map(\.title)))")
         expect(s.items.filter { $0.folder == nil }.map(\.title) == ["X"], "X untouched")
     }
+    test("bookmarks: reorder Favourites counts those in a Favourites folder, as the window lists them") {
+        let s = store([("A", "https://a.com", nil), ("W", "https://w.com", "Work"), ("B", "https://b.com", "Favorites"), ("C", "https://c.com", nil)])
+        s.reorder(in: nil, from: IndexSet(integer: 2), to: 0)   // C (third in Favourites) to the top
+        expect(s.favourites.map(\.title) == ["C", "A", "B"], "Favourites order (\(s.items.map(\.title)))")
+        expect(s.items[1].title == "W", "Work untouched")
+    }
     test("bookmarks: new, renamed and deleted folders") {
         let s = store([("A", "https://a.com", "Old")])
         s.addFolder("Empty")

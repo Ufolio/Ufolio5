@@ -43,6 +43,19 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         refresh()
     }
 
+    /// A private window closed: its list goes with it. One still downloading finishes and saves
+    /// its file first, then goes too, so nothing keeps the window's private website data alive.
+    func closing(private data: WKWebsiteDataStore) {
+        for item in items where item.state == .running && item.belongs(to: data) { item.dropWhenDone = true }
+        clear(in: data)
+    }
+
+    /// A download that has ended, if its private window has closed: out of the list.
+    private func dropIfLeft(_ item: DownloadItem) {
+        guard item.dropWhenDone else { return }
+        items.removeAll { $0 === item }
+    }
+
     /// Recomputed at most every tenth of a second by the items, never for every packet.
     func refresh() {
         let running = items.filter { $0.state == .running }
@@ -55,6 +68,7 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
     }
 
     fileprivate func didFinish(_ item: DownloadItem) {
+        dropIfLeft(item)
         finished += 1
         refresh()
         // Bounces the Downloads stack in the Dock, as Safari's do.
@@ -79,7 +93,10 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
     }
 
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
-        byDownload.removeValue(forKey: ObjectIdentifier(download))?.failed(error, resumeData: resumeData)
+        if let item = byDownload.removeValue(forKey: ObjectIdentifier(download)) {
+            item.failed(error, resumeData: resumeData)
+            dropIfLeft(item)
+        }
         refresh()
     }
 
@@ -103,6 +120,8 @@ final class DownloadItem: ObservableObject, Identifiable {
     private weak var origin: WKWebView?
     /// The website data it was fetched with (its profile's, or a private window's).
     let store: WKWebsiteDataStore?
+    /// Its private window has closed: it leaves the list once it ends.
+    var dropWhenDone = false
 
     /// Shown only in windows with the same website data: a private window's downloads never
     /// appear in a normal window, nor one profile's in another's.
@@ -177,9 +196,28 @@ final class DownloadItem: ObservableObject, Identifiable {
 
     func finished() {
         state = .done
+        if let file { Self.quarantine(file, from: source) }
         if total == 0 || received < total { total = max(received, total); received = total }
         watch = nil
         center?.didFinish(self)
+    }
+
+    /// WebKit writes the file from its own process, which may not mark it as downloaded: marked
+    /// here if not, so the Mac checks an app or installer from the web before it first opens.
+    private static func quarantine(_ file: URL, from source: URL?) {
+        var url = file
+        guard (try? url.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties == nil else { return }
+        var properties: [String: Any] = [
+            kLSQuarantineAgentNameKey as String: "Ufolio",
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
+        ]
+        if let source, source.scheme == "http" || source.scheme == "https" {
+            properties[kLSQuarantineDataURLKey as String] = source
+        }
+        var values = URLResourceValues()
+        values.quarantineProperties = properties
+        do { try url.setResourceValues(values) }
+        catch { NSLog("Ufolio: a download couldn't be marked as from the web: \(error.localizedDescription)") }
     }
 
     func failed(_ error: any Error, resumeData: Data?) {

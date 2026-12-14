@@ -176,7 +176,9 @@ enum Fingerprinting {
               var end = name.indexOf('\\u2063', mark.length);
               var from = end > 0 ? name.slice(mark.length, end) : '';
               window.name = from === here && end > 0 ? name.slice(end + 1) : '';
-            } else if (name && document.referrer) {
+            } else if (name && document.referrer && !(window.opener && history.length <= 1)) {
+              // (A pop-up's first page keeps the name its opener gave it: sign-in and payment
+              // pop-ups opened with window.open(url, 'name') rely on it.)
               try { if (site(new URL(document.referrer).hostname) !== here) window.name = ''; } catch (e) {}
             }
           } catch (e) {}

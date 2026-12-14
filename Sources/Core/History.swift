@@ -17,22 +17,42 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     }
 
     /// Your most-visited web pages, best first, one per site (`site` names it), leaving out sites
-    /// in `excluding`. Each page is scored once (sorting thousands while re-scoring each in every
-    /// comparison held up every new tab).
+    /// in `excluding`. Each page is scored once, and only the best few are kept in order rather
+    /// than sorting all of them (this runs for every new tab, over up to 10,000 pages, for 6).
     static func top<S: Sequence>(_ entries: S, limit: Int, now: Date = Date(), site: (URL) -> String,
                                  excluding: Set<String> = []) -> [HistoryEntry] where S.Element == HistoryEntry {
         guard limit > 0 else { return [] }
-        let ranked = entries
+        let scored = entries
             .filter { ["http", "https"].contains($0.url.scheme ?? "") }
             .map { (entry: $0, score: $0.score(at: now)) }
-            .sorted { $0.score > $1.score }
-        var seen = excluding
-        var top: [HistoryEntry] = []
-        for (entry, _) in ranked where seen.insert(site(entry.url)).inserted {
-            top.append(entry)
-            if top.count == limit { break }
+        // Room for pages of the same site and left-out sites; asked again with more if that wasn't enough.
+        var room = max(limit * 4, limit + excluding.count + 8)
+        while true {
+            let ranked = best(scored, room)
+            var seen = excluding
+            var top: [HistoryEntry] = []
+            for (entry, _) in ranked where seen.insert(site(entry.url)).inserted {
+                top.append(entry)
+                if top.count == limit { return top }
+            }
+            if ranked.count == scored.count { return top }
+            room *= 2
         }
-        return top
+    }
+
+    /// The `count` highest scores, best first; equal scores keep their order (as a stable sort would).
+    private static func best(_ scored: [(entry: HistoryEntry, score: Double)], _ count: Int) -> [(entry: HistoryEntry, score: Double)] {
+        guard count < scored.count else { return scored.sorted { $0.score > $1.score } }
+        var kept: [(entry: HistoryEntry, score: Double)] = []
+        kept.reserveCapacity(count + 1)
+        for item in scored {
+            if kept.count == count, let last = kept.last, item.score <= last.score { continue }
+            // After every kept page scoring the same or more, so ties stay in order.
+            let at = kept.firstIndex { $0.score < item.score } ?? kept.count
+            kept.insert(item, at: at)
+            if kept.count > count { kept.removeLast() }
+        }
+        return kept
     }
 }
 
@@ -87,10 +107,18 @@ final class HistoryStore: ObservableObject {
         self.file = file
         guard let file else { isLoaded = true; return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let saved = AppPaths.load([HistoryEntry].self, from: file) ?? []
-            let loaded = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let read = AppPaths.read([HistoryEntry].self, from: file)
+            let saved: [HistoryEntry] = if case .found(let list) = read { list } else { [] }
+            var loaded = Dictionary(saved.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             DispatchQueue.main.async {
                 guard let self else { return }
+                // There but couldn't be opened: left as it is, never saved over (isLoaded stays false).
+                if case .unreadable = read { self.unreadable = true; return }
+                // Pages removed, or history cleared, while it was being read stay gone.
+                if self.clearedBeforeLoad { loaded = [:] }
+                for id in self.removedBeforeLoad { loaded[id] = nil }
+                self.clearedBeforeLoad = false
+                self.removedBeforeLoad = []
                 // Pages visited while it was being read win over the file.
                 if !loaded.isEmpty { self.entries = loaded.merging(self.entries) { _, recent in recent } }
                 self.isLoaded = true
@@ -98,6 +126,11 @@ final class HistoryStore: ObservableObject {
             }
         }
     }
+    /// What was removed before the file was read, so the file doesn't bring it back.
+    private var removedBeforeLoad: Set<String> = []
+    private var clearedBeforeLoad = false
+    /// The file is there but couldn't be read, so saving would wipe the history in it.
+    private var unreadable = false
 
     static func key(_ url: URL) -> URL? {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
@@ -190,6 +223,7 @@ final class HistoryStore: ObservableObject {
         let now = Date()
         var gone = removals, back = restorations, kept = entries
         for id in ids where kept.removeValue(forKey: id) != nil { gone[id] = now; back[id] = nil }
+        if !isLoaded { removedBeforeLoad.formUnion(ids) }
         removals = gone
         restorations = back
         entries = kept
@@ -201,7 +235,7 @@ final class HistoryStore: ObservableObject {
         guard !restored.isEmpty else { return }
         let now = Date()
         var gone = removals, back = restorations, kept = entries
-        for entry in restored { kept[entry.id] = entry; gone[entry.id] = nil; back[entry.id] = now }
+        for entry in restored { kept[entry.id] = entry; gone[entry.id] = nil; back[entry.id] = now; removedBeforeLoad.remove(entry.id) }
         removals = gone
         restorations = back
         entries = kept
@@ -221,6 +255,7 @@ final class HistoryStore: ObservableObject {
 
     func clear() {
         clearedAt = Date()
+        if !isLoaded { clearedBeforeLoad = true; removedBeforeLoad = [] }
         removals = [:]; restorations = [:]
         entries = [:]
         save()
@@ -255,7 +290,7 @@ final class HistoryStore: ObservableObject {
     /// replace the saved history with only today's pages.
     func save(waiting: Bool = false) {
         saveWork?.cancel()
-        guard let file else { return }
+        guard let file, !unreadable else { return }
         guard isLoaded else { if !waiting { scheduleSave() }; return }
         var list = Array(entries.values)
         if list.count > Self.maxEntries {

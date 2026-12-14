@@ -25,8 +25,16 @@ enum QuickSearch {
 
     static func all(defaults: UserDefaults = .standard) -> [Site] {
         guard let data = defaults.data(forKey: key) else { return starters }
-        return (try? JSONDecoder().decode([Site].self, from: data)) ?? starters
+        // Asked on every keystroke and suggestion row: decoded again only when what's saved
+        // changes (here, or by Sync), which comparing the saved bytes shows.
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        if let cached, cached.defaults === defaults, cached.data == data { return cached.sites }
+        let sites = (try? JSONDecoder().decode([Site].self, from: data)) ?? starters
+        cached = (defaults, data, sites)
+        return sites
     }
+    private static var cached: (defaults: UserDefaults, data: Data, sites: [Site])?
+    private static let cacheLock = NSLock()
 
     private static func save(_ sites: [Site], _ defaults: UserDefaults) {
         if let data = try? JSONEncoder().encode(Array(sites.prefix(limit))) { defaults.set(data, forKey: key) }

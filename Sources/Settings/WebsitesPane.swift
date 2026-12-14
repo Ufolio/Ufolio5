@@ -4,7 +4,7 @@ import SwiftUI
 /// what sites you haven't answered get. Follows the front window's profile, as Orbits do.
 struct WebsitesPane: View {
     var body: some View {
-        WebsitesSections(store: (AppDelegate.shared?.allWindows.last { !$0.isPrivate }?.space ?? .personal).permissions)
+        WebsitesSections(store: (AppDelegate.shared?.frontNormalWindow?.space ?? .personal).permissions)
     }
 }
 

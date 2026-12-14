@@ -113,8 +113,31 @@ final class Updater: ObservableObject {
 
     // MARK: Checking
 
+    /// Versions whose download failed its signature check (or wasn't Ufolio, or wasn't the version
+    /// it said). Passed over, so the newest one before it can still be installed: otherwise one bad
+    /// release stopped every update until a newer one came out. Only versions newer than this copy,
+    /// and only for a day: a broken release is often uploaded again, fixed, under the same version,
+    /// and it used to be passed over forever. Kept with when each failed (seconds since 1970).
+    private static let unverifiedKey = "updates.unverifiedAt"
+    private static let unverifiedFor: TimeInterval = 24 * 3600
+    private var unverifiedTimes: [String: Double] {
+        let all = UserDefaults.standard.dictionary(forKey: Self.unverifiedKey) as? [String: Double] ?? [:]
+        let since = Date().timeIntervalSince1970 - Self.unverifiedFor
+        return all.filter { $0.value > since && AppVersion.isNewer($0.key, than: currentVersion) }
+    }
+    private var unverified: Set<String> { Set(unverifiedTimes.keys) }
+    private func markUnverified(_ version: String) {
+        var kept = unverifiedTimes
+        kept[version] = Date().timeIntervalSince1970
+        UserDefaults.standard.set(kept, forKey: Self.unverifiedKey)
+        // The old list (by version alone, never expiring) isn't read any more.
+        UserDefaults.standard.removeObject(forKey: "updates.unverified")
+        NSLog("Ufolio: update \(version) failed its checks; it's passed over for a day")
+    }
+
+    /// `fallingBack`: a second look straight after the newest version failed its checks (once).
     @MainActor
-    func check(userInitiated: Bool) async {
+    func check(userInitiated: Bool, fallingBack: Bool = false) async {
         switch state {
         case .checking, .downloading, .ready: return
         default: break
@@ -127,12 +150,14 @@ final class Updater: ObservableObject {
             // test builds included; otherwise only the latest finished release. Either way the
             // download has to pass exactly the same signature and fingerprint checks.
             let beta = Self.channel != .stable
+            let skipped = unverified
             var found: Found?
             // GitHub's API allows 60 questions an hour per network; when it's said no, it isn't
             // asked again until it said it would answer (github.com itself answers meanwhile).
             if Date() >= apiPausedUntil || api != "https://api.github.com" {
-                var request = URLRequest(url: URL(string: beta ? "\(api)/repos/\(Signing.repo)/releases?per_page=15"
-                                                             : "\(api)/repos/\(Signing.repo)/releases/latest")!)
+                // Stable with a release passed over: the list, to find the finished one before it.
+                var request = URLRequest(url: URL(string: beta || !skipped.isEmpty ? "\(api)/repos/\(Signing.repo)/releases?per_page=15"
+                                                                               : "\(api)/repos/\(Signing.repo)/releases/latest")!)
                 request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
                 request.cachePolicy = .reloadIgnoringLocalCacheData
                 request.timeoutInterval = 20
@@ -147,14 +172,14 @@ final class Updater: ObservableObject {
                     UserDefaults.standard.set(lastChecked, forKey: "updates.lastChecked")
                     if status == 404 { state = .upToDate; return } // nothing published yet
                     guard status == 200 else { throw UpdateError("GitHub didn’t answer properly (error \(status)).") }
-                    found = try Self.fromAPI(data, beta: beta)
+                    found = try Self.fromAPI(data, beta: beta, skipping: skipped)
                     if found == nil { state = .upToDate; return }
                 }
             }
             if found == nil {
                 // Limited by the API: the same answer from github.com's own pages.
                 guard api == "https://api.github.com" else { throw UpdateError("GitHub didn’t answer properly.") }
-                guard let fallback = try await Self.fromWebsite(beta: beta) else {
+                guard let fallback = try await Self.fromWebsite(beta: beta, skipping: skipped) else {
                     throw UpdateError("GitHub is limiting update checks from your network right now. Ufolio will try again later.")
                 }
                 lastChecked = Date()
@@ -181,8 +206,18 @@ final class Updater: ObservableObject {
             releasePage = found.page
             state = .available(version: version)
 
-            if Prefs.bool(Prefs.autoInstallUpdates) || userInitiated {
+            // Only downloads by itself with both automatic settings on (changing the channel
+            // checks too, and mustn't install with automatic checks off).
+            if (Prefs.bool(Prefs.autoCheckUpdates) && Prefs.bool(Prefs.autoInstallUpdates)) || userInitiated {
                 await download()
+                // It failed its checks: look again at once for the newest one that's still fine.
+                if !fallingBack, unverified.contains(version) {
+                    let failure = state
+                    await check(userInitiated: userInitiated, fallingBack: true)
+                    // Nothing older to fall back to: still say why this one wasn't installed,
+                    // not "up to date".
+                    if state == .upToDate || state == .idle { state = failure }
+                }
             }
         } catch {
             state = userInitiated ? .failed(error.localizedDescription) : .idle
@@ -205,19 +240,24 @@ final class Updater: ObservableObject {
     private var apiPausedUntil = Date.distantPast
 
     /// From the API's answer: the newest release, with its files' addresses and fingerprint.
-    private static func fromAPI(_ data: Data, beta: Bool) throws -> Found? {
+    /// `skipping`: versions that failed their checks (see `unverified`), passed over.
+    private static func fromAPI(_ data: Data, beta: Bool, skipping: Set<String> = []) throws -> Found? {
         let decoded = try JSONSerialization.jsonObject(with: data)
+        // Only a plain version number goes into the download address (as from the website).
         func versionOf(_ release: [String: Any]) -> String? {
-            (release["tag_name"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+            guard let tag = (release["tag_name"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "vV")),
+                  isVersion(tag) else { return nil }
+            return tag
         }
-        let candidates: [[String: Any]] = beta
-            ? ((decoded as? [[String: Any]]) ?? []).filter { ($0["draft"] as? Bool) != true }
-                .filter { !isExperimental(versionOf($0) ?? "") }
-            : (decoded as? [String: Any]).map { [$0] } ?? []
-        guard let json = candidates.max(by: { a, b in
-                  guard let va = versionOf(a), let vb = versionOf(b) else { return versionOf(a) == nil }
-                  return AppVersion.isNewer(vb, than: va)
-              }),
+        // A list (betas, or stable passing over a release) or the one latest release.
+        let all: [[String: Any]] = (decoded as? [[String: Any]]) ?? (decoded as? [String: Any]).map { [$0] } ?? []
+        let candidates = all.filter { release in
+            guard let version = versionOf(release), !isExperimental(version), !skipping.contains(version),
+                  (release["draft"] as? Bool) != true else { return false }
+            // Stable never takes a pre-release from the list (/releases/latest never gives one).
+            return beta || (release["prerelease"] as? Bool) != true
+        }
+        guard let json = candidates.max(by: { a, b in AppVersion.isNewer(versionOf(b) ?? "", than: versionOf(a) ?? "") }),
               let version = versionOf(json) else { return nil }
         let assets = json["assets"] as? [[String: Any]] ?? []
         func link(_ name: String) -> (URL?, String?) {
@@ -241,7 +281,7 @@ final class Updater: ObservableObject {
     /// where /releases/latest points (or, for betas, the newest tag in the releases feed). The
     /// files' addresses follow GitHub's fixed pattern; the download still has to pass the same
     /// signature check. (No fingerprint here: the signature is what proves it genuine.)
-    private static func fromWebsite(beta: Bool) async throws -> Found? {
+    private static func fromWebsite(beta: Bool, skipping: Set<String> = []) async throws -> Found? {
         let site = "https://github.com/\(Signing.repo)"
         var version: String?
         if beta {
@@ -254,7 +294,7 @@ final class Updater: ObservableObject {
             let tags = pattern.matches(in: feed, range: NSRange(feed.startIndex..., in: feed)).compactMap {
                 Range($0.range(at: 1), in: feed).map { String(feed[$0]) }
             }
-            version = tags.filter { isVersion($0) && !isExperimental($0) }.max { AppVersion.isNewer($1, than: $0) }
+            version = tags.filter { isVersion($0) && !isExperimental($0) && !skipping.contains($0) }.max { AppVersion.isNewer($1, than: $0) }
         } else {
             var request = URLRequest(url: URL(string: "\(site)/releases/latest")!, timeoutInterval: 20)
             request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -266,8 +306,9 @@ final class Updater: ObservableObject {
                   target.path.hasPrefix("/\(Signing.repo)/releases/tag/v") else { return nil }
             version = String(target.lastPathComponent.dropFirst())
         }
-        // Only a plain version number goes into the download address.
-        guard let version, isVersion(version) else { return nil }
+        // Only a plain version number goes into the download address. Stable can't see the release
+        // before a passed-over one from here: nothing, until the API answers again.
+        guard let version, isVersion(version), !skipping.contains(version) else { return nil }
         let page = URL(string: "\(site)/releases/tag/v\(version)")
         // Its files might still be uploading: only announced once the signature is there.
         func ready(_ url: URL) async -> Bool {
@@ -355,28 +396,37 @@ final class Updater: ObservableObject {
                     }
                 }
             }
-            // The signature: made with Hush's private key, or it isn't installed. Ever.
-            guard let sigURL = signatureURL else { throw UpdateError("This update isn’t signed.") }
-            var sigRequest = URLRequest(url: sigURL)
-            sigRequest.timeoutInterval = 20
-            let (sigData, sigResponse) = try await URLSession.shared.data(for: sigRequest)
-            guard (sigResponse as? HTTPURLResponse)?.statusCode == 200, sigData.count < 1024,
-                  let sigText = String(data: sigData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  let signature = Data(base64Encoded: sigText) else { throw UpdateError("This update’s signature couldn’t be read.") }
-            let genuine = try await Task.detached(priority: .utility) {
-                let data = try Data(contentsOf: zip, options: .mappedIfSafe)
-                return Signing.isSigned(data, signature: signature)
-            }.value
-            guard genuine else { throw UpdateError("This update isn’t signed by Ufolio, so it wasn’t installed.") }
-
             // GitHub publishes a SHA-256 for every release file; refuse anything that doesn't match.
-            // (Hashed off the main thread, so the window never stalls.)
+            // (Hashed off the main thread, so the window never stalls.) Checked before the
+            // signature: a download damaged on the way is just tried again later, not passed over
+            // as if the release itself were bad.
             if let digest = latest.digest, digest.hasPrefix("sha256:") {
                 let actual = try await Task.detached(priority: .utility) {
                     let data = try Data(contentsOf: zip, options: .mappedIfSafe)
                     return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
                 }.value
                 guard actual == digest.dropFirst(7).lowercased() else { throw UpdateError("The download was damaged. Try again.") }
+            }
+            // The signature: made with Hush's private key, or it isn't installed. Ever.
+            guard let sigURL = signatureURL else { throw UpdateError("This update isn’t signed.") }
+            var sigRequest = URLRequest(url: sigURL)
+            sigRequest.timeoutInterval = 20
+            let (sigData, sigResponse) = try await URLSession.shared.data(for: sigRequest)
+            guard (sigResponse as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError("This update’s signature couldn’t be downloaded.") }
+            // Downloaded but not a signature at all: as bad as a wrong one.
+            guard sigData.count < 1024,
+                  let sigText = String(data: sigData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let signature = Data(base64Encoded: sigText) else {
+                markUnverified(version)
+                throw UpdateError("This update’s signature couldn’t be read.")
+            }
+            let genuine = try await Task.detached(priority: .utility) {
+                let data = try Data(contentsOf: zip, options: .mappedIfSafe)
+                return Signing.isSigned(data, signature: signature)
+            }.value
+            guard genuine else {
+                markUnverified(version)
+                throw UpdateError("This update isn’t signed by Ufolio, so it wasn’t installed.")
             }
 
             let unpacked = workDir.appendingPathComponent("unpacked", isDirectory: true)
@@ -387,9 +437,11 @@ final class Updater: ObservableObject {
 
             let info = NSDictionary(contentsOf: newApp.appendingPathComponent("Contents/Info.plist"))
             guard info?["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier else {
+                markUnverified(version)
                 throw UpdateError("The download isn’t Ufolio Browser.")
             }
             guard info?["CFBundleShortVersionString"] as? String == latest.version else {
+                markUnverified(version)
                 throw UpdateError("The download is the wrong version.")
             }
             // Never install a version this Mac can't open.
@@ -418,15 +470,19 @@ final class Updater: ObservableObject {
     /// Installs the downloaded version and reopens Hush.
     func restartToUpdate() {
         guard pending != nil else { return }
-        launchSwap(relaunch: true)
+        // The installer starts only once Ufolio is really quitting (installOnQuit): started
+        // here, a cancelled quit left it waiting to swap and reopen on some later quit.
+        relaunchOnQuit = true
         NSApp.terminate(nil)
-        // Still here: quitting was cancelled, so the installer stands down; offer it again.
-        if let latest { state = .available(version: latest.version) }
+        // Quitting can finish a few seconds later (clearing data on quit); still open well after
+        // that, it was cancelled: a later quit installs without reopening, as usual.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { Updater.shared.relaunchOnQuit = false }
     }
+    private var relaunchOnQuit = false
 
     private func installOnQuit() {
         guard pending != nil else { return }
-        launchSwap(relaunch: false)
+        launchSwap(relaunch: relaunchOnQuit)
     }
 
     private var currentBundle: URL { Bundle.main.bundleURL }

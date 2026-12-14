@@ -43,7 +43,6 @@ extension BrowserWindowController: NSToolbarDelegate {
         addressField.target = self
         addressField.action = #selector(addressEntered(_:))
         addressField.delegate = self
-        addressField.alignment = .center
         suggestions.onPick = { [weak self] in self?.go(to: $0) }
         suggestions.onPreload = { [weak self] url in
             guard let self else { return }
@@ -101,18 +100,14 @@ extension BrowserWindowController: NSToolbarDelegate {
                 addressField.isBezeled = false
                 addressField.drawsBackground = false
                 addressField.translatesAutoresizingMaskIntoConstraints = false
-                addressField.focusRingType = .none   // the capsule shows the focus instead, as Safari's
+                addressField.focusRingType = .none   // no ring: the caret and selection show where you are
                 addressField.capsuleDrawsFocus = true
                 let holder = NSView()
                 holder.addSubview(addressField)
-                // Focus: a soft accent ring round the whole capsule, not a box round the text.
-                let ring = FocusRing()
-                ring.translatesAutoresizingMaskIntoConstraints = false
-                holder.addSubview(ring)
-                addressField.onEditingChange = { [weak self, weak ring] editing in
-                    ring?.show(editing)
-                    self?.updateReloadButton()
-                }
+                securityIcon.removeFromSuperview()
+                holder.addSubview(securityIcon)
+                securityIcon.translatesAutoresizingMaskIntoConstraints = false
+                addressField.onEditingChange = { [weak self] _ in self?.updateReloadButton() }
                 reloadButton.removeFromSuperview()
                 reloadButton.translatesAutoresizingMaskIntoConstraints = false
                 holder.addSubview(reloadButton)
@@ -120,11 +115,12 @@ extension BrowserWindowController: NSToolbarDelegate {
                 holder.addSubview(captureCapsule)
                 let glass = NSGlassEffectView()
                 glass.contentView = holder
-                glass.cornerRadius = Design.Radius.capsule(Design.Size.addressHeight)
+                glass.cornerRadius = Design.Radius.control(Design.Size.addressHeight)
                 NSLayoutConstraint.activate([
-                    // Balanced: as much room on the left as the reload button takes on the right,
-                    // so the site's name stays centred in the capsule.
-                    addressField.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 36),
+                    securityIcon.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 14),
+                    securityIcon.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+                    securityIcon.widthAnchor.constraint(equalToConstant: 14),
+                    addressField.leadingAnchor.constraint(equalTo: securityIcon.trailingAnchor, constant: 6),
                     addressField.trailingAnchor.constraint(equalTo: captureCapsule.leadingAnchor, constant: -4),
                     captureCapsule.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -2),
                     captureCapsule.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
@@ -134,10 +130,6 @@ extension BrowserWindowController: NSToolbarDelegate {
                     reloadButton.heightAnchor.constraint(equalTo: reloadButton.widthAnchor),
                     addressField.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
                     glass.heightAnchor.constraint(equalToConstant: Design.Size.addressHeight),
-                    ring.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
-                    ring.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
-                    ring.topAnchor.constraint(equalTo: holder.topAnchor),
-                    ring.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
                 ])
                 shape = glass
             } else {
@@ -157,7 +149,6 @@ extension BrowserWindowController: NSToolbarDelegate {
                 ])
                 shape = holder
             }
-            addressField.centredWhenResting = true
             suggestions.anchor = shape
             item.view = shape
             item.label = "Address"
@@ -236,43 +227,38 @@ extension BrowserWindowController: NSToolbarDelegate {
         }
     }
 
-    /// The address field for the top of the sidebar (tabs down the side): left-aligned after a
-    /// magnifying glass, in the same glass capsule (the standard rounded field on macOS 15).
+    /// The address field for the top of the sidebar (tabs down the side): the same as the
+    /// toolbar's, padlock first, in the same glass capsule (the system's field fill on macOS 15).
     func makeSidebarAddress() -> NSView {
         addressField.removeFromSuperview()
-        addressField.centredWhenResting = false
-        addressField.translatesAutoresizingMaskIntoConstraints = false
         let glass = Self.addressCapsule()
         let holder = NSView()
-        let magnifier = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)!)
-        magnifier.symbolConfiguration = .init(pointSize: 12, weight: .medium)
-        magnifier.contentTintColor = .secondaryLabelColor
-        let ring = FocusRing()
         reloadButton.removeFromSuperview()
-        for v in [magnifier, addressField, reloadButton, ring] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; holder.addSubview(v) }
+        securityIcon.removeFromSuperview()
+        captureCapsule.removeFromSuperview()   // the camera and microphone, as in the toolbar's
+        for v in [securityIcon, addressField, captureCapsule, reloadButton] as [NSView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            holder.addSubview(v)
+        }
         // Plain text in the capsule on every macOS (15's bezel drew a second border inside it).
         addressField.isBezeled = false
         addressField.drawsBackground = false
         addressField.focusRingType = .none
         addressField.capsuleDrawsFocus = true
-        addressField.onEditingChange = { [weak self, weak ring] editing in
-            ring?.show(editing)
-            self?.updateReloadButton()
-        }
+        addressField.onEditingChange = { [weak self] _ in self?.updateReloadButton() }
         NSLayoutConstraint.activate([
-            magnifier.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: Design.Space.m),
-            magnifier.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
-            addressField.leadingAnchor.constraint(equalTo: magnifier.trailingAnchor, constant: Design.Space.xs),
-            addressField.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -2),
+            securityIcon.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 14),
+            securityIcon.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            securityIcon.widthAnchor.constraint(equalToConstant: 14),
+            addressField.leadingAnchor.constraint(equalTo: securityIcon.trailingAnchor, constant: 6),
+            addressField.trailingAnchor.constraint(equalTo: captureCapsule.leadingAnchor, constant: -4),
+            captureCapsule.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -2),
+            captureCapsule.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
             reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -Design.Space.s),
             reloadButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
             reloadButton.widthAnchor.constraint(equalToConstant: 24),
             reloadButton.heightAnchor.constraint(equalToConstant: 24),
             addressField.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
-            ring.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
-            ring.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
-            ring.topAnchor.constraint(equalTo: holder.topAnchor),
-            ring.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
         ])
         glass.setContent(holder)
         suggestions.anchor = glass
@@ -462,10 +448,10 @@ extension BrowserWindowController {
 }
 
 /// The capsule behind the sidebar's address field: Liquid Glass on macOS 26, the system's field
-/// fill on 15. Round-ended at whatever height the sidebar gives it, like the toolbar's.
+/// fill on 15. Softly rounded at whatever height the sidebar gives it, like the toolbar's.
 final class AddressCapsule: NSView {
     private var content: NSView?
-    private var radius: CGFloat { Design.Radius.capsule(bounds.height) }
+    private var radius: CGFloat { Design.Radius.control(bounds.height) }
     override func layout() {
         super.layout()
         if #available(macOS 26.0, *), let glass = subviews.first as? NSGlassEffectView { glass.cornerRadius = radius }
@@ -503,135 +489,6 @@ final class AddressCapsule: NSView {
 
 extension BrowserWindowController {
     static func addressCapsule() -> AddressCapsule { AddressCapsule() }
-}
-
-/// The ring round the address capsule while you type. As typing starts, a band of colour sweeps
-/// once round the inside of the capsule with a soft glow, the way Siri lights the edge of an
-/// iPhone, then settles into a thin, calm accent ring for as long as you type. Nothing moves
-/// after that (no cost while typing), and with Reduce Motion only the calm ring fades in.
-/// Only drawn: clicks go through it to the field underneath (it lay on top and took them, so a
-/// right-click gave the toolbar's menu instead of Cut, Copy, Paste and Paste and Go).
-final class FocusRing: NSView {
-    /// Thin, as Safari's: the old 3-point ring looked heavy round a slim capsule.
-    private static let width: CGFloat = 1.5
-    private static let sweepTime: CFTimeInterval = 1.1
-
-    private let calm = CAShapeLayer()
-    private let band = CALayer(), bandColours = CAGradientLayer(), bandMask = CAShapeLayer()
-    private let glow = CALayer(), glowBand = CALayer(), glowColours = CAGradientLayer(), glowMask = CAShapeLayer()
-
-    init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layerUsesCoreImageFilters = true   // the glow's blur
-        alphaValue = 0
-        guard let root = layer else { return }
-        calm.fillColor = nil
-        calm.lineWidth = Self.width
-        calm.opacity = 0
-        for (holder, colours, mask, width) in [(band, bandColours, bandMask, Self.width * 1.6), (glowBand, glowColours, glowMask, 12)] {
-            colours.type = .conic
-            colours.startPoint = CGPoint(x: 0.5, y: 0.5)
-            colours.endPoint = CGPoint(x: 0.5, y: 0)
-            holder.addSublayer(colours)
-            mask.fillColor = nil
-            mask.strokeColor = NSColor.black.cgColor
-            mask.lineWidth = width
-            holder.mask = mask
-        }
-        // Blurred after it's cut to the edge, so it melts inwards from the rim.
-        glow.addSublayer(glowBand)
-        glow.filters = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 5]).map { [$0] }
-        for l in [glow, band] { l.opacity = 0 }
-        root.addSublayer(glow)
-        root.addSublayer(band)
-        root.addSublayer(calm)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    /// Round-ended like the capsule it circles, at whatever height that is.
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let b = bounds
-        calm.frame = b
-        calm.path = Self.capsule(b, inset: Self.width / 2)
-        for l in [band, glow, glowBand] { l.frame = b }
-        bandMask.frame = b
-        bandMask.path = Self.capsule(b, inset: 0)
-        glowMask.frame = b
-        glowMask.path = Self.capsule(b, inset: 0)
-        // A square the width of the capsule, centred, so turning it never shows a corner.
-        let side = hypot(b.width, b.height)
-        for colours in [bandColours, glowColours] {
-            colours.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            colours.position = CGPoint(x: b.midX, y: b.midY)
-        }
-        CATransaction.commit()
-    }
-
-    private static func capsule(_ rect: CGRect, inset: CGFloat) -> CGPath {
-        let r = rect.insetBy(dx: inset, dy: inset)
-        guard r.width > 0, r.height > 0 else { return CGPath(rect: .zero, transform: nil) }
-        let radius = max(0, Design.Radius.capsule(rect.height) - inset)
-        return CGPath(roundedRect: r, cornerWidth: min(radius, r.height / 2), cornerHeight: min(radius, r.height / 2), transform: nil)
-    }
-
-    /// Siri's warm-to-cool spectrum, starting and ending on Ufolio's own accent.
-    private func colours() -> [CGColor] {
-        var list: [CGColor] = []
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            list = [Brand.focusRing, .systemTeal, .systemBlue, .systemPurple, .systemPink, .systemOrange, Brand.focusRing].map(\.cgColor)
-        }
-        return list
-    }
-
-    func show(_ shown: Bool) {
-        effectiveAppearance.performAsCurrentDrawingAppearance { calm.strokeColor = Brand.focusRing.cgColor }
-        guard shown else {
-            Motion.animate(Motion.quick) { [self] in animator().alphaValue = 0 }
-            return
-        }
-        alphaValue = 1
-        let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let calmIn = CABasicAnimation(keyPath: "opacity")
-        calmIn.fromValue = 0
-        calmIn.toValue = 1
-        calmIn.duration = reduce ? 0.15 : 0.35
-        calmIn.beginTime = reduce ? 0 : CACurrentMediaTime() + Self.sweepTime * 0.62
-        calmIn.fillMode = .backwards
-        calm.opacity = 1
-        calm.add(calmIn, forKey: "in")
-        guard !reduce else { return }
-
-        let list = colours()
-        bandColours.colors = list
-        glowColours.colors = list
-        let ease = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
-        for colours in [bandColours, glowColours] {
-            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
-            turn.fromValue = 0
-            turn.toValue = -CGFloat.pi * 1.5   // clockwise, three-quarters of the way round
-            turn.duration = Self.sweepTime
-            turn.timingFunction = ease
-            colours.add(turn, forKey: "turn")
-        }
-        // The band shows the colours, then gives way to the calm ring; the glow blooms with it.
-        func pulse(_ layer: CALayer, peak: Float) {
-            let fade = CAKeyframeAnimation(keyPath: "opacity")
-            fade.values = [0, peak, peak, 0]
-            fade.keyTimes = [0, 0.14, 0.58, 1]
-            fade.duration = Self.sweepTime
-            fade.timingFunctions = [ease, ease, ease]
-            layer.add(fade, forKey: "pulse")
-        }
-        pulse(band, peak: 1)
-        pulse(glow, peak: 0.75)
-    }
 }
 
 /// A toolbar button's pop-up. A transient pop-up closes itself as the mouse goes down outside it,

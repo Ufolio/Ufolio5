@@ -84,7 +84,6 @@ enum DefaultBrowser {
 // MARK: Appearance
 
 struct AppearancePane: View {
-    @AppStorage(Prefs.appearance) private var appearance = "automatic"
     @AppStorage(Prefs.tabLayout) private var layout = TabLayout.top.rawValue
     @AppStorage(Prefs.compactMode) private var compact = false
     @AppStorage(Prefs.showFullAddress) private var fullAddress = false
@@ -97,17 +96,6 @@ struct AppearancePane: View {
 
     var body: some View {
         SettingsPage(pane: .appearance) {
-            Section {
-                Picker("Appearance", selection: $appearance) {
-                    Text("Automatic").tag("automatic")
-                    Text("Light").tag("light")
-                    Text("Dark").tag("dark")
-                }
-            } footer: {
-                Text(appearance == "automatic" ? "Ufolio follows your Mac. Websites with a light and a dark look follow too."
-                     : "Websites with a light and a dark look follow Ufolio. Private windows are always dark.")
-                    .foregroundStyle(.secondary)
-            }
             Section("Tab layout") {
                 HStack(spacing: 18) {
                     ForEach(LayoutChoice.allCases, id: \.self) { option in
@@ -143,7 +131,6 @@ struct AppearancePane: View {
     }
 }
 
-/// A small picture of each layout, as Safari's Tab layout choice.
 /// Settings › Appearance › Tab layout: tabs along the top, the same with the chrome tucked away
 /// (Compact Mode), or down the side.
 private enum LayoutChoice: CaseIterable {
@@ -233,7 +220,7 @@ struct TabsPane: View {
 
     var body: some View {
         SettingsPage(pane: .tabs) {
-            OrbitsSection(space: AppDelegate.shared?.allWindows.last { !$0.isPrivate }?.space ?? .personal)
+            OrbitsSection(space: AppDelegate.shared?.frontNormalWindow?.space ?? .personal)
             Section {
                 Picker("Open pages in tabs instead of windows", selection: $pagesInTabs) {
                     Text("Never").tag("never")
@@ -561,7 +548,7 @@ struct PrivacyPane: View {
             }
         }
         // The profile you're browsing in, as Websites and Orbits use: each keeps its own data.
-        .sheet(isPresented: $showData) { WebsiteDataSheet(space: AppDelegate.shared?.allWindows.last { !$0.isPrivate }?.space ?? .personal) }
+        .sheet(isPresented: $showData) { WebsiteDataSheet(space: AppDelegate.shared?.frontNormalWindow?.space ?? .personal) }
     }
 }
 

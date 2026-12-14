@@ -111,6 +111,9 @@ final class LibraryModel: ObservableObject {
         var id: String { title }
         var title: String
         var entries: [HistoryEntry]
+        /// The same pages by site, grouped with the sort (off the main thread), not each time
+        /// the list redraws.
+        var sites: [HistoryGroup]
     }
 
     /// History's Clear sheet (also opened by History › Clear History…).
@@ -209,7 +212,7 @@ final class LibraryModel: ObservableObject {
             let day = calendar.startOfDay(for: entry.lastVisit)
             if grouped.last?.0 == day { grouped[grouped.count - 1].1.append(entry) } else { grouped.append((day, [entry])) }
         }
-        return grouped.map { Day(title: dayTitle($0.0), entries: $0.1) }
+        return grouped.map { Day(title: dayTitle($0.0), entries: $0.1, sites: HistoryGroup.bySite($0.1)) }
     }
 
     nonisolated private static func glance(of entries: some Sequence<HistoryEntry>) -> Glance {
@@ -327,6 +330,7 @@ struct LibraryRoot: View {
         .alert("New Folder", isPresented: $newFolder) {
             TextField("Name", text: $folderName)
             Button("Create") { model.changeBookmarks("New Folder", undo: undo) { model.bookmarkStore.addFolder(folderName) } }
+                .disabled(!canName(folderName, except: nil))
             Button("Cancel", role: .cancel) {}
         }
         .alert("Rename Folder", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -337,8 +341,17 @@ struct LibraryRoot: View {
                 model.changeBookmarks("Rename Folder", undo: undo) { model.bookmarkStore.renameFolder(old, to: new) }
                 if model.place == .folder(old), !new.isEmpty { model.place = .folder(new) }
             }
+            .disabled(!canName(folderName, except: renaming))
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    /// A folder can't be named for Favourites (it would vanish into them) or, when new, for one
+    /// that's there already. Renaming onto another folder's name merges the two, as Safari's does.
+    private func canName(_ name: String, except old: String?) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !name.isEmpty && name != old && !BookmarkStore.isFavouritesFolder(name)
+            && !(old == nil && model.folders.contains(name))
     }
 
     private var sidebar: some View {
@@ -350,6 +363,12 @@ struct LibraryRoot: View {
             List(selection: Binding(get: { model.place }, set: { if let p = $0 { model.place = p } })) {
                 Section {
                     placeRow(.favourites)
+                        .dropDestination(for: String.self) { ids, _ in
+                            model.changeBookmarks("Move Bookmarks", undo: undo) {
+                                model.bookmarkStore.move(Set(ids.compactMap(UUID.init(uuidString:))), toFolder: nil)
+                            }
+                            return true
+                        }
                     ForEach(model.folders.filter { !BookmarkStore.isFavouritesFolder($0) }, id: \.self) { folder in
                         placeRow(.folder(folder))
                             .contextMenu {
@@ -586,6 +605,14 @@ private struct BookmarkList: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Bookmarks dragged in from another folder (or from the sidebar's) move here.
+        .dropDestination(for: String.self) { ids, _ in
+            guard model.search.isEmpty else { return false }
+            let moving = Set(ids.compactMap(UUID.init(uuidString:))).subtracting(model.bookmarks.map(\.id))
+            guard !moving.isEmpty else { return false }
+            model.changeBookmarks("Move Bookmarks", undo: undo) { model.bookmarkStore.move(moving, toFolder: model.currentFolder) }
+            return true
+        }
         .libraryBar {
             LibraryHeader(title: model.search.isEmpty ? model.place.title : "Search Results",
                           subtitle: count(model.bookmarks.count, "bookmark", "bookmarks"),
@@ -948,7 +975,7 @@ private struct HistoryList: View {
                     ForEach(model.days) { day in
                         Section(day.title) {
                             if bySite {
-                                ForEach(HistoryGroup.bySite(day.entries)) { group in
+                                ForEach(day.sites) { group in
                                     DisclosureGroup {
                                         ForEach(group.entries) { pageRow($0) }
                                     } label: {
@@ -1068,7 +1095,10 @@ private struct HistoryList: View {
         model.removeHistory(ids, name: ids.count == 1 ? "Delete Page" : "Delete Pages", undo: undo)
     }
 
-    private func urls(_ ids: Set<String>) -> [URL] { ids.compactMap { model.historyStore.entries[$0]?.url } }
+    /// Newest first, as listed (a Set has no order: several pages opened in tabs every which way).
+    private func urls(_ ids: Set<String>) -> [URL] {
+        ids.compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }.map(\.url)
+    }
 }
 
 /// History at a glance, above the days: your week, its busiest sites, and what Force Field kept
@@ -1279,6 +1309,7 @@ private struct PreviewWebView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        ContentBlocker.shared.attach(config.userContentController)   // Force Field, as in a tab
         let view = WKWebView(frame: .zero, configuration: config)
         view.load(URLRequest(url: url))
         return view

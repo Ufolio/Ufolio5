@@ -61,6 +61,11 @@ struct InstalledExtension: Codable, Identifiable, Equatable {
     var version: String
     var enabled = true
     var source: String?     // the Chrome Web Store page, or "safari:<path to the .appex>"
+    /// What you agreed to when you added it (WebKit's permission names and match patterns). Only
+    /// these are granted when it loads, so an update can't quietly take more. nil: added before
+    /// this was kept; filled in with what it asks for the first time it loads.
+    var grantedPermissions: [String]?
+    var grantedMatchPatterns: [String]?
 
     var isSafari: Bool { source?.hasPrefix("safari:") == true }
     var safariBundleURL: URL? { isSafari ? URL(fileURLWithPath: String(source!.dropFirst(7))) : nil }
@@ -164,6 +169,9 @@ final class ExtensionStore: ObservableObject {
             var record = InstalledExtension(id: "safari-" + info.bundleID, name: name,
                                             version: ext.displayVersion ?? ext.version ?? "",
                                             source: "safari:" + info.appexURL.path)
+            // What you just agreed to (confirmInstall showed it).
+            record.grantedPermissions = ext.requestedPermissions.map(\.rawValue).sorted()
+            record.grantedMatchPatterns = ext.allRequestedMatchPatterns.map(\.string).sorted()
             // Added again: it keeps its place and its on/off choice (as other extensions do), rather
             // than coming back switched on, at the end.
             if let previous = installed.firstIndex(where: { $0.id == record.id }) {
@@ -222,6 +230,9 @@ final class ExtensionStore: ObservableObject {
             }
             var record = InstalledExtension(id: id, name: name, version: ext.displayVersion ?? ext.version ?? "",
                                             source: source)
+            // What you just agreed to (confirmInstall showed it).
+            record.grantedPermissions = ext.requestedPermissions.map(\.rawValue).sorted()
+            record.grantedMatchPatterns = ext.allRequestedMatchPatterns.map(\.string).sorted()
             // An update keeps your choices: switched off stays off, and it keeps its place (the
             // first three are the toolbar's). It used to come back switched on, at the end.
             let previous = installed.firstIndex { $0.id == id }
@@ -303,6 +314,28 @@ final class ExtensionStore: ObservableObject {
     }
 
     // MARK: Managing
+
+    /// The access you agreed to for an installed extension. One added before this was kept gets
+    /// what it asks for now (`requested`), recorded once, as it was granted until now.
+    @MainActor
+    func grantedAccess(for id: String, requested: (permissions: [String], patterns: [String])) -> (permissions: Set<String>, patterns: Set<String>) {
+        guard let i = installed.firstIndex(where: { $0.id == id }) else { return ([], []) }
+        if installed[i].grantedPermissions == nil || installed[i].grantedMatchPatterns == nil {
+            installed[i].grantedPermissions = installed[i].grantedPermissions ?? requested.permissions.sorted()
+            installed[i].grantedMatchPatterns = installed[i].grantedMatchPatterns ?? requested.patterns.sorted()
+            save()
+        }
+        return (Set(installed[i].grantedPermissions ?? []), Set(installed[i].grantedMatchPatterns ?? []))
+    }
+
+    /// More access you agreed to later (asked when an update wanted more).
+    @MainActor
+    func addGrantedAccess(for id: String, permissions: [String], patterns: [String]) {
+        guard let i = installed.firstIndex(where: { $0.id == id }) else { return }
+        installed[i].grantedPermissions = Array(Set(installed[i].grantedPermissions ?? []).union(permissions)).sorted()
+        installed[i].grantedMatchPatterns = Array(Set(installed[i].grantedMatchPatterns ?? []).union(patterns)).sorted()
+        save()
+    }
 
     @MainActor
     func setEnabled(_ ext: InstalledExtension, _ enabled: Bool) {

@@ -131,18 +131,18 @@ private struct LibrarySwitch: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {
                     if selected {
-                        Capsule().fill(Color.primary.opacity(0.12)).matchedGeometryEffect(id: "pill", in: pill)
+                        RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
+                            .fill(Color.primary.opacity(0.12)).matchedGeometryEffect(id: "pill", in: pill)
                     }
                 }
-                .contentShape(Capsule())
+                .contentShape(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous))
         }
         .buttonStyle(.pop)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-/// Search for bookmarks and history: a capsule like the address field, with its focus ring and
-/// a clear button (the sidebar's and the History & Bookmarks window's).
+/// Search for bookmarks and history: frosted like the address field, with a clear button (the sidebar's and the History & Bookmarks window's).
 struct LibrarySearchField: View {
     @Binding var text: String
     let prompt: String
@@ -170,20 +170,18 @@ struct LibrarySearchField: View {
         .padding(.horizontal, 12)
         .frame(height: 32)
         .modifier(AddressMaterial())
-        .overlay(Capsule().strokeBorder(Color(nsColor: Brand.focusRing), lineWidth: 3).opacity(focused.wrappedValue ? 1 : 0))
-        .animation(Motion.hover, value: focused.wrappedValue)
-        .contentShape(Capsule())
+        .contentShape(ControlShape(height: 32))
         .onTapGesture { focused.wrappedValue = true }
     }
 }
 
-/// The address field's capsule: Liquid Glass on macOS 26, a soft fill before it (AddressCapsule).
+/// The address field's glass: Liquid Glass on macOS 26, a soft fill before it (AddressCapsule).
 private struct AddressMaterial: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: Capsule())
+            content.glassEffect(.regular, in: ControlShape(height: 32))
         } else {
-            content.background(Capsule().fill(Color(nsColor: NSColor.quaternaryLabelColor.withAlphaComponent(0.12))))
+            content.background(ControlShape(height: 32).fill(Color(nsColor: NSColor.quaternaryLabelColor.withAlphaComponent(0.12))))
         }
     }
 }

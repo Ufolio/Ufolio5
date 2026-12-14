@@ -51,21 +51,52 @@ enum PasswordVault {
         }
         return out.count > 45 ? String(out.prefix(45)) + "…" : out
     }
-    /// The site a login belongs to: a website by its name (any port, https only); a server on
-    /// this Mac by its port too, so one local app's password never goes to another. Nil: never.
+    /// The site a login belongs to: a website by its name (https only), plus its port when it isn't
+    /// the usual 443, so a login for example.com never fills on another server at example.com:8443.
+    /// Logins saved without a port are the 443 ones, as before. A server on this Mac always by its
+    /// port too, so one local app's password never goes to another. Nil: never.
     static func site(host: String, port: Int, secure: Bool) -> String? {
         let name = ContentBlocker.normalize(host)
         guard !name.isEmpty else { return nil }
-        guard ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased()) else { return secure ? name : nil }
+        guard ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased()) else {
+            guard secure else { return nil }
+            return withPort(name, port)
+        }
         return "\(name):\(port > 0 ? port : (secure ? 443 : 80))"
     }
+    /// A website's name with any port other than https's own (0: none given).
+    private static func withPort(_ name: String, _ port: Int) -> String {
+        guard port > 0, port != 443 else { return name }
+        // An IPv6 address is bracketed, or its port would read as part of it.
+        return name.contains(":") && !name.hasPrefix("[") ? "[\(name)]:\(port)" : "\(name):\(port)"
+    }
+    /// The same website without its port ("example.com:8443" → "example.com"); nil when it has
+    /// none, or is a server on this Mac (always kept by its port).
+    static func withoutPort(_ site: String) -> String? {
+        let name: Substring
+        if site.hasPrefix("["), let close = site.firstIndex(of: "]") {   // [IPv6]:port
+            guard site[site.index(after: close)...].hasPrefix(":") else { return nil }
+            name = site[site.index(after: site.startIndex)..<close]
+        } else {
+            guard let colon = site.lastIndex(of: ":"), site.filter({ $0 == ":" }).count == 1 else { return nil }
+            name = site[..<colon]
+        }
+        guard !name.isEmpty, !["localhost", "127.0.0.1", "::1"].contains(name.lowercased()) else { return nil }
+        return String(name)
+    }
+
     /// Saved logins: the vault's, plus any older ones still in the keychain (which move into the
     /// vault the first time they're used, so macOS asks once per password, and only when needed).
+    /// For you to pick from only, never to fill by itself: a site on a port of its own
+    /// (example.com:8443) also lists the site's logins with no port, as logins saved before
+    /// ports counted were kept without one.
     static func logins(for host: String? = nil) -> [SavedLogin] {
+        let hosts = host.map { [$0] + (withoutPort($0).map { [$0] } ?? []) }
         let own = Vault.read().logins
-            .filter { host == nil || $0.host == host }
+            .filter { hosts == nil || hosts!.contains($0.host) }
             .map { SavedLogin(host: $0.host, account: $0.account, modified: $0.modified) }
-        return (own + Vault.keychainLogins(for: host)).sorted { ($0.host, $0.account) < ($1.host, $1.account) }
+        let older = hosts.map { $0.flatMap { Vault.keychainLogins(for: $0) } } ?? Vault.keychainLogins(for: nil)
+        return (own + older).sorted { ($0.host, $0.account) < ($1.host, $1.account) }
     }
 
     static func password(for login: SavedLogin) -> String? {
@@ -125,7 +156,8 @@ enum PasswordVault {
         if ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased()) {
             return site(host: host, port: parts.port ?? 0, secure: parts.scheme?.lowercased() != "http")
         }
-        return host.lowercased().strippingWWW
+        // A website on a port of its own keeps it, as AutoFill matches it ("example.com:8443").
+        return withPort(host.lowercased().strippingWWW, parts.port ?? 0)
     }
 
     // Sites the user said never to save passwords for.

@@ -39,6 +39,10 @@ struct SavedSession: Codable, Equatable {
 
     static func load(from file: URL = file) -> SavedSession? { AppPaths.load(SavedSession.self, from: file) }
 
+    /// As `load`, but tells a missing file from one that's there and couldn't be opened, which
+    /// must not be saved over.
+    static func read(from file: URL = file) -> AppPaths.Saved<SavedSession> { AppPaths.read(SavedSession.self, from: file) }
+
     /// Written in the background, one save after another; `waiting` (when quitting) finishes it
     /// before returning.
     func save(to file: URL = Self.file, waiting: Bool = false) {

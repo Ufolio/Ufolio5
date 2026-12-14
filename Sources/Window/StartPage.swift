@@ -55,11 +55,23 @@ final class StartPageModel: ObservableObject {
         report = PrivacyLog.shared.report()
         otherMacs = space.isPersonal ? UfolioSync.shared.devices.filter { !$0.isThisMac && !$0.tabs.isEmpty } : []   // Sync is Personal's
         for site in favourites + frequent {
-            TileIcons.shared.load(site.url) { [weak self] in self?.icons += 1 }
+            TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() }
         }
     }
 
-    func bumpIcons() { icons += 1 }
+    /// Icons arriving together redraw the page once, not once each.
+    func bumpIcons() {
+        guard !iconsQueued else { return }
+        iconsQueued = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.iconsQueued = false
+                self.icons += 1
+            }
+        }
+    }
+    private var iconsQueued = false
 
     func remove(_ site: Site) {
         if let bookmark = site.bookmark { space.bookmarks.remove(bookmark) } else {
@@ -74,57 +86,92 @@ final class StartPageModel: ObservableObject {
 struct StartPageView: View {
     @ObservedObject var model: StartPageModel
     @ObservedObject var closed: RecentlyClosed
-    /// The suggestions grid's width, so it shows whole rows only.
-    @State private var suggestionWidth: CGFloat = 0
+    /// The page has risen in: kept here, so it doesn't rise again as the arrangement changes.
+    @State private var arrived = false
 
+    /// The whole page on one screen, never a scroll: the fullest arrangement that fits the
+    /// window, letting go of the least needed first (your other Macs, then a second row of
+    /// Favourites, then Suggestions, then Recently Closed), centred in the window.
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                header.riseIn(0)
-                if !closed.tabs.isEmpty {
-                    RecentlyClosedSection(tabs: Array(closed.tabs.prefix(6)), model: model).riseIn(1)
-                }
-                StartSection(title: "Favourites") {
-                    if model.favourites.isEmpty {
-                        Text("Press ⌘D on a page to add it here.").foregroundStyle(.secondary)
-                    } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 104), spacing: 14, alignment: .top)],
-                                  alignment: .leading, spacing: 20) {
-                            ForEach(model.favourites.prefix(16)) { site in SiteTile(site: site, model: model) }
-                        }
-                    }
-                }
-                .riseIn(2)
-                if !model.frequent.isEmpty {
-                    StartSection(title: "Suggestions") {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 158, maximum: 190), spacing: 16)],
-                                  alignment: .leading, spacing: 16) {
-                            ForEach(model.frequent.prefix(wholeRows(of: model.frequent.count))) { site in
-                                SuggestionCard(site: site, model: model)
-                            }
-                        }
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { suggestionWidth = $0 }
-                    }
-                    .riseIn(3)
-                }
-                ForEach(model.otherMacs) { mac in
-                    StartSection(title: mac.name) { OtherMacTabs(device: mac, model: model) }
-                }
+        GeometryReader { geo in
+            let width = min(940, max(0, geo.size.width - 96))
+            ViewThatFits(in: .vertical) {
+                page(width, favouriteRows: 2, suggestions: true, macs: true, recent: true)
+                page(width, favouriteRows: 2, suggestions: true, macs: false, recent: true)
+                page(width, favouriteRows: 1, suggestions: true, macs: false, recent: true)
+                page(width, favouriteRows: 1, suggestions: false, macs: false, recent: true)
+                page(width, favouriteRows: 1, suggestions: false, macs: false, recent: false)
+                // A window too short even for that: it scrolls rather than being cut off.
+                ScrollView { page(width, favouriteRows: 1, suggestions: false, macs: false, recent: false).padding(.vertical, 24) }
+                    .scrollIndicators(.automatic)
             }
-            .frame(maxWidth: 940, alignment: .leading)
-            .padding(.horizontal, 48)
-            .padding(.top, 30)
-            .padding(.bottom, 40)
-            .frame(maxWidth: .infinity)
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .scrollIndicators(.automatic)
-        // Frosted glass, the desktop showing softly through, as the rest of the window; on World
-        // UFO Day, a night sky.
+        .onAppear { arrived = true }
+        // Frosted glass in Ufolio's violet, the desktop showing softly through it, as the setup
+        // guide (whatever the wallpaper's colour); on World UFO Day, a night sky.
         .background {
-            if ufoDay { UFODaySky(still: still).ignoresSafeArea() } else { Frost(material: .underWindowBackground).ignoresSafeArea() }
+            if ufoDay {
+                UFODaySky(still: still).ignoresSafeArea()
+            } else {
+                Frost(material: .underWindowBackground).ignoresSafeArea()
+                    .overlay(GuideNebula(solid: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency))
+            }
         }
         .modifier(NightSky(on: ufoDay))
         .animation(Motion.smooth, value: closed.tabs.count)
+    }
+
+    /// Favourites: as many tiles as fit across, in one or two rows.
+    private static let tile: CGFloat = 92, tileGap: CGFloat = 14
+    /// Suggestions: as many cards as fit across, one row.
+    private static let card: CGFloat = 158, cardGap: CGFloat = 16
+
+    private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, macs: Bool, recent: Bool) -> some View {
+        let tiles = max(1, Int((width + Self.tileGap) / (Self.tile + Self.tileGap)))
+        let cards = max(1, Int((width + Self.cardGap) / (Self.card + Self.cardGap)))
+        // The page is as wide as what it shows, centred in the window (as Safari's), so the
+        // header, the headings and the tiles all line up, however few Favourites there are.
+        let across = min(tiles, max(1, model.favourites.count))
+        let shownCards = suggestions ? min(cards, model.frequent.count) : 0
+        let column = min(width, max(Self.span(across, Self.tile, Self.tileGap), Self.span(shownCards, Self.card, Self.cardGap), 440))
+        return VStack(alignment: .leading, spacing: 26) {
+            header.riseIn(0, arrived)
+            if recent, !closed.tabs.isEmpty {
+                RecentlyClosedSection(tabs: Array(closed.tabs.prefix(3)), model: model).riseIn(1, arrived)
+            }
+            StartSection(title: "Favourites") {
+                if model.favourites.isEmpty {
+                    Text("Press ⌘D on a page to add it here.").foregroundStyle(.secondary)
+                } else {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.tileGap, alignment: .top), count: across),
+                              alignment: .leading, spacing: 16) {
+                        ForEach(model.favourites.prefix(across * favouriteRows)) { site in SiteTile(site: site, model: model) }
+                    }
+                }
+            }
+            .riseIn(2, arrived)
+            if suggestions, !model.frequent.isEmpty {
+                StartSection(title: "Suggestions") {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.cardGap), count: max(1, shownCards)), alignment: .leading) {
+                        ForEach(model.frequent.prefix(shownCards)) { site in SuggestionCard(site: site, model: model) }
+                    }
+                }
+                .riseIn(3, arrived)
+            }
+            if macs {
+                ForEach(model.otherMacs) { mac in
+                    StartSection(title: mac.name) { OtherMacTabs(device: mac, model: model, limit: 3) }
+                }
+            }
+        }
+        .frame(width: column, alignment: .leading)
+        .padding(.vertical, 24)
+    }
+
+    /// The width of `count` items side by side.
+    private static func span(_ count: Int, _ item: CGFloat, _ gap: CGFloat) -> CGFloat {
+        count > 0 ? CGFloat(count) * item + CGFloat(count - 1) * gap : 0
     }
 
     private var still: Bool { Motion.reduced }
@@ -133,9 +180,9 @@ struct StartPageView: View {
 
     /// The logo, the wordmark, then the greeting with how many ads Ufolio has blocked so far.
     private var header: some View {
-        VStack(spacing: 8) {
-            HushLogoTile(size: 54).padding(.bottom, 4)
-            AlienTitle(size: 50)
+        VStack(spacing: 6) {
+            HushLogoTile(size: 44).padding(.bottom, 2)
+            AlienTitle(size: 40)
             HStack(spacing: 8) {
                 Text(greeting)
                 Text("·").foregroundStyle(.tertiary)
@@ -155,13 +202,6 @@ struct StartPageView: View {
         case 12..<18: "Good afternoon"
         default: "Good evening"
         }
-    }
-
-    /// How many cards fill whole rows (six in rows of five left one card alone).
-    private func wholeRows(of count: Int) -> Int {
-        guard suggestionWidth > 0 else { return count }
-        let columns = max(1, Int((suggestionWidth + 16) / (158 + 16)))
-        return count > columns ? count / columns * columns : count
     }
 }
 
@@ -239,7 +279,7 @@ private struct ClosedTabPill: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
-            .frame(height: 40)
+            .frame(height: 36)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(hovering ? 0.14 : 0.08)))
             .contentShape(Rectangle())
         }
@@ -307,7 +347,7 @@ private struct SuggestionCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.2), radius: 6, y: 3)
                 .frame(maxWidth: .infinity)
-                .frame(height: 104)
+                .frame(height: 84)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(site.title).font(.body.weight(.semibold)).lineLimit(1)
                     Text(TileIcons.host(site.url)).font(.subheadline).opacity(0.75).lineLimit(1)
@@ -315,8 +355,8 @@ private struct SuggestionCard: View {
                     if let date = site.lastVisit { Text(Self.when(date)).font(.subheadline).opacity(0.7) }
                 }
                 .padding(.horizontal, 14)
-                .padding(.bottom, 13)
-                .frame(height: 92, alignment: .top)
+                .padding(.bottom, 12)
+                .frame(height: 80, alignment: .top)
             }
             .foregroundStyle(.white)
             .background(
@@ -363,34 +403,34 @@ private struct SuggestionCard: View {
 
 // MARK: Arriving
 
+/// Each part rises in, one after another, the first time the page shows.
 private struct RiseIn: ViewModifier {
     let order: Int
-    @State private var shown = false
+    let arrived: Bool
 
     func body(content: Content) -> some View {
-        let still = Motion.reduced
+        let shown = arrived || Motion.reduced
         content
-            .opacity(shown || still ? 1 : 0)
-            .offset(y: shown || still ? 0 : 14)
-            .onAppear {
-                guard !still else { return }
-                withAnimation(.smooth(duration: 0.5).delay(0.04 + Double(order) * 0.05)) { shown = true }
-            }
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : 14)
+            .animation(Motion.reduced ? nil : .smooth(duration: 0.5).delay(0.04 + Double(order) * 0.05), value: arrived)
     }
 }
 
 private extension View {
-    func riseIn(_ order: Int) -> some View { modifier(RiseIn(order: order)) }
+    func riseIn(_ order: Int, _ arrived: Bool) -> some View { modifier(RiseIn(order: order, arrived: arrived)) }
 }
 
 /// The tabs open on another of your Macs (Sync).
 private struct OtherMacTabs: View {
     let device: UfolioSync.Device
     @ObservedObject var model: StartPageModel
+    /// The most tabs shown, so the page fits on one screen.
+    let limit: Int
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(Array(device.tabs.prefix(10).enumerated()), id: \.offset) { index, tab in
+            ForEach(Array(device.tabs.prefix(limit).enumerated()), id: \.offset) { index, tab in
                 if index > 0 { Divider().padding(.leading, 40) }
                 Button { model.onOpen(tab.url, NSEvent.modifierFlags.contains(.command)) } label: {
                     HStack(spacing: 10) {

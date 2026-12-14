@@ -301,13 +301,13 @@ private struct NoticeButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(prominent ? .semibold : .regular))
-            .foregroundStyle(prominent ? Color(nsColor: Brand.onAccent) : Color.primary)
+            .foregroundStyle(Color.primary)
             .lineLimit(1)
             .frame(maxWidth: .infinity)
             .frame(height: 32)
-            .background(Capsule().fill(prominent ? AnyShapeStyle(Color(nsColor: Brand.accent).opacity(hovering ? 0.88 : 1))
-                                                 : AnyShapeStyle(Color(nsColor: hovering ? .systemFill : .secondarySystemFill))))
-            .contentShape(Capsule())
+            .background(ControlShape(height: 32).fill(Color(nsColor: prominent ? (hovering ? .tertiaryLabelColor : .quaternaryLabelColor)
+                                                                                : (hovering ? .systemFill : .secondarySystemFill))))
+            .contentShape(ControlShape(height: 32))
             .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.96 : 1)
             .animation(Motion.hover, value: configuration.isPressed)
             .animation(Motion.hover, value: hovering)

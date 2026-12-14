@@ -161,7 +161,8 @@ final class TabList {
     func ensurePinned(_ orbit: Orbit, now: Date) -> [TabID] {
         let pages = Set(orbit.pinned.map(\.id))
         let gone = { (tab: TabState) in tab.orbit == orbit.id && tab.pinnedPage.map { !pages.contains($0) } == true }
-        tabs.removeAll { gone($0) && $0.lastSelected == .distantPast && $0.id != selectedID }
+        // Never one in the split, even if it was never selected: it may be on screen beside it.
+        tabs.removeAll { gone($0) && $0.lastSelected == .distantPast && $0.id != selectedID && split?.contains($0.id) != true }
         if let split, index(of: split.left) == nil || index(of: split.right) == nil { self.split = nil }
         for i in tabs.indices where gone(tabs[i]) { tabs[i].pinnedPage = nil }
         let have = Set(tabs.compactMap(\.pinnedPage))
@@ -218,6 +219,7 @@ final class TabList {
         if let old = shownSplit, let replaced = old.partner(of: selected), replaced != other { update(replaced) { $0.lastSelected = now } }
         split = SplitPair(left: selected, right: other)
         tabs[i].isSuspended = false   // it's on screen: the window wakes it
+        tabs[i].lastSelected = now   // and it's been seen: a pinned tab never selected isn't "never opened"
         return true
     }
 

@@ -17,8 +17,6 @@ enum Brand {
         let luminance = 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
         return luminance > 0.4 ? NSColor(white: 0.08, alpha: 1) : .white
     }
-    /// The address capsule's focus ring: the accent at the strength macOS draws its own.
-    static var focusRing: NSColor { Prefs.bool(Prefs.useMacAccent) ? .keyboardFocusIndicatorColor : alienGreen.withAlphaComponent(0.6) }
 }
 
 /// The accent for a SwiftUI surface, following the setting as it changes.
