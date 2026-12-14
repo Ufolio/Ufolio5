@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.0.0-beta.4
+
+- APPEARANCE: Ufolio follows your Mac's Light or Dark setting
+- DESIGN: buttons and choices are frosted glass with softer corners, no more green
+- SETUP GUIDE: redesigned, with the browser frosted behind it
+- SPLIT VIEW: a new tab on each side gets its own start page
+- DOWNLOADS: a site asks before it downloads anything
+- Bug fixes and performance improvements
+
 ## 5.0.0-beta.3
 
 - ADDRESS BAR: one click selects the whole address, and a glow sweeps round it as you start typing
