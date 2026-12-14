@@ -25,9 +25,9 @@ concurrency:
 
 jobs:
   test-and-publish:
-    # GitHub's Intel Macs, as for releases: its Apple Silicon ones were too busy to pick the job up
-    # (the first run waited 15 minutes and was dropped).
-    runs-on: macos-15-intel
+    # GitHub's Apple Silicon Macs, as for releases (its Intel ones left Beta 5's run waiting until it
+    # was dropped).
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4

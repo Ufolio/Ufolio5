@@ -18,9 +18,10 @@ permissions:
 
 jobs:
   release:
-    # GitHub's Intel Macs: usually far less busy than its Apple Silicon ones, which often left
-    # releases waiting until they were cancelled. The app is built for both kinds of Mac either way.
-    runs-on: macos-15-intel
+    # GitHub's Apple Silicon Macs. Its Intel ones left Beta 5 waiting until it was
+    # cancelled, three times; the Apple Silicon ones have done the same before. If a run is dropped,
+    # run it again (or switch back). The app is built for both kinds of Mac either way.
+    runs-on: macos-15
     # The most the build itself may take once a Mac picks it up.
     timeout-minutes: 90
     steps:
