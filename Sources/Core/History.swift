@@ -75,7 +75,9 @@ final class HistoryStore: ObservableObject {
     static let shared = HistoryStore(file: AppPaths.support.appendingPathComponent("history.json"))
     static let maxEntries = 10_000
 
-    @Published private(set) var entries: [String: HistoryEntry] = [:]
+    @Published private(set) var entries: [String: HistoryEntry] = [:] { didSet { changeCount &+= 1 } }
+    /// Goes up with every change to `entries`: Sync compares this instead of all of history.
+    private(set) var changeCount = 0
     /// Whether history has been read from disk yet (nothing is written over it before then).
     private(set) var isLoaded = false
     private let file: URL?
@@ -256,6 +258,11 @@ final class HistoryStore: ObservableObject {
         scheduleSave()
     }
 
+    /// The `maxEntries` pages worth keeping, best first.
+    private static func best(_ list: [HistoryEntry], now: Date) -> [HistoryEntry] {
+        list.map { (entry: $0, score: $0.score(at: now)) }.sorted { $0.score > $1.score }.prefix(maxEntries).map(\.entry)
+    }
+
     private func scheduleSave() {
         saveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.save() }
@@ -269,15 +276,18 @@ final class HistoryStore: ObservableObject {
         saveWork?.cancel()
         guard let file, !unreadable else { return }
         guard isLoaded else { if !waiting { scheduleSave() }; return }
-        var list = Array(entries.values)
-        if list.count > Self.maxEntries {
-            list = list.map { (entry: $0, score: $0.score) }.sorted { $0.score > $1.score }.prefix(Self.maxEntries).map(\.entry)
-            if entries.count > Self.maxEntries + Self.maxEntries / 10 {
-                entries = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            }
+        let now = Date()
+        // Well over the limit (rare: once per thousand or so new pages): trimmed here too.
+        if entries.count > Self.maxEntries + Self.maxEntries / 10 {
+            entries = Dictionary(Self.best(Array(entries.values), now: now).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         }
-        let snapshot = list
-        let write = { if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: file, options: .atomic) } }
+        // Just over it: the same trim for the file, sorted on the save queue rather than on the
+        // main thread (it used to sort all 10,000 pages on every save).
+        let all = Array(entries.values)
+        let write = {
+            let snapshot = all.count > Self.maxEntries ? Self.best(all, now: now) : all
+            if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: file, options: .atomic) }
+        }
         if waiting { saveQueue.sync(execute: write) } else { saveQueue.async(execute: write) }
     }
 }

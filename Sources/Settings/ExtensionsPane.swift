@@ -32,7 +32,11 @@ struct ExtensionsPane: View {
                     }
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    .contextMenu { Button("Remove “\(ext.name)”", role: .destructive) { store.remove(ext) } }
+                    // Not while an install is running: it reads this list after its awaits.
+                    .disabled(store.isWorking)
+                    .contextMenu {
+                        Button("Remove “\(ext.name)”", role: .destructive) { store.remove(ext) }.disabled(store.isWorking)
+                    }
                 }
                 HStack {
                     Button("Add from Chrome Web Store…") { askingLink = true }

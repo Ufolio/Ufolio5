@@ -67,6 +67,12 @@ final class UfolioSync: ObservableObject {
     }()
 
     private var mine = SyncFile()
+    /// sync-state.json is read off the main thread, the first time a round needs it (it used to be
+    /// decoded at launch, before the first window). No round touches `mine` before then.
+    private var mineLoaded = false
+    private var mineLoad: Task<Void, Never>?
+    /// When history first changed here since the last merge: history alone waits 5 minutes.
+    private var historyChangedAt: Date?
     private var mineFile: URL { AppPaths.support.appendingPathComponent("sync-state.json") }
     private var others: [String: (date: Date, file: SyncFile)] = [:]
     private var lastWritten: Data?
@@ -92,7 +98,6 @@ final class UfolioSync: ObservableObject {
     }
 
     private init() {
-        mine = AppPaths.load(SyncFile.self, from: mineFile, decoder: SyncEngine.decoder)?.repairingDates() ?? SyncFile()
         lastSynced = UserDefaults.standard.object(forKey: Key.last) as? Date
     }
 
@@ -102,7 +107,27 @@ final class UfolioSync: ObservableObject {
     func start() {
         guard isOn else { status = .off; return }
         watch()
+        Task { await loadMine() }   // read ahead of the first round, away from the main thread
         syncSoon(after: 2)
+    }
+
+    /// Reads this Mac's own records once, off the main thread. Rounds wait for it.
+    private func loadMine() async {
+        if mineLoaded { return }
+        let task: Task<Void, Never>
+        if let mineLoad { task = mineLoad } else {
+            let url = mineFile
+            task = Task { @MainActor in
+                let file = await Task.detached(priority: .utility) {
+                    AppPaths.load(SyncFile.self, from: url, decoder: SyncEngine.decoder)?.repairingDates()
+                }.value
+                // turnOff(removeThisMac:) may have started afresh meanwhile: that wins.
+                if !self.mineLoaded { self.mine = file ?? SyncFile(); self.mineLoaded = true }
+                self.mineLoad = nil
+            }
+            mineLoad = task
+        }
+        await task.value
     }
 
     func turnOn() async {
@@ -124,6 +149,7 @@ final class UfolioSync: ObservableObject {
         if removeThisMac, let folder = Self.folder {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(deviceID + ".json"))
             mine = SyncFile()
+            mineLoaded = true   // a read still under way mustn't bring the old records back
             try? FileManager.default.removeItem(at: mineFile)
             lastWritten = nil
         }
@@ -165,7 +191,9 @@ final class UfolioSync: ObservableObject {
     private func watch() {
         observers.removeAll()
         BookmarkStore.shared.$items.dropFirst().sink { [weak self] _ in self?.changedHere(after: 3) }.store(in: &observers)
-        HistoryStore.shared.$entries.dropFirst().sink { [weak self] _ in self?.changedHere(after: 30) }.store(in: &observers)
+        // History alone is sent every 5 minutes at most: each send rewrites this Mac's whole file
+        // in iCloud Drive (it used to be about every 45 seconds while browsing).
+        HistoryStore.shared.$entries.dropFirst().sink { [weak self] _ in self?.historyChangedHere() }.store(in: &observers)
         settingsSeen = settingsNow()
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .debounce(for: .seconds(4), scheduler: RunLoop.main)
@@ -195,6 +223,13 @@ final class UfolioSync: ObservableObject {
         localChanged = true
         syncSoon(after: seconds)
     }
+
+    private func historyChangedHere() {
+        guard isOn, !applying else { return }
+        if historyChangedAt == nil { historyChangedAt = Date() }
+        syncSoon(after: Self.historyWait)
+    }
+    private static let historyWait: TimeInterval = 300
 
     /// A sooner sync replaces a later one; a later one never delays a sooner one.
     func syncSoon(after seconds: Double) {
@@ -235,6 +270,8 @@ final class UfolioSync: ObservableObject {
             running = false
             if again { again = false; syncSoon(after: 1) }
         }
+        await loadMine()
+        guard round == generation, isOn else { return }   // turned off meanwhile
         // History removals and restorations read from this Mac: they stay saved here until this
         // round has written them, so a round that stops part-way (or a quit) never loses them.
         var taken: (removals: [String: Date], restorations: [String: Date]) = ([:], [:])
@@ -277,11 +314,13 @@ final class UfolioSync: ObservableObject {
             let tabsNow = syncs(.tabs) ? openTabs() : nil
             let fresh = Date().timeIntervalSince(mine.updated ?? .distantPast) < 86_400
             // Nothing changed anywhere: no merging (going through all of history every 45 seconds stutters).
-            if !localChanged, read.changed.isEmpty, lastWritten != nil, tabsNow == mine.tabs, fresh {
+            let historyDue = historyChangedAt.map { Date().timeIntervalSince($0) >= Self.historyWait - 1 } ?? false   // a second early: timers drift
+            if !localChanged, !historyDue, read.changed.isEmpty, lastWritten != nil, tabsNow == mine.tabs, fresh {
                 finishRound()
                 return
             }
             localChanged = false
+            historyChangedAt = nil   // this round merges history as it is now
             // Going through bookmarks and all of history happens off the main thread, so
             // browsing never stutters while Sync works.
             let others = others.values.map(\.file), kinds = kinds
@@ -291,12 +330,14 @@ final class UfolioSync: ObservableObject {
                 Self.collect(here, into: &file, joining: !others.isEmpty)
                 let ownMarks = file   // this Mac's bookmarks before the other Macs' join them
                 SyncEngine.merge(others, into: &file, kinds: kinds)
-                let wanted = here.history != nil && file.history != nil ? SyncEngine.history(from: file, now: Date()) : nil
+                var wanted = here.history != nil && file.history != nil ? SyncEngine.history(from: file, now: Date()) : nil
+                // Compared here, off the main thread: already what's here means nothing to put in place.
+                if let current = here.history?.entries, wanted == current { wanted = nil }
                 return (file: file, history: wanted, ownMarks: ownMarks)
             }.value
             guard round == generation, isOn else { return }
             mine = merged.file
-            let marksPut = applyHere(history: merged.history, ifStill: here.history?.entries, bookmarksStill: here.bookmarks)
+            let marksPut = applyHere(history: merged.history, ifStill: here.history?.version, bookmarksStill: here.bookmarks)
             here = take()   // what was just put in place counts as this Mac's own now
             // Bookmarks not put in place (you changed them meanwhile): the other Macs' new ones
             // aren't here, so keeping them in this Mac's records would mark them deleted. The
@@ -427,6 +468,8 @@ final class UfolioSync: ObservableObject {
             var removals: [String: Date]
             var restorations: [String: Date]
             var clearedAt: Date?
+            /// HistoryStore's change count when taken, to tell cheaply whether it changed since.
+            var version: Int
         }
         var bookmarks: [Bookmark]?
         var history: History?
@@ -445,7 +488,8 @@ final class UfolioSync: ObservableObject {
         let marks = BookmarkStore.shared
         return Here(bookmarks: syncs(.bookmarks) && marks.isUsable ? marks.items : nil,
                     history: syncs(.history) && store.isLoaded
-                        ? .init(entries: store.entries, removals: store.removals, restorations: store.restorations, clearedAt: store.clearedAt)
+                        ? .init(entries: store.entries, removals: store.removals, restorations: store.restorations, clearedAt: store.clearedAt,
+                              version: store.changeCount)
                         : nil)
     }
 
@@ -462,7 +506,7 @@ final class UfolioSync: ObservableObject {
     /// changed while Sync was working (a page you visited or a bookmark you added meanwhile is
     /// never lost: the next round has it). False if bookmarks were left as they are for that reason.
     @discardableResult
-    private func applyHere(history wanted: [String: HistoryEntry]?, ifStill before: [String: HistoryEntry]?,
+    private func applyHere(history wanted: [String: HistoryEntry]?, ifStill before: Int?,
                            bookmarksStill marksBefore: [Bookmark]? = nil) -> Bool {
         applying = true
         defer { DispatchQueue.main.async { self.applying = false } }
@@ -478,8 +522,10 @@ final class UfolioSync: ObservableObject {
         }
         if syncs(.history), let wanted, HistoryStore.shared.isLoaded {
             let store = HistoryStore.shared
-            if let before, store.entries != before { localChanged = true }   // changed meanwhile: next round
-            else if wanted != store.entries { store.replaceFromSync(wanted) }
+            // A change count, not all of history compared on the main thread. `wanted` is already
+            // nil when it matched what was taken (worked out with the merge).
+            if let before, store.changeCount != before { localChanged = true }   // changed meanwhile: next round
+            else { store.replaceFromSync(wanted) }
         }
         if syncs(.settings) {
             let changes = SyncEngine.settingsToApply(from: mine, defaults: .standard)

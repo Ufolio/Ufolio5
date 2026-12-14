@@ -24,5 +24,6 @@ func registerMemoryLimitTests() {
             .init(id: "sharing", idle: 4000, pid: 13, busy: false, releasedThisSpell: false),
         ]
         expect(LightSleep.due(tabs) == ["idle"], "only the idle tab with its own quiet process")
+        expect(LightSleep.due(tabs, alsoBusy: [10]).isEmpty, "a process busy in another window is left alone too")
     }
 }

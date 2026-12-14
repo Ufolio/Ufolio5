@@ -1006,7 +1006,9 @@ enum UserScripts {
           if (el.dataset.hushCollapsed || !isAdNamed(el)) continue;
           if (!hasRealContent(el)) hide(el);
         }
-        // 2. Lone "Advertisement" captions, plus the empty wrapper around them.
+        // 2. Lone "Advertisement" captions, plus the empty wrapper around them. Walking every
+        // text node is the costly part, so only on the first few sweeps (captions arrive early).
+        if (sweeps > 6) return;
         var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
           acceptNode: function (n) { return LABEL.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP; }
         });
@@ -1025,12 +1027,17 @@ enum UserScripts {
         });
       }
 
-      // At most one scan every 0.8 s, in idle time, never in a background tab, and at most 25
-      // per page (endless feeds stop costing anything after that).
-      var timer = null;
+      // At most one scan every 0.8 s, in idle time, never in a background tab, never while you're
+      // scrolling (it waits for a pause, so it can't cost a frame), and at most 15 per page
+      // (endless feeds stop costing anything after that).
+      var timer = null, lastScroll = 0;
+      window.addEventListener('scroll', function () { lastScroll = Date.now(); }, { passive: true, capture: true });
       function schedule() {
-        if (!active || timer || document.hidden || sweeps >= 25) return;
-        timer = setTimeout(function () { timer = null; sweeps++; idle(sweep); }, 800);
+        if (!active || timer || document.hidden || sweeps >= 15) return;
+        timer = setTimeout(function run() {
+          if (Date.now() - lastScroll < 400) { timer = setTimeout(run, 400); return; }
+          timer = null; sweeps++; idle(sweep);
+        }, 800);
       }
       document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(); });
     })();

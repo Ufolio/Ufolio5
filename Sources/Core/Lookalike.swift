@@ -64,7 +64,12 @@ enum Lookalike {
         guard Prefs.bool(Prefs.lookalikeWarning), Live.isOn("lookalike") else { return nil }
         // Rebuilt just after this check, never during it: reading every bookmark and your most
         // visited history used to hold up the page you were opening, once a minute.
-        if Date().timeIntervalSince(builtAt) > 60 { refreshKnown() }
+        if builtAt == .distantPast {
+            refreshKnown()   // the very first check needs the list
+        } else if Date().timeIntervalSince(builtAt) > 60 {
+            builtAt = Date()   // once, even if several pages open before it runs
+            DispatchQueue.main.async { refreshKnown() }
+        }
         let site = Domains.site(host)
         guard !site.isEmpty, !knownSet.contains(site), !allowedAnyway(site) else { return nil }
 

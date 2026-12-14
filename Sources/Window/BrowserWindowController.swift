@@ -42,10 +42,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var settingsCatchUpQueued = false
     /// When Light Sleep last freed each tab's memory (again only after you've been back to it).
     private var lightSlept: [TabID: Date] = [:]
+    /// When each tab last stayed awake for unsent typing. It isn't asked again (which woke its
+    /// page every 30 to 60 seconds) until you've been back to it, as with lightSlept.
+    private var sleepDeclined: [TabID: Date] = [:]
     private var pendingScroll: [TabID: Double] = [:]
     /// The last address each page was cleaned to, and when: a server sending you straight back to
     /// the tagged address isn't cleaned again (that would loop), but a later visit is.
     private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
+    /// A sleeping tab's Back and Forward history (WKWebView.interactionState), so it wakes with it.
+    private var sleptHistory: [TabID: Any] = [:]
+    /// Web views whose page is on its way from Back or Forward: if it fails, the history stays as
+    /// it was (an error page there would be a new entry, losing everything ahead).
+    private var historyMoves: Set<ObjectIdentifier> = []
     private var pagePrefsSignature = ""
     private var shieldClosed: NSObjectProtocol?
     /// The ⋯ menu's filler (the menu is filled each time it opens).
@@ -274,7 +282,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // The first six Favourites' connections are kept open, so they start loading at once.
         if !isPrivate {
             warmTimer = Timer.scheduledTimer(withTimeInterval: 240, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.warmFavourites() }
+                MainActor.assumeIsolated {
+                    // Only while you could click one: Ufolio in front and this window on screen
+                    // (every window used to reconnect every 4 minutes, hidden or not).
+                    guard let self, NSApp.isActive, let window = self.window, !window.isMiniaturized,
+                          window.occlusionState.contains(.visible) else { return }
+                    self.warmFavourites()
+                }
             }
             warmTimer?.tolerance = 30
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.warmFavourites() }
@@ -437,7 +451,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let webView = makeWebView(for: id, configuration: nil)
         if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
             if tab.scrollY > 0 { pendingScroll[id] = tab.scrollY }
-            webView.load(URLRequest(url: url))
+            // Its Back and Forward history comes back with it, where there is one; else just the page.
+            if let history = sleptHistory.removeValue(forKey: id) {
+                webView.interactionState = history
+            } else {
+                webView.load(URLRequest(url: url))
+            }
         }
         tabs.update(id) { $0.isSuspended = false }
     }
@@ -786,6 +805,16 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool { validatePageCommand(item) ?? true }
 
+    /// The toolbar's Back and Forward follow the page's history. Without this, AppKit enables any
+    /// item whose action we answer, so Back looked available with nowhere to go.
+    @objc func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
+        switch item.action {
+        case #selector(goBack(_:)): return selectedWebView?.canGoBack == true
+        case #selector(goForward(_:)): return selectedWebView?.canGoForward == true
+        default: return true
+        }
+    }
+
     /// Head Start on the start page: your likeliest site loads ahead in full (kept three minutes
     /// while the start page waits), and a few seconds later the next three are fetched into the
     /// cache one at a time, each let go once loaded, so at most two extra pages are ever in memory.
@@ -996,6 +1025,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             container.setOverlay(startPage?.view)
             headStartOnStartPage()
         } else {
+            // The start page went away without its page loaded ahead being opened (go(to:) takes
+            // it, and then this does nothing): let it go now rather than keep it three minutes.
+            // Only the start page's kind: a hover's short one is left alone.
+            if startPage?.model.isShown == true, headStart.isLongLived { headStart.discard() }
             startPage?.model.isShown = false
             container.setOverlay(nil)
         }
@@ -1161,29 +1194,53 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func sleepIdleTabs() {
         clearEndedFloat()
         closeUnseenTabs()
-        lightSleepIdleTabs()
         let minutes = PerformanceMode.current.sleepAfter(minutes: UserDefaults.standard.double(forKey: Prefs.tabSleepMinutes))
-        guard let idle = TabSleepPolicy.idleAfter(minutes: minutes) else { return }
+        let idle = TabSleepPolicy.idleAfter(minutes: minutes)
+        // Tabs about to sleep fully this tick are left out of Light Sleep: freeing a page's memory
+        // just before it's let go anyway only wakes it for nothing (when Light Sleep's time is at
+        // or past your sleep time). Your recent tabs, which never sleep, still get Light Sleep.
+        let sleepingNow = idle.map { Set(tabs.suspendCandidates(now: Date(), keepRecent: TabSleepPolicy.keepRecent, idleAfter: $0)
+            .filter { !declinedSleep($0) }) } ?? []
+        lightSleepIdleTabs(skipping: sleepingNow)
+        guard let idle else { return }
         sleepTabs(keepRecent: TabSleepPolicy.keepRecent, idleAfter: idle)
     }
 
     /// Light Sleep (see LightSleep), checked each minute with tab sleeping.
-    private func lightSleepIdleTabs() {
+    private func lightSleepIdleTabs(skipping sleepingNow: Set<TabID> = []) {
         guard Prefs.bool(Prefs.freeMemoryAutomatically) else { return }
         let now = Date()
         let candidates: [LightSleep.Tab<TabID>] = tabs.tabs.compactMap { tab in
             guard !tab.isSuspended, let webView = container.webView(for: tab.id) else { return nil }
-            let busy = tabs.isOnScreen(tab.id) || tab.id == floatingTab || webView.isLoading || tab.capture.isLive
-                || WebKitExtras.isPlayingAudio(webView) || WebKitExtras.isPictureInPictureActive(webView)
-            return .init(id: tab.id, idle: now.timeIntervalSince(tab.lastSelected), pid: WebKitExtras.processID(webView), busy: busy,
+            return .init(id: tab.id, idle: now.timeIntervalSince(tab.lastSelected), pid: WebKitExtras.processID(webView), busy: isBusy(tab, webView),
                          releasedThisSpell: lightSlept[tab.id].map { $0 > tab.lastSelected } ?? false)
         }
         lightSlept = lightSlept.filter { id, _ in tabs.index(of: id) != nil }   // closed tabs forgotten
-        for id in LightSleep.due(candidates, after: PerformanceMode.current.lightSleepAfter) {
+        // A page process can be shared with a tab in another window (a popup and its opener), so
+        // the busy ones there count too: pausing it would pause what you're using over there.
+        let elsewhere = (AppDelegate.shared?.allWindows ?? []).filter { $0 !== self }
+        let alsoBusy = elsewhere.reduce(into: Set<Int32>()) { $0.formUnion($1.busyProcessIDs()) }
+        for id in LightSleep.due(candidates, after: PerformanceMode.current.lightSleepAfter, alsoBusy: alsoBusy)
+            where !sleepingNow.contains(id) {   // still counted above, so a busy one still guards its process
             guard let webView = container.webView(for: id) else { continue }
             lightSlept[id] = now
             WebKitExtras.releaseMemory(webView)
         }
+    }
+
+    /// A tab Light Sleep must leave alone, and whose page process it must not pause: on screen,
+    /// floating, loading, using the camera or microphone, playing sound or in Picture in Picture.
+    private func isBusy(_ tab: TabState, _ webView: WKWebView) -> Bool {
+        tabs.isOnScreen(tab.id) || tab.id == floatingTab || webView.isLoading || tab.capture.isLive
+            || WebKitExtras.isPlayingAudio(webView) || WebKitExtras.isPictureInPictureActive(webView)
+    }
+
+    /// The page processes of this window's busy tabs (for Light Sleep in other windows).
+    func busyProcessIDs() -> Set<Int32> {
+        Set(tabs.tabs.compactMap { tab in
+            guard !tab.isSuspended, let webView = container.webView(for: tab.id), isBusy(tab, webView) else { return nil }
+            return WebKitExtras.processID(webView)
+        })
     }
 
     /// Memory Saver over its limit: this window's tabs that may sleep, with their page processes
@@ -1193,7 +1250,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let now = Date()
         let byID = Dictionary(tabs.tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })   // not a search per tab
         return tabs.suspendCandidates(now: now, keepRecent: 3, idleAfter: 0).compactMap { id in
-            guard id != floatingTab, let webView = container.webView(for: id), let tab = byID[id],
+            guard id != floatingTab, !declinedSleep(id), let webView = container.webView(for: id), let tab = byID[id],
                   !tab.capture.isLive,
                   !WebKitExtras.isPlayingAudio(webView), !WebKitExtras.isPictureInPictureActive(webView) else { return nil }
             return (id, WebKitExtras.processID(webView), now.timeIntervalSince(tab.lastSelected))
@@ -1203,12 +1260,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Puts these tabs to sleep now, each keeping its place on the page. A tab you've typed into
     /// and not sent (a reply, a form, a search) stays awake, so the words are never lost.
     func sleepNow(_ ids: [TabID]) {
-        for id in ids {
+        for id in ids where !declinedSleep(id) {
             guard let webView = container.webView(for: id) else { tabs.markSuspended([id]); continue }
             webView.evaluateJavaScript(Self.sleepCheck, in: nil, in: .defaultClient) { [weak self] result in
                 MainActor.assumeIsolated {
                     let answer = (try? result.get()) as? [Any]
-                    if (answer?.last as? Bool) == true { return }   // unsent typing: left awake
+                    if (answer?.last as? Bool) == true { self?.sleepDeclined[id] = Date(); return }   // unsent typing: left awake
                     self?.putToSleep(id, scrollY: (answer?.first as? Double) ?? 0)
                 }
             }
@@ -1246,6 +1303,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         sleepTabs(keepRecent: rule.keepRecent, idleAfter: rule.idleAfter)
     }
 
+    /// The tab stayed awake for unsent typing and you haven't been back to it since.
+    private func declinedSleep(_ id: TabID) -> Bool {
+        guard let declined = sleepDeclined[id] else { return false }
+        guard let tab = tabs.tabs.first(where: { $0.id == id }) else { sleepDeclined[id] = nil; return false }
+        return declined > tab.lastSelected
+    }
+
     func sleepTabs(keepRecent: Int, idleAfter: TimeInterval) {
         clearEndedFloat()
         sleepNow(tabs.suspendCandidates(now: Date(), keepRecent: keepRecent, idleAfter: idleAfter).filter { id in
@@ -1260,6 +1324,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard !tabs.isOnScreen(id), floatingTab != id, container.webView(for: id) != nil,
               tabs.tabs.first(where: { $0.id == id })?.capture.isLive != true else { return false }
         tabs.update(id) { $0.scrollY = scrollY }
+        sleptHistory[id] = container.webView(for: id)?.interactionState   // Back and Forward, kept for waking
         tabs.markSuspended([id])
         forgetWebView(id)
         refreshTabUI(id)   // it dims at once, not at the next tab switch
@@ -1269,7 +1334,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Drops what this window kept about a tab's page (it closed, or a pinned tab went back to
     /// its pinned page).
     func forgetTab(_ id: TabID) {
-        lightSlept[id] = nil; pendingScroll[id] = nil; pinnedIconSeen[id] = nil
+        lightSlept[id] = nil; sleepDeclined[id] = nil; pendingScroll[id] = nil; pinnedIconSeen[id] = nil; sleptHistory[id] = nil
         forgetWebView(id)
         blockCounts[id] = nil
     }
@@ -1278,7 +1343,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func forgetWebView(_ id: TabID) {
         denyPendingPermissions(tab: id)   // it closed or went to sleep: the page that asked is gone
         observations[id] = nil; audioWatchers[id] = nil
-        if let webView = container.webView(for: id) { lastCleaned[ObjectIdentifier(webView)] = nil; upgrading[ObjectIdentifier(webView)] = nil }
+        if let webView = container.webView(for: id) {
+            lastCleaned[ObjectIdentifier(webView)] = nil; upgrading[ObjectIdentifier(webView)] = nil
+            historyMoves.remove(ObjectIdentifier(webView))
+        }
         removeWebView(id)
         updateCapture(id)   // the page is gone, so is its camera: no red mark left behind
     }
@@ -1398,7 +1466,14 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// showing gets its own site's Force Field rules back.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
         restoreShields(webView)
+        let wasHistoryMove = historyMoves.remove(ObjectIdentifier(webView)) != nil
         if fallBackToHTTP(webView, after: error) { return }
+        // Back or Forward that couldn't load (offline, say): the page you were on stays, and so
+        // does the history. An error page here would be a new entry, wiping out Forward.
+        if wasHistoryMove, (error as NSError).code != NSURLErrorCancelled {
+            NSSound.beep()
+            return
+        }
         PageError.show(error, in: webView)   // rather than a blank page with nothing to say why
     }
 
@@ -1451,6 +1526,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let mainFrame = action.targetFrame?.isMainFrame ?? true
+        if mainFrame {
+            if action.navigationType == .backForward { historyMoves.insert(ObjectIdentifier(webView)) }
+            else { historyMoves.remove(ObjectIdentifier(webView)) }
+        }
         // Quick Website Search learns a site's search when you use its search box (not in Private Browsing).
         if action.navigationType == .formSubmitted, mainFrame, !isPrivate, action.request.httpMethod == "GET",
            Prefs.bool(Prefs.quickWebsiteSearch), let url = action.request.url { QuickSearch.learn(from: url) }
@@ -1474,7 +1553,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             }
             // The same page without tracking tags (not twice in a row: a server sending you back would loop).
             let previous = lastCleaned[ObjectIdentifier(webView)]
-            if CleanLinks.isEnabled, action.request.httpMethod ?? "GET" == "GET", let clean = CleanLinks.cleaned(url),
+            // Never on Back, Forward or Reload: loading the clean copy would be a new history entry,
+            // dropping Forward and making Back bounce you forward again.
+            if CleanLinks.isEnabled, action.navigationType != .backForward, action.navigationType != .reload,
+               action.request.httpMethod ?? "GET" == "GET", let clean = CleanLinks.cleaned(url),
                !(previous?.url == clean && Date().timeIntervalSince(previous!.at) < 10) {
                 lastCleaned[ObjectIdentifier(webView)] = (clean, Date())
                 decisionHandler(.cancel, preferences); webView.load(URLRequest(url: clean)); return
@@ -1527,7 +1609,12 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         alert.addButton(withTitle: Live.text("warning.visit", "Visit Website"))
         alert.beginSheetModal(for: window) { [weak self, weak webView] answer in
             MainActor.assumeIsolated {
-                guard answer == .alertSecondButtonReturn, let self, let webView else { return }
+                guard let self, let webView else { return }
+                guard answer == .alertSecondButtonReturn else {
+                    // Go Back: off the error page behind the question, to the page before.
+                    if PageError.isShowing(webView), webView.canGoBack { webView.goBack() }
+                    return
+                }
                 self.allowedThisRun.insert(site)
                 remember?()
                 webView.load(URLRequest(url: url))

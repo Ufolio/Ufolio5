@@ -23,7 +23,12 @@ final class TileIcons {
     }()
 
     private init() {
-        cache.countLimit = 256   // small images: a long History list scrolls on memory
+        // Small images: a long History list scrolls on memory. A miss reads the file on the main
+        // thread, and some callers (the sidebar, site art, notices) have no way to be told when an
+        // icon turns up later, so rather than load misses in the background the cache is made big
+        // enough that a list rarely misses twice: about 64 KB each drawn, 32 MB at most.
+        cache.countLimit = 512
+        cache.totalCostLimit = 32 * 1_048_576
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         // Marks left by the old icon search ("no icon", ".none"): those sites are looked at again,
         // as the manifest and favicon may now find one.
@@ -34,7 +39,11 @@ final class TileIcons {
         }
     }
 
-    static func host(_ url: URL) -> String {
+    /// One 128 × 128 icon, drawn: what the cache counts it as.
+    private static let cost = 128 * 128 * 4
+
+    /// Pure, so it can be called from any thread.
+    nonisolated static func host(_ url: URL) -> String {
         let h = url.host?.lowercased() ?? ""
         return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
     }
@@ -45,7 +54,7 @@ final class TileIcons {
         if let image = cache.object(forKey: host as NSString) { return image }
         guard !notOnDisk.contains(host) else { return nil }
         let file = folder.appendingPathComponent("\(host).png")
-        if let image = NSImage(contentsOf: file) { cache.setObject(image, forKey: host as NSString); return image }
+        if let image = NSImage(contentsOf: file) { cache.setObject(image, forKey: host as NSString, cost: Self.cost); return image }
         notOnDisk.insert(host)
         return nil
     }
@@ -66,7 +75,7 @@ final class TileIcons {
                 if answered { FileManager.default.createFile(atPath: none.path, contents: nil) }
                 return
             }
-            cache.setObject(image, forKey: host as NSString)
+            cache.setObject(image, forKey: host as NSString, cost: Self.cost)
             notOnDisk.remove(host)
             if let drawn = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {   // kept for next launch, written off the main thread
                 let file = folder.appendingPathComponent("\(host).png")
@@ -89,10 +98,14 @@ final class TileIcons {
         var answered = false
         if let (data, response) = try? await session.data(from: home) {
             answered = ((response as? HTTPURLResponse)?.statusCode ?? 0) < 500
-            if data.count < 3_000_000,
-               let html = String(data: data.prefix(400_000), encoding: .utf8) ?? String(data: data.prefix(400_000), encoding: .isoLatin1) {
-                candidates = Self.iconLinks(in: html, base: response.url ?? home)
-                manifestURL = Self.manifestLink(in: html, base: response.url ?? home)
+            if data.count < 3_000_000 {
+                // Decoding up to 400 KB of page and searching it happens off the main thread.
+                let base = response.url ?? home
+                (candidates, manifestURL) = await Task.detached(priority: .utility) { () -> ([URL], URL?) in
+                    guard let html = String(data: data.prefix(400_000), encoding: .utf8)
+                            ?? String(data: data.prefix(400_000), encoding: .isoLatin1) else { return ([], nil) }
+                    return (Self.iconLinks(in: html, base: base), Self.manifestLink(in: html, base: base))
+                }.value
             }
         }
         // The web app manifest: where most sites keep their official logo, at 192 or 512 pixels.
@@ -105,11 +118,20 @@ final class TileIcons {
         return (nil, answered)
     }
 
+    // The page searches' patterns, compiled once (they were compiled again for every page and
+    // every tag). Fixed patterns, so try! can't fail; NSRegularExpression is safe across threads.
+    nonisolated private static let manifestTag = try! NSRegularExpression(pattern: "<link\\b[^>]*rel\\s*=\\s*[\"']?manifest[^>]*>", options: .caseInsensitive)
+    nonisolated private static let quotedHref = try! NSRegularExpression(pattern: "\\bhref\\s*=\\s*[\"']([^\"']+)[\"']", options: .caseInsensitive)
+    nonisolated private static let linkTag = try! NSRegularExpression(pattern: "<link\\b[^>]*>", options: .caseInsensitive)
+    nonisolated private static let imageMeta = try! NSRegularExpression(pattern: "<meta\\b[^>]*itemprop\\s*=\\s*[\"']?image[^>]*>", options: .caseInsensitive)
+    nonisolated private static let attributes: [String: NSRegularExpression] = Dictionary(uniqueKeysWithValues: ["rel", "href", "sizes", "content"].map { name in
+        (name, try! NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: .caseInsensitive))
+    })
+
     /// `<link rel="manifest" href=…>` in the page.
-    static func manifestLink(in html: String, base: URL) -> URL? {
-        guard let tag = try? NSRegularExpression(pattern: "<link\\b[^>]*rel\\s*=\\s*[\"']?manifest[^>]*>", options: .caseInsensitive),
-              let href = try? NSRegularExpression(pattern: "\\bhref\\s*=\\s*[\"']([^\"']+)[\"']", options: .caseInsensitive),
-              let m = tag.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+    nonisolated static func manifestLink(in html: String, base: URL) -> URL? {
+        let tag = manifestTag, href = quotedHref
+        guard let m = tag.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
               let r = Range(m.range, in: html) else { return nil }
         let link = String(html[r])
         guard let h = href.firstMatch(in: link, range: NSRange(link.startIndex..., in: link)),
@@ -124,10 +146,11 @@ final class TileIcons {
     private func manifestIcons(_ manifest: URL) async -> [URL]? {
         guard let (data, response) = try? await session.data(from: manifest), data.count < 500_000,
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return Self.manifestIcons(in: data, base: response.url ?? manifest)
+        let base = response.url ?? manifest
+        return await Task.detached(priority: .utility) { Self.manifestIcons(in: data, base: base) }.value
     }
 
-    static func manifestIcons(in data: Data, base: URL) -> [URL] {
+    nonisolated static func manifestIcons(in data: Data, base: URL) -> [URL] {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let icons = json["icons"] as? [[String: Any]] else { return [] }
         let found: [(url: URL, size: Int, maskable: Bool)] = icons.compactMap { icon in
@@ -141,10 +164,10 @@ final class TileIcons {
     }
 
     /// `<link rel="apple-touch-icon" | "icon" sizes=…>` in the page, biggest first (SVGs left out).
-    static func iconLinks(in html: String, base: URL) -> [URL] {
-        guard let tag = try? NSRegularExpression(pattern: "<link\\b[^>]*>", options: .caseInsensitive) else { return [] }
+    nonisolated static func iconLinks(in html: String, base: URL) -> [URL] {
+        let tag = linkTag
         func attribute(_ name: String, _ text: String) -> String? {
-            guard let re = try? NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: .caseInsensitive),
+            guard let re = attributes[name],
                   let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
             for i in 2...4 { if let r = Range(m.range(at: i), in: text) { return String(text[r]) } }
             return nil
@@ -162,8 +185,7 @@ final class TileIcons {
             if size >= 48 { found.append((url, size)) }
         }
         // Google and others name no large icon, only their logo as the page's image (`itemprop="image"`).
-        if found.isEmpty, let meta = try? NSRegularExpression(pattern: "<meta\\b[^>]*itemprop\\s*=\\s*[\"']?image[^>]*>", options: .caseInsensitive),
-           let m = meta.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)), let r = Range(m.range, in: html),
+        if found.isEmpty, let m = imageMeta.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)), let r = Range(m.range, in: html),
            let content = attribute("content", String(html[r])), let url = URL(string: content, relativeTo: base)?.absoluteURL,
            !url.path.lowercased().hasSuffix(".svg") {
             found.append((url, 128))

@@ -40,8 +40,10 @@ enum LightSleep {
     }
 
     /// Tabs idle at least `after` (the Performance mode's time) are due.
-    static func due<ID>(_ tabs: [Tab<ID>], after: TimeInterval = PerformanceMode.cruise.lightSleepAfter) -> [ID] {
-        let busyProcesses = Set(tabs.filter(\.busy).map(\.pid))
+    /// `alsoBusy`: page processes busy in other windows (a popup and its opener can share one).
+    static func due<ID>(_ tabs: [Tab<ID>], after: TimeInterval = PerformanceMode.cruise.lightSleepAfter,
+                        alsoBusy: Set<Int32> = []) -> [ID] {
+        let busyProcesses = Set(tabs.filter(\.busy).map(\.pid)).union(alsoBusy)
         return tabs.filter { !$0.busy && !$0.releasedThisSpell && $0.idle >= after && $0.pid > 0 && !busyProcesses.contains($0.pid) }
             .map(\.id)
     }

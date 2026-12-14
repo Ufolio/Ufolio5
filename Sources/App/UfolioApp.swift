@@ -84,6 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         watchLeaving()
         LivePack.shared.startUpdates()   // PushQuick (see LivePack.swift)
         _ = HistoryStore.shared           // read in the background now, ready for Sync and suggestions
+        // The Privacy Report's 30 days are read off the main thread now, not on the first page load.
+        DispatchQueue.global(qos: .utility).async { _ = PrivacyLog.shared }
         ForgetOnClose.start()   // sites left open at the last quit are cleared first
         finishShredFromLastQuit()
         UfolioSync.shared.start()

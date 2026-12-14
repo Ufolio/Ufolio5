@@ -238,8 +238,9 @@ final class ExtensionStore: ObservableObject {
             record.grantedMatchPatterns = ext.allRequestedMatchPatterns.map(\.string).sorted()
             // An update keeps your choices: switched off stays off, and it keeps its place (the
             // first three are the toolbar's). It used to come back switched on, at the end.
-            let previous = installed.firstIndex { $0.id == id }
-            if let previous { record.enabled = installed[previous].enabled }
+            // Only whether it was there is kept across the awaits below: the list can change while
+            // files are copied, so its index and on/off state are read again afterwards.
+            let wasInstalled = installed.contains { $0.id == id }
             let destination = directory(for: record)
             // The new files are copied in beside the old ones first: if that fails, the old copy
             // is still there and still works (it used to be deleted first, leaving it broken).
@@ -258,9 +259,20 @@ final class ExtensionStore: ObservableObject {
                 }.value
             } catch {
                 try? FileManager.default.removeItem(at: incoming)
-                if let previous, installed[previous].enabled { await ExtensionManager.shared.load(installed[previous]) }
+                // Looked up again: the old index may no longer point at this extension.
+                if let old = installed.first(where: { $0.id == id }), old.enabled { await ExtensionManager.shared.load(old) }
                 throw error
             }
+            // Read the list as it is now, after the last await.
+            let previous = installed.firstIndex { $0.id == id }
+            if wasInstalled && previous == nil {
+                // It was removed while this update ran: don't bring it back, and don't leave its
+                // freshly copied files behind.
+                try? FileManager.default.removeItem(at: destination)
+                report("“\(name)” was removed, so it wasn’t updated.", error: false)
+                return
+            }
+            if let previous { record.enabled = installed[previous].enabled }
             if let previous { installed[previous] = record } else { installed.append(record) }
             save()
             if record.enabled { await ExtensionManager.shared.load(record) }
