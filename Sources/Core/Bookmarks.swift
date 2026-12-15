@@ -84,6 +84,10 @@ final class BookmarkStore: ObservableObject {
         // Favourites (nil) lists the bookmarks in no folder and those in a Favourites folder, as the window does.
         let slots = items.indices.filter { folder == nil ? Self.isFavouritesFolder(items[$0].folder) : items[$0].folder == folder }
         var group = slots.map { items[$0] }
+        // Rows from a list a moment old (Sync removed some just before the drag): only those still here.
+        let source = IndexSet(source.filter { $0 < group.count })
+        guard !source.isEmpty else { return }
+        let destination = min(max(destination, 0), group.count)
         let moving = source.sorted().map { group[$0] }
         let before = source.filter { $0 < destination }.count
         for index in source.sorted(by: >) { group.remove(at: index) }

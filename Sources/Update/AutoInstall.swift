@@ -1,0 +1,72 @@
+import AppKit
+import Combine
+
+/// When a downloaded update installs (UpdatePolicy decides): an important one at once, any other
+/// 7 days after the first was ready (or when you choose, with automatic installs off). Installing
+/// by itself, it says so in every window and restarts Ufolio 10 seconds later, your tabs coming
+/// back as they were. Quitting installs a ready update too, as before.
+@MainActor
+final class AutoInstall {
+    static let shared = AutoInstall()
+    private static let firstReadyKey = "updates.firstReadyAt"
+    /// The version that was running when the clock started: a different one now means it updated.
+    private static let firstReadyFromKey = "updates.firstReadyFrom"
+
+    private var watch: AnyCancellable?
+    private var deadline: Timer?
+    private var installing = false
+
+    /// Before the notice board is first read: a clock (or a mute) left from the version before
+    /// is let go.
+    func start() {
+        let defaults = UserDefaults.standard
+        if let from = defaults.string(forKey: Self.firstReadyFromKey), from != Updater.shared.currentVersion {
+            for key in [Self.firstReadyKey, Self.firstReadyFromKey, NoticeBoard.mutedKey] { defaults.removeObject(forKey: key) }
+        }
+        watch = Updater.shared.$state.combineLatest(UpdateGate.shared.$state)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _, _ in self?.review() }
+    }
+
+    /// Looks again (the update's state, the minimum version, or the setting changed, or a deadline came).
+    func review() {
+        deadline?.invalidate()
+        deadline = nil
+        let board = NoticeBoard.shared
+        guard case .ready = Updater.shared.state else { board.installsOn = nil; return }
+        let defaults = UserDefaults.standard
+        let first = UpdatePolicy.firstReady(stored: defaults.object(forKey: Self.firstReadyKey) as? Date, now: Date())
+        if defaults.object(forKey: Self.firstReadyKey) == nil {
+            defaults.set(first, forKey: Self.firstReadyKey)
+            defaults.set(Updater.shared.currentVersion, forKey: Self.firstReadyFromKey)
+        }
+        switch UpdatePolicy.decide(now: Date(), firstReady: first, installsByItself: Prefs.bool(Prefs.autoInstallUpdates),
+                                   mandatory: UpdateGate.shared.state != .ok) {
+        case .installNow:
+            installSoon()
+        case .wait(let until):
+            board.installsOn = until
+            let timer = Timer(fire: until, interval: 0, repeats: false) { _ in MainActor.assumeIsolated { AutoInstall.shared.review() } }
+            timer.tolerance = 60
+            RunLoop.main.add(timer, forMode: .common)
+            deadline = timer
+        case .whenYouChoose:
+            board.installsOn = nil
+        }
+    }
+
+    /// Says so in every window, then restarts into it.
+    private func installSoon() {
+        guard !installing else { return }
+        installing = true
+        NoticeBoard.shared.installingIn = 10
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { Updater.shared.restartToUpdate() }
+        // Still open well after that: the quit was cancelled, or the update had gone from the
+        // temporary folder and is being fetched again. Let go, so it can install once it's ready
+        // again (the state changing looks again; looking now would restart again and again).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+            self?.installing = false
+            NoticeBoard.shared.installingIn = nil
+        }
+    }
+}

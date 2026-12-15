@@ -47,6 +47,13 @@ func registerLibraryTests() {
         expect(s.items.filter { $0.folder == "F" }.map(\.title) == ["C", "A", "B"], "F order (\(s.items.map(\.title)))")
         expect(s.items.filter { $0.folder == nil }.map(\.title) == ["X"], "X untouched")
     }
+    test("bookmarks: reorder from a list a moment old (rows gone meanwhile) doesn't crash") {
+        let s = store([("A", "https://a.com", "F"), ("B", "https://b.com", "F")])
+        s.reorder(in: "F", from: IndexSet([1, 5]), to: 9)   // row 5 was removed by Sync just before the drag
+        expect(s.items.filter { $0.folder == "F" }.map(\.title) == ["A", "B"], "the rows still here stay in order (\(s.items.map(\.title)))")
+        s.reorder(in: "F", from: IndexSet(integer: 7), to: 0)
+        expect(s.items.count == 2, "nothing moved for rows that are gone")
+    }
     test("bookmarks: reorder Favourites counts those in a Favourites folder, as the window lists them") {
         let s = store([("A", "https://a.com", nil), ("W", "https://w.com", "Work"), ("B", "https://b.com", "Favorites"), ("C", "https://c.com", nil)])
         s.reorder(in: nil, from: IndexSet(integer: 2), to: 0)   // C (third in Favourites) to the top

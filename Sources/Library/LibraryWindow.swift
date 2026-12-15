@@ -25,9 +25,11 @@ enum LibraryWindow {
             window.isRestorable = false
             window.minSize = NSSize(width: 640, height: 420)
             window.setContentSize(NSSize(width: 860, height: 580))
+            // Where you last left it; centred only the first time (centring after the saved frame
+            // was put back moved it every time it opened).
+            if !window.setFrameUsingName("Library") { window.center() }
             window.setFrameAutosaveName("Library")
             controller = SettingsWindowController(window: window)   // ⌘W closes it
-            window.center()
         }
         model.refresh()
         controller?.showWindow(nil)
@@ -164,6 +166,9 @@ final class LibraryModel: ObservableObject {
     func refresh() {
         let store = bookmarkStore
         folders = store.folders
+        // The folder shown went (undone, or removed by Sync): back to Favourites rather than an
+        // empty list for a folder the sidebar no longer has.
+        if case .folder(let name) = place, !folders.contains(name) { place = .favourites; return }
         generation += 1
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         func matches(_ title: String, _ url: URL) -> Bool { Self.matches(title, url, q) }
@@ -598,7 +603,7 @@ private struct BookmarkList: View {
                 .contextMenu(forSelectionType: UUID.self) { ids in
                     menu(for: ids)
                 } primaryAction: { ids in
-                    for mark in marks(ids) { LibraryWindow.open(mark.url, newTab: ids.count > 1) }
+                    for mark in marks(ids) { LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: ids.count > 1)) }
                 }
                 .onDeleteCommand { delete(model.selection) }
                 .onKeyPress(.space) { preview = marks(model.selection).first?.url; return preview == nil ? .ignored : .handled }
@@ -675,7 +680,7 @@ private struct BookmarkList: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 14)], spacing: 14) {
                 ForEach(model.bookmarks) { mark in
                     BookmarkCard(mark: mark, icons: icons) {
-                        LibraryWindow.open(mark.url, newTab: NSEvent.modifierFlags.contains(.command))
+                        LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: NSEvent.modifierFlags.contains(.command)))
                     }
                     .draggable(mark.id.uuidString)
                     .contextMenu { menu(for: [mark.id]) }
@@ -723,7 +728,7 @@ private struct BookmarkList: View {
 
     @ViewBuilder private func menu(for ids: Set<UUID>) -> some View {
         if !ids.isEmpty {
-            Button("Open") { marks(ids).forEach { LibraryWindow.open($0.url, newTab: ids.count > 1) } }
+            Button("Open") { marks(ids).forEach { LibraryWindow.open($0.url, newTab: TabHabits.bookmarkInNewTab(asked: ids.count > 1)) } }
             Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { marks(ids).forEach { LibraryWindow.open($0.url, newTab: true) } }
             if ids.count == 1, let mark = marks(ids).first { Button("Quick Look") { preview = mark.url } }
             Divider()
@@ -930,7 +935,10 @@ private enum LinkChecker {
             request.httpMethod = "HEAD"
             var status = (try await session.data(for: request).1 as? HTTPURLResponse)?.statusCode
             if status.map({ $0 >= 400 }) == true {   // some sites refuse HEAD: ask for the page itself
-                status = (try await session.data(for: URLRequest(url: url, timeoutInterval: 12)).1 as? HTTPURLResponse)?.statusCode
+                // Its answer only, not the page: a bookmark of a big file was downloaded whole into memory.
+                let (body, response) = try await session.bytes(for: URLRequest(url: url, timeoutInterval: 12))
+                body.task.cancel()
+                status = (response as? HTTPURLResponse)?.statusCode
             }
             return LinkHealth.isDead(status: status, errorCode: nil)
         } catch {

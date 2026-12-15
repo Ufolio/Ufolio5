@@ -45,7 +45,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// When each tab last stayed awake for unsent typing. It isn't asked again (which woke its
     /// page every 30 to 60 seconds) until you've been back to it, as with lightSlept.
     private var sleepDeclined: [TabID: Date] = [:]
-    private var pendingScroll: [TabID: Double] = [:]
+    private var pendingScroll: [TabID: (url: URL, y: Double)] = [:]
     /// The last address each page was cleaned to, and when: a server sending you straight back to
     /// the tagged address isn't cleaned again (that would loop), but a later visit is.
     private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
@@ -151,6 +151,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var backForward: NSToolbarItemGroup?
     private var observations: [TabID: [NSKeyValueObservation]] = [:]
     var blockCounts: [TabID: PageBlockCount] = [:]
+    /// Tabs with Force Field lowered for this visit, and the site each was lowered on (ForceFieldVisit).
+    var loweredVisits = VisitLowering<TabID>()
     lazy var shieldPopover = ToolbarPopover()
     lazy var downloadsPopover = ToolbarPopover()
     lazy var syncPopover = ToolbarPopover()
@@ -197,9 +199,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let known = Profiles.profile(profile) != nil ? profile : Profiles.personalID
         space = ProfileSpace.space(for: isPrivate ? Profiles.personalID : known)
         privateStore = isPrivate ? .nonPersistent() : nil
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
+        let window = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820),
+                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                   backing: .buffered, defer: false)
         window.title = "Ufolio Browser"
         window.titleVisibility = .hidden
         window.toolbarStyle = .unified
@@ -222,7 +224,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             suggestions.isPrivate = true
         }
         suggestions.history = space.history
-        sidebar.space = space
         if !space.isPersonal { headStart.store = space.dataStore }
 
         let content = NSViewController(); content.view = container
@@ -257,18 +258,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         sidebar.onClose = { [weak self] in self?.closeTabByUser($0) }
         sidebar.onMute = { [weak self] in self?.toggleMute($0) }
         sidebar.menuFor = { [weak self] in self?.tabMenu($0) }
-        sidebar.onOpenPage = { [weak self] url, newTab in
-            if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
-        }
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
         sidebar.onMove = { [weak self] id, index in   // the sidebar's list leaves the pinned tiles out
             guard let self else { return }
             self.moveShown(id, to: index, among: self.visibleTabs.filter { $0.pinnedPage == nil }.map(\.id))
         }
         // The Favourites bar first, so it sits above the tabs (as Safari's).
-        favourites.onOpen = { [weak self] url, newTab in
-            if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
-        }
+        favourites.onOpen = { [weak self] url, newTab in self?.openBookmark(url, inNewTab: newTab, selectNewTab: false) }
         favourites.onRest = { [weak self] url in
             guard let self else { return }
             if let url { self.headStart.preload(url, size: self.container.bounds.size) } else { self.headStart.discardShortLived() }
@@ -363,8 +359,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             }
             let url = webView.url
             let hadKeyboard = window?.firstResponder.map { ($0 as? NSView)?.isDescendant(of: webView) == true } ?? false
-            observations[id] = nil; audioWatchers[id] = nil
-            removeWebView(id)
+            // Let go as any page is: a camera or microphone question it had left waiting would
+            // otherwise be asked of the new page (forgetWebView also starts it with Force Field up).
+            forgetWebView(id)
             let fresh = makeWebView(for: id, configuration: nil)
             if let url { fresh.load(URLRequest(url: url)) }
             showPages()
@@ -392,7 +389,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil, after: TabID? = nil, asleep: Bool = false) -> TabID {
         // Not selected here, but by select(_:) below: it has to see the tab you're leaving, to pause
         // its video, put away the find bar and tell extensions (it saw no change and did none of it).
-        let id = tabs.open(url, after: after ?? tabs.selectedID, select: false, now: Date(), orbit: currentOrbit)
+        let id = tabs.open(url, after: TabHabits.placeAfter(asked: after, current: tabs.selectedID, nextToCurrent: Prefs.bool(Prefs.newTabsNextToCurrent)), select: false, now: Date(), orbit: currentOrbit)
         if url != nil, configuration == nil,
            (asleep && !select) || TabSleepPolicy.opensAsleep(selected: select, liveCount: container.webViews.count) {
             tabs.markSuspended([id])   // loads when first selected
@@ -410,7 +407,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// The web view for a tab created from a page (target=_blank, window.open): WebKit supplies the configuration.
     func openTabFromPage(configuration: WKWebViewConfiguration, select: Bool = true) -> WKWebView {
-        let id = tabs.open(nil, after: tabs.selectedID, select: false, now: Date(), orbit: currentOrbit)   // select(_:) below
+        let id = tabs.open(nil, after: TabHabits.placeAfter(asked: nil, current: tabs.selectedID, nextToCurrent: Prefs.bool(Prefs.newTabsNextToCurrent)), select: false, now: Date(), orbit: currentOrbit)   // select(_:) below
         configuration.userContentController = WKUserContentController()   // its own page rules, not the opener's
         let webView = makeWebView(for: id, configuration: configuration)
         openedByPage.insert(id)
@@ -450,7 +447,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard container.webView(for: id) == nil else { return }
         let webView = makeWebView(for: id, configuration: nil)
         if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
-            if tab.scrollY > 0 { pendingScroll[id] = tab.scrollY }
+            if tab.scrollY > 0 { pendingScroll[id] = (url, tab.scrollY) }
             // Its Back and Forward history comes back with it, where there is one; else just the page.
             if let history = sleptHistory.removeValue(forKey: id) {
                 webView.interactionState = history
@@ -469,11 +466,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Closes these tabs, then selects and redraws once: Close Other Tabs with hundreds open
     /// doesn't rebuild the tab bar (or wake a neighbour) for every tab it closes.
-    func closeTabs(_ ids: [TabID]) {
+    /// `remembering`: listed in Recently Closed (not for a tab moved to another window).
+    func closeTabs(_ ids: [TabID], remembering: Bool = true) {
         guard !ids.isEmpty else { return }
         let closing = Set(ids)
         // Closing one side of Split View shows the other.
-        let next = tabs.selectionAfterClosing(closing, shown: visibleTabs.map(\.id))
+        let next = tabs.selectionAfterClosing(closing, shown: visibleTabs, lastUsed: Prefs.bool(Prefs.closeGoesToLastUsed))
         let previous = tabs.selectedID
         let closingSelected = previous.map(closing.contains) ?? false
         // The tab that takes over is chosen first: closing would otherwise pass the selection to
@@ -484,7 +482,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if floatingTab == id { floatingTab = nil }
             // A sleeping tab has no page, only its saved address and title.
             let state = tabs.tabs.first { $0.id == id }
-            if let url = container.webView(for: id)?.url ?? state?.url {
+            if remembering, let url = container.webView(for: id)?.url ?? state?.url {
                 closedTabs.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
             }
             ExtensionEvents.tabClosed(id, in: self)
@@ -671,15 +669,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 let at = (toolbar.items.firstIndex { $0.itemIdentifier == .backForward } ?? 0) + 2
                 toolbar.insertItem(withItemIdentifier: .address, at: min(at, toolbar.items.count))
             }
+            // The book (History and Bookmarks) in either layout: beside Sidebar with tabs down the
+            // side, at the leading edge with tabs along the top.
             if vertical && !hasToggle {
+                if let book = toolbar.items.firstIndex(where: { $0.itemIdentifier == .library }) { toolbar.removeItem(at: book) }
                 toolbar.insertItem(withItemIdentifier: .tabSidebar, at: 0)
                 toolbar.insertItem(withItemIdentifier: .library, at: 1)
                 toolbar.insertItem(withItemIdentifier: .tabSidebarSeparator, at: 2)
             } else if !vertical && hasToggle {
-                toolbar.removeItem(at: 2)
-                toolbar.removeItem(at: 1)
+                toolbar.removeItem(at: 2)   // the separator, then Sidebar: the book stays
                 toolbar.removeItem(at: 0)
-                sidebar.showLibrary(false)
+            } else if !vertical, !toolbar.items.contains(where: { $0.itemIdentifier == .library }) {
+                toolbar.insertItem(withItemIdentifier: .library, at: 0)
             }
         }
         if vertical {
@@ -697,15 +698,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         openTab(tab.url, select: true)
     }
 
-    /// The book button: History and Bookmarks slide into the sidebar (opening it if it's hidden).
-    @objc func toggleSidebarLibrary(_ sender: Any?) {
-        guard layout == .side else { LibraryWindow.show(); return }
-        let show = !sidebar.showsLibrary || sidebarItem.isCollapsed
-        if sidebarItem.isCollapsed { toggleTabSidebar(nil) }
-        sidebar.showLibrary(show)
-        if let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .library }) {
-            item.image = NSImage(systemSymbolName: show ? "book.fill" : "book", accessibilityDescription: "History and Bookmarks")
+    /// History and Bookmarks: a card that slides out over the page's left edge (built the first
+    /// time it's asked for). The book button, or a page opened from it, puts it away.
+    private lazy var libraryCard: LibraryCard = {
+        let card = LibraryCard(model: LibraryModel(space: space)) { [weak self] url, newTab in
+            if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
         }
+        card.onClose = { [weak self] in self?.showLibraryButton(open: false) }
+        container.libraryCard = card
+        return card
+    }()
+
+    /// The book button (and Bookmarks › Show Bookmarks): the card slides out, or away.
+    @objc func toggleSidebarLibrary(_ sender: Any?) {
+        if libraryCard.isOpen { libraryCard.close(); return }
+        container.layoutSubtreeIfNeeded()   // its frame is the page's before it moves
+        libraryCard.open()
+        showLibraryButton(open: true)
+    }
+
+    /// The book fills while the card is out, as a toolbar button that's on.
+    private func showLibraryButton(open: Bool) {
+        guard let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .library }) else { return }
+        item.image = NSImage(systemSymbolName: open ? "book.fill" : "book", accessibilityDescription: "History and Bookmarks")
     }
 
     @objc func toggleTabSidebar(_ sender: Any?) {
@@ -803,7 +818,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         refreshTabUI(id)
     }
 
-    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool { validatePageCommand(item) ?? true }
+    @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleSidebarLibrary(_:)) {   // Show or Hide, as Safari's
+            item.title = container.libraryCard?.isOpen == true ? "Hide Bookmarks" : "Show Bookmarks"
+        }
+        return validatePageCommand(item) ?? true
+    }
 
     /// The toolbar's Back and Forward follow the page's history. Without this, AppKit enables any
     /// item whose action we answer, so Back looked available with nowhere to go.
@@ -924,20 +944,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                                NoticeButton(title: NoticeWords.turnOff, help: NoticeWords.milestoneTurnOffHelp) { AbductionMilestones.turnOff() }])
     }
 
-    /// An update downloaded and ready: a standing notice in every window until it's dismissed in
-    /// one of them, or installed.
+    /// An update downloaded and ready: a standing notice in every window (Install Now, or Mute for
+    /// 7 Days) until it's muted in one of them, or installed. One installing now counts down in
+    /// every window, muted or not.
     private func watchForUpdate() {
         let board = NoticeBoard.shared
-        updateWatch = board.$update.combineLatest(board.$updateDismissed)
-            .map { update, dismissed in NoticeBoard.ready(update, dismissed: dismissed)?.version }
-            .removeDuplicates()
+        updateWatch = board.$update.combineLatest(board.$updateDismissed, board.$installsOn, board.$installingIn)
+            .map { update, dismissed, installsOn, installingIn -> (version: String, installsOn: Date?, installingIn: Int?)? in
+                if let installingIn, let update, update.progress >= 1 { return (update.version, nil, installingIn) }
+                return NoticeBoard.ready(update, dismissed: dismissed).map { ($0.version, installsOn, nil) }
+            }
+            .removeDuplicates { $0?.version == $1?.version && $0?.installsOn == $1?.installsOn && $0?.installingIn == $1?.installingIn }
             .receive(on: RunLoop.main)
-            .sink { [weak self] version in
+            .sink { [weak self] shown in
                 guard let self else { return }
-                guard let version else { self.notices.clearStanding(); return }
-                self.notices.show(.update(version: version),
-                                  buttons: [NoticeButton(title: NoticeWords.restartToUpdate, prominent: true) { board.install() }],
-                                  standing: true, onDismiss: { board.dismissUpdate() })
+                guard let shown else { self.notices.clearStanding(); return }
+                let installNow = NoticeButton(title: NoticeWords.installNow, prominent: true) { board.install() }
+                if let seconds = shown.installingIn {
+                    self.notices.show(.installing(version: shown.version, seconds: seconds), buttons: [installNow], standing: true)
+                } else {
+                    self.notices.show(.update(version: shown.version, installsOn: shown.installsOn),
+                                      buttons: [NoticeButton(title: NoticeWords.muteForAWeek) { board.muteUpdate() }, installNow],
+                                      standing: true, onDismiss: { board.dismissUpdate() })
+                }
             }
         board.showSampleIfAsked()
         // Testing only: UFOLIO_NOTICE_TEST=headStart or milestone shows that notice as it really looks.
@@ -1243,6 +1272,29 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         })
     }
 
+    /// Busy-page watch (see BusyPageWatch): this window's background tabs with a page running,
+    /// other than the ones Light Sleep leaves alone (loading, playing sound, in Picture in Picture,
+    /// using the camera or microphone, floating).
+    func backgroundPages() -> [(id: TabID, pid: pid_t, url: URL?)] {
+        tabs.tabs.compactMap { tab in
+            guard !tab.isSuspended, let webView = container.webView(for: tab.id), !isBusy(tab, webView) else { return nil }
+            return (tab.id, WebKitExtras.processID(webView), webView.url ?? tab.url)
+        }
+    }
+
+    /// A background tab keeps its page busy: the notice, with a way to put the tab to sleep (as
+    /// Memory Saver would, so unsent typing keeps it awake) or to hear no more about it.
+    func warnBusyPage(_ id: TabID, site: String, ignore: @escaping () -> Void) {
+        notices.show(.busyPage(site),
+                     buttons: [NoticeButton(title: NoticeWords.sleepTab, prominent: true) { [weak self] in self?.sleepNow([id]) },
+                               NoticeButton(title: NoticeWords.ignore, help: NoticeWords.busyPageIgnoreHelp, action: ignore)])
+    }
+
+    /// Closed sites' data cleared (see SiteForgottenNotice): told here, with nothing to press.
+    func tellSitesForgotten(_ notice: Notice, onDismiss: @escaping () -> Void) {
+        notices.show(notice, onDismiss: onDismiss)
+    }
+
     /// Memory Saver over its limit: this window's tabs that may sleep, with their page processes
     /// and how long they've been idle. Never the tab in front, your few most recent tabs, the
     /// floating one, or one playing sound, in Picture in Picture or using the camera or microphone.
@@ -1343,6 +1395,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func forgetWebView(_ id: TabID) {
         denyPendingPermissions(tab: id)   // it closed or went to sleep: the page that asked is gone
         observations[id] = nil; audioWatchers[id] = nil
+        loweredVisits.raise(id)   // a new web view for the tab starts with Force Field up
         if let webView = container.webView(for: id) {
             lastCleaned[ObjectIdentifier(webView)] = nil; upgrading[ObjectIdentifier(webView)] = nil
             historyMoves.remove(ObjectIdentifier(webView))
@@ -1569,7 +1622,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                      title: Live.text("warning.lookalike.title", "This might not be \(match.real)", ["real": match.real]),
                      detail: Live.text("warning.lookalike.detail", "\(match.visited) looks like \(match.real), a site often copied to steal passwords. Check the address before you sign in or pay.",
                                        ["visited": match.visited, "real": match.real]),
-                     remember: { Lookalike.allow(site) })
+                     // From a private window, only until its windows close: never written down.
+                     remember: { [isPrivate] in Lookalike.allow(site, remember: !isPrivate) })
                 return
             }
             // Upgraded to https by Force Field: if the secure page won't open, fallBackToHTTP offers
@@ -1586,13 +1640,17 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                 return
             }
         }
-        if mainFrame {
+        // Not for a link opening a new tab or window (no target frame): this tab stays where it is,
+        // and it was un-lowered (and set up for the new page's site) while still on its own.
+        if mainFrame, action.targetFrame != nil {
+            raiseVisitIfLeaving(webView, for: action.request.url?.host)   // lowered for this visit: back up off the site
             // Per-site shields must be in place before the page starts loading.
             ContentBlocker.shared.update(webView.configuration.userContentController, forHost: action.request.url?.host)
         }
         // Script blocking: the site's Force Field setting (Block all turns JavaScript off for it).
         let scriptHost = mainFrame ? action.request.url?.host : webView.url?.host
         let siteOn = !(scriptHost.map(ContentBlocker.shared.isShieldsDown) ?? false)
+            && !ContentBlocker.shared.isLowered(webView.configuration.userContentController)
         let scriptsBlocked = siteOn && ShieldSettings.shared.effective(for: scriptHost).scripts == .blockAll
         preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !scriptsBlocked
         decisionHandler(.allow, preferences)
@@ -1601,8 +1659,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// Stops a page and asks first (a look-alike site, or a plain HTTP connection).
     private func warn(_ webView: WKWebView, url: URL, site: String, title: String, detail: String, remember: (() -> Void)?) {
         guard let window else { return }
-        let alert = NSAlert()
+        let alert = UfolioAlert()
         alert.alertStyle = .warning
+        alert.symbol = "exclamationmark.shield.fill"
+        alert.subtitle = site.isEmpty ? nil : site
         alert.messageText = title
         alert.informativeText = detail
         alert.addButton(withTitle: Live.text("warning.goBack", "Go Back"))
@@ -1626,6 +1686,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// here is still the last page's).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         upgrading[ObjectIdentifier(webView)] = nil   // the secure page opened
+        raiseVisitIfLeaving(webView, for: webView.url?.host)   // in case a page arrived from another site unasked
         applySiteZoom(webView)
         let failed = PageError.committed(webView)   // "can't open this page": not a visit
         DownloadGate.arrived(webView)
@@ -1654,8 +1715,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             // Compared without making new strings per tab: hundreds of icons arrive as a session restores.
             for tab in self.tabs.tabs where tab.url?.host?.caseInsensitiveCompare(host) == .orderedSame { self.refreshTabUI(tab.id) }
         }
-        if let id = tabID(of: webView), let y = pendingScroll.removeValue(forKey: id) {
-            webView.evaluateJavaScript("window.scrollTo(0, \(y))") { _, _ in }
+        // Only on the page it was saved for: a load that failed or went elsewhere first left it
+        // waiting, and some later page jumped to the old place.
+        if let id = tabID(of: webView), let saved = pendingScroll.removeValue(forKey: id),
+           webView.url?.host == saved.url.host {
+            webView.evaluateJavaScript("window.scrollTo(0, \(saved.y))") { _, _ in }
         }
     }
 
@@ -1678,6 +1742,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             PrivacyLog.shared.blocked(tracker: Domains.site(tracker), on: Domains.site(page))
         }
         guard let id = tabID(of: webView), let total = blockCounts[id]?.note(ad: BuiltInRules.category(of: identifier) == .ads) else { return }
+        blockCounts[id]?.blocked.note(url.host, by: identifier)   // Blocked on This Page: which companies
         // Tell the page's ad-space collapser that ads really were blocked (again at the 5th and 20th,
         // in case the first came before the page's script was ready).
         if [1, 5, 20].contains(total) && Prefs.bool(Prefs.collapseAdSpace) {
@@ -1714,6 +1779,7 @@ extension BrowserWindowController {
         let host = selectedWebView?.url?.host
         let page = blockCounts[id] ?? PageBlockCount()
         let shieldsDown = host.map(ContentBlocker.shared.isShieldsDown) ?? false
+        let visit = visitControls()
         shieldPopover.setSwiftUI(ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, isPrivate: isPrivate, onToggle: { [weak self] up in
             guard let host, let self else { return }
             ContentBlocker.shared.setShields(up, for: host, privately: self.isPrivate)
@@ -1727,7 +1793,7 @@ extension BrowserWindowController {
         }, shred: { done in
             guard let host else { done(); return }
             Shredder.shred(site: Domains.site(host)) { [weak self] in done(); ShredZap.play(in: self?.window) }
-        })).id("\(host ?? "")|\(shieldsDown)"))
+        })).visiting(visit).id("\(host ?? "")|\(shieldsDown)|\(visit.lowered)"))
         return true
     }
 

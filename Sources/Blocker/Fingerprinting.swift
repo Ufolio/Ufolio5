@@ -183,7 +183,9 @@ enum Fingerprinting {
             }
           } catch (e) {}
           addEventListener('pagehide', function () {
-            try { window.name = mark + here + '\\u2063' + window.name; } catch (e) {}
+            // Only a name there is to keep: tagged when empty, the next page (one with Force Field
+            // off, which doesn't strip the tag) read the site you came from in window.name.
+            try { if (window.name) window.name = mark + here + '\\u2063' + window.name; } catch (e) {}
           }, true);
           addEventListener('pageshow', function (event) {
             // Back from the cache: the name is the page's own again.

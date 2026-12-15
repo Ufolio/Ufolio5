@@ -1,0 +1,146 @@
+import AppKit
+import WebKit
+
+/// Settings › Privacy & Security › Reset Ufolio…: asks twice, then clears what ResetPlan lists and
+/// reopens Ufolio as it was the first time. Only Ufolio's own things go: files in its own folder,
+/// its own UserDefaults, its website data, and (if you ticked the box) the passwords and cards in
+/// its own vault. Nothing in the Mac's keychain is changed. Nothing about what's cleared is logged.
+@MainActor
+enum ResetUfolio {
+    /// The first box: what goes, and the box for passwords and cards.
+    static func confirm(in window: NSWindow?) {
+        let alert = UfolioAlert()
+        alert.symbol = "arrow.counterclockwise"
+        alert.alertStyle = .warning
+        alert.messageText = "Reset Ufolio?"
+        alert.informativeText = "Ufolio goes back to how it was when you first opened it, then reopens. This removes:\n\n"
+            + ResetPlan.summary(includingPasswords: false)
+            + "\n\nSaved passwords and cards are kept unless you choose to delete them too."
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "Also delete saved passwords and cards"
+        alert.suppressionButton?.state = .off
+        alert.suppressionButton?.setAccessibilityLabel("Also delete saved passwords and cards")
+        alert.addButton(withTitle: "Continue…")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        show(alert, in: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let passwords = alert.suppressionButton?.state == .on
+            // The second box once the first has gone.
+            DispatchQueue.main.async { confirmAgain(includingPasswords: passwords, in: window) }
+        }
+    }
+
+    /// The second box: there's no undo.
+    private static func confirmAgain(includingPasswords passwords: Bool, in window: NSWindow?) {
+        let alert = UfolioAlert()
+        alert.symbol = "exclamationmark.triangle.fill"
+        alert.alertStyle = .critical
+        alert.messageText = "Are you sure? This can’t be undone."
+        alert.informativeText = passwords
+            ? "Everything listed, and your saved passwords and cards, will be deleted. Ufolio then reopens."
+            : "Everything listed will be deleted. Your saved passwords and cards are kept. Ufolio then reopens."
+        alert.addButton(withTitle: "Reset Ufolio")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        show(alert, in: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            perform(ResetPlan.items(includingPasswords: passwords))
+        }
+    }
+
+    private static func show(_ alert: UfolioAlert, in window: NSWindow?, then: @escaping (NSApplication.ModalResponse) -> Void) {
+        if let window, window.isVisible { alert.beginSheetModal(for: window, completionHandler: then) } else { then(alert.runModal()) }
+    }
+
+    // MARK: Resetting
+
+    private static var resetting = false
+
+    /// Website data first (WebKit answers later), then everything else at once, then Ufolio reopens.
+    static func perform(_ items: [ResetPlan.Item]) {
+        guard !resetting else { return }
+        resetting = true
+        NSLog("Ufolio: resetting to how it was first opened")
+        AppDelegate.shared?.allWindows.forEach { $0.headStart.discard() }
+        if items.contains(.passwords) { emptyVault() }
+        let once = Once()
+        let finish: @MainActor @Sendable () -> Void = { if !once.done { once.done = true; finishReset(items) } }
+        // Never held up for long: the rest goes ahead after 10 seconds whatever WebKit has left.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: finish)
+        if items.contains(.websiteData) {
+            Shredder.remove(where: { _ in true }, then: finish)   // every site, in every profile, kept sites too
+        } else {
+            finish()
+        }
+    }
+
+    @MainActor private final class Once { var done = false }
+
+    /// Saved passwords and cards: emptied inside Ufolio's own vault. Its older items still in the
+    /// keychain (read by name only, never changed) are hidden, so they don't come back.
+    private static func emptyVault() {
+        let oldLogins = Vault.keychainLogins().map(\.id)
+        let oldCards = Vault.keychainCards().map { "card\u{0}" + $0.id.uuidString }
+        Vault.update { contents in
+            // Those already moved in from the keychain are still there too (moving never deletes
+            // the keychain's copy), and keychainLogins leaves them out: hidden as well, or they
+            // came back after the reset, old password and all.
+            let moved = contents.logins.map { $0.host + "\u{0}" + $0.account }
+            contents.logins = []
+            contents.cards = []
+            var hidden = contents.hiddenKeychain ?? []
+            for key in oldLogins + oldCards + moved where !hidden.contains(key) { hidden.append(key) }
+            contents.hiddenKeychain = hidden
+        }
+    }
+
+    private static func finishReset(_ items: [ResetPlan.Item]) {
+        // Saves already on their way finish first, so none lands after its file is gone. From
+        // here to the end the main thread is busy, so nothing new is saved.
+        if items.contains(.history) {
+            HistoryStore.shared.clear()
+            RecentlyClosed.shared.clear()
+            PrivacyLog.shared.clear()
+        }
+        HistoryStore.shared.save(waiting: true)
+        BookmarkStore.shared.saveNow(waiting: true)
+        PrivacyLog.shared.saveNow(waiting: true)
+
+        // Only names ResetPlan lists, only directly inside Ufolio's own folder.
+        let support = AppPaths.support
+        if support.lastPathComponent.hasPrefix("Hush Browser") {
+            for file in ResetPlan.files(for: items, in: support) where FileManager.default.fileExists(atPath: file.path) {
+                do { try FileManager.default.removeItem(at: file) } catch {
+                    NSLog("Ufolio: reset couldn't remove one of its files (\((error as NSError).code))")
+                }
+            }
+        }
+        if items.contains(.session) { SavedSession.erase(waiting: true) }
+        Rollback.launchSucceeded()   // leaving like this isn't a failed launch (its state is kept)
+        if items.contains(.settings) { resetSettings() }
+        UserDefaults.standard.synchronize()
+        relaunch()
+    }
+
+    /// Ufolio's own settings go, but for the update channel and the updater's state.
+    private static func resetSettings() {
+        guard let id = Bundle.main.bundleIdentifier, !id.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        let kept = (defaults.persistentDomain(forName: id) ?? [:]).filter { ResetPlan.keepsSetting($0.key) }
+        defaults.removePersistentDomain(forName: id)
+        defaults.setPersistentDomain(kept, forName: id)
+        defaults.synchronize()
+    }
+
+    /// Opens Ufolio again once this copy has gone, then leaves straight away, without quitting's
+    /// usual saving (which would write the windows and history just cleared back).
+    private static func relaunch() {
+        let reopen = Process()
+        reopen.executableURL = URL(fileURLWithPath: "/bin/sh")
+        reopen.arguments = ["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$2\"",
+                            "sh", String(getpid()), Bundle.main.bundlePath]
+        do { try reopen.run() } catch { NSLog("Ufolio: couldn't reopen after resetting; open it again yourself") }
+        exit(0)
+    }
+}

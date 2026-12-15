@@ -46,6 +46,8 @@ struct Shields: Equatable {
     var cookies: CookiePolicy
     /// Its cookies and data cleared once its last tab closes (see ForgetOnClose).
     var forgetOnClose: Bool
+    /// Videos and sound wait for a click before they play (see SiteAutoplay).
+    var autoplayWaits = false
 }
 
 /// One site's changes (nil = use the default).
@@ -55,7 +57,8 @@ struct SiteOverrides: Codable, Equatable {
     var fingerprinting: String?
     var cookies: String?
     var forgetOnClose: String?   // "on" or "off"
-    var isEmpty: Bool { blocking == nil && scripts == nil && fingerprinting == nil && cookies == nil && forgetOnClose == nil }
+    var autoplayWaits: String?   // "on" or "off"
+    var isEmpty: Bool { blocking == nil && scripts == nil && fingerprinting == nil && cookies == nil && forgetOnClose == nil && autoplayWaits == nil }
 }
 
 /// Hush Guard's settings: defaults for every site (Settings › Hush Guard) and per-site
@@ -85,7 +88,7 @@ final class ShieldSettings: ObservableObject {
         let cookies = d.string(forKey: Prefs.cookiePolicy).flatMap(CookiePolicy.init(rawValue:))
             ?? (Prefs.bool(Prefs.blockThirdPartyCookies) ? .blockThirdParty : .allowAll)
         return Shields(blocking: BlockingMode.current, scripts: scripts, fingerprinting: fingerprint, cookies: cookies,
-                       forgetOnClose: Prefs.bool(Prefs.forgetOnClose))
+                       forgetOnClose: Prefs.bool(Prefs.forgetOnClose), autoplayWaits: Prefs.bool(Prefs.autoplayWaits))
     }
 
     // MARK: Per site
@@ -111,12 +114,15 @@ final class ShieldSettings: ObservableObject {
         if let v = o.fingerprinting.flatMap(FingerprintLevel.init(rawValue:)) { result.fingerprinting = v }
         if let v = o.cookies.flatMap(CookiePolicy.init(rawValue:)) { result.cookies = v }
         if let v = o.forgetOnClose { result.forgetOnClose = v == "on" }
+        if let v = o.autoplayWaits { result.autoplayWaits = v == "on" }
         return result
     }
 
     func update(_ host: String, privately: Bool = false, _ change: (inout SiteOverrides) -> Void) {
         let key = Self.key(for: host)
-        var o = overrides(for: host)
+        // As SiteAllowances: a normal window changes what's saved, never a private window's
+        // settings for the site (which win while it lasts, and were written down with it).
+        var o = privately ? overrides(for: host) : (sites[key] ?? SiteOverrides())
         change(&o)
         if privately {
             sessionSites[key] = o.isEmpty ? nil : o   // back to Default: the saved settings apply again

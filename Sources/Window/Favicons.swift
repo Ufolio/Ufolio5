@@ -8,7 +8,9 @@ final class Favicons {
     static let shared = Favicons()
 
     private let cache = NSCache<NSString, NSImage>()
-    private var missing: Set<String> = []
+    /// Sites with no icon, and when that was found: asked again after a few minutes (one failed
+    /// while offline, or on an error page, left the site without its icon until Ufolio quit).
+    private var missing: [String: Date] = [:]
     private var loading: Set<String> = []
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -38,7 +40,7 @@ final class Favicons {
     /// After a page loads: its icon, if this site's isn't known yet. `done` runs when one arrives.
     func load(from webView: WKWebView, done: @escaping @MainActor () -> Void) {
         guard let pageURL = webView.url, let key = Self.key(pageURL), cache.object(forKey: key as NSString) == nil,
-              !missing.contains(key), loading.insert(key).inserted else { return }
+              (missing[key].map { Date().timeIntervalSince($0) > 300 } ?? true), loading.insert(key).inserted else { return }
         // The page's own icon (the one nearest 32 pixels), else the site's /favicon.ico.
         let script = """
         // Only icons meant for now (sites give separate light and dark icons with media queries).
@@ -60,7 +62,7 @@ final class Favicons {
                 Task { @MainActor in
                     let image = await self.fetch(target)
                     self.loading.remove(key)
-                    if let image { self.cache.setObject(image, forKey: key as NSString); done() } else { self.missing.insert(key) }
+                    if let image { self.cache.setObject(image, forKey: key as NSString); done() } else { self.missing[key] = Date() }
                 }
             }
         }

@@ -155,7 +155,8 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard HeadStart.enabled, !ProcessInfo.processInfo.isLowPowerModeEnabled, !queue.isEmpty else { queue.removeAll(); return }
         let url = queue.removeFirst()
         Self.warmed[Domains.site(url.host ?? "")] = Date()
-        let webView = WebViewFactory.make()
+        // Warm pages are never shown: no extension content scripts run in them.
+        let webView = WebViewFactory.make(extensions: false)
         webView.frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
         webView.navigationDelegate = self
         webView.uiDelegate = self

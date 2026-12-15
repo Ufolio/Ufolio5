@@ -77,6 +77,7 @@ final class Updater: ObservableObject {
     }
 
     @MainActor func start() {
+        AutoInstall.shared.start()   // first: it lets go of a mute left from the version before
         // Every window's notices: once it's downloaded and checked, Restart to Update installs it.
         NoticeBoard.shared.install = { Updater.shared.restartToUpdate() }
         updateNotice = $state.receive(on: RunLoop.main).sink { state in
@@ -97,15 +98,12 @@ final class Updater: ObservableObject {
             Updater.shared.installOnQuit()
         }
         Task { @MainActor in self.runTestsIfAsked() }
-        if Prefs.bool(Prefs.autoCheckUpdates) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
-                Task { @MainActor in await Updater.shared.check(userInitiated: false) }
-            }
+        // Updates always download by themselves (when they install is AutoInstall's): soon after
+        // Ufolio opens, then every 6 hours.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+            Task { @MainActor in await Updater.shared.check(userInitiated: false) }
         }
-        // Always running, checking the setting each time: turning automatic checks on later
-        // used to do nothing until Ufolio restarted.
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { _ in
-            guard Prefs.bool(Prefs.autoCheckUpdates) else { return }
             Task { @MainActor in await Updater.shared.check(userInitiated: false) }
         }
         timer?.tolerance = 600   // the Mac can fold it into another wake-up
@@ -138,13 +136,32 @@ final class Updater: ObservableObject {
     /// `fallingBack`: a second look straight after the newest version failed its checks (once).
     @MainActor
     func check(userInitiated: Bool, fallingBack: Bool = false) async {
+        // One look at a time: with an update waiting (.ready) the guard below lets a second
+        // through, and the timer's look and yours both downloaded it, the second to finish
+        // deleting the first's files. (The look straight after a failed one is part of this one.)
+        if !fallingBack {
+            guard !isChecking else { return }
+            isChecking = true
+        }
+        defer { if !fallingBack { isChecking = false } }
+        // One already downloaded and waiting: looked past, quietly (its notice stays), for a newer one.
+        var waiting: String?
         switch state {
         case .checking, .downloading: return
         // A ready update whose files the Mac cleared from the temporary folder is looked for again.
-        case .ready: guard dropVanishedUpdate() else { return }
+        case .ready(let version): if !dropVanishedUpdate() { waiting = version }
         default: break
         }
-        state = .checking
+        defer {
+            // Nothing newer (or it failed): the one waiting is still ready.
+            if let waiting, pending?.version == waiting {
+                switch state {
+                case .ready, .downloading: break
+                default: state = .ready(version: waiting)
+                }
+            }
+        }
+        if waiting == nil { state = .checking }
         do {
             // HUSH_UPDATE_API lets a test point Hush at a local fake server; normal users never set it.
             let api = Self.apiBase
@@ -190,7 +207,7 @@ final class Updater: ObservableObject {
             }
             guard let found else { state = .upToDate; return }
             let version = found.version
-            guard AppVersion.isNewer(version, than: currentVersion) else { state = .upToDate; return }
+            guard AppVersion.isNewer(version, than: waiting ?? currentVersion) else { state = .upToDate; return }
             // A version that didn't start and was rolled back is skipped until a newer one is out.
             if UserDefaults.standard.string(forKey: Rollback.skipKey) == version {
                 state = .upToDate
@@ -208,18 +225,14 @@ final class Updater: ObservableObject {
             releasePage = found.page
             state = .available(version: version)
 
-            // Only downloads by itself with both automatic settings on (changing the channel
-            // checks too, and mustn't install with automatic checks off).
-            if (Prefs.bool(Prefs.autoCheckUpdates) && Prefs.bool(Prefs.autoInstallUpdates)) || userInitiated {
-                await download()
-                // It failed its checks: look again at once for the newest one that's still fine.
-                if !fallingBack, unverified.contains(version) {
-                    let failure = state
-                    await check(userInitiated: userInitiated, fallingBack: true)
-                    // Nothing older to fall back to: still say why this one wasn't installed,
-                    // not "up to date".
-                    if state == .upToDate || state == .idle { state = failure }
-                }
+            await download()
+            // It failed its checks: look again at once for the newest one that's still fine.
+            if !fallingBack, unverified.contains(version) {
+                let failure = state
+                await check(userInitiated: userInitiated, fallingBack: true)
+                // Nothing older to fall back to: still say why this one wasn't installed,
+                // not "up to date".
+                if state == .upToDate || state == .idle { state = failure }
             }
         } catch {
             state = userInitiated ? .failed(error.localizedDescription) : .idle
@@ -459,6 +472,8 @@ final class Updater: ObservableObject {
             try await Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path])
             try? FileManager.default.removeItem(at: zip)
 
+            // A newer one replaces the one that was waiting.
+            if let older = pending { try? FileManager.default.removeItem(at: older.workDir) }
             pending = (latest.version, newApp, workDir)
             state = .ready(version: latest.version)
         } catch {
@@ -486,6 +501,7 @@ final class Updater: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { Updater.shared.relaunchOnQuit = false }
     }
     private var relaunchOnQuit = false
+    private var isChecking = false
 
     private func installOnQuit() {
         guard pending != nil, !dropVanishedUpdate() else { return }

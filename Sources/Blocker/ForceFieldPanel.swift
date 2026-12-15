@@ -15,8 +15,14 @@ struct ForceFieldPanel: View {
     var onSettings: () -> Void = {}
     /// Hide an Element and Shred, done by the window (they reach into its pages).
     var tools = SiteTools()
+    /// Lowering for this visit and reporting a broken site (see `visiting`).
+    var visit = VisitControls()
     @State private var shieldsUp: Bool
+    /// Lowered or raised here, ahead of the window's next look at the tab.
+    @State private var loweredChoice: Bool?
     @State private var showSite = false
+    /// Broken-site reports sent from here: each one sends the saucer off with it.
+    @State private var reportsSent = 0
     @ObservedObject private var stats = BlockStats.shared
     @ObservedObject private var siteShields = ShieldSettings.shared
 
@@ -34,13 +40,17 @@ struct ForceFieldPanel: View {
     }
 
     private var everywhereOff: Bool { !Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled) }
+    private var lowered: Bool { loweredChoice ?? visit.lowered }
+    /// Force Field is working on this page: on for the site, and not lowered for this visit.
+    private var guarding: Bool { shieldsUp && !lowered }
 
     var body: some View {
         VStack(spacing: 10) {
             siteRow
             hero
-            if shieldsUp { tiles }
+            if guarding { tiles }
             dayChart
+            if let host { BlockedHereDisclosure(host: host, page: page.blocked, isPrivate: isPrivate, onChange: onSiteChange) }
             if host != nil { siteDisclosure }
             footer
         }
@@ -48,31 +58,43 @@ struct ForceFieldPanel: View {
         .frame(width: 372)
         .animation(Motion.smooth, value: shieldsUp)
         .animation(Motion.smooth, value: showSite)
+        .animation(Motion.smooth, value: lowered)
         .onAppear { stats.rollHours() }
     }
 
     // MARK: The site and its switch
 
     private var siteRow: some View {
-        HStack(spacing: 10) {
-            Group {
-                if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 22, height: 22) }
-                else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 17)).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Group {
+                    if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 22, height: 22) }
+                    else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 17)).foregroundStyle(.secondary) }
+                }
+                .frame(width: 36, height: 36)
+                .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 10, style: .continuous), lit: true))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(host.map(Domains.site) ?? "Start Page").font(.headline).lineLimit(1)
+                    Text(status).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if host != nil {
+                    Toggle("", isOn: $shieldsUp)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .onChange(of: shieldsUp) { _, up in onToggle(up) }
+                        .accessibilityLabel("Force Field on this site")
+                        .help("Turn Force Field off if this site doesn’t work properly")
+                }
             }
-            .frame(width: 36, height: 36)
-            .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 10, style: .continuous), lit: true))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(host.map(Domains.site) ?? "Start Page").font(.headline).lineLimit(1)
-                Text(status).font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if host != nil {
-                Toggle("", isOn: $shieldsUp)
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .onChange(of: shieldsUp) { _, up in onToggle(up) }
-                    .accessibilityLabel("Force Field on this site")
-                    .help("Turn Force Field off if this site doesn’t work properly")
+            if host != nil, shieldsUp, !everywhereOff {
+                LowerForVisitButton(lowered: lowered) {
+                    let lower = !lowered
+                    withAnimation(Motion.smooth) { loweredChoice = lower }
+                    visit.setLowered(lower)
+                }
+                .padding(.leading, 46)   // under the site's name
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 12)
@@ -82,6 +104,7 @@ struct ForceFieldPanel: View {
 
     private var status: String {
         if everywhereOff { return "Blocking is off everywhere" }
+        if shieldsUp && lowered { return "Lowered until you leave" }
         return shieldsUp ? "Protected" : "Off for this site"
     }
 
@@ -90,22 +113,22 @@ struct ForceFieldPanel: View {
     /// The saucer straight on the pop-up's frosted glass (no sky of its own), with how things
     /// stand on a frosted pill.
     private var hero: some View {
-        GuardIllustration(on: shieldsUp, blocked: page.count)
+        GuardIllustration(on: guarding, reportsSent: reportsSent)
             .frame(height: 176)
             .padding(.top, 4)
             .padding(.bottom, 30)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .bottom) { statusPill.padding(.bottom, 10) }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(shieldsUp ? "Force Field on" : "Force Field off")
+            .accessibilityLabel(guarding ? "Force Field on" : lowered && shieldsUp ? "Force Field lowered for this visit" : "Force Field off")
     }
 
     private var statusPill: some View {
         HStack(spacing: 6) {
-            Circle().fill(shieldsUp ? Color(red: 0.42, green: 0.86, blue: 0.36) : Color.orange)
+            Circle().fill(guarding ? Color(red: 0.42, green: 0.86, blue: 0.36) : Color.orange)
                 .frame(width: 7, height: 7)
-                .shadow(color: shieldsUp ? .green.opacity(0.8) : .clear, radius: 3)
-            Text(shieldsUp ? "Force Field Active" : "Force Field Off for This Site")
+                .shadow(color: guarding ? .green.opacity(0.8) : .clear, radius: 3)
+            Text(guarding ? "Force Field Active" : shieldsUp ? "Force Field Lowered for This Visit" : "Force Field Off for This Site")
                 .font(.subheadline.weight(.medium))
         }
         .padding(.horizontal, 13)
@@ -224,6 +247,19 @@ struct ForceFieldPanel: View {
                 Text("\(stats.week.formatted()) this week").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer()
+            if host != nil, let page = visit.pageURL {
+                PanelIconButton(symbol: "exclamationmark.bubble", help: "Report a Broken Site") {
+                    // The saucer carries it off first, and the browser opens as it gets home: opened
+                    // straight away, the browser comes to the front, this pop-up closes and the
+                    // flight is never seen.
+                    guard BrokenSiteReport.url(for: page, version: BrokenSiteReport.appVersion) != nil else { NSSound.beep(); return }
+                    reportsSent += 1
+                    let landing = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.9 : 1.35
+                    DispatchQueue.main.asyncAfter(deadline: .now() + landing) {
+                        if BrokenSiteReport.open(page) { BrokenSiteReport.announceOpened() } else { NSSound.beep() }
+                    }
+                }
+            }
             PanelIconButton(symbol: "gearshape.fill", help: "Force Field Settings", action: onSettings)
         }
         .padding(.horizontal, 4)
@@ -405,8 +441,10 @@ final class PageBlockCount: ObservableObject {
     private(set) var trackers = 0
     private var pending = 0, pendingAds = 0
     private var flushScheduled = false
+    /// Which companies, for Blocked on This Page (forgotten with the count).
+    let blocked = PageBlockedDomains()
 
-    func reset() { pending = 0; pendingAds = 0; trackers = 0; if count != 0 { count = 0 }; if ads != 0 { ads = 0 } }
+    func reset() { pending = 0; pendingAds = 0; trackers = 0; if count != 0 { count = 0 }; if ads != 0 { ads = 0 }; blocked.reset() }
 
     /// Returns the running total, counting the one just noted.
     @discardableResult
@@ -460,6 +498,8 @@ struct SiteSwitches: View {
                     binding(\.cookies, on: .blockThirdParty, off: .allowAll) { $0 != .allowAll })
                 Divider().padding(.leading, 48)
                 row("clock.arrow.circlepath", .blue, "Forget when closed", "Signs you out once its last tab closes", forget)
+                Divider().padding(.leading, 48)
+                row("play.slash.fill", .purple, "Videos wait for a click", "Nothing plays by itself until you click the page", autoplay)
             }
             .guardCard()
             if !store.overrides(for: host).isEmpty {
@@ -513,6 +553,12 @@ struct SiteSwitches: View {
     private var javaScriptOff: Binding<Bool> {
         Binding(get: { now.scripts == .blockAll },
                 set: { set(\.scripts, $0 ? ScriptPolicy.blockAll : (defaults.scripts == .blockAll ? .allow : defaults.scripts)) })
+    }
+    private var autoplay: Binding<Bool> {
+        Binding(get: { now.autoplayWaits }, set: { value in
+            store.update(host, privately: isPrivate) { $0.autoplayWaits = value == defaults.autoplayWaits ? nil : (value ? "on" : "off") }
+            onChange()
+        })
     }
     private var forget: Binding<Bool> {
         Binding(get: { now.forgetOnClose }, set: { value in

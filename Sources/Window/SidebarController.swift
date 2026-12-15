@@ -66,11 +66,8 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
             scroll.bottomAnchor.constraint(equalTo: orbitSlot.topAnchor),
         ])
         tabsView = tabs
-        // The address field at the top (tabs down the side), then the tabs or History and
-        // Bookmarks, which slide in over them below it.
+        // The address field at the top (tabs down the side), then the tabs below it.
         let root = NSView()
-        panels.wantsLayer = true
-        panels.layer?.masksToBounds = true   // the panels slide in from the edge
         for v in [addressSlot, panels] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         addressHeight = addressSlot.heightAnchor.constraint(equalToConstant: 0)
         addressGap = panels.topAnchor.constraint(equalTo: addressSlot.bottomAnchor, constant: 6)
@@ -115,7 +112,9 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         guard event.window === view.window, event.hasPreciseScrollingDeltas, let tabsView, tabsView.superview != nil,
               tabsView.bounds.contains(tabsView.convert(event.locationInWindow, from: nil)) else { return false }
         if event.phase == .began { swipeDistance = 0; swipeDone = false }
-        guard event.momentumPhase.isEmpty, !event.phase.isEmpty else { return swipeDone }   // the glide after it
+        // The glide after a swipe is used up too; scrolling with no gesture phases (some mice)
+        // never is, or after one swipe the tabs wouldn't scroll with it.
+        guard event.momentumPhase.isEmpty, !event.phase.isEmpty else { return swipeDone && !event.momentumPhase.isEmpty }
         let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
         guard swipeDistance != 0 || abs(dx) > abs(dy) * 1.5 else { return false }   // up and down scroll the tabs
         swipeDistance += event.isDirectionInvertedFromDevice ? dx : -dx   // the way the fingers moved
@@ -174,57 +173,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         addressGap.constant = field == nil ? 0 : 10
     }
 
-    // MARK: History and Bookmarks panel
-
     private var tabsView: NSView!
-    private var libraryView: NSView?
-    /// The window's profile (set before the panel is first shown).
-    var space: ProfileSpace = .personal
-    private lazy var libraryModel = LibraryModel(space: space)
-    var onOpenPage: (URL, Bool) -> Void = { _, _ in }
-    private(set) var showsLibrary = false
-
-    /// Slides History and Bookmarks in over the tabs (or back out).
-    func showLibrary(_ show: Bool) {
-        guard show != showsLibrary else { return }
-        showsLibrary = show
-        if libraryView == nil {
-            let host = NSHostingView(rootView: SidebarLibraryView(model: libraryModel) { [weak self] url, newTab in
-                self?.onOpenPage(url, newTab)
-            }.brandTint())
-            host.sizingOptions = []
-            host.autoresizingMask = [.width, .height]
-            libraryView = host
-        }
-        guard let library = libraryView else { return }
-        let width = panels.bounds.width
-        let shown = panels.bounds, offLeft = shown.offsetBy(dx: -width, dy: 0), offRight = shown.offsetBy(dx: width, dy: 0)
-        if show {
-            libraryModel.refresh()
-            library.frame = offLeft
-            panels.addSubview(library)
-            library.isHidden = false
-        } else {
-            tabsView.isHidden = false
-        }
-        let finish = { [weak self] in
-            guard let self, self.showsLibrary == show else { return }
-            if show { self.tabsView.isHidden = true } else { library.removeFromSuperview() }
-        }
-        if Motion.reduced {
-            library.frame = shown
-            tabsView.frame = shown
-            finish()
-            return
-        }
-        if !show { tabsView.frame = offRight }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = Motion.standard
-            context.timingFunction = Motion.glide
-            library.animator().frame = show ? shown : offLeft
-            tabsView.animator().frame = show ? offRight : shown
-        }, completionHandler: { MainActor.assumeIsolated { finish() } })
-    }
 
     /// One tab's title or address changed: only its row.
     func refresh(_ tab: TabState) {
@@ -407,6 +356,12 @@ final class TabRow: NSTableCellView {
         hovering = false; update()
         (superview as? TabRowView)?.hovering = false
     }
+    /// Used again for another tab: a row taken away under the pointer (its tab closed) never heard
+    /// the pointer leave, and the next tab drawn in it showed a hover and a close button.
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        hovering = false; update()
+    }
     @objc private func closeTab() { if let id { onClose(id) } }
     /// The speaker mutes; a camera or microphone mark brings its tab forward, where it can be stopped.
     @objc private func muteTab() {
@@ -421,6 +376,7 @@ final class TabRow: NSTableCellView {
 final class TabRowView: NSTableRowView {
     static let inset = Design.Space.s
     var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    override func prepareForReuse() { super.prepareForReuse(); hovering = false }   // as TabRow's
 
     override init(frame: NSRect) {
         super.init(frame: frame)

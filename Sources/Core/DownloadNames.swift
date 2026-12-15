@@ -4,11 +4,15 @@ import Foundation
 enum DownloadNames {
     /// The site's name for the file, with nothing that could reach outside the Downloads folder
     /// or hide it ("../", "/", ":", a leading dot), and never empty.
+    private static let bidiMarks: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
+
     static func safe(_ suggested: String) -> String {
         var name = (suggested as NSString).lastPathComponent
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .components(separatedBy: .controlCharacters).joined()
+            // Nor the marks that turn text round: "invoice\u{202E}fdp.exe" showed as "invoiceexe.pdf".
+            .filter { !$0.unicodeScalars.contains { bidiMarks.contains($0.value) } }
             .trimmingCharacters(in: .whitespacesAndNewlines)
         while name.hasPrefix(".") { name.removeFirst() }
         if name.isEmpty { name = "Download" }

@@ -21,6 +21,8 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
     @Published private(set) var indeterminate = false
     /// Changes when a download finishes, so the button can give a little bounce.
     @Published private(set) var finished = 0
+    /// The download that finished last: only windows it belongs to bounce.
+    private(set) weak var lastFinished: DownloadItem?
 
     private var byDownload: [ObjectIdentifier: DownloadItem] = [:]
 
@@ -59,17 +61,29 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
 
     /// Recomputed at most every tenth of a second by the items, never for every packet.
     func refresh() {
+        (progress, indeterminate) = Self.progress(of: items)
+    }
+
+    /// How far a window's own downloads have got (its profile's, or its private window's): a
+    /// private window's download never fills the ring in a normal window, nor one profile's in
+    /// another's, as the list never shows them there. Read when `progress` changes, so no
+    /// oftener than the items catch up.
+    func progress(in data: WKWebsiteDataStore) -> (progress: Double?, indeterminate: Bool) {
+        Self.progress(of: items.filter { $0.belongs(to: data) })
+    }
+
+    private static func progress(of items: [DownloadItem]) -> (progress: Double?, indeterminate: Bool) {
         let running = items.filter { $0.state == .running }
-        if running.isEmpty { progress = nil; indeterminate = false; return }
+        if running.isEmpty { return (nil, false) }
         let known = running.filter { $0.total > 0 }
-        indeterminate = known.count < running.count
         let total = known.reduce(Int64(0)) { $0 + $1.total }
         let received = known.reduce(Int64(0)) { $0 + min($1.received, $1.total) }
-        progress = total > 0 ? Double(received) / Double(total) : 0
+        return (total > 0 ? Double(received) / Double(total) : 0, known.count < running.count)
     }
 
     fileprivate func didFinish(_ item: DownloadItem) {
         dropIfLeft(item)
+        lastFinished = item
         finished += 1
         refresh()
         // Bounces the Downloads stack in the Dock, as Safari's do.
@@ -82,9 +96,8 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
         guard let item = byDownload[ObjectIdentifier(download)] else { return nil }
-        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Downloads")
-        let destination = DownloadNames.free(DownloadNames.safe(suggestedFilename), in: folder)
+        // Settings › General › Save downloads to (DownloadsFolder.swift): a folder, or a save panel (nil: cancelled).
+        guard let destination = await DownloadsFolder.destination(for: DownloadNames.safe(suggestedFilename), window: download.webView?.window) else { return nil }
         item.started(file: destination, expected: response.expectedContentLength)
         return destination
     }
@@ -231,7 +244,9 @@ final class DownloadItem: ObservableObject, Identifiable {
 
     func failed(_ error: any Error, resumeData: Data?) {
         watch = nil
-        self.resumeData = resumeData
+        // Kept if this comes with none: after a Stop, WebKit's "cancelled" can arrive after the
+        // data the Stop saved, and wiped it (Resume then started again from nothing).
+        if let resumeData { self.resumeData = resumeData }
         if state == .running { state = (error as NSError).code == NSURLErrorCancelled ? .stopped : .failed }
     }
 
@@ -284,44 +299,55 @@ extension DownloadCenter {
 
 // MARK: Toolbar button
 
-/// The toolbar's downloads button: an arrow in a circle, with a blue ring that fills round it as
-/// files download (spinning while a size is unknown), and a little drop of the arrow when one is done.
-/// It only appears once something has been downloaded.
+/// The toolbar's downloads button: an arrow, and while files come in, a little saucer lowering the
+/// file in its beam, a green line under it filling as they download. When they're done the saucer
+/// lifts away and the arrow dips, as if dropping the file into the folder. It only appears once
+/// something has been downloaded. All Core Animation: smooth while the page loads.
 @MainActor
 final class DownloadsButton: NSButton {
-    private let track = CAShapeLayer()
-    private let ring = CAShapeLayer()
+    private let art = CALayer()
+    private let beam = CALayer(), file = CALayer(), saucer = CALayer()
+    private let track = CALayer(), bar = CALayer()
+    private var showingSaucer = false
+    private var progress: CGFloat = 0
     private var watches: Set<AnyCancellable> = []
     private var lastFinished = DownloadCenter.shared.finished
     private var still: Bool { Motion.reduced }
+    private static let arrow = NSImage(systemSymbolName: "arrow.down", accessibilityDescription: "Downloads")
 
-    init() {
+    /// The window's website data: only its own downloads show here.
+    private let data: WKWebsiteDataStore
+
+    init(data: WKWebsiteDataStore) {
+        self.data = data
         super.init(frame: NSRect(x: 0, y: 0, width: 32, height: 28))
-        image = NSImage(systemSymbolName: "arrow.down", accessibilityDescription: "Downloads")
+        image = Self.arrow
         symbolConfiguration = .init(pointSize: 13, weight: .medium)
         bezelStyle = .toolbar
         imagePosition = .imageOnly
         setAccessibilityLabel("Downloads")
         toolTip = "Downloads"
         wantsLayer = true
-        for shape in [track, ring] {
-            shape.fillColor = nil
-            shape.lineWidth = 2
-            shape.lineCap = .round
-            shape.opacity = 0
-            layer?.addSublayer(shape)
-        }
-        ring.strokeEnd = 0
+        art.opacity = 0
+        for part in [beam, file, saucer] { part.contentsGravity = .resizeAspect; art.addSublayer(part) }
+        for line in [track, bar] { line.cornerRadius = 1; art.addSublayer(line) }
+        bar.anchorPoint = CGPoint(x: 0, y: 0.5)
+        bar.backgroundColor = NSColor(red: 0.45, green: 0.86, blue: 0.36, alpha: 1).cgColor
+        layer?.addSublayer(art)
         let center = DownloadCenter.shared
         center.$progress.combineLatest(center.$indeterminate)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] progress, spinning in self?.show(progress, spinning: spinning) }
+            .sink { [weak self] _, _ in
+                guard let self else { return }
+                let own = DownloadCenter.shared.progress(in: self.data)
+                self.show(own.progress, spinning: own.indeterminate)
+            }
             .store(in: &watches)
         center.$finished.receive(on: DispatchQueue.main)
             .sink { [weak self] count in
                 guard let self, count != self.lastFinished else { return }
                 self.lastFinished = count
-                self.drop()
+                if DownloadCenter.shared.lastFinished?.belongs(to: self.data) ?? false { self.drop() }
             }
             .store(in: &watches)
     }
@@ -330,64 +356,125 @@ final class DownloadsButton: NSButton {
 
     override func layout() {
         super.layout()
-        let side = min(bounds.width, bounds.height) - 4
-        let rect = NSRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side).insetBy(dx: 1, dy: 1)
-        // Starting at twelve o'clock and going clockwise, as a clock's hand.
-        let path = CGMutablePath()
-        path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
-                    startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
-        for shape in [track, ring] { shape.frame = bounds; shape.path = path }
-        updateColours()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // The saucer and its beam fill the button; the line runs along its foot.
+        let size = DownloadSaucerArt.canvas
+        let height = bounds.height - 5, width = height * size.width / size.height
+        art.frame = NSRect(x: bounds.midX - width / 2, y: 4, width: width, height: height)
+        for part in [beam, file, saucer] { part.frame = art.bounds }
+        track.frame = NSRect(x: art.bounds.midX - 8, y: -2.5, width: 16, height: 2)
+        bar.bounds = NSRect(x: 0, y: 0, width: 16 * progress, height: 2)
+        bar.position = CGPoint(x: track.frame.minX, y: track.frame.midY)
+        placeFile()
+        CATransaction.commit()
+        updateLook()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateLook()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateColours()
+        updateLook()
     }
 
-    private func updateColours() {
+    private func updateLook() {
+        let scale = window?.backingScaleFactor ?? 2
+        if saucer.contentsScale != scale || saucer.contents == nil {
+            for (part, which) in [(beam, DownloadSaucerArt.Parts.beam), (file, .file), (saucer, .saucer)] {
+                part.contentsScale = scale
+                part.contents = DownloadSaucerArt.image(which, scale: scale)
+            }
+        }
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            track.strokeColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor
-            ring.strokeColor = NSColor.systemBlue.cgColor
+            track.backgroundColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
         }
     }
 
-    private func show(_ progress: Double?, spinning: Bool) {
+    /// The file's place in the beam (the layer's own coordinates run upward).
+    private func placeFile() {
+        let drop = progress * DownloadSaucerArt.fileTravel * art.bounds.height / DownloadSaucerArt.canvas.height
+        file.position = CGPoint(x: art.bounds.midX, y: art.bounds.midY - drop)
+    }
+
+    private func show(_ fraction: Double?, spinning: Bool) {
+        guard let fraction else { liftAway(); return }
+        if !showingSaucer { arrive() }
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.25)
-        if let progress {
-            track.opacity = 1; ring.opacity = 1
-            if spinning {
-                ring.strokeStart = 0; ring.strokeEnd = 0.25
-                if ring.animation(forKey: "spin") == nil, !still {
-                    let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-                    spin.fromValue = 0; spin.toValue = -2 * Double.pi
-                    spin.duration = 1; spin.repeatCount = .infinity
-                    ring.setAffineTransform(.identity)
-                    ring.add(spin, forKey: "spin")
-                }
-            } else {
-                ring.removeAnimation(forKey: "spin")
-                ring.strokeStart = 0
-                ring.strokeEnd = max(0.02, progress)   // a dot of blue from the first byte
+        CATransaction.setAnimationDuration(0.3)
+        progress = spinning ? 0 : CGFloat(min(1, max(0.02, fraction)))
+        track.opacity = spinning ? 0 : 1
+        bar.opacity = spinning ? 0 : 1
+        bar.bounds.size.width = 16 * progress
+        placeFile()
+        CATransaction.commit()
+        // Size unknown: the file floats in the beam rather than coming down.
+        if spinning, !still, file.animation(forKey: "float") == nil {
+            let float = CABasicAnimation(keyPath: "transform.translation.y")
+            float.fromValue = 0; float.toValue = -2.5
+            float.duration = 0.9; float.autoreverses = true; float.repeatCount = .infinity
+            float.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            file.add(float, forKey: "float")
+        } else if !spinning {
+            file.removeAnimation(forKey: "float")
+        }
+        setAccessibilityValue(spinning ? "Downloading" : "\(Int(fraction * 100)) percent")
+    }
+
+    /// The saucer settles in where the arrow was, then bobs gently while it works.
+    private func arrive() {
+        showingSaucer = true
+        image = nil
+        art.removeAllAnimations()
+        art.opacity = 1
+        guard !still else { return }
+        let drop = CASpringAnimation(keyPath: "transform.translation.y")
+        drop.fromValue = 8; drop.toValue = 0; drop.isAdditive = true
+        drop.stiffness = 260; drop.damping = 20
+        drop.duration = drop.settlingDuration
+        art.add(drop, forKey: "arrive")
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0; fade.toValue = 1; fade.duration = 0.2
+        art.add(fade, forKey: "fadeIn")
+        let bob = CABasicAnimation(keyPath: "transform.translation.y")
+        bob.fromValue = 0; bob.toValue = 1.5; bob.isAdditive = true
+        bob.duration = 1.2; bob.autoreverses = true; bob.repeatCount = .infinity
+        bob.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        saucer.add(bob, forKey: "bob")
+    }
+
+    /// All done: the saucer lifts up and away, and the arrow comes back.
+    private func liftAway() {
+        setAccessibilityValue(nil)
+        guard showingSaucer else { return }
+        showingSaucer = false
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.showingSaucer else { return }
+                self.art.removeAllAnimations()
+                self.saucer.removeAllAnimations()
+                self.file.removeAllAnimations()
+                self.progress = 0
+                self.needsLayout = true
             }
-            setAccessibilityValue(spinning ? "Downloading" : "\(Int(progress * 100)) percent")
-        } else {
-            // Full as it fades away, then back to empty out of sight, so the next download
-            // fills from nothing rather than sweeping back from full.
-            ring.strokeEnd = 1
-            track.opacity = 0; ring.opacity = 0
-            ring.removeAnimation(forKey: "spin")
-            setAccessibilityValue(nil)
-            CATransaction.setCompletionBlock { [weak self] in
-                guard let self, DownloadCenter.shared.progress == nil else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                self.ring.strokeEnd = 0
-                CATransaction.commit()
-            }
+        }
+        art.opacity = 0
+        if !still {
+            let lift = CABasicAnimation(keyPath: "transform.translation.y")
+            lift.fromValue = 0; lift.toValue = 10; lift.isAdditive = true
+            lift.duration = 0.35; lift.timingFunction = CAMediaTimingFunction(controlPoints: 0.5, 0, 0.9, 0.5)
+            lift.fillMode = .forwards; lift.isRemovedOnCompletion = false
+            art.add(lift, forKey: "lift")
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 1; fade.toValue = 0; fade.duration = 0.3
+            art.add(fade, forKey: "fadeOut")
         }
         CATransaction.commit()
+        image = Self.arrow
     }
 
     /// The arrow dips, as if dropping the file into the folder.
@@ -423,6 +510,11 @@ struct DownloadsList: View {
                 }
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+
+            if let coming = shown.first(where: { $0.state == .running }) {
+                BeamingHeader(name: coming.name)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
 
             if shown.isEmpty {
                 Text("No downloads")

@@ -1,29 +1,43 @@
 import AppKit
 import WebKit
 
-/// "Forget this site when it's closed": once a site's last tab closes (or moves on to another
-/// site), its cookies and website data are cleared, so you're signed out next time. On for every
-/// site from Settings › Force Field, or for single sites from the Force Field popup. History,
+/// "Forget this site when it's closed": a while after a site's last tab closes (or moves on to
+/// another site), its cookies and website data are cleared, so you're signed out next time. On for
+/// every site from Settings › Force Field, or for single sites from the Force Field popup. History,
 /// bookmarks and passwords aren't touched. (From Ufolio2; v5 had the switch but not this.)
+///
+/// It waits (Settings › Force Field, 10 minutes unless chosen), so closing a tab by mistake, or
+/// coming back to a site a moment later, doesn't sign you out. Sites you keep are never cleared,
+/// nor are the sign-in sites (Google, Apple, Microsoft…) that keep them signed in (ForgetPolicy).
 @MainActor
 enum ForgetOnClose {
     /// The sites open at the last look.
     private static var lastOpen: Set<String> = []
     private static var pending: DispatchWorkItem?
-    /// Sites still open when Ufolio quit: they count as closed, and are cleared at the next launch.
+    /// Clears planned for closed sites, by site, each waiting for its time.
+    private static var waiting: [String: DispatchWorkItem] = [:]
+    /// Clears owed for the next launch: sites still open when Ufolio quit (they count as closed),
+    /// and clears that were still waiting. Kept up to date as clears are planned, so a crash
+    /// doesn't lose them either.
     private static let quitKey = "forgetOnClose.atQuit"
 
-    /// At launch, before any page loads: clears the sites left open at the last quit, then
-    /// watches for Ufolio quitting.
+    /// At launch, before any page loads: clears the sites owed from the last run, then watches
+    /// for Ufolio quitting.
     static func start() {
         if let left = UserDefaults.standard.stringArray(forKey: quitKey) {
             UserDefaults.standard.removeObject(forKey: quitKey)
-            left.forEach(clear)
+            // Asked again: a site kept since (from another Mac, by Sync) stays.
+            // Quietly: they were owed from last time, and a notice as Ufolio opens would be news of nothing you just did.
+            left.filter { shouldForget($0) && mayClear($0) }.forEach { clear($0, announce: false) }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
-                let open = openSites().filter(shouldForget)
-                if !open.isEmpty { UserDefaults.standard.set(open.sorted(), forKey: quitKey) }
+                // Sites still open come back with the session next time, so they aren't closed:
+                // clearing them at launch would sign you out of the tabs being restored. They're
+                // owed only when the session won't be reopened.
+                let reopens = Prefs.string(Prefs.opensWith) == "lastSession" && !Prefs.bool(Prefs.autoShredOnQuit)
+                let owed = ForgetPolicy.owedAtQuit(open: reopens ? [] : openSites(), waiting: Set(waiting.keys)) { shouldForget($0) && mayClear($0) }
+                if owed.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(owed, forKey: quitKey) }
             }
         }
     }
@@ -31,8 +45,9 @@ enum ForgetOnClose {
     /// A tab or window closed, or a page moved to another site: looks again once things settle
     /// (a page passing through a sign-in site and back mustn't lose its sign-in on the way).
     static func noteChange() {
-        // Not on anywhere (the usual case): nothing to look at on every page you open.
-        guard inUse else { lastOpen = []; return }
+        // Not on anywhere (the usual case): nothing to look at on every page you open, and any
+        // clear still waiting from before it was turned off is called off.
+        guard inUse else { lastOpen = []; callOffAll(); return }
         lastOpen.formUnion(openSites())   // a site opened and closed within the pause still counts
         pending?.cancel()
         let work = DispatchWorkItem { MainActor.assumeIsolated { check() } }
@@ -42,9 +57,44 @@ enum ForgetOnClose {
 
     private static func check() {
         let now = openSites()
-        let closed = lastOpen.subtracting(now)
+        let changes = ForgetPolicy.changes(wasOpen: lastOpen, open: now, waiting: Set(waiting.keys)) { shouldForget($0) && mayClear($0) }
         lastOpen = now
-        for site in closed where shouldForget(site) { clear(site) }
+        for site in changes.callOff { waiting.removeValue(forKey: site)?.cancel() }   // you went back to it
+        for site in changes.plan { plan(site) }
+        if !changes.plan.isEmpty || !changes.callOff.isEmpty { saveOwed() }
+    }
+
+    /// The site's clear, after the chosen wait. "When Ufolio quits" plans nothing to run now: the
+    /// site is only written down, and cleared at the next launch.
+    private static func plan(_ site: String) {
+        switch ForgetPolicy.when(Prefs.double(Prefs.forgetAfter)) {
+        case .atQuit:
+            waiting[site] = DispatchWorkItem {}   // never run; it's here to be owed at quit
+        case .after(let seconds):
+            let work = DispatchWorkItem {
+                MainActor.assumeIsolated {
+                    waiting[site] = nil
+                    saveOwed()
+                    // Asked again at the time: the site may have been opened, kept or let off since.
+                    guard !openSites().contains(site), shouldForget(site), mayClear(site) else { return }
+                    clear(site)
+                }
+            }
+            waiting[site] = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        }
+    }
+
+    private static func callOffAll() {
+        guard !waiting.isEmpty else { return }
+        waiting.values.forEach { $0.cancel() }
+        waiting = [:]
+        saveOwed()
+    }
+
+    /// The clears waiting, written down for the next launch in case Ufolio doesn't get to them.
+    private static func saveOwed() {
+        if waiting.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(waiting.keys.sorted(), forKey: quitKey) }
     }
 
     /// Every site open in a window, sleeping tabs included. Private windows are left out: their
@@ -67,9 +117,17 @@ enum ForgetOnClose {
 
     static func shouldForget(_ site: String) -> Bool { ShieldSettings.shared.effective(for: site).forgetOnClose }
 
+    /// Never a site you keep, nor a sign-in site while you keep any (see ForgetPolicy).
+    static func mayClear(_ site: String) -> Bool {
+        ForgetPolicy.mayClear(site, kept: KeptSites.all(), chosenForSite: ShieldSettings.shared.overrides(for: site).forgetOnClose == "on")
+    }
+
     /// The site's cookies and website data, and any page of it loaded ahead.
-    private static func clear(_ site: String) {
+    /// `announce`: tell you once it's done, if there was anything to clear (SiteForgottenNotice).
+    private static func clear(_ site: String, announce: Bool = true) {
         AppDelegate.shared?.allWindows.forEach { $0.headStart.discard() }
-        Shredder.remove(where: { $0 == site }) {}
+        Shredder.remove(where: { $0 == site }, reporting: { found in
+            MainActor.assumeIsolated { if found && announce { SiteForgottenNotice.cleared(site) } }
+        })
     }
 }

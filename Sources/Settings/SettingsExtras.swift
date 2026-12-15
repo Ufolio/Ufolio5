@@ -1,0 +1,225 @@
+import AppKit
+import SwiftUI
+
+// Rows for Settings › Search (suggestion sources), General (downloads), Appearance (System, Light
+// or Dark), Force Field (list status and Update Now) and Privacy & Security (Reset Ufolio…), kept
+// here so each pane only gains a line.
+
+// MARK: Search › Address bar
+
+/// Which of this Mac's pages are suggested as you type, under "Include search engine suggestions".
+struct SuggestionSourceRows: View {
+    @AppStorage(Prefs.suggestHistory) private var history = true
+    @AppStorage(Prefs.suggestBookmarks) private var bookmarks = true
+    @AppStorage(Prefs.suggestOpenTabs) private var openTabs = true
+
+    var body: some View {
+        SettingToggle(title: "History", detail: "Pages you’ve visited that match what you type.",
+                      symbol: "clock.fill", color: .gray, isOn: $history)
+        SettingToggle(title: "Bookmarks", detail: "Your bookmarks that match what you type.",
+                      symbol: "book.fill", color: .indigo, isOn: $bookmarks)
+        SettingToggle(title: "Open tabs", detail: "“Switch to tab” for a page that’s already open in this profile, instead of opening it again.",
+                      symbol: "square.on.square", color: .teal, isOn: $openTabs)
+    }
+}
+
+// MARK: General › Downloads
+
+struct DownloadsSettingsSection: View {
+    @AppStorage(Prefs.downloadsFolder) private var stored = ""
+    @AppStorage(Prefs.removeDownloads) private var removeAfter = DownloadAutoRemove.manually.rawValue
+    private static let other = "\u{0}other"
+    /// Bumped when "Other…" is cancelled: the menu is drawn again, showing the folder still in
+    /// use (it was left reading "Other…").
+    @State private var redraw = 0
+
+    private var location: DownloadLocation { DownloadLocation(stored: stored) }
+    private var selection: Binding<String> {
+        Binding(get: { stored }, set: { picked in
+            guard picked == Self.other else { stored = picked; return }
+            // After the menu has closed, so the panel isn't opened from inside it.
+            DispatchQueue.main.async { if let path = DownloadsFolder.chooseFolder() { stored = path } else { redraw += 1 } }
+        })
+    }
+
+    var body: some View {
+        Section("Downloads") {
+            Picker("Save downloads to", selection: selection) {
+                FolderLabel(title: "Downloads", path: DownloadsFolder.systemDownloads.path).tag("")
+                if case .folder(let path) = location {
+                    FolderLabel(title: FileManager.default.displayName(atPath: path), path: path).tag(path)
+                }
+                Label("Ask each time", systemImage: "questionmark.folder").tag("ask")
+                Divider()
+                Text("Other…").tag(Self.other)
+            }
+            .id(redraw)
+            .accessibilityHint("Where Ufolio saves files you download")
+            Picker("Remove download items", selection: $removeAfter) {
+                ForEach(DownloadAutoRemove.allCases) { Text($0.label).tag($0.rawValue) }
+            }
+            .accessibilityHint("When finished downloads leave the downloads list. Their files stay.")
+        }
+    }
+}
+
+/// A folder's name with its Finder icon.
+private struct FolderLabel: View {
+    let title: String
+    let path: String
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(nsImage: Self.icon(path))
+        }
+        .accessibilityLabel(title)
+    }
+    private static func icon(_ path: String) -> NSImage {
+        let image = NSWorkspace.shared.icon(forFile: path)
+        image.size = NSSize(width: 16, height: 16)
+        return image
+    }
+}
+
+// MARK: Appearance
+
+struct AppearanceChoiceSection: View {
+    @AppStorage(Prefs.appearance) private var appearance = AppearanceChoice.system.rawValue
+
+    var body: some View {
+        Section("Appearance") {
+            HStack(spacing: 18) {
+                ForEach(AppearanceChoice.allCases) { option in
+                    AppearanceCard(choice: option, selected: option == AppearanceChoice(rawValue: appearance) ?? .system) {
+                        appearance = option.rawValue
+                    }
+                }
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+
+/// A picture of a window in each look, in Tab layout's card (LayoutCard's size, corners and outline).
+private struct AppearanceCard: View {
+    let choice: AppearanceChoice
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                ZStack {
+                    switch choice {
+                    case .light: MiniWindow(dark: false)
+                    case .dark: MiniWindow(dark: true)
+                    case .system:
+                        // Light on the left, dark on the right, as macOS draws Auto.
+                        MiniWindow(dark: false)
+                        MiniWindow(dark: true).mask(HStack(spacing: 0) { Color.clear; Color.black })
+                    }
+                }
+                .frame(width: 128, height: 82)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: selected ? 3 : 1))
+                Text(choice.label).font(.callout)
+            }
+        }
+        .buttonStyle(.pop)
+        .accessibilityLabel(choice.spoken)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+}
+
+/// A small window in light or dark, whatever the Mac is set to: toolbar, tabs and a page.
+private struct MiniWindow: View {
+    let dark: Bool
+
+    var body: some View {
+        let frame = Color(white: dark ? 0.17 : 0.96)
+        let bar = Color(white: dark ? 0.30 : 0.84)
+        let page = Color(white: dark ? 0.11 : 1)
+        let text = Color(white: dark ? 0.32 : 0.82)
+        ZStack(alignment: .topLeading) {
+            frame
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 4) {
+                    HStack(spacing: 2.5) {
+                        Circle().fill(.red).frame(width: 5)
+                        Circle().fill(.yellow).frame(width: 5)
+                        Circle().fill(.green).frame(width: 5)
+                    }
+                    Capsule().fill(bar).frame(height: 6)
+                }
+                HStack(spacing: 3) {
+                    ForEach(0..<3, id: \.self) { i in
+                        Capsule().fill(i == 0 ? AnyShapeStyle(.tint.opacity(0.5)) : AnyShapeStyle(bar)).frame(height: 5)
+                    }
+                }
+                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(page)
+                    .overlay(alignment: .topLeading) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Capsule().fill(text).frame(width: 44, height: 4)
+                            Capsule().fill(text).frame(width: 70, height: 3)
+                            Capsule().fill(text).frame(width: 58, height: 3)
+                        }
+                        .padding(6)
+                    }
+            }
+            .padding(7)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: Force Field › Your filter lists
+
+/// When the lists were last downloaded, how many rules are in force, and Update Now.
+struct BlockListStatusRow: View {
+    @ObservedObject var blocker: ContentBlocker
+    @State private var updating = false
+
+    var body: some View {
+        let summary = BlockListSummary(lists: blocker.lists)
+        let canUpdate = !BlockListSummary.refreshable(blocker.lists).isEmpty
+        SettingRow(symbol: "checkmark.shield.fill", color: .green, title: summary.rulesLine,
+                   detail: summary.updatedLine() ?? "No filter lists yet") {
+            HStack(spacing: 8) {
+                if updating && blocker.isWorking {
+                    ProgressView().controlSize(.small).accessibilityLabel("Updating filter lists")
+                }
+                Button(updating && blocker.isWorking ? "Updating…" : "Update Now") {
+                    updating = true
+                    withAnimation(Motion.smooth) { _ = blocker.updateAllListsNow() }
+                }
+                .disabled(blocker.isWorking || !canUpdate)
+                .accessibilityHint("Downloads your web filter lists again")
+            }
+        }
+        .onChange(of: blocker.isWorking) { _, working in if !working { updating = false } }
+    }
+}
+
+// MARK: Privacy & Security › Reset
+
+struct ResetUfolioSection: View {
+    var body: some View {
+        Section {
+            LabeledContent {
+                Button("Reset Ufolio…") { ResetUfolio.confirm(in: NSApp.keyWindow) }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Asks twice before clearing anything")
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Reset Ufolio")
+                    Text("History, website data, settings, open tabs, bookmarks, Orbits and extensions go, and Ufolio reopens as new. You choose whether saved passwords go too.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}

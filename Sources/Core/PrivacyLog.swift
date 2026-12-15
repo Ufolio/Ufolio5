@@ -74,8 +74,38 @@ final class PrivacyLog {
     private var pairCounts: [String: Int] = [:]
     /// Older days are dropped when the oldest day kept moves on (once a day), not on every change.
     private var prunedTo: String?
-    /// The start page asks on every new tab; worked out again only after something changes.
-    private var cachedReport: (recent: Set<String>, report: Report)?
+    /// The 30 days' totals, kept up to date as pairs and visits come in: the start page asks on
+    /// every new tab, and adding up 30 days of trackers again after nearly every page load was
+    /// needless work. Worked out afresh only when the 30 days move on or older days are dropped.
+    private struct Totals {
+        var recent: Set<String>
+        var trackerSites: [String: Set<String>] = [:]
+        var contacting: Set<String> = []
+        /// Sites visited or contacting a tracker.
+        var sites: Set<String> = []
+        var top: (tracker: String, sites: Int)?
+
+        var report: Report {
+            Report(trackers: trackerSites.count, sitesVisited: sites.count, sitesContactingTrackers: contacting.count, top: top)
+        }
+
+        /// The tracker seen on the most sites, ties going to the first name, as `report` picks it.
+        static func isAbove(_ a: (tracker: String, sites: Int), _ b: (tracker: String, sites: Int)?) -> Bool {
+            guard let b else { return true }
+            return a.sites == b.sites ? a.tracker < b.tracker : a.sites > b.sites
+        }
+
+        mutating func add(tracker: String, site: String) {
+            trackerSites[tracker, default: []].insert(site)
+            let count = trackerSites[tracker]?.count ?? 0
+            contacting.insert(site); sites.insert(site)
+            // Counts only grow, so the top is this tracker or stays as it was.
+            if top?.tracker == tracker || Self.isAbove((tracker, count), top) { top = (tracker, count) }
+        }
+    }
+    private var totals: Totals?
+    /// The last 30 days' keys, and the times they hold for (a day, give or take clock changes).
+    private var recentKeys: (keys: Set<String>, from: Date, until: Date)?
 
     func blocked(tracker: String, on site: String, at date: Date = Date()) {
         guard !tracker.isEmpty, !site.isEmpty, tracker != site else { return }
@@ -85,6 +115,7 @@ final class PrivacyLog {
         guard pairs < Self.maxPairsPerDay else { return }
         days[k, default: Day()].trackers[tracker, default: []].insert(site)   // in place, no copies
         pairCounts[k] = pairs + 1
+        if totals?.recent.contains(k) == true { totals?.add(tracker: tracker, site: site) } else { totals = nil }
         changed(date)
     }
 
@@ -92,12 +123,13 @@ final class PrivacyLog {
         guard !site.isEmpty else { return }
         let k = key(date)
         guard days[k, default: Day()].visited.insert(site).inserted else { return }
+        if totals?.recent.contains(k) == true { totals?.sites.insert(site) } else { totals = nil }
         changed(date)
     }
 
     func report(now: Date = Date()) -> Report {
-        let recent = Set((0..<30).map { Self.key(now.addingTimeInterval(-Double($0) * 86_400)) })
-        if let cachedReport, cachedReport.recent == recent { return cachedReport.report }
+        let recent = recentDays(now)
+        if let totals, totals.recent == recent { return totals.report }
         var trackerSites: [String: Set<String>] = [:]
         var visited: Set<String> = []
         for (k, day) in days where recent.contains(k) {
@@ -107,24 +139,46 @@ final class PrivacyLog {
         let contacting = trackerSites.values.reduce(into: Set<String>()) { $0.formUnion($1) }
         visited.formUnion(contacting)
         let top = trackerSites.max { a, b in a.value.count == b.value.count ? a.key > b.key : a.value.count < b.value.count }
-        let report = Report(trackers: trackerSites.count, sitesVisited: visited.count,
-                            sitesContactingTrackers: contacting.count, top: top.map { ($0.key, $0.value.count) })
-        cachedReport = (recent, report)
-        return report
+        let fresh = Totals(recent: recent, trackerSites: trackerSites, contacting: contacting, sites: visited,
+                           top: top.map { ($0.key, $0.value.count) })
+        totals = fresh
+        return fresh.report
+    }
+
+    /// The keys of `now`'s day and the 29 before it (30 steps of 24 hours back), worked out once
+    /// a day rather than formatting 30 dates for each new tab. Kept for exactly the times that
+    /// give the same 30 keys, so a clock change in the month can't make it differ.
+    private func recentDays(_ now: Date) -> Set<String> {
+        if let recentKeys, recentKeys.from <= now, now < recentKeys.until { return recentKeys.keys }
+        var keys: Set<String> = []
+        var from = Date.distantPast, until = Date.distantFuture
+        for i in 0..<30 {
+            let back = Double(i) * 86_400
+            let date = now.addingTimeInterval(-back)
+            keys.insert(Self.key(date))
+            if let day = Self.dayCalendar.dateInterval(of: .day, for: date) {
+                from = max(from, day.start.addingTimeInterval(back))
+                until = min(until, day.end.addingTimeInterval(back))
+            } else {
+                until = from   // not kept
+            }
+        }
+        recentKeys = from < until ? (keys, from, until) : nil
+        return keys
     }
 
     /// Forgets everything (Settings › Privacy › Clear History also clears this).
     func clear() {
-        days = [:]; pairCounts = [:]; prunedTo = nil; cachedReport = nil
+        days = [:]; pairCounts = [:]; prunedTo = nil; totals = nil
         scheduleSave()
     }
 
     /// Days added since the last prune are all after its cutoff, so pruning again to the same
     /// cutoff would drop nothing.
     private func changed(_ date: Date) {
-        cachedReport = nil
         let cutoff = Self.key(date.addingTimeInterval(-29 * 86_400), cached: &cutoffKey)
         if prunedTo != cutoff {
+            totals = nil   // days it counted may go
             days = days.filter { $0.key >= cutoff }
             pairCounts = pairCounts.filter { $0.key >= cutoff }
             prunedTo = cutoff

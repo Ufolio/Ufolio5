@@ -70,6 +70,8 @@ enum Rollback {
         // Asked before any window exists: bring Ufolio forward so the question isn't hidden
         // behind other apps.
         NSApplication.shared.activate(ignoringOtherApps: true)
+        // The Mac's own alert on purpose: this is asked when a version keeps failing to start, so
+        // it leans on nothing of Ufolio's own drawing.
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Ufolio \(current) didn’t start properly"

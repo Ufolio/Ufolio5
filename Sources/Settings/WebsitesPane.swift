@@ -3,9 +3,15 @@ import SwiftUI
 /// Settings › Websites: the sites you've let use (or kept from) your camera and microphone, and
 /// what sites you haven't answered get. Follows the front window's profile, as Orbits do.
 struct WebsitesPane: View {
+    /// Counts browser windows coming to the front: read below, so the pane looks again at whose
+    /// window is in front (it kept showing, and changing, the profile it first opened with).
+    @State private var frontChanges = 0
+
     var body: some View {
+        let _ = frontChanges
         let space = AppDelegate.shared?.frontNormalWindow?.space ?? .personal
         WebsitesSections(store: space.permissions, profile: profileNote(space))
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in frontChanges += 1 }
     }
 }
 
@@ -20,7 +26,7 @@ private struct WebsitesSections: View {
             .sorted { $0.requester.displayName.localizedStandardCompare($1.requester.displayName) == .orderedAscending }
     }
 
-    private var noun: String { kind == .camera ? "camera" : "microphone" }
+    private var noun: String { kind.noun }
 
     var body: some View {
         SettingsPage(pane: .websites) {
@@ -28,10 +34,11 @@ private struct WebsitesSections: View {
                 Picker("Permission", selection: $kind) {
                     Text("Camera").tag(PermissionKind.camera)
                     Text("Microphone").tag(PermissionKind.microphone)
+                    Text("Location").tag(PermissionKind.location)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 260)
+                .frame(maxWidth: 340)
                 .frame(maxWidth: .infinity)
             }
             Section {

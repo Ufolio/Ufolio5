@@ -1,11 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// History and Bookmarks in the sidebar (the book button beside Sidebar): scroll through them,
-/// click to open, and the button at the bottom opens the full History & Bookmarks window.
+/// History and Bookmarks in the card that slides out over the page (LibraryCard): scroll through
+/// them, click to open, and the button at the bottom opens the full History & Bookmarks window.
 struct SidebarLibraryView: View {
     @ObservedObject var model: LibraryModel
     let open: (URL, Bool) -> Void
+    /// Puts the card away.
+    let close: () -> Void
     @FocusState private var searchFocused: Bool
 
     private var showingHistory: Binding<Bool> {
@@ -14,14 +16,14 @@ struct SidebarLibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Capsules in the address field's own material, on its edges: one column of controls.
-            VStack(spacing: 8) {
+            // The switch on its own at the top, the search under it: one quiet column of controls.
+            VStack(spacing: 10) {
                 LibrarySwitch(showingHistory: showingHistory)
                 LibrarySearchField(text: $model.search, prompt: model.place == .history ? "Search History" : "Search Bookmarks",
                                    focused: $searchFocused)
             }
-            .padding(.horizontal, TabRowView.inset + 2)
-            .padding(.top, 4)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
             .padding(.bottom, 6)
             List {
                 if model.place == .history { history } else { bookmarks }
@@ -30,6 +32,7 @@ struct SidebarLibraryView: View {
             .scrollContentBackground(.hidden)
             Divider().opacity(0.5)
             Button {
+                close()
                 LibraryWindow.show(model.place == .history ? .history : .favourites)
             } label: {
                 Label(model.place == .history ? "Show All History" : "Show All Bookmarks",
@@ -38,7 +41,7 @@ struct SidebarLibraryView: View {
             }
             .controlSize(.large)
             .buttonStyle(.bordered)
-            .padding(10)
+            .padding(12)
         }
         .onAppear { model.refresh() }
     }
@@ -103,42 +106,58 @@ private struct SidebarLibraryRow: View {
     }
 }
 
-/// Bookmarks or History: a capsule with a pill that slides to the side you pick.
+/// Bookmarks or History: two icons in a capsule of Liquid Glass, like a toolbar group (the owner's
+/// choice for this control; flat frosted glass before macOS 26). The one showing sits on a soft
+/// highlight that glides across.
 private struct LibrarySwitch: View {
     @Binding var showingHistory: Bool
-    @Namespace private var pill
+    @Namespace private var highlight
 
     var body: some View {
-        HStack(spacing: 0) {
-            side("Bookmarks", symbol: "book", history: false)
-            side("History", symbol: "clock", history: true)
+        HStack(spacing: 2) {
+            choice("Bookmarks", symbol: "book", history: false)
+            choice("History", symbol: "clock", history: true)
         }
         .padding(3)
-        .frame(height: 32)
-        .modifier(AddressMaterial())
+        .modifier(SwitchGlass())
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Show")
     }
 
-    private func side(_ title: String, symbol: String, history: Bool) -> some View {
-        let selected = showingHistory == history
+    private func choice(_ title: String, symbol: String, history: Bool) -> some View {
+        let showing = showingHistory == history
         return Button {
             withAnimation(Motion.spring) { showingHistory = history }
         } label: {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? .primary : .secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Image(systemName: symbol)
+                .symbolVariant(showing ? .fill : .none)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(showing ? .primary : .secondary)
+                .frame(width: 44, height: 28)
                 .background {
-                    if selected {
-                        RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
-                            .fill(Color.primary.opacity(0.12)).matchedGeometryEffect(id: "pill", in: pill)
+                    if showing {
+                        Capsule().fill(Color.primary.opacity(0.12)).matchedGeometryEffect(id: "highlight", in: highlight)
                     }
                 }
-                .contentShape(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous))
+                .contentShape(Capsule())
         }
         .buttonStyle(.pop)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(title)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(showing ? .isSelected : [])
+    }
+}
+
+/// The switch's capsule: Liquid Glass on macOS 26, flat frosted glass before it.
+private struct SwitchGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            content.background(Capsule().fill(.regularMaterial))
+                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+        }
     }
 }
 

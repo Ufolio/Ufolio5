@@ -46,23 +46,32 @@ enum Shredder {
     /// Removes the data records of the sites `matches` picks (by site: example.com), in every
     /// profile's website data: shredding a site means every profile forgets it.
     static func remove(where matches: @escaping (String) -> Bool, then done: @escaping () -> Void) {
+        remove(where: matches, reporting: { _ in done() })
+    }
+
+    /// The same, saying whether there was anything to remove (a site forgotten with nothing
+    /// stored needn't be announced).
+    static func remove(where matches: @escaping (String) -> Bool, reporting done: @escaping (Bool) -> Void) {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         let group = DispatchGroup()
+        var found = false   // the stores answer on the main thread
         for store in ProfileSpace.allDataStores() {
             group.enter()
             store.fetchDataRecords(ofTypes: types) { records in
                 let picked = records.filter { matches(Domains.site($0.displayName)) }
                 guard !picked.isEmpty else { group.leave(); return }
+                found = true
                 store.removeData(ofTypes: types, for: picked) { group.leave() }
             }
         }
-        group.notify(queue: .main) { done() }
+        group.notify(queue: .main) { done(found) }
     }
 
     // MARK: History › Shred Site Data…
 
     static func confirmShredAll(in window: NSWindow?) {
-        let alert = NSAlert()
+        let alert = UfolioAlert()
+        alert.symbol = "flame.fill"
         alert.messageText = "Shred site data?"
         let keptCount = kept.count
         alert.informativeText = "Clears cookies and website data, so every site signs you out and forgets you. "

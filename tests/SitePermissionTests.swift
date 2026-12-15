@@ -1,6 +1,15 @@
 import Foundation
 
 func registerSitePermissionTests() {
+    test("permissions: only secure pages may ask for your location") {
+        func asks(_ url: String) -> Bool { PermissionRequester.make(frame: URL(string: url)!, top: nil)?.isSecure ?? false }
+        expect(asks("https://maps.example.com"), "https")
+        expect(asks("http://localhost:8080") && asks("http://127.0.0.1"), "this Mac, over http")
+        expect(!asks("http://maps.example.com"), "plain http elsewhere can't")
+        expect(asks("http://[::1]:3000") && asks("http://[::1]/"), "this Mac's IPv6 address, over http")
+        expect(PermissionRequester.origin(of: URL(string: "http://[::1]:8080/a")!) == "http://[::1]:8080", "IPv6 origin keeps its brackets")
+    }
+
     let u = { (s: String) in URL(string: s)! }
     let meet = PermissionRequester.make(frame: u("https://meet.example.com/room"), top: nil)!
     let other = PermissionRequester.make(frame: u("https://other.com/"), top: nil)!
@@ -116,15 +125,17 @@ func registerSitePermissionTests() {
 func registerTabCaptureTests() {
     test("tabs: a live camera or microphone outranks a waiting question") {
         expect(TabCapture.mark(cameraOn: false, microphoneOn: false, asking: []) == .none, "nothing")
-        expect(TabCapture.mark(cameraOn: false, microphoneOn: false, asking: [.microphone]) == .asking(camera: false), "asking for the mic")
-        expect(TabCapture.mark(cameraOn: false, microphoneOn: false, asking: [.camera, .microphone]) == .asking(camera: true), "asking for both shows the camera")
+        expect(TabCapture.mark(cameraOn: false, microphoneOn: false, asking: [.microphone]) == .asking(.microphone), "asking for the mic")
+        expect(TabCapture.mark(cameraOn: false, microphoneOn: false, asking: [.camera, .microphone]) == .asking(.camera), "asking for both shows the camera")
+        expect(TabCapture.mark(cameraOn: false, microphoneOn: false, asking: [.location]) == .asking(.location), "asking for your location")
+        expect(TabCapture.asking(.location).symbol == "location" && TabCapture.asking(.location).label == "Asking to use your location", "location's mark and words")
         expect(TabCapture.mark(cameraOn: true, microphoneOn: false, asking: [.camera]) == .camera, "camera beats asking")
         expect(TabCapture.mark(cameraOn: false, microphoneOn: true, asking: []) == .microphone, "microphone")
         expect(TabCapture.mark(cameraOn: true, microphoneOn: true, asking: []) == .cameraAndMicrophone, "both")
     }
     test("tabs: only live capture keeps a tab awake") {
         expect(TabCapture.camera.isLive && TabCapture.microphone.isLive && TabCapture.cameraAndMicrophone.isLive, "live")
-        expect(!TabCapture.asking(camera: true).isLive && !TabCapture.none.isLive, "not live")
+        expect(!TabCapture.asking(.camera).isLive && !TabCapture.none.isLive, "not live")
     }
 }
 

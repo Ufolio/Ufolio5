@@ -149,6 +149,7 @@ private final class ZoomRow: NSView {
     private func update() {
         let zoom = controller?.selectedWebView?.pageZoom ?? 1
         percent.title = "\(Int((zoom * 100).rounded()))%"
+        percent.setAccessibilityValue(percent.title)   // its label is "Actual Size": VoiceOver reads the zoom too
         let hasPage = controller?.selectedWebView != nil
         subviews.first?.subviews.last?.subviews.forEach { ($0 as? NSButton)?.isEnabled = hasPage }
     }

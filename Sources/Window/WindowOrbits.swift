@@ -151,10 +151,11 @@ extension BrowserWindowController {
     @objc func newOrbit(_ sender: Any?) {
         guard !isPrivate else { NSSound.beep(); return }
         guard orbitStore.orbits.count < OrbitStore.limit else {
-            let alert = NSAlert()
+            let alert = UfolioAlert()
+            alert.symbol = "circle.grid.2x2.fill"
             alert.messageText = "You have 12 Orbits already"
             alert.informativeText = "Delete one in Settings › Tabs to make room for another."
-            if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+            if let window { alert.beginSheetModal(for: window) } else { _ = alert.runModal() }
             return
         }
         OrbitLook.askName(title: "New Orbit", button: "Create", in: window) { [weak self] name in
@@ -185,7 +186,8 @@ extension BrowserWindowController {
         guard let orbit = orbitStore.orbit(id), orbitStore.inUse else { return }
         guard let heir = orbitStore.heir(of: id) else { return }
         let target = orbitStore.resolve(heir)
-        let alert = NSAlert()
+        let alert = UfolioAlert()
+        alert.symbol = "trash.fill"
         alert.messageText = "Delete “\(orbit.name)”?"
         alert.informativeText = "Its open tabs move to “\(target.name)”, and its pinned tabs are unpinned."
         alert.addButton(withTitle: "Delete")
@@ -291,10 +293,10 @@ extension BrowserWindowController {
     @objc func importFromArc(_ sender: Any?) {
         guard !isPrivate else { NSSound.beep(); return }
         let message = ArcImporter.run(space: space, undo: window?.undoManager)
-        let alert = NSAlert()
+        let alert = UfolioAlert()
         alert.messageText = message.title
         alert.informativeText = message.detail
-        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        if let window { alert.beginSheetModal(for: window) } else { _ = alert.runModal() }
     }
 }
 

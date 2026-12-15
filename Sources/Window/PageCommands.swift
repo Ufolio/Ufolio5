@@ -48,7 +48,8 @@ extension BrowserWindowController {
         guard let webView = selectedWebView else { return }
         let zoom = direction == 0 ? normalZoom : SiteZoom.step(webView.pageZoom, by: direction)
         webView.pageZoom = zoom
-        if let host = webView.url?.host { SiteZoom.set(zoom, for: host, normal: normalZoom) }
+        // Not written down from a private window: the site would be on disk after it closed.
+        if !isPrivate, let host = webView.url?.host { SiteZoom.set(zoom, for: host, normal: normalZoom) }
     }
 
     private var normalZoom: Double { Prefs.double(Prefs.defaultZoom) > 0 ? Prefs.double(Prefs.defaultZoom) : 1 }
@@ -108,7 +109,7 @@ extension BrowserWindowController {
         panel.nameFieldStringValue = name
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
-            do { try data.write(to: url, options: .atomic) } catch { NSAlert(error: error).runModal() }
+            do { try data.write(to: url, options: .atomic) } catch { _ = UfolioAlert(error: error).runModal() }
         }
     }
 
@@ -157,8 +158,8 @@ extension BrowserWindowController {
 
     private func duplicate(_ id: TabID) {
         guard let url = pageURL(id) else { NSSound.beep(); return }
-        if tabs.selectedID != id { select(id) }   // the copy goes next to it
-        _ = openTab(url, select: true)
+        if tabs.selectedID != id { select(id) }
+        _ = openTab(url, select: true, after: id)   // next to it, whatever Settings › Tabs says of new tabs
     }
 
     /// Window › Mute Tab / Unmute Tab.
@@ -185,13 +186,14 @@ extension BrowserWindowController {
     private func moveToNewWindow(_ id: TabID) {
         guard visibleTabs.count > 1, let url = pageURL(id) else { NSSound.beep(); return }
         onNewWindow(url, true)
-        closeTab(id)
+        closeTabs([id], remembering: false)   // moved, not closed: it's no "recently closed" page
     }
 
     /// You closed a tab. The last one goes back to your page (Settings › General › Closing the
     /// last tab shows: the start page or your homepage) and the window stays; closing that page
     /// then closes the window.
-    func closeTabByUser(_ id: TabID) {
+    func closeTabByUser(_ id: TabID, confirmed: Bool = false) {
+        if !confirmed, askBeforeClosing(id) { return }   // Settings › Tabs: a pinned tab, or Picture in Picture
         if tab(id)?.pinnedPage != nil, !isPrivate { unloadPinned(id); return }   // a pinned tab only goes to sleep
         guard visibleTabs.count == 1, let current = pageURL(id) else { closeTab(id); return }
         let page = Self.newPage(Prefs.lastTabPage)
@@ -300,6 +302,8 @@ extension BrowserWindowController {
         case #selector(goBack(_:)): return selectedWebView?.canGoBack == true
         case #selector(goForward(_:)): return selectedWebView?.canGoForward == true
         case #selector(selectTabByNumber(_:)): return Prefs.bool(Prefs.commandNumberTabs) && !visibleTabs.isEmpty
+        case #selector(openFavouriteByNumber(_:)):
+            return Prefs.bool(Prefs.commandOptionNumberFavourites) && space.bookmarks.favourites.indices.contains(item.tag - 1)
         case #selector(moveTabToNewWindow(_:)): return hasPage && visibleTabs.count > 1
         case #selector(nextOrbit(_:)), #selector(previousOrbit(_:)): return orbitStore.inUse && !isPrivate
         case #selector(newOrbit(_:)), #selector(importFromArc(_:)): return !isPrivate

@@ -209,6 +209,9 @@ final class WindowNotices {
         guard leaving else { return }   // a new notice came while it left
         leaving = false
         model.shown = nil
+        // Gone from under the pointer, it never hears the pointer leave: still "on it", the next
+        // passing notice would never count down.
+        hovering = false
         host?.removeFromSuperview()
         host = nil
     }
@@ -421,7 +424,9 @@ private struct NoticeArt: View {
                         .frame(width: side * 0.78, height: side * 0.78)
                         .offset(y: -side * (arrived ? 0.16 : 0.12))
                 }
-            case .milestone, .extensionStore:
+            case .siteForgotten:
+                SpaceTile(side: side) { CrumbVacuum(side: side) }
+            case .milestone, .extensionStore, .busyPage:
                 SpaceTile(side: side) {
                     Alien()
                         .frame(width: side * 0.44, height: side * 0.46)

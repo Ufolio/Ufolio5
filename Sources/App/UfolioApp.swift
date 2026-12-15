@@ -48,8 +48,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Before anything opens: links that launch Ufolio arrive before didFinishLaunching.
     private func prepareLaunch() {
         Prefs.register()
-        // Ufolio follows the Mac's light or dark look; it has no setting of its own any more.
-        UserDefaults.standard.removeObject(forKey: "appearance")
         Rollback.checkAtLaunch()   // before any window: if this version failed to start twice, offer the previous one
         ContentBlocker.shared.prepare()
     }
@@ -60,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finishLaunch() {
+        AppAppearance.start()   // Settings › Appearance: System, Light or Dark
         HaGeZi.retireHushlist()
         ContentBlocker.shared.startListUpdates()
         YouTubeAds.startUpdates()
@@ -87,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The Privacy Report's 30 days are read off the main thread now, not on the first page load.
         DispatchQueue.global(qos: .utility).async { _ = PrivacyLog.shared }
         ForgetOnClose.start()   // sites left open at the last quit are cleared first
+        BusyPageWatch.start()
         finishShredFromLastQuit()
         UfolioSync.shared.start()
         Updater.shared.start()
@@ -323,7 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // which you've just asked for). Before anything is saved, shredded or cleared.
         let downloading = DownloadCenter.shared.items.filter { $0.state == .running }.count
         if downloading > 0, !Updater.shared.isRestartingToUpdate {
-            let alert = NSAlert()
+            let alert = UfolioAlert()
             alert.messageText = "Are you sure you want to quit Ufolio?"
             alert.informativeText = downloading == 1 ? "1 download is in progress. Quitting will stop it."
                 : "\(downloading) downloads are in progress. Quitting will stop them."
@@ -512,7 +512,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onWindowFromPage = { [weak self] configuration in
             self?.openWindow([], isPrivate: isPrivate, profile: profile).openTabFromPage(configuration: configuration) ?? WKWebView()
         }
-        controller.onClose = { [weak self] closed in self?.windows.removeAll { $0 === closed } }
+        controller.onClose = { [weak self] closed in
+            guard let self else { return }
+            self.windows.removeAll { $0 === closed }
+            // The last private window closed: what was chosen in them (Force Field off for a site,
+            // its settings, companies allowed, look-alikes visited) goes with them, as promised.
+            // Nothing called these, so those choices lasted until quit, in normal windows too.
+            if closed.isPrivate, !self.windows.contains(where: \.isPrivate) {
+                ContentBlocker.shared.stealthEnded()
+                ShieldSettings.shared.stealthEnded()
+                Lookalike.stealthEnded()
+            }
+        }
         windows.append(controller)
         if inFront { controller.showWindow(nil) } else { controller.window?.orderBack(nil) }
         return controller

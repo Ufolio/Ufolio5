@@ -360,6 +360,11 @@ final class UfolioSync: ObservableObject {
             finishRound()
         } catch {
             guard round == generation else { return }
+            // Looked at again next round, written in full: the changes taken this round may not
+            // have reached iCloud, and with nothing marked changed the next round read "Up to
+            // date" and sent them nowhere.
+            localChanged = true
+            lastWritten = nil
             status = .failed(Live.text("sync.failed", "Ufolio couldn’t reach iCloud Drive. It’ll try again shortly."))
         }
     }

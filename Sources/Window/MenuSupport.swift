@@ -130,7 +130,11 @@ final class MenuFiller: NSObject, NSMenuDelegate {
             menu.addItem(none)
             return
         }
-        marks.prefix(40).forEach { menu.addItem(page($0.title.isEmpty ? TileIcons.host($0.url) : $0.title, $0.url)) }
+        for mark in marks.prefix(40) {
+            let item = page(mark.title.isEmpty ? TileIcons.host(mark.url) : mark.title, mark.url)
+            item.action = #selector(BrowserWindowController.openBookmarkFromMenu(_:))   // Settings › Tabs › bookmarks in new tabs
+            menu.addItem(item)
+        }
     }
 
     // MARK: View options
@@ -176,7 +180,7 @@ final class MenuFiller: NSObject, NSMenuDelegate {
 
     /// File › Close All Windows.
     @objc func closeAllWindows(_ sender: Any?) {
-        NSApp.windows.filter { $0.windowController is BrowserWindowController && $0.isVisible }.forEach { $0.performClose(nil) }
+        NSApp.windows.filter { $0.windowController is BrowserWindowController && ($0.isVisible || $0.isMiniaturized) }.forEach { $0.performClose(nil) }
     }
 
     /// The windows you closed this run, latest last (not private ones).
@@ -269,7 +273,8 @@ extension BrowserWindowController {
     /// A sheet asking for a name (the placeholder if left empty).
     private func askName(title: String, message: String, placeholder: String, button: String, done: @escaping (String) -> Void) {
         guard let window else { return }
-        let alert = NSAlert()
+        let alert = UfolioAlert()
+        alert.symbol = "pencil"
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: button)

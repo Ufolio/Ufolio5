@@ -42,7 +42,19 @@ Ufolio keeps its own wording.
 | `notice.milestone.muteHelp` | | No milestone notices for a day |
 | `notice.milestone.turnOffHelp` | | Turn milestone notices back on in Settings › Force Field |
 | `notice.update.title` | `{version}` | Ufolio {version} is ready to install |
-| `notice.update.detail` | | Downloaded and checked. Restart to finish: your tabs come back just as they were. |
+| `notice.update.detail` | | Downloaded and checked. Install it when you like: your tabs come back just as they were. |
+| `notice.update.detailDated` | `{day}` | It installs by itself on {day}, or now if you like. Your tabs come back just as they were. |
+| `notice.update.installingTitle` | `{version}` | Ufolio is updating to {version} |
+| `notice.update.installingDetail` | `{seconds}` | Restarting in {seconds} seconds. Your tabs come back just as they were. |
+| `notice.busyPage.title` | `{site}` | {site} is keeping your Mac busy |
+| `notice.busyPage.detail` | | It’s working hard in the background. |
+| `notice.button.sleepTab` | | Put Tab to Sleep |
+| `notice.button.ignore` | | Ignore |
+| `notice.busyPage.ignoreHelp` | | No more of these notices for this tab |
+| `notice.forgotten.title` | `{site}` | {site} forgotten |
+| `notice.forgotten.titleMany` | `{count}` | {count} sites forgotten |
+| `notice.forgotten.detail` | | Its cookies and website data were cleared after you closed it. |
+| `notice.forgotten.detailMany` | | Their cookies and website data were cleared after you closed them. |
 | `notice.extension.offer` | `{name}` | Add “{name}” to Ufolio? |
 | `notice.extension.offerUnnamed` | | Add this extension to Ufolio? |
 | `notice.extension.detail` | | Chrome extensions work in Ufolio. Manage them any time in Settings › Extensions. |
@@ -55,7 +67,8 @@ Ufolio keeps its own wording.
 | `notice.extension.retryDetail` | | Try again from Settings › Extensions. |
 | `notice.button.mute` | | Mute |
 | `notice.button.turnOff` | | Turn Off |
-| `notice.button.restart` | | Restart to Update |
+| `notice.button.installNow` | | Install Now |
+| `notice.button.muteUpdate` | | Mute for 7 Days |
 | `notice.button.addExtension` | | Add to Ufolio |
 
 ## Switches (`switches`)
@@ -73,6 +86,8 @@ work in `sites` to turn a feature off on one site only.
 | `extensions` | Running extensions (they stay installed) |
 | `sync` | Ufolio Sync (nothing is deleted; it carries on when switched back on) |
 | `forceField` | Force Field (only in `sites`: turns it off on one site that breaks) |
+| `adWall` | Removing “turn off your ad blocker” walls |
+| `appBanners` | Hiding “Open in app” banners and sheets |
 
 ## Site fixes (`sites`)
 

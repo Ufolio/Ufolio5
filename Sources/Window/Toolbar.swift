@@ -69,7 +69,7 @@ extension BrowserWindowController: NSToolbarDelegate {
             return item
         case .library:
             let item = symbolItem(id.rawValue, "book", "History and Bookmarks", #selector(toggleSidebarLibrary(_:)))
-            item.toolTip = "Show history and bookmarks in the sidebar"
+            item.toolTip = "Show history and bookmarks"
             item.isNavigational = true
             return item
         case .tabSidebarSeparator:
@@ -206,14 +206,14 @@ extension BrowserWindowController: NSToolbarDelegate {
             return item
         case .downloads:
             let item = NSToolbarItem(itemIdentifier: id)
-            let button = DownloadsButton()
+            let data = websiteData
+            let button = DownloadsButton(data: data)
             button.target = self
             button.action = #selector(showDownloads(_:))
             item.view = button
             item.label = "Downloads"
             item.toolTip = "Downloads"
             // Appears with your first download, as Safari's; gone again when the list is cleared.
-            let data = websiteData
             item.isHidden = !DownloadCenter.shared.items.contains { $0.belongs(to: data) }
             downloadsWatch = DownloadCenter.shared.$items.receive(on: DispatchQueue.main)
                 .sink { [weak item] list in item?.isHidden = !list.contains { $0.belongs(to: data) } }

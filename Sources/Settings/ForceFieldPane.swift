@@ -22,6 +22,13 @@ struct ForceFieldPane: View {
     @AppStorage(Prefs.javaScript) private var javaScript = true
     @AppStorage(Prefs.forgetOnClose) private var forget = false
     @AppStorage(Prefs.autoShredOnQuit) private var shredOnQuit = false
+    @AppStorage(Prefs.forgetAfter) private var forgetAfter = ForgetPolicy.defaultDelay
+    @AppStorage(Prefs.adWallRemover) private var adWalls = true
+    @AppStorage(Prefs.hideAppBanners) private var appBanners = true
+    @AppStorage(Prefs.blockMiners) private var miners = true
+    @AppStorage(Prefs.heavyPageWarning) private var busyTabs = true
+    @AppStorage(Prefs.siteForgottenNotices) private var forgottenNotices = true
+    @AppStorage(Prefs.autoplayWaits) private var autoplayWaits = false
     @ObservedObject private var hidden = HiddenElements.shared
     @State private var kept: [String] = KeptSites.all().sorted()
     @AppStorage("hagezi.level") private var hagezi = "none"
@@ -57,10 +64,22 @@ struct ForceFieldPane: View {
                               symbol: "bell.slash.fill", color: .orange, isOn: $annoyances)
                 SettingToggle(title: "Block chat widgets", detail: "Hides the support-chat bubbles many sites show in the corner.",
                               symbol: "bubble.left.and.bubble.right.fill", color: .blue, isOn: $chatWidgets)
+                SettingToggle(title: "Remove ad walls", detail: "Takes away “turn off your ad blocker” pop-ups that cover the page, and lets it scroll again.",
+                              symbol: "rectangle.slash.fill", color: .teal, isOn: $adWalls)
+                SettingToggle(title: "Hide “Open in app” banners", detail: "Hides the bars and pop-ups that ask you to open a site in its app instead.",
+                              symbol: "iphone.slash", color: .cyan, isOn: $appBanners)
+                SettingToggle(title: "Block crypto-miners", detail: "Stops sites secretly using your Mac to mine cryptocurrency.",
+                              symbol: "cpu.fill", color: .brown, isOn: $miners)
+                SettingToggle(title: "Videos wait for a click", detail: "Videos and sounds don’t start until you click them. You can change it for a single site from the Force Field pop-up.",
+                              symbol: "play.slash.fill", color: .mint, isOn: $autoplayWaits)
             }
             Section("Notices") {
                 SettingToggle(title: "Milestone notices", detail: "A notice in the corner when Force Field passes 1,000, 10,000 and more ads and trackers. Mute one to pause them for a day.",
                               symbol: "bell.badge.fill", color: .red, isOn: $milestoneNotices)
+                SettingToggle(title: "Busy tab notices", detail: "A notice when a tab you’re not looking at keeps your Mac working hard, so you can put it to sleep.",
+                              symbol: "gauge.with.dots.needle.67percent", color: .orange, isOn: $busyTabs)
+                SettingToggle(title: "Site forgotten notices", detail: "A notice when a site you closed has its cookies and website data cleared, as you chose with Forget on Close.",
+                              symbol: "eraser.fill", color: .teal, isOn: $forgottenNotices)
             }
             Section {
                 Picker(selection: Binding(get: { hagezi }, set: { id in HaGeZi.choose(HaGeZi.levels.first { $0.id == id }) })) {
@@ -103,6 +122,7 @@ struct ForceFieldPane: View {
                 }
                 SettingToggle(title: "Keep lists up to date", detail: "Refreshes HaGeZi and other web lists once a week, in the background.",
                               symbol: "arrow.triangle.2.circlepath", color: .green, isOn: $keepUpdated)
+                BlockListStatusRow(blocker: blocker)   // last updated, rules in force, Update Now
             } header: {
                 Text("Your filter lists")
             } footer: {
@@ -125,8 +145,17 @@ struct ForceFieldPane: View {
             }
             Section {
                 SettingToggle(title: "Shred a site when I close it",
-                              detail: "Clears a site’s cookies and data once you close its last tab, so you’re signed out next time.",
+                              detail: "A site’s cookies and website data are cleared a while after its last tab closes. Sites you keep, and the accounts you sign in to them with, are never touched.",
                               symbol: "xmark.bin.fill", color: .orange, isOn: $forget)
+                if forget {
+                    Picker("When to shred", selection: $forgetAfter) {
+                        Text("After 1 minute").tag(60.0)
+                        Text("After 10 minutes").tag(600.0)
+                        Text("After 1 hour").tag(3600.0)
+                        Text("When Ufolio quits").tag(-1.0)
+                    }
+                    .accessibilityHint("How long after a site’s last tab closes its data is cleared")
+                }
                 SettingToggle(title: "Shred all sites when Ufolio quits",
                               detail: "Every site except the ones you keep forgets you when you quit, and Ufolio starts with a new window.",
                               symbol: "flame.fill", color: .red, isOn: $shredOnQuit)

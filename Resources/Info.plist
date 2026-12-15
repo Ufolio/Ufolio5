@@ -73,5 +73,7 @@
 	<string>Websites you visit may ask to use your microphone.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>Websites you visit may ask for your location.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Websites you visit may ask for your location.</string>
 </dict>
 </plist>

@@ -61,4 +61,36 @@ func registerPrivacyReportTests() {
         log.clear()
         expect(log.report(now: now).trackers == 0, "cleared")
     }
+    registerPrivacyReportIncrementalTests()
+}
+
+func registerPrivacyReportIncrementalTests() {
+    let now = Date()
+    let day: TimeInterval = 86_400
+
+    test("privacy report: kept up to date as pairs come in, the same as worked out afresh") {
+        let log = PrivacyLog(file: nil)
+        var events: [(tracker: String?, site: String, at: Date)] = []
+        // A log given the same events and asked only once works its report out from scratch.
+        func afresh(_ now: Date) -> PrivacyLog.Report {
+            let fresh = PrivacyLog(file: nil)
+            for e in events { if let t = e.tracker { fresh.blocked(tracker: t, on: e.site, at: e.at) } else { fresh.visited(e.site, at: e.at) } }
+            return fresh.report(now: now)
+        }
+        var rng = SystemRandomNumberGenerator()
+        _ = log.report(now: now)   // totals exist from the start, so the pairs below update them in place
+        for i in 0..<3_000 {
+            let when = now - Double(Int.random(in: 0..<3, using: &rng)) * day
+            let tracker = "t\(Int.random(in: 0..<40, using: &rng)).net", site = "s\(Int.random(in: 0..<60, using: &rng)).com"
+            log.blocked(tracker: tracker, on: site, at: when); events.append((tracker, site, when))
+            if i % 7 == 0 {
+                let visited = "v\(Int.random(in: 0..<80, using: &rng)).org"
+                log.visited(visited, at: when); events.append((nil, visited, when))
+            }
+            if i % 300 == 0 { expect(log.report(now: now) == afresh(now), "matches a full count at step \(i)") }
+        }
+        expect(log.report(now: now) == afresh(now), "final totals match")
+        expect(log.report(now: now + day) == afresh(now + day), "the next day: worked out again")
+        expect(log.report(now: now) == afresh(now), "and back")
+    }
 }

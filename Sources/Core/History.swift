@@ -7,6 +7,17 @@ struct HistoryEntry: Codable, Identifiable, Equatable {
     var lastVisit: Date
     var id: String { url.absoluteString }
 
+    /// A page visited while history was still being read, put together with what the file had:
+    /// its visits added to the file's (the recent entry alone counted 1, and a page visited 120
+    /// times fell to the bottom of suggestions), the newest title and visit.
+    static func merged(file: HistoryEntry, recent: HistoryEntry) -> HistoryEntry {
+        var both = recent
+        both.visits += file.visits
+        if both.title.isEmpty { both.title = file.title }
+        both.lastVisit = max(file.lastVisit, recent.lastVisit)
+        return both
+    }
+
     /// Visits weighted by how recent they are ("frecency").
     var score: Double { score(at: Date()) }
 
@@ -107,7 +118,7 @@ final class HistoryStore: ObservableObject {
                 self.clearedBeforeLoad = false
                 self.removedBeforeLoad = []
                 // Pages visited while it was being read win over the file.
-                if !loaded.isEmpty { self.entries = loaded.merging(self.entries) { _, recent in recent } }
+                if !loaded.isEmpty { self.entries = loaded.merging(self.entries, uniquingKeysWith: HistoryEntry.merged) }
                 self.isLoaded = true
                 self.prune()
             }

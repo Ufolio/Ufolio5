@@ -24,6 +24,14 @@ final class WebContainer: NSView {
     var sidebarShown = false { didSet { if sidebarShown != oldValue { needsLayout = true } } }
 
     var isCard = false { didSet { if isCard != oldValue { needsLayout = true; styleFrame() } } }
+    /// History and Bookmarks' card: kept over the page (below the toolbar), above everything in it.
+    var libraryCard: LibraryCard? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let libraryCard { addSubview(libraryCard, positioned: .above, relativeTo: nil) }
+            needsLayout = true
+        }
+    }
     /// The window's content area (below the toolbar, tab bar and Favourites bar): the card's top
     /// follows it. Showing or hiding a bar changes it without changing this view's size, which
     /// left the card a bar's height too high (over the Favourites bar) or too low.
@@ -126,6 +134,14 @@ final class WebContainer: NSView {
                      width: bounds.width - Self.margin - leftMargin,
                      height: bounds.height - safeAreaInsets.top - Self.margin)
             : bounds, options: .alignAllEdgesNearest)
+        if let libraryCard {
+            // Above anything added since (a permission bar, say).
+            if subviews.last !== libraryCard { addSubview(libraryCard, positioned: .above, relativeTo: nil) }
+            var page = frameView.frame
+            if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }   // the page runs under the toolbar
+            libraryCard.frame = page
+            libraryCard.pageRadius = isCard || split != nil ? cardRadius : 0
+        }
         let area = frameView.bounds
         guard split != nil else {
             sides[0].frame = area

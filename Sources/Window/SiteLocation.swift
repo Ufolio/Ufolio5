@@ -1,0 +1,239 @@
+import AppKit
+import CoreLocation
+import WebKit
+
+/// Your location for websites that ask. WebKit on the Mac gives pages no location of its own (a
+/// browser has to supply it), so Ufolio answers `navigator.geolocation` itself: the page's ask
+/// comes here with the asking frame's real origin (from WebKit, not from the page), is checked
+/// against your answers (Settings › Websites) or put to you in the permission bar, and only then
+/// does Ufolio ask the Mac for a fix (macOS asks you once whether Ufolio may). Secure pages only.
+@MainActor
+final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
+    static let shared = LocationBridge()
+    private static let name = "ufolioLocation"
+    /// Each set of pages gets it once (a pop-up shares its opener's).
+    private let attached = NSHashTable<WKUserContentController>.weakObjects()
+
+    func attach(_ controller: WKUserContentController) {
+        guard !attached.contains(controller) else { return }
+        attached.add(controller)
+        controller.addScriptMessageHandler(self, contentWorld: .page, name: Self.name)
+        ContentBlocker.keep(Self.userScript, in: controller)   // kept as Force Field sets the tab up again
+    }
+    private static let userScript = WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+
+    nonisolated func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                                           replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        MainActor.assumeIsolated {
+            let body = message.body as? [String: Any] ?? [:]
+            let origin = message.frameInfo.securityOrigin
+            guard let webView = message.webView,
+                  let browser = BrowserWindowController.owning(webView),
+                  let frame = Self.url(of: origin),
+                  let requester = PermissionRequester.make(frame: frame, top: webView.url), requester.isSecure else {
+                return replyHandler(body["op"] as? String == "state" ? "denied" : ["error": 1], nil)
+            }
+            if body["op"] as? String == "state" {
+                return replyHandler(browser.locationState(for: requester), nil)
+            }
+            browser.requestLocation(for: webView, requester: requester, precise: body["high"] as? Bool ?? false) { answer in
+                switch answer {
+                case .success(let fix):
+                    let hasAltitude = fix.verticalAccuracy >= 0
+                    let reply: [String: Any] = [
+                        "lat": fix.coordinate.latitude, "lon": fix.coordinate.longitude,
+                        "acc": max(fix.horizontalAccuracy, 0),
+                        "alt": hasAltitude ? fix.altitude as Any : NSNull(),
+                        "altAcc": hasAltitude ? fix.verticalAccuracy as Any : NSNull(),
+                        "t": (fix.timestamp.timeIntervalSince1970 * 1000).rounded(),
+                    ]
+                    replyHandler(reply, nil)
+                case .failure(let reason):
+                    replyHandler(["error": reason.rawValue], nil)
+                }
+            }
+        }
+    }
+
+    private static func url(of origin: WKSecurityOrigin) -> URL? {
+        var parts = URLComponents()
+        parts.scheme = origin.protocol
+        parts.host = origin.host
+        if origin.port != 0 { parts.port = origin.port }
+        return parts.url
+    }
+
+    /// `navigator.geolocation`, answered by Ufolio: the same calls and errors as the standard, so
+    /// maps and "near me" pages work as they do in Safari. `navigator.permissions` says what you've
+    /// decided for this site (without asking).
+    private static let script = """
+    (() => {
+      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(name);
+      if (!handler || !window.Geolocation) return;
+      const post = (body) => handler.postMessage(body);
+      const failure = (code) => ({ code, message: code === 1 ? "User denied Geolocation" : code === 3 ? "Timeout expired" : "Position unavailable",
+                                   PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
+      const position = (r) => {
+        const coords = { latitude: r.lat, longitude: r.lon, accuracy: r.acc, altitude: r.alt, altitudeAccuracy: r.altAcc, heading: null, speed: null };
+        coords.toJSON = () => ({ ...coords, toJSON: undefined });
+        return { coords, timestamp: r.t, toJSON: () => ({ coords: coords.toJSON(), timestamp: r.t }) };
+      };
+      const locate = (ok, fail, options) => {
+        let done = false;
+        const finish = (f) => { if (!done) { done = true; f(); } };
+        const timeout = options && Number.isFinite(options.timeout) ? Math.max(0, options.timeout) : null;
+        if (timeout !== null) setTimeout(() => finish(() => fail && fail(failure(3))), timeout);
+        post({ op: "get", high: !!(options && options.enableHighAccuracy) }).then(
+          (r) => finish(() => r && r.error ? (fail && fail(failure(r.error))) : ok(position(r))),
+          () => finish(() => fail && fail(failure(2))));
+      };
+      const watches = new Map();
+      let nextWatch = 1;
+      Geolocation.prototype.getCurrentPosition = function (ok, fail, options) {
+        if (typeof ok !== "function") throw new TypeError("getCurrentPosition needs a callback");
+        locate(ok, fail, options);
+      };
+      Geolocation.prototype.watchPosition = function (ok, fail, options) {
+        if (typeof ok !== "function") throw new TypeError("watchPosition needs a callback");
+        const id = nextWatch++;
+        const tick = () => watches.has(id) && locate((p) => watches.has(id) && ok(p), (e) => watches.has(id) && fail && fail(e), options);
+        watches.set(id, setInterval(tick, 15000));
+        tick();
+        return id;
+      };
+      Geolocation.prototype.clearWatch = function (id) { clearInterval(watches.get(id)); watches.delete(id); };
+      if (window.Permissions && Permissions.prototype.query) {
+        const query = Permissions.prototype.query;
+        Permissions.prototype.query = function (descriptor) {
+          if (!descriptor || descriptor.name !== "geolocation") return query.call(this, descriptor);
+          return post({ op: "state" }).then((state) => {
+            const status = new EventTarget();
+            status.name = "geolocation"; status.state = state; status.onchange = null;
+            return status;
+          });
+        };
+      }
+    })();
+    """
+}
+
+/// Why there's no location for a page (the standard's error codes).
+enum LocationFailure: Int, Error {
+    case denied = 1, unavailable = 2
+}
+
+/// The Mac's location, asked for only when a site you've allowed wants it. One fix serves every
+/// page asking within half a minute; nothing runs in between.
+@MainActor
+final class LocationService: NSObject, CLLocationManagerDelegate {
+    static let shared = LocationService()
+    private let manager = CLLocationManager()
+    private var waiting: [(Result<CLLocation, LocationFailure>) -> Void] = []
+    private var timeout: DispatchWorkItem?
+
+    override init() {
+        super.init()
+        manager.delegate = self
+    }
+
+    /// macOS won't let Ufolio use your location (System Settings › Privacy & Security, or
+    /// Location Services turned off).
+    static var macDenied: Bool {
+        let status = shared.manager.authorizationStatus
+        return status == .denied || status == .restricted || !CLLocationManager.locationServicesEnabled()
+    }
+
+    func locate(precise: Bool, _ done: @escaping (Result<CLLocation, LocationFailure>) -> Void) {
+        if let fix = manager.location, -fix.timestamp.timeIntervalSinceNow < 30,
+           !precise || fix.horizontalAccuracy <= 100 {
+            return done(.success(fix))
+        }
+        waiting.append(done)
+        manager.desiredAccuracy = precise || manager.desiredAccuracy == kCLLocationAccuracyBest
+            ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters
+        guard waiting.count == 1 else { return }
+        proceed()
+    }
+
+    /// Asks the Mac first if it hasn't been asked (macOS shows its own question for Ufolio).
+    private func proceed() {
+        switch manager.authorizationStatus {
+        case .notDetermined: manager.requestWhenInUseAuthorization()
+        case .denied, .restricted: answer(.failure(.denied))
+        default:
+            // Nothing back in 20 seconds (no Wi-Fi nearby, say): the page hears so rather than
+            // waiting. Counted from here, not while macOS's own question is up: taking longer
+            // than that to answer it gave up on a page you then said yes to.
+            if timeout == nil {
+                let giveUp = DispatchWorkItem { [weak self] in self?.answer(.failure(.unavailable)) }
+                timeout = giveUp
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: giveUp)
+            }
+            manager.requestLocation()
+        }
+    }
+
+    private func answer(_ result: Result<CLLocation, LocationFailure>) {
+        timeout?.cancel()
+        timeout = nil
+        let done = waiting
+        waiting = []
+        done.forEach { $0(result) }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        MainActor.assumeIsolated {
+            guard !waiting.isEmpty, manager.authorizationStatus != .notDetermined else { return }
+            proceed()
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        MainActor.assumeIsolated {
+            if let fix = locations.last { answer(.success(fix)) }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        MainActor.assumeIsolated {
+            // Still working it out: another update follows.
+            if (error as? CLError)?.code == .locationUnknown { return }
+            answer(.failure((error as? CLError)?.code == .denied ? .denied : .unavailable))
+        }
+    }
+}
+
+extension BrowserWindowController {
+    /// The window whose tab `webView` is (it may be a tab in the background, out of its window).
+    static func owning(_ webView: WKWebView) -> BrowserWindowController? {
+        NSApp.windows.lazy.compactMap { $0.windowController as? BrowserWindowController }
+            .first { $0.tabID(of: webView) != nil }
+    }
+
+    /// What `navigator.permissions` says for location on this site: granted, denied or prompt.
+    func locationState(for requester: PermissionRequester) -> String {
+        switch permissionStore.decide([.location], for: requester) {
+        case .allow: LocationService.macDenied ? "denied" : "granted"
+        case .deny: "denied"
+        case .ask: "prompt"
+        }
+    }
+
+    /// A page asks for your location: answered from what you've decided, or asked in the bar.
+    func requestLocation(for webView: WKWebView, requester: PermissionRequester, precise: Bool,
+                         _ reply: @escaping (Result<CLLocation, LocationFailure>) -> Void) {
+        guard let id = tabID(of: webView) else { return reply(.failure(.denied)) }
+        let fetch = { LocationService.shared.locate(precise: precise, reply) }
+        let kinds: Set<PermissionKind> = [.location]
+        switch permissionStore.decide(kinds, for: requester).checked(kinds: kinds, macDenied: PermissionBarHost.macDenied(kinds)) {
+        case .allow: fetch()
+        case .deny: reply(.failure(.denied))
+        case .ask(let undecided):
+            let isNew = permissionQueue.enqueue(tab: id.raw, requester: requester, kinds: undecided) { decision in
+                decision == .grant ? fetch() : reply(.failure(.denied))
+            }
+            updateCapture(id)
+            if isNew, tabs.selectedID == id { showPermissionBar(for: id) }
+        }
+    }
+}

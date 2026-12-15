@@ -53,6 +53,8 @@ final class ContentBlocker: ObservableObject {
 
         // Re-apply rules when (and only when) a blocking setting changes.
         lastSignature = Self.settingsSignature()
+        lastSites = ShieldSettings.shared.sites
+        lastGlobal = Self.global(lastSignature)
         settingsObserver = NotificationCenter.default
             .publisher(for: UserDefaults.didChangeNotification)
             .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
@@ -60,21 +62,51 @@ final class ContentBlocker: ObservableObject {
                 guard let self else { return }
                 let signature = Self.settingsSignature()
                 if signature != self.lastSignature {
+                    // One site's own settings changed (the Force Field panel): only tabs on that
+                    // site are set up again, not every tab in every window.
+                    let global = Self.global(signature)
+                    let sites = global != nil && global == self.lastGlobal
+                        ? Self.changedSites(self.lastSites, ShieldSettings.shared.sites) : nil
                     self.lastSignature = signature
-                    self.refresh()
+                    self.lastGlobal = global
+                    self.lastSites = ShieldSettings.shared.sites
+                    if let sites {
+                        self.reconfigure { host in host.map { sites.contains(ShieldSettings.key(for: $0)) } ?? false }
+                    } else {
+                        self.refresh()
+                    }
                     NotificationCenter.default.post(name: .ufolioLivePreferencesChanged, object: nil)   // pop-ups, fraud warnings
                 }
             }
     }
 
     private var lastSignature = ""
+    /// The per-site settings when the signature was last taken, to tell which sites changed.
+    private var lastSites: [String: SiteOverrides] = [:]
+
+    /// The settings signature without its per-site part, taken with it.
+    private var lastGlobal: String?
+
+    /// `signature` without the per-site text. The signature ends with that text and then the
+    /// style sheet; if that ever stops being so, this is nil and every tab is set up again, as before.
+    private static func global(_ signature: String) -> String? {
+        let sites = Prefs.string(ShieldSettings.sitesKey), style = Prefs.string(Prefs.styleSheet)
+        guard signature.hasSuffix(sites + style) else { return nil }
+        return String(signature.dropLast(sites.count + style.count)) + "\u{0}" + style
+    }
+
+    /// The sites whose own settings differ between two snapshots.
+    private static func changedSites(_ old: [String: SiteOverrides], _ new: [String: SiteOverrides]) -> Set<String> {
+        Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }
+    }
 
     private static func settingsSignature() -> String {
         [Prefs.adBlockEnabled, Prefs.trackerBlockEnabled, Prefs.hideCookieBanners, Prefs.collapseAdSpace, Prefs.autoRejectCookies,
          Prefs.autofillPasswords, Prefs.autofillCards, Prefs.autofillContact,
          Prefs.blockThirdPartyCookies, Prefs.httpsUpgrade, Prefs.globalPrivacyControl, Prefs.sessionTrackingGuard, Prefs.smoothText,
          Prefs.fingerprintProtection, Prefs.deAMP, Prefs.blockAnnoyances, Prefs.blockChatWidgets,
-         Prefs.blockPopups, Prefs.fraudWarning]
+         Prefs.adWallRemover, Prefs.hideAppBanners, Prefs.blockMiners,
+         Prefs.blockPopups, Prefs.fraudWarning, Prefs.autoplayWaits]   // autoplay: open tabs follow the switch
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + Prefs.string(Prefs.blockingMode)
             + Prefs.string(Prefs.scriptPolicy) + Prefs.string(Prefs.fingerprintMode) + Prefs.string(Prefs.cookiePolicy)
             + Prefs.string(ShieldSettings.sitesKey) + Prefs.string(Prefs.styleSheet)
@@ -203,6 +235,17 @@ final class ContentBlocker: ObservableObject {
         configure(controller)
     }
 
+    /// Page scripts from outside Force Field that every page keeps (your location, the Mac's text
+    /// smoothing). Setting a tab up starts by removing every script, so they're added again with
+    /// the rest: added once when the tab was made, they were gone after its first site.
+    private nonisolated(unsafe) static var keptScripts: [WKUserScript] = []
+
+    /// Adds `script` to this tab now, and to every tab each time it's set up again.
+    static func keep(_ script: WKUserScript, in controller: WKUserContentController) {
+        if !keptScripts.contains(where: { $0 === script }) { keptScripts.append(script) }
+        if !controller.userScripts.contains(where: { $0 === script }) { controller.addUserScript(script) }
+    }
+
     /// Sites you chose to open over plain http, this run only: they have no secure version (an
     /// upgraded load failed), and you said Visit Website. Without this the https upgrade turns
     /// every visit back into the failing https one.
@@ -230,7 +273,9 @@ final class ContentBlocker: ObservableObject {
         func down(_ h: String?) -> Bool { h.map(isShieldsDown) ?? false }
         if down(old) != down(host) || shields.effective(for: old) != shields.effective(for: host)
             || YouTubeAds.applies(to: old) != YouTubeAds.applies(to: host)
-            || allowsPlainHTTP(old) != allowsPlainHTTP(host) {
+            || PageCleanups.siteFixDiffers(old, host)
+            || allowsPlainHTTP(old) != allowsPlainHTTP(host)
+            || SiteAllowances.shared.domains(for: old) != SiteAllowances.shared.domains(for: host) {
             configure(controller)
         }
     }
@@ -258,6 +303,7 @@ final class ContentBlocker: ObservableObject {
             if shields.blocking == .strict { ids.append(BuiltInRules.strict.identifier) }
             if Prefs.bool(Prefs.blockAnnoyances) { ids.append(BuiltInRules.annoyances.identifier) }
             if Prefs.bool(Prefs.blockChatWidgets) { ids.append(BuiltInRules.chatWidgets.identifier) }
+            if Prefs.bool(Prefs.blockMiners) { ids.append(BuiltInRules.miners.identifier) }
             ids += lists.filter { $0.enabled && !$0.isOutdated }.flatMap(\.identifiers)
         }
         switch shields.cookies {
@@ -306,7 +352,8 @@ final class ContentBlocker: ObservableObject {
         let host = hostOf.object(forKey: controller) as String?
         // The site's switch in the Hush Guard panel turns everything off for it; otherwise
         // your defaults apply, with any of the site's own settings on top.
-        let shieldsOn = !(host.map(isShieldsDown) ?? false)
+        // Lowered for this visit: off in this tab alone, until it leaves the site.
+        let shieldsOn = !(host.map(isShieldsDown) ?? false) && !lowered.contains(controller)
         if shieldsOn {
             let shields = ShieldSettings.shared.effective(for: host)
             switch shields.fingerprinting {
@@ -316,7 +363,8 @@ final class ContentBlocker: ObservableObject {
             }
             if Prefs.bool(Prefs.sessionTrackingGuard) { controller.addUserScript(Fingerprinting.windowNameGuard) }
             for id in identifiers(for: shields) {
-                if let list = compiled[id] { controller.add(list) }
+                // A site that lets some companies through gets copies of the lists that let them (AllowRules).
+                if let list = AllowRules.shared.list(replacing: id, host: host) ?? compiled[id] { controller.add(list) }
             }
             if shields.blocking != .off {
                 if Prefs.bool(Prefs.autoRejectCookies) { controller.addUserScript(UserScripts.rejectCookieBanners) }
@@ -331,6 +379,11 @@ final class ContentBlocker: ObservableObject {
                     if RemoteRules.shared.isOn("youtubeShield"), let shield = YouTubeAds.shield.script { controller.addUserScript(shield) }
                     if RemoteRules.shared.isOn("youtubeAds"), let script = YouTubeAds.shared.script { controller.addUserScript(script) }
                 }
+                // Ad walls and "open in app" banners (see PageCleanups), each switchable remotely.
+                if let cleanups = PageCleanups.script(adWall: Prefs.bool(Prefs.adWallRemover) && Live.isOn("adWall", host: host),
+                                                      appBanners: Prefs.bool(Prefs.hideAppBanners) && Live.isOn("appBanners", host: host)) {
+                    controller.addUserScript(cleanups)
+                }
             }
         }
         // Secure connections are a privacy setting of their own, kept even when Hush Guard is off.
@@ -341,7 +394,10 @@ final class ContentBlocker: ObservableObject {
         if CleanLinks.deAMPEnabled { controller.addUserScript(CleanLinks.deAMPScript) }
         // Passwords & AutoFill: kept with Force Field off, as in Ufolio2 (it fills only what you saved for this site).
         if AutofillScript.isEnabled { controller.addUserScript(AutofillScript.script) }
+        // Videos wait for a click: the site's own choice (Settings' is built into the tab when it's made).
+        if ShieldSettings.shared.effective(for: host).autoplayWaits { controller.addUserScript(SiteAutoplay.script) }
         if RemoteRules.shared.isOn("videoCodecs"), let codecs = VideoCodecs.script { controller.addUserScript(codecs) }   // hardware-decoded YouTube
+        Self.keptScripts.forEach(controller.addUserScript)
         // Settings › Advanced › Style sheet. Added here, as the scripts above are set again for
         // every site a page moves to: added once when the tab was made, it was lost on the next site.
         MainActor.assumeIsolated {
@@ -354,6 +410,18 @@ final class ContentBlocker: ObservableObject {
 
     static func normalize(_ host: String) -> String {
         host.lowercased().strippingWWW
+    }
+
+    /// Tabs with Force Field lowered for this visit (see VisitLowering): their own pages only.
+    private let lowered = NSHashTable<WKUserContentController>.weakObjects()
+
+    func isLowered(_ controller: WKUserContentController) -> Bool { lowered.contains(controller) }
+
+    /// Lowers or raises Force Field for one tab, and sets it up again (the window loads the page again).
+    func setLowered(_ isLowered: Bool, for controller: WKUserContentController) {
+        guard isLowered != lowered.contains(controller) else { return }
+        if isLowered { lowered.add(controller) } else { lowered.remove(controller) }
+        configure(controller)
     }
 
     func isShieldsDown(_ host: String) -> Bool {
@@ -369,6 +437,7 @@ final class ContentBlocker: ObservableObject {
 
     /// The last Stealth window closed: what it changed goes with it.
     func stealthEnded() {
+        SiteAllowances.shared.stealthEnded()
         guard !sessionShieldsDown.isEmpty else { return }
         sessionShieldsDown = []
         refresh()
@@ -376,6 +445,9 @@ final class ContentBlocker: ObservableObject {
 
     func setShields(_ up: Bool, for host: String, privately: Bool = false) {
         let h = Self.normalize(host)
+        // Only tabs whose site this switches on or off are set up again, not every tab in every
+        // window: noted before the change, compared after.
+        let wasDown = Set(controllers.allObjects.compactMap { hostOf.object(forKey: $0) as String? }.filter(isShieldsDown))
         if up {
             shieldsDown.removeAll { h == $0 || h.hasSuffix("." + $0) }
             sessionShieldsDown = sessionShieldsDown.filter { !(h == $0 || h.hasSuffix("." + $0)) }
@@ -386,7 +458,7 @@ final class ContentBlocker: ObservableObject {
             }
         }
         UserDefaults.standard.set(shieldsDown, forKey: "shieldsDown")
-        for controller in controllers.allObjects { configure(controller) }
+        reconfigure { host in host.map { wasDown.contains($0) != isShieldsDown($0) } ?? false }
     }
 
     // MARK: Filter lists
@@ -479,7 +551,9 @@ final class ContentBlocker: ObservableObject {
         }
         for (i, list) in stale.prefix(10).enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 45) { [weak self] in
-                guard let self, Prefs.bool(Prefs.autoUpdateLists), !self.isWorking,
+                // Not skipped while another list is being set up: importFromWeb queues it (a big
+                // list taking longer than the 45 seconds between them left the rest a day old).
+                guard let self, Prefs.bool(Prefs.autoUpdateLists),
                       self.lists.contains(where: { $0.id == list.id }) else { return }   // removed while it waited: it stays removed
                 self.update(list)
             }
@@ -657,6 +731,7 @@ final class ContentBlocker: ObservableObject {
 
 enum BuiltInRules: String, CaseIterable {
     case ads, trackers, thirdPartyCookies, httpsUpgrade, strict, allCookies, thirdPartyScripts, annoyances, chatWidgets
+    case miners   // crypto-miners (see HeavyPageGuard)
 
     /// Named after the rules themselves, so an update that changes them compiles them afresh.
     /// (It used to be a fixed name: WebKit kept serving the first compiled copy, so new and
@@ -732,6 +807,8 @@ enum BuiltInRules: String, CaseIterable {
             ]]
         case .chatWidgets:
             rules = Self.chatDomains.map(Self.blockThirdParty)
+        case .miners:
+            rules = HeavyPageGuard.minerRules
         case .thirdPartyScripts:
             rules = [[
                 "trigger": ["url-filter": ".*", "resource-type": ["script"], "load-type": ["third-party"]] as [String: Any],
@@ -846,6 +923,8 @@ enum BuiltInRules: String, CaseIterable {
     enum Category { case ads, trackers, lists, other }
 
     static func category(of identifier: String) -> Category {
+        // A copy that lets some companies through on a site counts as the list it was made from.
+        let identifier = identifier.hasPrefix("ufolio-allow-") ? String(identifier.dropFirst("ufolio-allow-".count)) : identifier
         if identifier.hasPrefix("hush-ads") || identifier.hasPrefix("hush-annoyances") || identifier.hasPrefix("hush-chatWidgets") { return .ads }
         // Third-party scripts count as trackers (they used to fall under "other" and weren't counted).
         if identifier.hasPrefix("hush-trackers") || identifier.hasPrefix("hush-strict") || identifier.hasPrefix("hush-thirdPartyScripts") { return .trackers }

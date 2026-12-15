@@ -461,10 +461,12 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     private func showSaveOffer(existing: SavedLogin?, username: String, password: String, host: String, in webView: WKWebView) {
         Self.note("show offer: window=\(webView.window != nil) busy=\(webView.window?.attachedSheet != nil)")
         // Not shown (the tab went, or another sheet is up): signing in again offers it again.
-        guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil else { lastSaveOffer = nil; return }
+        guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil, !UfolioAlert.isShowing(over: window) else { lastSaveOffer = nil; return }
 
         let who = username.isEmpty ? "" : " for “\(PasswordVault.shownName(username))”"
-        let alert = NSAlert()
+        let alert = UfolioAlert()
+        alert.symbol = "key.fill"
+        alert.subtitle = host
         alert.messageText = existing == nil ? "Save this password?" : "Update your saved password?"
         alert.informativeText = existing == nil
             ? "Ufolio can keep the password\(who) on \(host) encrypted on this Mac and fill it in for you next time. It’s only ever filled in on this site."

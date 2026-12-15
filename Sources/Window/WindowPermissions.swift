@@ -130,7 +130,7 @@ extension BrowserWindowController {
             menu.addItem(.separator())
             menu.addItem(ActionMenuItem(title: "Always Deny for This Site") { [weak self] in
                 for requester in denying {
-                    for kind in PermissionKind.allCases { self?.permissionStore.set(.deny, kind, for: requester) }
+                    for kind in [PermissionKind.camera, .microphone] { self?.permissionStore.set(.deny, kind, for: requester) }
                 }
                 webView.setCameraCaptureState(.none)
                 webView.setMicrophoneCaptureState(.none)

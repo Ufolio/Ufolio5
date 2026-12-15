@@ -1,0 +1,112 @@
+import Foundation
+
+/// A tab already open in some window: where "Switch to tab" takes you.
+struct OpenTabRef: Hashable {
+    /// The window's number (NSWindow.windowNumber).
+    let window: Int
+    let tab: TabID
+}
+
+/// A page suggested from this Mac as you type: an open tab, a bookmark or a page from history.
+struct LocalPage: Equatable {
+    enum Source: Int { case openTab, bookmark, history }
+    let source: Source
+    let url: URL
+    let title: String
+    /// Open tabs only: the tab to switch to.
+    var tab: OpenTabRef? = nil
+}
+
+/// Matching and ranking for the address bar's suggestions from this Mac (Settings › Search ›
+/// History, Bookmarks and Open tabs). Nothing here leaves the Mac.
+enum LocalSuggestions {
+    /// An open tab, as the windows describe it.
+    struct Tab {
+        let ref: OpenTabRef
+        let url: URL
+        let title: String
+        let lastSelected: Date
+    }
+
+    /// How well a page matches what's typed: 0 is best, nil is no match. The site's name
+    /// starting with it beats the title starting with it, then a word of either, then anywhere.
+    static func matchRank(_ query: String, title: String, url: URL) -> Int? {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard q.count >= 2 else { return nil }
+        let host = (url.host ?? "").lowercased().strippingWWW
+        let name = title.lowercased()
+        if host.hasPrefix(q) { return 0 }
+        if name.hasPrefix(q) { return 1 }
+        let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) + host.split(separator: ".")
+        if words.contains(where: { $0.hasPrefix(q) }) { return 2 }
+        // The address without "https://www.": typing "ht" or "ww" matched every tab and bookmark.
+        if name.contains(q) || key(url).lowercased().contains(q) { return 3 }
+        return nil
+    }
+
+    /// Only web pages are suggested (not the Start Page or a file).
+    private static func isWeb(_ url: URL) -> Bool { ["http", "https"].contains(url.scheme?.lowercased() ?? "") }
+
+    /// The same page however it was written: no scheme, "www.", fragment or trailing slash.
+    static func key(_ url: URL) -> String {
+        var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        c?.fragment = nil
+        let host = (c?.host ?? "").lowercased().strippingWWW
+        var path = c?.path ?? ""
+        while path.hasSuffix("/") { path.removeLast() }
+        let query = c?.query.map { "?" + $0 } ?? ""
+        return host + path + query
+    }
+
+    /// A candidate and how well it matched (lower is better), with what breaks a tie.
+    private struct Ranked<T> {
+        let item: T
+        let rank: Int
+        let page: LocalPage
+    }
+
+    /// The best `limit` pages, each page once: ties go to `before`.
+    private static func best<T>(_ ranked: [Ranked<T>], limit: Int, before: (T, T) -> Bool) -> [LocalPage] {
+        let sorted = ranked.sorted { a, b in a.rank != b.rank ? a.rank < b.rank : before(a.item, b.item) }
+        var seen = Set<String>()
+        var result: [LocalPage] = []
+        for candidate in sorted where seen.insert(key(candidate.page.url)).inserted {
+            result.append(candidate.page)
+            if result.count == limit { break }
+        }
+        return result
+    }
+
+    /// Open tabs matching what's typed: best match first, then the one you used last. Two tabs on
+    /// the same page count once (the one used last).
+    static func openTabs(_ query: String, in tabs: [Tab], limit: Int = 2) -> [LocalPage] {
+        var ranked: [Ranked<Tab>] = []
+        for tab in tabs where isWeb(tab.url) {
+            guard let rank = matchRank(query, title: tab.title, url: tab.url) else { continue }
+            ranked.append(Ranked(item: tab, rank: rank, page: LocalPage(source: .openTab, url: tab.url, title: tab.title, tab: tab.ref)))
+        }
+        return best(ranked, limit: limit) { $0.lastSelected > $1.lastSelected }
+    }
+
+    /// Bookmarks matching what's typed, best match first (then by title).
+    static func bookmarks(_ query: String, in marks: [Bookmark], limit: Int = 2) -> [LocalPage] {
+        var ranked: [Ranked<Bookmark>] = []
+        for mark in marks where isWeb(mark.url) {
+            guard let rank = matchRank(query, title: mark.title, url: mark.url) else { continue }
+            ranked.append(Ranked(item: mark, rank: rank, page: LocalPage(source: .bookmark, url: mark.url, title: mark.title)))
+        }
+        return best(ranked, limit: limit) { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    /// One list: open tabs first (they're already there), then bookmarks, then history, each page
+    /// once, under the source that comes first (a page in history that's open is a tab to switch to).
+    static func merge(openTabs: [LocalPage], bookmarks: [LocalPage], history: [LocalPage], limit: Int = 5) -> [LocalPage] {
+        var seen = Set<String>()
+        var result: [LocalPage] = []
+        for page in openTabs + bookmarks + history where seen.insert(key(page.url)).inserted {
+            result.append(page)
+            if result.count == limit { break }
+        }
+        return result
+    }
+}

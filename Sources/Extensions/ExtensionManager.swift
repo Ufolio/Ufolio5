@@ -79,7 +79,11 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
 
     /// Only Personal windows that aren't private are shown to extensions.
     private var windows: [BrowserWindowController] { (AppDelegate.shared?.allWindows ?? []).filter(\.isPersonalWindow) }
-    private var front: BrowserWindowController? { AppDelegate.shared?.frontNormalWindow }
+    /// The front window, if extensions see it; else the last one they do. (Any front window, a
+    /// Work profile's say, got an extension's new tabs and options page in another profile.)
+    private var front: BrowserWindowController? {
+        AppDelegate.shared?.frontNormalWindow.flatMap { $0.isPersonalWindow ? $0 : nil } ?? windows.last
+    }
 
     func loadAll() {
         for ext in ExtensionStore.shared.installed where ext.enabled { Task { await load(ext) } }
@@ -185,7 +189,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
 
     /// A native alert (on the front window when there is one).
     private func ask(title: String, message: String, yes: String, icon: NSImage?) -> Bool {
-        let alert = NSAlert()
+        let alert = UfolioAlert()
         alert.messageText = title
         alert.informativeText = message
         if let icon { alert.icon = icon }

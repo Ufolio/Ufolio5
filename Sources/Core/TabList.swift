@@ -8,11 +8,11 @@ struct TabID: Hashable, Codable {
 /// Whether a tab is making sound, for the speaker on its tab.
 enum TabAudio: String, Codable { case silent, playing, muted }
 
-/// Whether a tab is using the camera or microphone, or waiting for you to say whether it may:
-/// the mark on its tab (it takes the speaker's place).
+/// Whether a tab is using the camera or microphone, or waiting for you to say whether it may use
+/// them or your location: the mark on its tab (it takes the speaker's place).
 enum TabCapture: Equatable {
-    /// `camera`: the question waiting is about the camera (perhaps the microphone too).
-    case none, asking(camera: Bool), camera, microphone, cameraAndMicrophone
+    /// `asking`: what the question waiting is about (the camera first, then the microphone).
+    case none, asking(PermissionKind), camera, microphone, cameraAndMicrophone
 
     /// A live camera or microphone outranks a question still waiting.
     static func mark(cameraOn: Bool, microphoneOn: Bool, asking: Set<PermissionKind>) -> TabCapture {
@@ -20,7 +20,8 @@ enum TabCapture: Equatable {
         case (true, true): .cameraAndMicrophone
         case (true, false): .camera
         case (false, true): .microphone
-        case (false, false): asking.isEmpty ? .none : .asking(camera: asking.contains(.camera))
+        case (false, false): asking.isEmpty ? .none
+            : .asking(asking.contains(.camera) ? .camera : asking.contains(.microphone) ? .microphone : .location)
         }
     }
 
@@ -28,7 +29,7 @@ enum TabCapture: Equatable {
     var symbol: String? {
         switch self {
         case .none: nil
-        case .asking(let camera): camera ? "video" : "mic"
+        case .asking(let kind): kind == .camera ? "video" : kind == .microphone ? "mic" : "location"
         case .camera, .cameraAndMicrophone: "video.fill"
         case .microphone: "mic.fill"
         }
@@ -38,7 +39,7 @@ enum TabCapture: Equatable {
     var label: String? {
         switch self {
         case .none: nil
-        case .asking(let camera): camera ? "Asking to use your camera" : "Asking to use your microphone"
+        case .asking(let kind): "Asking to use your \(kind.noun)"
         case .camera: "Using your camera"
         case .microphone: "Using your microphone"
         case .cameraAndMicrophone: "Using your camera and microphone"

@@ -6,7 +6,8 @@ import WebKit
 @MainActor
 enum WebViewFactory {
     /// `store`: a private window's own website data, kept in memory and gone when it closes.
-    static func make(configuration: WKWebViewConfiguration? = nil, store: WKWebsiteDataStore? = nil) -> WKWebView {
+    /// `extensions` false: a page never shown (the cache warmer's) runs no extension scripts.
+    static func make(configuration: WKWebViewConfiguration? = nil, store: WKWebsiteDataStore? = nil, extensions: Bool = true) -> WKWebView {
         let config = configuration ?? WKWebViewConfiguration()
         // A page opened by a private page already carries its opener's store.
         if let store, configuration == nil { config.websiteDataStore = store }
@@ -16,25 +17,30 @@ enum WebViewFactory {
         // sites turned the browser away.
         config.applicationNameForUserAgent = "Version/\(safariVersion) Safari/605.1.15"
         config.defaultWebpagePreferences.preferredContentMode = .desktop
-        // Pages get the Mac's own fonts, not ones you installed, as in Safari: installed fonts are a
-        // fingerprint, and handing them to each new page process froze the window as tabs opened.
-        let noUserFonts = NSSelectorFromString("_setShouldAllowUserInstalledFonts:")
-        if let method = class_getInstanceMethod(type(of: config.preferences), noUserFonts) {
-            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-            unsafeBitCast(method_getImplementation(method), to: Setter.self)(config.preferences, noUserFonts, false)
-        }
+        // Pages may use fonts you've installed (Inter, SF Pro…), as in Orion: a site asking for one
+        // gets it rather than a stand-in. (Safari keeps them from pages, as a fingerprint.)
+        setPrivate("_setShouldAllowUserInstalledFonts:", true, on: config.preferences)
+        // Text in a page's own layers (fixed headers, anything animated) is smoothed like the rest
+        // of the page: WebKit leaves it off by default, and it looked thin and grey beside it.
+        setPrivate("_setSubpixelAntialiasedLayerTextEnabled:", true, on: config.preferences)
         config.preferences.isElementFullscreenEnabled = true
         config.allowsAirPlayForMediaPlayback = true
+        // Settings › Force Field › Videos wait for a click. Read as each web view is made: open tabs
+        // follow it from their next one.
+        if Prefs.bool(Prefs.autoplayWaits) { config.mediaTypesRequiringUserActionForPlayback = .all }
         apply(config.preferences)
         ContentBlocker.shared.attach(config.userContentController)
+        LocationBridge.shared.attach(config.userContentController)   // pages may ask for your location
+        TextSmoothing.attach(config.userContentController)   // text keeps the Mac's own smoothing
         // Extensions stay out of Private Browsing (as in Safari) and, for now, run in Personal only.
-        if #available(macOS 15.4, *), !isPrivate, store == nil { if config.webExtensionController == nil { ExtensionEvents.attach(config) } }
+        if #available(macOS 15.4, *), extensions, !isPrivate, store == nil { if config.webExtensionController == nil { ExtensionEvents.attach(config) } }
         let webView = BrowserWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.isInspectable = Prefs.bool(Prefs.developerFeatures)
         let zoom = Prefs.double(Prefs.defaultZoom)
         if zoom > 0 { webView.pageZoom = zoom }
+        SpellingSettings.adopt(webView)   // Settings › Advanced › Spelling
         return webView
     }
 
@@ -44,6 +50,14 @@ enum WebViewFactory {
         let parts = (info?["CFBundleShortVersionString"] as? String ?? "").split(separator: ".").prefix(2)
         return parts.count == 2 ? parts.joined(separator: ".") : "26.1"
     }()
+
+    /// One of WKPreferences' own switches that isn't public, if this WebKit has it.
+    private static func setPrivate(_ name: String, _ on: Bool, on preferences: WKPreferences) {
+        let selector = NSSelectorFromString(name)
+        guard let method = class_getInstanceMethod(type(of: preferences), selector) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(method_getImplementation(method), to: Setter.self)(preferences, selector, on)
+    }
 
     /// Settings › Privacy & Security and Advanced, for a page's preferences (new and open pages).
     static func apply(_ preferences: WKPreferences) {

@@ -14,6 +14,10 @@ struct Notice: Identifiable, Equatable {
         case milestone(Int)
         /// An extension's page in the Chrome Web Store: add it to Ufolio from here.
         case extensionStore(String)
+        /// A background tab keeping its page process busy (see HeavyPageGuard), by site.
+        case busyPage(String)
+        /// Closed sites' cookies and website data cleared (see ForgetOnClose), counted.
+        case siteForgotten(count: Int)
     }
     let id: String
     let kind: Kind
@@ -26,10 +30,22 @@ struct Notice: Identifiable, Equatable {
     /// Every notice stays 10 seconds (the owner's choice), however long its words.
     func readingTime(buttons: Int) -> TimeInterval { 10 }
 
-    static func update(version: String) -> Notice {
-        Notice(id: "update:\(version)", kind: .update(version: version),
-               title: Live.text("notice.update.title", "Ufolio \(version) is ready to install", ["version": version]),
-               detail: Live.text("notice.update.detail", "Downloaded and checked. Restart to finish: your tabs come back just as they were."))
+    /// `installsOn`: when it installs by itself, if it will.
+    static func update(version: String, installsOn: Date?) -> Notice {
+        let detail = installsOn.map { date in
+            let day = date.formatted(.dateTime.weekday(.wide).day().month(.wide))
+            return Live.text("notice.update.detailDated", "It installs by itself on \(day), or now if you like. Your tabs come back just as they were.", ["day": day])
+        } ?? Live.text("notice.update.detail", "Downloaded and checked. Install it when you like: your tabs come back just as they were.")
+        return Notice(id: "update:\(version)", kind: .update(version: version),
+                      title: Live.text("notice.update.title", "Ufolio \(version) is ready to install", ["version": version]),
+                      detail: detail)
+    }
+
+    /// An update installing now: Ufolio restarts in `seconds`.
+    static func installing(version: String, seconds: Int) -> Notice {
+        Notice(id: "update:installing:\(version)", kind: .update(version: version),
+               title: Live.text("notice.update.installingTitle", "Ufolio is updating to \(version)", ["version": version]),
+               detail: Live.text("notice.update.installingDetail", "Restarting in \(seconds) seconds. Your tabs come back just as they were.", ["seconds": "\(seconds)"]))
     }
 
     /// The page Head Start loaded ahead, now open: `often` when you visit the site a lot.
@@ -79,7 +95,8 @@ struct Notice: Identifiable, Equatable {
 enum NoticeWords {
     static var mute: String { Live.text("notice.button.mute", "Mute") }
     static var turnOff: String { Live.text("notice.button.turnOff", "Turn Off") }
-    static var restartToUpdate: String { Live.text("notice.button.restart", "Restart to Update") }
+    static var installNow: String { Live.text("notice.button.installNow", "Install Now") }
+    static var muteForAWeek: String { Live.text("notice.button.muteUpdate", "Mute for 7 Days") }
     static var addToUfolio: String { Live.text("notice.button.addExtension", "Add to Ufolio") }
     static func headStartMuteHelp(_ site: String) -> String {
         Live.text("notice.headStart.muteHelp", "No more Head Start notices for \(site)", ["site": site])
@@ -116,10 +133,24 @@ final class NoticeBoard: ObservableObject {
     @Published var update: Update?
     /// Restarts into the new version (set by the updater).
     var install: () -> Void = { NSSound.beep() }
-    /// Dismissed until the next launch (it comes back then, as macOS's own update notices do).
+    /// When the ready update installs by itself (nil: when you choose).
+    @Published var installsOn: Date?
+    /// An update installing now: the seconds until Ufolio restarts.
+    @Published var installingIn: Int?
+    /// Muted for 7 days (Mute for 7 Days), or closed until the next launch (its ×).
     @Published private(set) var updateDismissed = false
+    static let mutedKey = "updates.mutedUntil"
+
+    init() {
+        if let until = UserDefaults.standard.object(forKey: Self.mutedKey) as? Date, until > Date() { updateDismissed = true }
+    }
 
     func dismissUpdate() { updateDismissed = true }
+
+    func muteUpdate() {
+        UserDefaults.standard.set(Date().addingTimeInterval(7 * 86_400), forKey: Self.mutedKey)
+        updateDismissed = true
+    }
 
     /// The update to tell you about: downloaded, checked, and not dismissed.
     var readyUpdate: Update? { Self.ready(update, dismissed: updateDismissed) }

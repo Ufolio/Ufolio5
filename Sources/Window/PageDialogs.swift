@@ -75,8 +75,10 @@ extension BrowserWindowController {
         }
         let host = challenge.protectionSpace.host
         let page = webView.url?.host() ?? ""
-        let alert = NSAlert()
+        let alert = UfolioAlert()
         alert.messageText = "Sign in to \(host)"
+        alert.icon = Favicons.shared.icon(for: webView.url)
+        alert.symbol = "key.fill"
         // Asked for by something else on the page (a picture, a frame): say which site you're on.
         let asking = !page.isEmpty && page != host ? "You’re on \(page). " : ""
         alert.informativeText = asking + (challenge.previousFailureCount > 0
@@ -113,9 +115,12 @@ extension BrowserWindowController {
         let site = webView.url?.host() ?? ""
         guard DownloadGate.counts(webView) else { return answer(true) }
         if downloadSites.contains(site) { return answer(true) }
-        guard let window, isShowing(webView), window.attachedSheet == nil else { return answer(false) }
-        let alert = NSAlert()
-        alert.messageText = site.isEmpty ? "Allow this page to download more files?" : "Allow downloads from \(site)?"
+        guard let window, isShowing(webView), window.attachedSheet == nil, !UfolioAlert.isShowing(over: window) else { return answer(false) }
+        let alert = UfolioAlert()
+        alert.messageText = "Allow more downloads?"
+        alert.subtitle = site.isEmpty ? nil : site
+        alert.icon = Favicons.shared.icon(for: webView.url)
+        alert.symbol = "arrow.down"
         alert.informativeText = "This page is trying to download another file."
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Don’t Allow")
@@ -138,8 +143,10 @@ extension BrowserWindowController {
         frame.securityOrigin.host.isEmpty ? "this page" : frame.securityOrigin.host
     }
 
-    private static func pageAlert(_ message: String, from frame: WKFrameInfo, in webView: WKWebView) -> NSAlert {
-        let alert = NSAlert()
+    private static func pageAlert(_ message: String, from frame: WKFrameInfo, in webView: WKWebView) -> UfolioAlert {
+        let alert = UfolioAlert()
+        alert.icon = Favicons.shared.icon(for: webView.url)
+        alert.symbol = "text.bubble.fill"
         let host = frame.securityOrigin.host
         alert.messageText = host.isEmpty ? "This page says" : "\(host) says"
         alert.informativeText = String(message.prefix(2_000))   // a page can't fill the screen with text
@@ -179,7 +186,7 @@ enum DialogGuard {
         return false
     }
 
-    static func offerSilence(on alert: NSAlert, for webView: WKWebView) {
+    static func offerSilence(on alert: UfolioAlert, for webView: WKWebView) {
         let now = Date()
         let times = (recent[ObjectIdentifier(webView)] ?? []).filter { now.timeIntervalSince($0) < window } + [now]
         recent[ObjectIdentifier(webView)] = times
@@ -188,7 +195,7 @@ enum DialogGuard {
         alert.suppressionButton?.title = "Don’t let this page show more messages"
     }
 
-    static func answered(_ alert: NSAlert, in webView: WKWebView) {
+    static func answered(_ alert: UfolioAlert, in webView: WKWebView) {
         guard alert.showsSuppressionButton, alert.suppressionButton?.state == .on else { return }
         silenced[ObjectIdentifier(webView)] = site(of: webView)
     }

@@ -50,7 +50,8 @@ enum OrbitLook {
 
     /// Asks for a new Orbit's name (as a sheet on the window). nil: cancelled.
     static func askName(title: String, button: String, initial: String = "", in window: NSWindow?, done: @escaping (String) -> Void) {
-        let alert = NSAlert()
+        let alert = UfolioAlert()
+        alert.symbol = "circle.grid.2x2.fill"
         alert.messageText = title
         alert.informativeText = "An Orbit keeps its own set of tabs, like Work, Personal or Study."
         alert.addButton(withTitle: button)

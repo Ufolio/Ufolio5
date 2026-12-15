@@ -1,0 +1,236 @@
+import AppKit
+import SwiftUI
+
+/// History and Bookmarks as a card that slides out over the left edge of the page (as Ufolio2's
+/// did), in either layout, from the book button. The page underneath never changes size, so
+/// opening it costs a big page nothing. A click on the page, Esc or the book button puts it away.
+@MainActor
+final class LibraryCard: NSView {
+    static let width: CGFloat = 300
+    /// The gap between the card and the page's edges.
+    private static let inset: CGFloat = 8
+
+    private let card = CardBody()
+    private let model: LibraryModel
+    private(set) var isOpen = false
+    /// The card went away by itself (a click on the page, Esc, a page opened): for the book button.
+    var onClose: () -> Void = {}
+    private var clickMonitor: Any?
+    private var keyMonitor: Any?
+
+    init(model: LibraryModel, open: @escaping (URL, _ newTab: Bool) -> Void) {
+        self.model = model
+        super.init(frame: .zero)
+        // This view covers the page exactly (WebContainer keeps it there): it clips the card as it
+        // slides in from the page's edge (never over the sidebar), and lets every click outside the
+        // card through to the page.
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.cornerCurve = .continuous
+        isHidden = true
+        setAccessibilityHidden(true)
+        addSubview(card)
+        card.setContent(SidebarLibraryView(model: model, open: { [weak self] url, newTab in
+            open(url, newTab)
+            // A page opened here: put the card away to show it. One opened behind (⌘) keeps it out.
+            if !newTab { self?.close() }
+        }, close: { [weak self] in self?.close() }).brandTint())
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isOpen else { return nil }
+        // `point` is in the container's coordinates; the card's frame is in this view's.
+        return card.frame.contains(convert(point, from: superview)) ? super.hitTest(point) : nil
+    }
+
+    // MARK: Showing it
+
+    /// The page's corner radius: the card's corners are concentric with it.
+    var pageRadius: CGFloat = 12 {
+        didSet {
+            guard pageRadius != oldValue else { return }
+            layer?.cornerRadius = pageRadius   // the card's shadow stays inside the page's own corners
+            card.radius = max(pageRadius - Self.inset, 10)
+        }
+    }
+    private var sliding = false
+
+    /// Where the card sits while it's out: down the page's left edge, the page's height.
+    private var shownFrame: NSRect {
+        backingAlignedRect(NSRect(x: Self.inset, y: Self.inset, width: min(Self.width, bounds.width - Self.inset * 2),
+                                  height: max(0, bounds.height - Self.inset * 2)), options: .alignAllEdgesNearest)
+    }
+    /// Just past the page's left edge, shadow and all.
+    private var hiddenFrame: NSRect { shownFrame.offsetBy(dx: -(shownFrame.maxX + 32), dy: 0) }
+
+    /// The window was resized, or the page moved (the sidebar shown or hidden): the card follows.
+    override func layout() {
+        super.layout()
+        if isOpen, !sliding { card.frame = shownFrame }
+    }
+
+    /// Slides out over the page's left edge: quick off the mark, gliding gently into place.
+    func open() {
+        guard !isOpen else { return }
+        isOpen = true
+        model.refresh()
+        isHidden = false
+        setAccessibilityHidden(false)
+        watchClicksAndKeys()
+        if Motion.reduced {
+            card.frame = shownFrame
+            card.alphaValue = 0
+            Motion.animate(Motion.quick) { [card] in card.animator().alphaValue = 1 }
+            return
+        }
+        card.alphaValue = 1
+        card.frame = hiddenFrame
+        sliding = true
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.34
+            context.timingFunction = Motion.glide
+            card.animator().frame = shownFrame
+        }, completionHandler: { MainActor.assumeIsolated { [weak self] in
+            guard let self else { return }
+            self.sliding = false
+            self.needsLayout = true
+        } })
+    }
+
+    func close() {
+        guard isOpen else { return }
+        isOpen = false
+        stopWatching()
+        if card.hasFocus { window?.makeFirstResponder(nil) }   // the search field lets go; the page keeps its own focus
+        setAccessibilityHidden(true)
+        let done = { [weak self] in
+            guard let self, !self.isOpen else { return }
+            self.isHidden = true
+            self.card.alphaValue = 1
+            self.model.search = ""
+        }
+        if Motion.reduced {
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = Motion.quick
+                card.animator().alphaValue = 0
+            }, completionHandler: { MainActor.assumeIsolated { done() } })
+        } else {
+            sliding = true
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.22
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.9, 0.6)
+                card.animator().frame = hiddenFrame
+            }, completionHandler: { MainActor.assumeIsolated { [weak self] in
+                self?.sliding = false
+                done()
+            } })
+        }
+        onClose()
+    }
+
+    /// While it's out: a click on the page puts it away (the click still reaches the page), as
+    /// does Esc. Clicks in the toolbar are left alone, so the book button can do it itself.
+    private func watchClicksAndKeys() {
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            let window = event.window, point = event.locationInWindow
+            MainActor.assumeIsolated {
+                guard let self, self.isOpen, let window, window === self.window else { return }
+                let inToolbar = point.y > window.contentLayoutRect.maxY
+                if !inToolbar, !self.card.frame.contains(self.convert(point, from: nil)) { self.close() }
+            }
+            return event
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let isEsc = event.keyCode == 53, window = event.window
+            let used = MainActor.assumeIsolated { () -> Bool in
+                guard let self, self.isOpen, isEsc, window === self.window else { return false }
+                // Esc in the search field clears what's typed first (the field's own job).
+                if !self.model.search.isEmpty, self.card.hasFocus { return false }
+                self.close()
+                return true
+            }
+            return used ? nil : event
+        }
+    }
+
+    private func stopWatching() {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        clickMonitor = nil
+        keyMonitor = nil
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { stopWatching() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+}
+
+/// The card itself: flat frosted glass with a pale wash, a fine edge and a soft shadow, so it
+/// floats a little above the page.
+@MainActor
+private final class CardBody: NSView {
+    private let clip = NSView()
+    private let frost = NSVisualEffectView()
+    private var host: NSView?
+    var radius: CGFloat = 12 { didSet { needsLayout = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOffset = CGSize(width: 0, height: -6)
+        layer?.shadowRadius = 18
+        clip.wantsLayer = true
+        clip.layer?.masksToBounds = true
+        clip.layer?.cornerCurve = .continuous
+        clip.layer?.borderWidth = 0.5
+        frost.material = .popover
+        frost.blendingMode = .withinWindow
+        // Frosted even while another app is in front (following the window turned it flat grey).
+        frost.state = .active
+        addSubview(clip)
+        clip.addSubview(frost)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("History and Bookmarks")
+        styleForAppearance()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func setContent<V: View>(_ view: V) {
+        let host = NSHostingView(rootView: view)
+        host.sizingOptions = []
+        clip.addSubview(host)
+        self.host = host
+        needsLayout = true
+    }
+
+    /// Whether something in the card (its search field) has the keyboard.
+    var hasFocus: Bool {
+        guard let responder = window?.firstResponder as? NSView else { return false }
+        return responder.isDescendant(of: self)
+    }
+
+    override func layout() {
+        super.layout()
+        clip.frame = bounds
+        frost.frame = clip.bounds
+        host?.frame = clip.bounds
+        clip.layer?.cornerRadius = radius
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        styleForAppearance()
+    }
+
+    private func styleForAppearance() {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        layer?.shadowOpacity = dark ? 0.45 : 0.18
+        clip.layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.10)).cgColor
+        clip.layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.03) : NSColor.white.withAlphaComponent(0.35)).cgColor
+    }
+}

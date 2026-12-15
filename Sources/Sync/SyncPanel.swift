@@ -33,6 +33,13 @@ struct SyncPanel: View {
         .frame(width: 340)
         .animation(Motion.smooth, value: sync.isOn)
         .animation(Motion.smooth, value: sync.status)
+        // Here, not on the pairing part: the Macs list (where you remove one) shows only when
+        // pairing doesn't, so its minus button asked a question nothing was there to show.
+        .alert(removing.map(UfolioSync.removeTitle) ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { device in
+            Button("Remove", role: .destructive) { sync.forget(device) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text(UfolioSync.removeMessage) }
     }
 
     // MARK: Header
@@ -164,11 +171,6 @@ struct SyncPanel: View {
         }
         .buttonStyle(PanelButtonStyle(height: 26))
         .padding(.horizontal, 4)
-        .alert(removing.map(UfolioSync.removeTitle) ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-               presenting: removing) { device in
-            Button("Remove", role: .destructive) { sync.forget(device) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in Text(UfolioSync.removeMessage) }
         .alert("Set up a new Sync?", isPresented: $confirmingStartOver) {
             Button("Set Up New Sync", role: .destructive) { Task { await sync.startOver() } }
             Button("Cancel", role: .cancel) {}

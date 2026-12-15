@@ -13,7 +13,7 @@ func registerNoticeTests() {
         expect(board.readyUpdate == nil, "dismissed until the next launch")
     } }
     test("the update notice names the version and has its own id") {
-        let notice = Notice.update(version: "5.1")
+        let notice = Notice.update(version: "5.1", installsOn: nil)
         expect(notice.title == "Ufolio 5.1 is ready to install", "title")
         expect(notice.id == "update:5.1", "one notice per version")
         expect(notice.kind == .update(version: "5.1"), "kind")

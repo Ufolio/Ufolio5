@@ -1,0 +1,108 @@
+import AppKit
+import Combine
+
+/// Settings › General › Save downloads to: where DownloadCenter puts a new download. The
+/// Downloads folder, a folder you chose (its path: Ufolio isn't sandboxed, so no security-scoped
+/// bookmark is needed), or a save panel for each one.
+@MainActor
+enum DownloadsFolder {
+    /// The Mac's Downloads folder.
+    static var systemDownloads: URL {
+        FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Downloads")
+    }
+
+    static var location: DownloadLocation { DownloadLocation(stored: Prefs.string(Prefs.downloadsFolder)) }
+
+    /// The folder you chose while it's there (a disk that's been ejected isn't), else Downloads.
+    static var folder: URL {
+        if case .folder(let path) = location, isFolder(path) { return URL(fileURLWithPath: path, isDirectory: true) }
+        return systemDownloads
+    }
+
+    static func isFolder(_ path: String) -> Bool {
+        var directory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
+    }
+
+    /// Where a download named `name` (already made safe) goes, or nil if you cancelled the save
+    /// panel (the download then stops).
+    static func destination(for name: String, window: NSWindow?) async -> URL? {
+        DownloadAutoRemover.start()
+        guard location == .ask else { return DownloadNames.free(name, in: folder) }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.directoryURL = systemDownloads
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        let answer: NSApplication.ModalResponse
+        if let window, window.isVisible, window.attachedSheet == nil {
+            answer = await withCheckedContinuation { done in panel.beginSheetModal(for: window) { done.resume(returning: $0) } }
+        } else {
+            answer = panel.runModal()
+        }
+        guard answer == .OK, let url = panel.url else { return nil }
+        // The panel asked whether to replace a file already there: it goes to the Bin (never
+        // deleted outright), as WebKit won't write over it.
+        if FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+        return url
+    }
+
+    /// Settings' "Other…": a folder chosen in an open panel, or nil if cancelled.
+    static func chooseFolder() -> String? {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Choose where Ufolio saves downloads."
+        panel.directoryURL = folder
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return url.standardizedFileURL.path
+    }
+}
+
+/// Settings › General › Remove download items: finished downloads leave the list (their files
+/// stay) a day after they ended, or as Ufolio quits. Manually leaves them until you click Clear.
+/// Starts with the first download, as there's nothing to remove before it.
+@MainActor
+enum DownloadAutoRemover {
+    private static var started = false
+    /// When each item was first seen ended (DownloadItem doesn't keep the time).
+    private static var endedAt: [UUID: Date] = [:]
+    private static var watch: AnyCancellable?
+    private static var timer: Timer?
+    private static var quitWatch: NSObjectProtocol?
+
+    static func start() {
+        guard !started else { return }
+        started = true
+        watch = DownloadCenter.shared.$items.receive(on: DispatchQueue.main).sink { _ in
+            MainActor.assumeIsolated { DispatchQueue.main.async { tidy() } }   // once the list has changed
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in MainActor.assumeIsolated { tidy() } }
+        timer?.tolerance = 120
+        quitWatch = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                guard DownloadAutoRemove.current() == .quit else { return }
+                DownloadCenter.shared.items.filter { $0.state != .running }.forEach(DownloadCenter.shared.remove)
+            }
+        }
+    }
+
+    /// Notes when items ended, and removes the ones a day old (After one day only).
+    static func tidy(now: Date = Date()) {
+        let center = DownloadCenter.shared
+        let ids = Set(center.items.map(\.id))
+        endedAt = endedAt.filter { ids.contains($0.key) }
+        for item in center.items where item.state != .running && endedAt[item.id] == nil { endedAt[item.id] = now }
+        for item in center.items where item.state == .running { endedAt[item.id] = nil }   // resumed
+        let policy = DownloadAutoRemove.current()
+        let due = center.items.filter { item in
+            item.state != .running && endedAt[item.id].map { policy.isDue(endedAt: $0, now: now) } == true
+        }
+        // remove() only cancels a download that's running, so these just leave the list.
+        due.forEach(center.remove)
+    }
+}

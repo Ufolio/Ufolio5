@@ -5,11 +5,15 @@ enum AddressInput {
     static func resolve(_ text: String, search: (String) -> URL) -> URL? {
         let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
-        if s.contains(" ") { return search(s) }
+        // Spaces make it a search, except in an address written out in full
+        // ("https://example.com/my file.pdf"), which opens with them encoded.
+        if s.contains(" "), !(hasScheme(s) && s.contains("://")) { return search(s) }
         if hasScheme(s), let url = URL(string: s) { return url }
+        if s.contains(" ") { return search(s) }
 
         let host = String(s.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
-        let name = host.split(separator: ":", maxSplits: 1).first.map(String.init) ?? host
+        var name = host.split(separator: ":", maxSplits: 1).first.map(String.init) ?? host
+        if name.hasSuffix(".") { name.removeLast() }   // "example.com." is example.com, as typed in Safari
         if isLocal(name) { return URL(string: "http://" + s) }
         if looksLikeDomain(name) { return URL(string: "https://" + s) ?? search(s) }
         return search(s)

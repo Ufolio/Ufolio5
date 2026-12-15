@@ -11,8 +11,13 @@ enum PageError {
         guard error.domain == NSURLErrorDomain, error.code != NSURLErrorCancelled,
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-        let (title, detail) = words(for: error.code, host: url.host ?? url.absoluteString)
         arriving.insert(ObjectIdentifier(webView))
+        // Offline: the alien who's lost contact, and a game while you wait.
+        if [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed].contains(error.code) {
+            webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: OfflinePage.html)
+            return
+        }
+        let (title, detail) = words(for: error.code, host: url.host ?? url.absoluteString)
         webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: page(title: title, detail: detail))
     }
 
@@ -35,8 +40,6 @@ enum PageError {
 
     private static func words(for code: Int, host: String) -> (String, String) {
         switch code {
-        case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed:
-            ("You’re not connected to the internet", "This page can’t be opened until your Mac is back online.")
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
             ("Ufolio can’t find the server", "Ufolio can’t find “\(host)”. Check the address for typos.")
         case NSURLErrorTimedOut:

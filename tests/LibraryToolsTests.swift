@@ -1,6 +1,14 @@
 import Foundation
 
 func registerLibraryToolsTests() {
+    test("history: a page visited while history loads keeps the file's visits") {
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let file = HistoryEntry(url: URL(string: "https://mail.example.com")!, title: "Mail", visits: 120, lastVisit: t)
+        let recent = HistoryEntry(url: URL(string: "https://mail.example.com")!, title: "", visits: 1, lastVisit: t.addingTimeInterval(60))
+        let both = HistoryEntry.merged(file: file, recent: recent)
+        expect(both.visits == 121 && both.title == "Mail" && both.lastVisit == recent.lastVisit, "visits added, title kept, newest visit (\(both))")
+    }
+
     test("imported titles read numbered characters as well as named ones") {
         expect(BookmarkImport.decode("Don&#8217;t &amp; won&#x2019;t &#39;go&#39;") == "Don\u{2019}t & won\u{2019}t 'go'", BookmarkImport.decode("Don&#8217;t &amp; won&#x2019;t &#39;go&#39;"))
         expect(BookmarkImport.decode("&amp;#8217;") == "&#8217;", "an escaped ampersand stays text")

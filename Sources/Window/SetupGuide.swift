@@ -152,7 +152,7 @@ private final class GuideClosing: NSObject, NSWindowDelegate {
 
 /// The night sky edge to edge, over Ufolio's window frosted evenly behind it (GuideCover).
 private struct SetupGuideView: View {
-    enum Step: Int, CaseIterable { case welcome, bookmarks, search, forceField, look, defaultBrowser, done }
+    enum Step: Int, CaseIterable { case welcome, bookmarks, search, forceField, look, updates, defaultBrowser, done }
 
     static let size = NSSize(width: 680, height: 700)
     /// Room at the top for the close button.
@@ -165,6 +165,7 @@ private struct SetupGuideView: View {
     @AppStorage(Prefs.searchEngine) private var engine = SearchEngine.google.rawValue
     @AppStorage(Prefs.blockingMode) private var blocking = BlockingMode.strict.rawValue
     @AppStorage(Prefs.tabLayout) private var layout = TabLayout.top.rawValue
+    @AppStorage(Prefs.autoInstallUpdates) private var autoInstall = true
     @State private var isDefault = DefaultBrowser.isDefault
     @State private var imported: [String: Int] = [:]
     @State private var importMessage: String?
@@ -219,7 +220,7 @@ private struct SetupGuideView: View {
             }
         case .forceField:
             StepPage(title: "Switch on Force Field", detail: "Ufolio’s beam blocks ads and trackers before they load, so pages are faster and nobody follows you about.", pictureHeight: 160) {
-                GuardIllustration(on: blocking != BlockingMode.off.rawValue, blocked: 0)
+                GuardIllustration(on: blocking != BlockingMode.off.rawValue)
             } extra: {
                 Choices(selection: $blocking, options: [BlockingMode.standard, .strict].map { ($0.rawValue, $0.label, $0.detail) })
             }
@@ -231,6 +232,14 @@ private struct SetupGuideView: View {
                 }
             } extra: {
                 EmptyView()
+            }
+        case .updates:
+            StepPage(title: "Keep Ufolio up to date", detail: "New versions download quietly in the background, checked against Ufolio’s signature. Important security fixes always install straight away.", pictureHeight: 160) {
+                BeamUp(symbol: "arrow.down")
+            } extra: {
+                Choices(selection: Binding(get: { autoInstall ? "auto" : "choose" }, set: { autoInstall = $0 == "auto" }),
+                        options: [("auto", "Install updates automatically", "Each one installs within 7 days, or when you quit."),
+                                  ("choose", "Let me choose when", "Ufolio tells you when one is ready.")])
             }
         case .defaultBrowser:
             StepPage(title: "Make Ufolio your browser", detail: "Links from Mail, Messages and other apps then open here.") {
@@ -558,7 +567,8 @@ private final class GuideCover: NSVisualEffectView {
         super.init(frame: frame)
         material = .sidebar
         blendingMode = .behindWindow
-        state = .followsWindowActiveState
+        // Frosted even while another app is in front: following the window's state turned it flat grey.
+        state = .active
         // Dark glass in Light and Dark alike, as the guide's sky is (light frost turned it white).
         appearance = NSAppearance(named: .darkAqua)
         setAccessibilityElement(false)

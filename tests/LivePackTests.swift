@@ -64,7 +64,8 @@ func registerNoticeWordingTests() {
         expect(headStart.detail == "Wikipedia is ready to go. Ufolio preloaded it because you visit it often. Mute or turn off anytime.", "built-in line, site filled in")
         expect(Notice.headStart(URL(string: "https://bbc.co.uk")!, name: "BBC", often: false).detail.contains("before you clicked"), "not a regular site")
         expect(Notice.milestone(10_000).title == "10,000 ads abducted", "milestone count filled in")
-        expect(Notice.update(version: "5.1").title == "Ufolio 5.1 is ready to install", "update version filled in")
+        expect(Notice.update(version: "5.1", installsOn: nil).title == "Ufolio 5.1 is ready to install", "update version filled in")
+        expect(Notice.update(version: "5.1", installsOn: Date()).detail.contains("installs by itself"), "says when it installs by itself")
         expect(Notice.extensionOffer("abc", name: "").title == "Add this extension to Ufolio?", "unnamed offer")
         expect(Notice.extensionDone("abc", added: false, failed: true, status: nil).title == "Couldn’t add it", "failed")
     }

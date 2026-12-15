@@ -3,7 +3,6 @@ import SwiftUI
 /// Settings › Software Update: this version, checking and installing, and the update channel.
 struct UpdatesPane: View {
     @ObservedObject private var updater = Updater.shared
-    @AppStorage(Prefs.autoCheckUpdates) private var autoCheck = true
     @AppStorage(Prefs.autoInstallUpdates) private var autoInstall = true
     @AppStorage(Prefs.betaUpdates) private var beta = false
 
@@ -40,11 +39,10 @@ struct UpdatesPane: View {
                 } header: { Text("What’s New") }
             }
             Section {
-                SettingToggle(title: "Check for updates automatically", isOn: $autoCheck)
-                SettingToggle(title: "Download and install updates automatically",
-                              detail: "New versions download in the background and install the next time you quit Ufolio.",
+                SettingToggle(title: "Install updates automatically",
+                              detail: "Updates always download in the background. With this on, each one installs by itself within 7 days, or when you quit Ufolio. Important security fixes install straight away.",
                               isOn: $autoInstall)
-                    .disabled(!autoCheck)
+                    .onChange(of: autoInstall) { AutoInstall.shared.review() }
             } header: { Text("Automatic updates") }
             Section {
                 // The channel in use: a beta copy follows Beta until you choose (`beta` keeps it live).
@@ -104,7 +102,7 @@ struct UpdatesPane: View {
         case .available:
             Button("Download and Install") { Task { await updater.download() } }
         case .ready:
-            Button("Restart to Update") { updater.restartToUpdate() }
+            Button("Install Now") { updater.restartToUpdate() }
                 .keyboardShortcut(.defaultAction)
         default:
             Button("Check Now") { Task { await updater.check(userInitiated: true) } }

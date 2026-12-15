@@ -32,7 +32,6 @@ enum Prefs {
     /// Sites you said never to save passwords for (Ufolio2's key).
     static let neverSavePasswordHosts = "neverSavePasswordHosts"
     // Updates
-    static let autoCheckUpdates = "autoCheckUpdates"
     static let autoInstallUpdates = "autoInstallUpdates"
     static let betaUpdates = "betaUpdates"
     // Ad blocker and privacy
@@ -59,6 +58,15 @@ enum Prefs {
     static let fingerprintMode = "fingerprintMode"
     static let cookiePolicy = "cookiePolicy"
     static let forgetOnClose = "forgetOnClose"
+    /// How long after a site's last tab closes its data is cleared, in seconds; -1 is when Ufolio quits.
+    static let forgetAfter = "forgetAfter"
+    /// Page cleanups (see PageCleanups): "turn off your ad blocker" walls and "open in app" banners.
+    static let adWallRemover = "adWallRemover"
+    static let hideAppBanners = "hideAppBanners"
+    /// Heavy-page guard (see HeavyPageGuard): crypto-miners blocked, and busy background tabs named.
+    static let blockMiners = "blockMiners"
+    static let heavyPageWarning = "heavyPageWarning"
+    static let autoplayWaits = "autoplayWaits"
     /// Empty a tab's window.name when it moves to another site (session tracking).
     static let sessionTrackingGuard = "sessionTrackingGuard"
     /// Shred every site's data, except the sites you keep, when Ufolio quits.
@@ -100,6 +108,23 @@ enum Prefs {
     static let commandClickTabs = "commandClickTabs"
     static let newTabsActive = "newTabsActive"
     static let commandNumberTabs = "commandNumberTabs"
+    // Settings › Tabs: opening, closing and shortcuts; Advanced › Spelling; full screen's Esc
+    static let newTabsNextToCurrent = "newTabsNextToCurrent"
+    static let closeGoesToLastUsed = "closeGoesToLastUsedTab"
+    static let commandZReopensTab = "commandZReopensTab"
+    static let confirmClosePinned = "confirmClosePinnedTab"
+    static let bookmarksInNewTabs = "bookmarksInNewTabs"
+    static let commandOptionNumberFavourites = "commandOptionNumberFavourites"
+    static let confirmClosePictureInPicture = "confirmClosePictureInPicture"
+    static let escapeKeepsFullScreen = "escapeKeepsFullScreen"
+    static let checkSpellingWhileTyping = "checkSpellingWhileTyping"
+    static let correctSpellingAutomatically = "correctSpellingAutomatically"
+    /// Their defaults, registered with the rest (kept apart so the main list stays as it was).
+    static let tabDefaults: [String: Any] = [
+        newTabsNextToCurrent: true, closeGoesToLastUsed: false, commandZReopensTab: true, confirmClosePinned: false,
+        bookmarksInNewTabs: false, commandOptionNumberFavourites: true, confirmClosePictureInPicture: true,
+        escapeKeepsFullScreen: false, checkSpellingWhileTyping: true, correctSpellingAutomatically: false,
+    ]
     static let pagesInTabs = "pagesInTabs"
     static let homepage = "homepage"
     static let newTabPage = "newTabPage"
@@ -109,6 +134,17 @@ enum Prefs {
     /// "lastSession" (all windows from last session) or "newWindow".
     static let opensWith = "opensWith"
     static let showBookmarkBar = "showBookmarkBar"   // Ufolio2's key
+    // Suggestion sources, downloads, appearance (Settings › Search, General, Appearance)
+    /// Address bar suggestions from your history, bookmarks and open tabs.
+    static let suggestHistory = "suggestHistory"
+    static let suggestBookmarks = "suggestBookmarks"
+    static let suggestOpenTabs = "suggestOpenTabs"
+    /// Where downloads go: "" for the Downloads folder, "ask", or a folder's path (see DownloadsFolder).
+    static let downloadsFolder = "downloadsFolder"
+    /// When finished downloads leave the list: "manually", "day" or "quit" (see DownloadAutoRemove).
+    static let removeDownloads = "removeDownloads"
+    /// "system", "light" or "dark" (see AppearanceChoice).
+    static let appearance = "appearance"
 
     /// Ufolio2's defaults for the settings v5 still uses.
     static let defaults: [String: Any] = [
@@ -117,19 +153,21 @@ enum Prefs {
         tabLayout: TabLayout.top.rawValue, sideTabsWidth: 253.5, splitRatio: 0.5, tabSleepMinutes: 60, memorySaver: true, memoryLimitGB: 0.0, performanceMode: PerformanceMode.cruise.rawValue, reduceMotion: false, javaScript: true,
         autofillPasswords: true, autofillCards: true, autofillContact: true, passwordFillLock: "never",
         smoothText: true, privateSearchSame: true, autoCloseTabs: "manually", quickWebsiteSearch: true, profilesEnabled: false, showWebsiteColor: false, useMacAccent: false, headStartNotices: true, milestoneNotices: true, hasOnboarded: false, alwaysShowTabBar: false, compactMode: false,
-        autoCheckUpdates: true, autoInstallUpdates: true, betaUpdates: false,
+        autoInstallUpdates: true, betaUpdates: false,
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,
         fraudWarning: true, blockPopups: true, blockAnnoyances: true, blockChatWidgets: false,
         autoUpdateLists: true, fingerprintProtection: true, deAMP: true, cleanLinks: true, debounceLinks: true, forgetOnClose: false, sessionTrackingGuard: true, autoShredOnQuit: false, blockingMode: "strict",
+        forgetAfter: 600, adWallRemover: true, hideAppBanners: true, blockMiners: true, heavyPageWarning: true,
         lookalikeWarning: true, warnHTTP: false, minimumFontSize: 0, tabHighlightsLinks: false, styleSheet: "", developerFeatures: false,
         showFullAddress: false, autoPictureInPicture: true, autoPictureInPictureAway: true, preloadPages: true,
         pauseBackgroundMedia: false, freeMemoryAutomatically: true, clearCacheOnQuit: true, arrivalSound: true,
         commandClickTabs: true, newTabsActive: false, commandNumberTabs: true, pagesInTabs: "automatic", homepage: "", newTabPage: "startPage", newWindowPage: "startPage", lastTabPage: "startPage", opensWith: "lastSession",
         showBookmarkBar: true,
+        suggestHistory: true, suggestBookmarks: true, suggestOpenTabs: true, downloadsFolder: "", removeDownloads: "manually", appearance: "system",
     ]
 
-    static func register(_ store: UserDefaults = .standard) { store.register(defaults: defaults) }
+    static func register(_ store: UserDefaults = .standard) { store.register(defaults: defaults.merging(tabDefaults) { old, _ in old }) }
     static func bool(_ key: String) -> Bool { UserDefaults.standard.bool(forKey: key) }
     static func string(_ key: String) -> String { UserDefaults.standard.string(forKey: key) ?? "" }
     static func double(_ key: String) -> Double { UserDefaults.standard.double(forKey: key) }

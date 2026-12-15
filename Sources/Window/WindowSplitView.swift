@@ -46,7 +46,10 @@ extension BrowserWindowController {
         var partner = other ?? TabList.splitPartner(for: current, in: visibleTabs.map(\.id))
         let fresh = partner == nil
         if partner == nil { partner = openTab(nil, select: false, after: current) }
-        guard let partner, tabs.openSplit(with: partner, now: Date()) else { return }
+        guard let partner, tabs.openSplit(with: partner, now: Date()) else {
+            if fresh, let partner { closeTab(partner) }   // the empty tab made for it isn't left behind
+            return
+        }
         if fresh {
             select(partner)
             focusAddressField()

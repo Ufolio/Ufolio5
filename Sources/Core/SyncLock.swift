@@ -148,9 +148,11 @@ enum SyncLock {
         _ = SecRandomCopyBytes(kSecRandomDefault, salt.count, &salt)
         let key = key(code: code, salt: Data(salt))
         guard let check = try? AES.GCM.seal(checkPhrase, using: key).combined,
-              let data = try? JSONEncoder().encode(Pairing(salt: Data(salt).base64EncodedString(), check: check.base64EncodedString())),
-              (try? data.write(to: url, options: .atomic)) != nil else { return .waiting }
+              let data = try? JSONEncoder().encode(Pairing(salt: Data(salt).base64EncodedString(), check: check.base64EncodedString())) else { return .waiting }
+        // The code is kept here first: stopped between the two, the pairing was in iCloud with no
+        // code left on any Mac to join it.
         save(code, to: codeFile)
+        guard (try? data.write(to: url, options: .atomic)) != nil else { return .waiting }
         try? data.write(to: lastGood, options: .atomic)
         return .ready(key)
     }

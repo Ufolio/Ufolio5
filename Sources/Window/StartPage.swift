@@ -155,7 +155,9 @@ struct StartPageView: View {
         return VStack(alignment: .leading, spacing: 20) {
             header.riseIn(0, arrived)
             if promo, showsExtensions {
-                ExtensionsCard(model: model) { withAnimation(Motion.smooth) { extensionsHidden = true } }.riseIn(1, arrived)
+                ExtensionsCard(model: model) { withAnimation(Motion.smooth) { extensionsHidden = true } }
+                    .perchedAlien(true)
+                    .riseIn(1, arrived)
             }
             if recent, !closed.tabs.isEmpty {
                 RecentlyClosedSection(tabs: Array(closed.tabs.prefix(3)), model: model).riseIn(1, arrived)
@@ -172,7 +174,8 @@ struct StartPageView: View {
             }
             .riseIn(2, arrived)
             if privacy, model.report.sitesVisited > 0 {
-                PrivacyReportSection(report: model.report).riseIn(3, arrived)
+                // Without the Extensions card, the alien sits on the Privacy Report instead.
+                PrivacyReportSection(report: model.report, perch: !(promo && showsExtensions)).riseIn(3, arrived)
             }
             if suggestions, !model.frequent.isEmpty {
                 StartSection(title: "Suggestions") {
@@ -520,6 +523,7 @@ private struct ExtensionsCard: View {
 /// you visited tried to contact one, and the tracker seen on the most sites.
 private struct PrivacyReportSection: View {
     let report: PrivacyLog.Report
+    var perch = false
 
     var body: some View {
         StartSection(title: "Privacy Report") {
@@ -548,6 +552,7 @@ private struct PrivacyReportSection: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
+            .perchedAlien(perch, inset: 60)
         }
     }
 

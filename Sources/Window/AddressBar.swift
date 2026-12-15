@@ -148,12 +148,33 @@ final class AddressField: NSTextField {
 
 /// One line in the suggestions list.
 struct Suggestion: Equatable {
-    enum Kind { case website, search, history, quickSearch }
+    enum Kind { case website, search, history, quickSearch, bookmark, openTab }
     let kind: Kind
     /// What it opens (an address or a search).
     let text: String
-    /// A page from your history: its title, shown instead of the address.
+    /// A page from your history or bookmarks, or an open tab: its title, shown instead of the address.
     var title: String = ""
+    /// An open tab: the tab "Switch to tab" brings forward, instead of opening `text`.
+    var tab: OpenTabRef? = nil
+
+    /// A page from this Mac (history, a bookmark, an open tab).
+    init(page: LocalPage) {
+        kind = switch page.source {
+        case .history: .history
+        case .bookmark: .bookmark
+        case .openTab: .openTab
+        }
+        text = page.url.absoluteString
+        title = page.title
+        tab = page.tab
+    }
+    init(kind: Kind, text: String, title: String = "") {
+        self.kind = kind
+        self.text = text
+        self.title = title
+    }
+    /// A page rather than a search: shown as its title, then its site.
+    var isPage: Bool { kind == .history || kind == .bookmark || kind == .openTab }
 }
 
 /// Live suggestions under the address field (the search engine's, plus "Go to" for an
@@ -243,14 +264,16 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             local.insert(Suggestion(kind: .quickSearch, text: q, title: "Search \(site) for “\(hit.query)”"), at: 0)
         }
         let earlier = items.filter { $0.kind == .search && $0.text.lowercased().hasPrefix(q.lowercased()) && $0.text != q }
-        let pastBefore = items.filter { $0.kind == .history && ($0.title.lowercased().contains(q.lowercased()) || $0.text.lowercased().contains(q.lowercased())) }
+        let pastBefore = items.filter { $0.isPage && ($0.title.lowercased().contains(q.lowercased()) || $0.text.lowercased().contains(q.lowercased())) }
         show(local + pastBefore + earlier.prefix(7))
         fetch = Task { [weak self] in
-            // Pages you've been to first (on this Mac, nothing leaves it), as Safari's Top Hits.
+            // Pages you've been to first (on this Mac, nothing leaves it), as Safari's Top Hits:
+            // open tabs, then bookmarks, then history, as Settings › Search chooses.
             let history = self?.history ?? .shared
-            let past = await history.search(q, limit: 3)
-                .map { Suggestion(kind: .history, text: $0.url.absoluteString, title: $0.title) }
+            let visited = Prefs.bool(Prefs.suggestHistory) ? await history.search(q, limit: 3)
+                .map { LocalPage(source: .history, url: $0.url, title: $0.title) } : []
             guard !Task.isCancelled, let self, self.typed == raw else { return }
+            let past = self.localPages(q, history: visited)
             self.show(local + past + earlier.prefix(7))
             try? await Task.sleep(nanoseconds: 90_000_000)   // a pause in typing
             guard !Task.isCancelled, !self.isPrivate, Prefs.bool(Prefs.searchSuggestions), Live.isOn("suggestions"), !looksLikeAddress, !q.contains("://") else { return }
@@ -268,8 +291,13 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     /// Up and down move through the list (the field shows the pick); Escape closes it.
     func handle(_ command: Selector) -> Bool {
         switch command {
-        case #selector(NSResponder.moveDown(_:)): move(1)
-        case #selector(NSResponder.moveUp(_:)): move(-1)
+        case #selector(NSResponder.insertNewline(_:)):
+            // "Switch to tab": the tab comes forward instead of the page opening again.
+            guard isShown, let ref = selected?.tab else { return false }
+            switchTo(ref)
+        // With no list up, the keys are the field's own (to the start or end of the address).
+        case #selector(NSResponder.moveDown(_:)): guard isShown, !items.isEmpty else { return false }; move(1)
+        case #selector(NSResponder.moveUp(_:)): guard isShown, !items.isEmpty else { return false }; move(-1)
         case #selector(NSResponder.cancelOperation(_:)):
             guard isShown else { return false }
             show(typed)
@@ -296,7 +324,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         // Loaded ahead once you rest on a row: holding an arrow down the list doesn't build a
         // page for every row it passes.
         preloadWork?.cancel()
-        let url = selected.flatMap { AddressInput.resolve($0.text, search: searchURL) }
+        let url = selected.flatMap { $0.kind == .openTab ? nil : AddressInput.resolve($0.text, search: searchURL) }   // already open
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.onPreload(url) } }
         preloadWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
@@ -305,8 +333,54 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     @objc private func clicked() {
         guard let pick = selected else { return }
+        if let ref = pick.tab { switchTo(ref); return }
         hide()
         onPick(pick.text)
+    }
+
+    // MARK: Open tabs and bookmarks
+
+    /// The window this field is in.
+    private var owner: BrowserWindowController? {
+        AppDelegate.shared?.allWindows.first { $0.window != nil && $0.window === field?.window }
+    }
+
+    /// Open tabs, bookmarks and the history found, merged and ranked (see LocalSuggestions).
+    private func localPages(_ q: String, history: [LocalPage]) -> [Suggestion] {
+        let owner = owner
+        let tabs = Prefs.bool(Prefs.suggestOpenTabs) ? LocalSuggestions.openTabs(q, in: openTabs(besides: owner)) : []
+        let marks = Prefs.bool(Prefs.suggestBookmarks) ? LocalSuggestions.bookmarks(q, in: (owner?.space.bookmarks ?? .shared).items) : []
+        return LocalSuggestions.merge(openTabs: tabs, bookmarks: marks, history: history).map(Suggestion.init(page:))
+    }
+
+    /// Every tab open in this profile's windows, but the one you're typing in. Private windows'
+    /// tabs only from a private window, and never a private window's from a normal one.
+    private func openTabs(besides owner: BrowserWindowController?) -> [LocalSuggestions.Tab] {
+        guard let owner else { return [] }
+        let windows = AppDelegate.shared?.allWindows.filter { $0.isPrivate == owner.isPrivate && $0.space.id == owner.space.id } ?? []
+        return windows.flatMap { window -> [LocalSuggestions.Tab] in
+            guard let number = window.window?.windowNumber else { return [] }
+            return window.tabs.tabs.compactMap { tab in
+                if window === owner && tab.id == owner.tabs.selectedID { return nil }
+                let view = window.webView(for: tab.id)
+                guard let url = view?.url ?? tab.url else { return nil }
+                return LocalSuggestions.Tab(ref: OpenTabRef(window: number, tab: tab.id), url: url,
+                                            title: view?.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title, lastSelected: tab.lastSelected)
+            }
+        }
+    }
+
+    /// "Switch to tab": that window comes forward with the tab selected; the typing here ends and
+    /// the field shows its page's address again.
+    private func switchTo(_ ref: OpenTabRef) {
+        hide()
+        onPreload(nil)
+        guard let target = AppDelegate.shared?.allWindows.first(where: { $0.window?.windowNumber == ref.window }),
+              target.tabs.index(of: ref.tab) != nil else { return }
+        field?.window?.makeFirstResponder(nil)
+        target.select(ref.tab)
+        target.window?.makeKeyAndOrderFront(nil)
+        if let page = target.webView(for: ref.tab) { target.window?.makeFirstResponder(page) }
     }
 
     // MARK: Panel
@@ -360,13 +434,15 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
     private static let searchIcon = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage()
+    private static let bookmarkIcon = NSImage(systemSymbolName: "book", accessibilityDescription: nil) ?? NSImage()
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let item = items[row]
         // Rows are reused as you type, not built afresh for every keystroke.
         let cell = tableView.makeView(withIdentifier: SuggestionCell.id, owner: nil) as? SuggestionCell ?? SuggestionCell()
         cell.icon.image = switch item.kind {
-        case .history: Favicons.shared.icon(for: URL(string: item.text)) ?? Favicons.placeholder
+        case .history, .openTab: Favicons.shared.icon(for: URL(string: item.text)) ?? Favicons.placeholder
+        case .bookmark: Favicons.shared.icon(for: URL(string: item.text)) ?? Self.bookmarkIcon
         case .website: Favicons.placeholder
         case .search: Self.searchIcon
         case .quickSearch: QuickSearch.match(item.text).flatMap { Favicons.shared.icon(for: URL(string: "https://\($0.site.host)")) }
@@ -376,16 +452,24 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         case .website: cell.label.stringValue = "Go to \(item.text)"
         case .search: cell.label.stringValue = item.text
         case .quickSearch: cell.label.stringValue = item.title
-        case .history:
-            // The page's title, then its site in grey, as Safari shows a Top Hit.
+        case .history, .bookmark, .openTab:
+            // The page's title, then its site in grey, as Safari shows a Top Hit ("Switch to tab"
+            // for one that's open).
             let host = URL(string: item.text)?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? item.text
             let line = NSMutableAttributedString(string: item.title.isEmpty ? host : item.title,
                                                  attributes: [.foregroundColor: NSColor.labelColor])
-            if !item.title.isEmpty {
-                line.append(NSAttributedString(string: " — \(host)", attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+            let after = item.kind == .openTab ? "Switch to tab" : item.title.isEmpty ? nil : host
+            if let after {
+                line.append(NSAttributedString(string: " — \(after)", attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
             }
             cell.label.attributedStringValue = line
         }
+        let spoken: String? = switch item.kind {
+        case .openTab: "Switch to tab: \(item.title.isEmpty ? item.text : item.title)"
+        case .bookmark: "Bookmark: \(cell.label.stringValue)"
+        default: nil
+        }
+        cell.setAccessibilityLabel(spoken)
         return cell
     }
 
@@ -416,6 +500,16 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var url: URL?
     private var started = Date.distantPast
     private var expiry: DispatchWorkItem?
+    /// Loads seen for the page at `url`, and those of the earlier page in a reused view, whose
+    /// late callbacks (a cancelled load failing, say) mustn't count for the new address.
+    private var seen: [WKNavigation] = []
+    private var stale: [WKNavigation] = []
+    /// The view was reused, and whether the page at `url` has since replaced the earlier one,
+    /// with the earlier one gone from its history.
+    private var reused = false
+    private var historyClean = false
+    /// The website data the view was made with: a view is only reused for the same.
+    private var viewStore: WKWebsiteDataStore?
     /// Kept a while on the start page (minutes), not just for a hover (seconds).
     private(set) var isLongLived = false
     /// The page has finished loading ahead.
@@ -436,15 +530,38 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
               // Never ahead of a warning you'd be shown: look-alike sites and plain HTTP.
               target.scheme?.lowercased() == "https", Lookalike.check(host: target.host ?? "") == nil else { discard(); return }
         if let url, PageRules.same(url, target) { return }
-        discard()
-        let webView = WebViewFactory.make(store: store)
-        webView.frame = NSRect(origin: .zero, size: size.width > 100 ? size : NSSize(width: 1280, height: 800))
-        webView.navigationDelegate = self
-        webView.uiDelegate = self
+        let frame = NSRect(origin: .zero, size: size.width > 100 ? size : NSSize(width: 1280, height: 800))
+        let webView: WKWebView
+        if let old = view, viewStore === store, old.backForwardList.responds(to: Self.clearHistory) {
+            // The view already made for this window's website data loads the new page instead:
+            // closing it and making another (with a new page process) after every typing pause,
+            // resting row and Favourites hover was most of Head Start's cost.
+            expiry?.cancel()
+            old.stopLoading()
+            onGone()   // the earlier page was let go
+            WebViewFactory.apply(old.configuration.preferences)   // Settings may have changed since
+            old.isInspectable = Prefs.bool(Prefs.developerFeatures)
+            let zoom = Prefs.double(Prefs.defaultZoom)
+            old.pageZoom = zoom > 0 ? zoom : 1
+            old.frame = frame
+            webView = old
+            stale = seen; reused = true
+        } else {
+            discard()
+            webView = WebViewFactory.make(store: store)
+            webView.frame = frame
+            webView.navigationDelegate = self
+            webView.uiDelegate = self
+            viewStore = store
+            stale = []; reused = false
+        }
         WebKitExtras.setMuted(true, webView)
         webView.setAllMediaPlaybackSuspended(true)
         ContentBlocker.shared.update(webView.configuration.userContentController, forHost: target.host)
-        webView.load(URLRequest(url: target))
+        // Only this load's own callbacks count: the earlier page's (cancelled) load mustn't
+        // report ready or failed for the new address.
+        seen = webView.load(URLRequest(url: target)).map { [$0] } ?? []
+        historyClean = false
         view = webView; url = target; started = Date(); isLongLived = lifetime > 30
         let work = DispatchWorkItem { [weak self] in self?.discard() }
         expiry = work
@@ -460,7 +577,11 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The page loaded ahead for this address, handed over (it's no longer Head Start's).
     func take(_ target: URL) -> WKWebView? {
         guard let view, let url, PageRules.same(url, target) || view.url.map({ PageRules.same($0, target) }) == true else { return nil }
-        self.view = nil; self.url = nil; expiry?.cancel()
+        // A reused view must not bring the earlier page into the tab's Back list: until the new
+        // page has replaced it (and it's gone from the history), the tab loads the page itself,
+        // from the cache Head Start just filled.
+        guard !reused || historyClean else { return nil }
+        self.view = nil; self.url = nil; seen = []; stale = []; expiry?.cancel()
         onGone()
         view.navigationDelegate = nil
         view.uiDelegate = nil
@@ -472,7 +593,7 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     func discard() {
         expiry?.cancel()
         guard let view else { return }
-        self.view = nil; url = nil
+        self.view = nil; url = nil; seen = []; stale = []
         onGone()
         view.navigationDelegate = nil
         view.uiDelegate = nil
@@ -484,9 +605,31 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     func discardShortLived() { if !isLongLived { discard() } }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView === view, let url else { return }
+        guard webView === view, !isStale(navigation), let url else { return }
         onReady(url)
     }
+
+    // Once the new page is in, the earlier one (in a reused view) goes from its history and
+    // back-forward cache, so it neither holds memory nor turns up behind Back if opened. Only
+    // the first time: later entries are the new page's own, as in a fresh view.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView === view, !isStale(navigation), reused, !historyClean else { return }
+        let list = webView.backForwardList
+        if list.backItem != nil || list.forwardItem != nil { list.perform(Self.clearHistory) }
+        historyClean = list.backItem == nil && list.forwardItem == nil
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if webView === view, let navigation, !isStale(navigation), !seen.contains(where: { $0 === navigation }) { seen.append(navigation) }
+    }
+
+    private func isStale(_ navigation: WKNavigation?) -> Bool {
+        guard let navigation else { return false }
+        return stale.contains { $0 === navigation }
+    }
+
+    /// WebKit's own: clears a history but for the current page. A view is only reused if it has it.
+    private static let clearHistory = NSSelectorFromString("_clear")
 
     // A page loading ahead stays in its place: no other schemes, downloads, pop-ups or dialogs.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
@@ -501,7 +644,11 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         if response.isForMainFrame, !response.canShowMIMEType { discard(); decisionHandler(.cancel); return }
         decisionHandler(.allow)
     }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { discard() }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // The earlier page's load, cancelled when a reused view moved on, isn't this one failing.
+        guard webView === view, !isStale(navigation) else { return }
+        discard()
+    }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { discard() }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }

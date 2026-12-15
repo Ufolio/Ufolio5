@@ -68,6 +68,7 @@ struct GeneralPane: View {
                     }
                 }
             }
+            DownloadsSettingsSection()   // Save downloads to, Remove download items (SettingsExtras.swift)
         }
         .onAppear { isDefault = DefaultBrowser.isDefault; homepageDraft = homepage }
         .onChange(of: homepage) { _, saved in if !homepageFocused { homepageDraft = saved } }   // changed by Sync
@@ -112,6 +113,7 @@ struct AppearancePane: View {
 
     var body: some View {
         SettingsPage(pane: .appearance) {
+            AppearanceChoiceSection()   // System, Light or Dark (SettingsExtras.swift)
             Section("Tab layout") {
                 HStack(spacing: 18) {
                     ForEach(LayoutChoice.allCases, id: \.self) { option in
@@ -244,8 +246,18 @@ struct TabsPane: View {
     @AppStorage(Prefs.newTabsActive) private var newActive = false
     @AppStorage(Prefs.commandNumberTabs) private var commandNumber = true
     @AppStorage(Prefs.autoCloseTabs) private var autoClose = "manually"
+    @AppStorage(Prefs.newTabsNextToCurrent) private var nextToCurrent = true
+    @AppStorage(Prefs.closeGoesToLastUsed) private var closeToLastUsed = false
+    @AppStorage(Prefs.bookmarksInNewTabs) private var bookmarksInNewTabs = false
+    @AppStorage(Prefs.confirmClosePinned) private var askPinned = false
+    @AppStorage(Prefs.confirmClosePictureInPicture) private var askPiP = true
+    @AppStorage(Prefs.commandOptionNumberFavourites) private var optionNumber = true
+    @AppStorage(Prefs.commandZReopensTab) private var commandZ = true
+    /// As Settings › Websites: the Orbits shown follow the profile of the window in front.
+    @State private var frontChanges = 0
 
     var body: some View {
+        let _ = frontChanges
         SettingsPage(pane: .tabs) {
             OrbitsSection(space: AppDelegate.shared?.frontNormalWindow?.space ?? .personal)
             Section {
@@ -265,6 +277,8 @@ struct TabsPane: View {
                 SettingToggle(title: "⌘-click opens a link in a new tab", isOn: $commandClick)
                 SettingToggle(title: "When a new tab or window opens, make it active", isOn: $newActive)
                 SettingToggle(title: "Use ⌘-1 to ⌘-9 to switch tabs", isOn: $commandNumber)
+                SettingToggle(title: "Use ⌥⌘-1 to ⌥⌘-9 to open favourites", detail: "In the order of the Favourites bar.", isOn: $optionNumber)
+                SettingToggle(title: "⌘Z reopens the last closed tab", detail: "When there’s nothing to undo. Typing still undoes as usual.", isOn: $commandZ)
             } header: {
                 Text("Navigation")
             } footer: {
@@ -280,7 +294,15 @@ struct TabsPane: View {
                     .foregroundStyle(.secondary)
                 }
             }
+            Section("Opening and closing") {
+                SettingToggle(title: "Open new tabs next to the current tab", detail: "Off: they open at the end.", isOn: $nextToCurrent)
+                SettingToggle(title: "When closing a tab, go back to the last tab you used", detail: "Off: the tab beside it is shown.", isOn: $closeToLastUsed)
+                SettingToggle(title: "Open bookmarks in new tabs", detail: "Favourites too. ⌘-click always opens a new tab.", isOn: $bookmarksInNewTabs)
+                SettingToggle(title: "Ask before closing a pinned tab", isOn: $askPinned)
+                SettingToggle(title: "Ask before closing a tab playing Picture in Picture", detail: "Or a window with one.", isOn: $askPiP)
+            }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in frontChanges += 1 }
     }
 }
 
@@ -330,6 +352,7 @@ struct SearchPane: View {
                 SettingToggle(title: "Include search engine suggestions",
                               detail: "What you type is sent to your search engine as you type, without cookies, so it can suggest searches.",
                               symbol: "magnifyingglass", color: .blue, isOn: $suggestions)
+                SuggestionSourceRows()   // History, Bookmarks, Open tabs (SettingsExtras.swift)
                 // Glide turns Head Start off: the switch shows that, as Performance's does.
                 SettingToggle(title: "Head Start",
                               detail: gliding ? "Glide turns Head Start off to save battery."
@@ -623,6 +646,7 @@ struct PrivacyPane: View {
                     Button("Manage Website Data…") { showData = true }
                 }
             }
+            ResetUfolioSection()   // Reset Ufolio… (SettingsExtras.swift)
         }
         // The profile you're browsing in, as Websites and Orbits use: each keeps its own data.
         .sheet(isPresented: $showData) { WebsiteDataSheet(space: AppDelegate.shared?.frontNormalWindow?.space ?? .personal) }
@@ -691,6 +715,9 @@ struct AdvancedPane: View {
     @AppStorage(Prefs.tabHighlightsLinks) private var tabLinks = false
     @AppStorage(Prefs.styleSheet) private var styleSheet = ""
     @AppStorage(Prefs.developerFeatures) private var developer = false
+    @AppStorage(Prefs.checkSpellingWhileTyping) private var checkSpelling = true
+    @AppStorage(Prefs.correctSpellingAutomatically) private var correctSpelling = false
+    @AppStorage(Prefs.escapeKeepsFullScreen) private var escapeKeepsFullScreen = false
 
     var body: some View {
         SettingsPage(pane: .advanced) {
@@ -699,6 +726,15 @@ struct AdvancedPane: View {
                               detail: "Draws web text with the finer smoothing Apple uses on its own sites. Pages open as fast as ever.",
                               isOn: $smoothText)
             } header: { Text("Text") }
+            Section("Spelling") {
+                SettingToggle(title: "Check spelling while typing", detail: "Underlines misspelt words on web pages.", isOn: $checkSpelling)
+                SettingToggle(title: "Correct spelling automatically", isOn: $correctSpelling)
+            }
+            .onChange(of: checkSpelling) { SpellingSettings.apply() }
+            .onChange(of: correctSpelling) { SpellingSettings.apply() }
+            Section("Full screen") {
+                SettingToggle(title: "Esc doesn’t leave full screen", detail: "Esc goes to the page instead.", isOn: $escapeKeepsFullScreen)
+            }
             Section("Accessibility") {
                 // One row, as Safari has it: the size waits at 9 pt while the switch is off.
                 SettingRow(title: "Never use font sizes smaller than", textIsLabel: true) {

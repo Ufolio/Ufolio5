@@ -1,9 +1,12 @@
 import Combine
 import Foundation
 
-/// What a site can ask to use. Location joins later (it needs Ufolio's own provider on the Mac).
+/// What a site can ask to use.
 enum PermissionKind: String, Codable, CaseIterable, Sendable {
-    case camera, microphone
+    case camera, microphone, location
+
+    /// "camera", "microphone", "location": after "your".
+    var noun: String { rawValue }
 }
 
 /// Your answer for one site: Ask (nothing stored), Allow or Deny.
@@ -30,7 +33,16 @@ struct PermissionRequester: Hashable, Codable, Sendable {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let host = url.host?.lowercased(), !host.isEmpty else { return nil }
         let isDefault = url.port == nil || url.port == (scheme == "https" ? 443 : 80)
-        return "\(scheme)://\(host)" + (isDefault ? "" : ":\(url.port!)")
+        // An IPv6 address in brackets, as in the address: without them "http://::1:8080" was no
+        // address at all, and this Mac's own [::1] never counted as secure.
+        let shownHost = host.contains(":") ? "[\(host)]" : host
+        return "\(scheme)://\(shownHost)" + (isDefault ? "" : ":\(url.port!)")
+    }
+
+    /// A page that may ask for your location: https, or this Mac itself (as browsers allow).
+    var isSecure: Bool {
+        guard let url = URL(string: origin), let host = url.host else { return false }
+        return url.scheme == "https" || ["localhost", "127.0.0.1", "::1"].contains(host) || host.hasSuffix(".localhost")
     }
 
     /// The full host, with the scheme when it isn't https (and the port when it isn't the

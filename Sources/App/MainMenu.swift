@@ -195,7 +195,9 @@ enum MainMenu {
             item("Add Bookmark Folder…", #selector(BrowserWindowController.addBookmarkFolder(_:))),
             .separator(),
             filledMenu("Favourites", .favourites),
-        ])
+        ] + (1...9).map { n in   // ⌥⌘1–⌥⌘9 open that favourite (Settings › Tabs)
+            hiddenShortcut(item("Favourite \(n)", #selector(BrowserWindowController.openFavouriteByNumber(_:)), "\(n)", [.command, .option], tag: n))
+        })
         var windowItems: [NSMenuItem] = [
             item("Minimise", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),

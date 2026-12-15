@@ -2,7 +2,7 @@ import AVFoundation
 import AppKit
 import SwiftUI
 
-/// The frosted bar that asks whether a site may use your camera or microphone: Liquid Glass
+/// The frosted bar that asks whether a site may use your camera, microphone or location: Liquid Glass
 /// floating over the top of the page (the page never moves under it), gliding down with a slight
 /// pop. It belongs to its tab: the window shows it only while that tab is in front.
 @MainActor
@@ -54,6 +54,7 @@ final class PermissionBarHost {
     /// The kinds macOS won't let Ufolio use (System Settings › Privacy & Security).
     static func macDenied(_ kinds: Set<PermissionKind>) -> Set<PermissionKind> {
         kinds.filter { kind in
+            if kind == .location { return LocationService.macDenied }
             let status = AVCaptureDevice.authorizationStatus(for: kind == .camera ? .video : .audio)
             return status == .denied || status == .restricted
         }
@@ -69,7 +70,7 @@ final class PermissionBarHost {
             model: model,
             onAnswer: { [weak self] allow, remember in self?.onAnswer(allow, remember) },
             onOpenSettings: { [weak self] kinds in
-                let pane = kinds.contains(.camera) ? "Privacy_Camera" : "Privacy_Microphone"
+                let pane = kinds.contains(.camera) ? "Privacy_Camera" : kinds.contains(.microphone) ? "Privacy_Microphone" : "Privacy_LocationServices"
                 if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") {
                     NSWorkspace.shared.open(url)
                 }
@@ -99,7 +100,8 @@ enum PermissionWording {
         switch (kinds.contains(.camera), kinds.contains(.microphone)) {
         case (true, true): "camera and microphone"
         case (true, false): "camera"
-        default: "microphone"
+        case (false, true): "microphone"
+        case (false, false): "location"
         }
     }
 
@@ -114,7 +116,7 @@ enum PermissionWording {
     }
 
     static func symbols(_ kinds: Set<PermissionKind>) -> [String] {
-        PermissionKind.allCases.filter(kinds.contains).map { $0 == .camera ? "video.fill" : "mic.fill" }
+        PermissionKind.allCases.filter(kinds.contains).map { $0 == .camera ? "video.fill" : $0 == .microphone ? "mic.fill" : "location.fill" }
     }
 }
 
