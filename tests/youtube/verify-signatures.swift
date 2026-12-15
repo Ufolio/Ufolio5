@@ -4,7 +4,7 @@
 import CryptoKit
 import Foundation
 
-let publicKey = "FKLwuCcTXRyR9HdUM16PNY49xl0lftz0B4qAoWgHkVY="   // Updater.updatePublicKey
+let publicKey = "rKZIICAfwdT9Vapk/9xCFRf4FU3wl43zV9h3TQ5qiiM="   // Updater.updatePublicKey
 let files: [(path: String, prefix: String)] = [
     ("rules/youtube-ads.js", "ufolio-youtube-ads\n"),
     ("rules/youtube-shield.js", "ufolio-youtube-shield\n"),
