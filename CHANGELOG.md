@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.0.0-beta.6
+
+- FORCE FIELD: see what was blocked on each page, allow a company on one site, or lower it just for this visit
+- FORCE FIELD: removes ad walls and "Open in app" banners, and stops crypto miners
+- AUTOPLAY: videos wait for a click, everywhere or site by site
+- BUSY TABS: a notice when a page is working your Mac hard
+- COOKIES: cleaned up automatically, at the time you choose
+- REPORT A BROKEN SITE: one click from the Force Field
+- NEW SETTINGS: appearance, downloads folder, tab habits, Reset Ufolio and more
+- ANIMATIONS: the mothership beams up ads, crypto and scams; forgotten sites get vacuumed away
+- Bug fixes and performance improvements
+
 ## 5.0.0-beta.5
 
 - START PAGE: everything on one screen, with Extensions, a Privacy Report, a new logo and larger text
