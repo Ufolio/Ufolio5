@@ -17,10 +17,32 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
     func attach(_ controller: WKUserContentController) {
         guard !attached.contains(controller) else { return }
         attached.add(controller)
-        controller.addScriptMessageHandler(self, contentWorld: .page, name: Self.name)
-        ContentBlocker.keep(Self.userScript, in: controller)   // kept as Force Field sets the tab up again
+        // In Ufolio's own script world, never the page's: a page that sees window.webkit.messageHandlers knows it's in
+        // an app's web view, not a browser (Google's sign-in then refused: "This browser or app may not be secure").
+        controller.addScriptMessageHandler(self, contentWorld: .defaultClient, name: Self.name)
+        ContentBlocker.keep(Self.pageScript, in: controller)   // kept as Force Field sets the tab up again
+        ContentBlocker.keep(Self.bridgeScript, in: controller)
     }
-    private static let userScript = WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+    private static let pageScript = WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
+    private static let bridgeScript = WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient)
+    /// The page's half and Ufolio's half talk through DOM events with these names, new each launch.
+    private static let ask = "ufolio-ask-" + UUID().uuidString.prefix(8).lowercased()
+    private static let reply = "ufolio-reply-" + UUID().uuidString.prefix(8).lowercased()
+
+    /// Ufolio's half: passes each ask to Ufolio, and the answer back. (A page can ask through it only what it could
+    /// ask with navigator.geolocation itself: the asking frame comes from WebKit, and you're asked as before.)
+    private static let bridge = """
+    (() => {
+      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(name);
+      if (!handler) return;
+      const answer = (detail) => document.dispatchEvent(new CustomEvent("\(reply)", { detail: JSON.stringify(detail) }));
+      document.addEventListener("\(ask)", (event) => {
+        let m; try { m = JSON.parse(event.detail); } catch (e) { return; }
+        if (!m || typeof m.id !== "string" || !m.body) return;
+        handler.postMessage(m.body).then((value) => answer({ id: m.id, value }), () => answer({ id: m.id, failed: true }));
+      }, true);
+    })();
+    """
 
     nonisolated func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                            replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
@@ -68,9 +90,37 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// decided for this site (without asking).
     private static let script = """
     (() => {
-      const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(name);
-      if (!handler || !window.Geolocation) return;
-      const post = (body) => handler.postMessage(body);
+      if (!window.Geolocation) return;
+      // Its own copies, taken before any page script runs: a page can't listen in by replacing them.
+      const listen = EventTarget.prototype.addEventListener, unlisten = EventTarget.prototype.removeEventListener;
+      const dispatch = EventTarget.prototype.dispatchEvent, Custom = CustomEvent, parse = JSON.parse, text = JSON.stringify;
+      const doc = document;
+      let asked = 0;
+      const post = (body) => new Promise((resolve, reject) => {
+        const id = String(++asked) + "." + Math.random().toString(36).slice(2);
+        const heard = (event) => {
+          let d; try { d = parse(event.detail); } catch (e) { return; }
+          if (!d || d.id !== id) return;
+          unlisten.call(doc, "\(reply)", heard, true);
+          d.failed ? reject() : resolve(d.value);
+        };
+        listen.call(doc, "\(reply)", heard, true);
+        dispatch.call(doc, new Custom("\(ask)", { detail: text({ id, body }) }));
+      });
+      // The standard's own functions stay in place, wrapped: to a page they still read as built in, by name.
+      // (Asked for its source, a wrapper answers with its original's, as Force Field's fingerprinting
+      // protection does; either can wrap the other.)
+      const natives = new WeakMap(), toText = Function.prototype.toString;
+      const toTextProxy = new Proxy(toText, { apply: (target, self, args) => Reflect.apply(target, natives.get(self) || self, args) });
+      natives.set(toTextProxy, toText);
+      Function.prototype.toString = toTextProxy;
+      const replace = (proto, key, body) => {
+        const original = proto[key];
+        if (typeof original !== "function") return;
+        const wrapped = new Proxy(original, { apply: (target, self, args) => body.apply(self, args) });
+        natives.set(wrapped, original);
+        proto[key] = wrapped;
+      };
       const failure = (code) => ({ code, message: code === 1 ? "User denied Geolocation" : code === 3 ? "Timeout expired" : "Position unavailable",
                                    PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3 });
       const position = (r) => {
@@ -89,29 +139,29 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
       };
       const watches = new Map();
       let nextWatch = 1;
-      Geolocation.prototype.getCurrentPosition = function (ok, fail, options) {
+      replace(Geolocation.prototype, "getCurrentPosition", function (ok, fail, options) {
         if (typeof ok !== "function") throw new TypeError("getCurrentPosition needs a callback");
         locate(ok, fail, options);
-      };
-      Geolocation.prototype.watchPosition = function (ok, fail, options) {
+      });
+      replace(Geolocation.prototype, "watchPosition", function (ok, fail, options) {
         if (typeof ok !== "function") throw new TypeError("watchPosition needs a callback");
         const id = nextWatch++;
         const tick = () => watches.has(id) && locate((p) => watches.has(id) && ok(p), (e) => watches.has(id) && fail && fail(e), options);
         watches.set(id, setInterval(tick, 15000));
         tick();
         return id;
-      };
-      Geolocation.prototype.clearWatch = function (id) { clearInterval(watches.get(id)); watches.delete(id); };
+      });
+      replace(Geolocation.prototype, "clearWatch", function (id) { clearInterval(watches.get(id)); watches.delete(id); });
       if (window.Permissions && Permissions.prototype.query) {
         const query = Permissions.prototype.query;
-        Permissions.prototype.query = function (descriptor) {
+        replace(Permissions.prototype, "query", function (descriptor) {
           if (!descriptor || descriptor.name !== "geolocation") return query.call(this, descriptor);
           return post({ op: "state" }).then((state) => {
             const status = new EventTarget();
             status.name = "geolocation"; status.state = state; status.onchange = null;
             return status;
           });
-        };
+        });
       }
     })();
     """
