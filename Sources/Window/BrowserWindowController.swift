@@ -267,7 +267,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         favourites.onOpen = { [weak self] url, newTab in self?.openBookmark(url, inNewTab: newTab, selectNewTab: false) }
         favourites.onRest = { [weak self] url in
             guard let self else { return }
-            if let url { self.headStart.preload(url, size: self.container.bounds.size) } else { self.headStart.discardShortLived() }
+            if let url { self.preloadAhead(url) } else { self.headStart.discardShortLived() }
         }
         // The tab row straight under the toolbar, then the Favourites bar under it.
         tabBarAccessory.view = tabBar
@@ -336,6 +336,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         sleepTimer?.tolerance = 10
         ExtensionEvents.windowOpened(self)
+        if !isPrivate { PageBench.startIfAsked(in: self) }   // testing only
     }
 
     /// Each tab's stand-in for extensions (made when first asked for).
@@ -856,7 +857,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         startPagePick = top
         HeadStartPicks.onFastConnection { [weak self] in
             guard let self, self.startPage?.model.isShown == true else { return }
-            self.headStart.preload(top.url, size: self.container.bounds.size, lifetime: 180)
+            self.preloadAhead(top.url, lifetime: 180)
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
                 // The cache warmer loads with Personal's website data, so only for Personal windows.
                 guard self?.startPage?.model.isShown == true, self?.space.isPersonal == true else { return }
@@ -1111,22 +1112,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func go(to text: String) {
         suggestions.hide()
         guard let url = AddressInput.resolve(text, search: searchURL(for:)) else { return }
-        // Head Start already loaded it: it takes the place of an empty tab. A tab showing a page
-        // loads it itself (so Back still works), from the cache Head Start just filled.
-        let loadedAhead = headStart.holds(url)
-        let ready = (selectedWebView?.url == nil || selectedWebView?.backForwardList.currentItem == nil) ? headStart.take(url) : nil
+        // Head Start already loaded it: it takes the tab's place, carrying the tab's history (so Back still works).
+        // Said only when it really was ready: a page still loading ahead is handed over all the same (it's further
+        // on than a fresh load), but it isn't announced as ready to go.
+        let finished = headStart.holds(url) && headStart.isFinished
+        let ready = headStart.take(url, tab: tabs.selectedID, showing: selectedWebView)
         if ready == nil { headStart.discard() }
         if let id = tabs.selectedID, let ready {
             adopt(ready, for: id)
             window?.makeFirstResponder(ready)
-            announceHeadStart(url)
+            if finished { announceHeadStart(url) }
         } else if let webView = selectedWebView {
             webView.load(URLRequest(url: url))
             window?.makeFirstResponder(webView)
-            if loadedAhead { announceHeadStart(url) }   // it comes from what Head Start just loaded
         } else {
             openTab(url, select: true)
         }
+    }
+
+    /// Head Start: `url` loads out of sight, behind the selected tab's history, ready to take its place.
+    func preloadAhead(_ url: URL, lifetime: TimeInterval = 30) {
+        let tab = tabs.selectedID.flatMap { id in selectedWebView.map { (id: id, view: $0) } }
+        headStart.preload(url, size: container.bounds.size, lifetime: lifetime, from: tab)
     }
 
     /// Puts a page loaded ahead in a tab's place, as if it had loaded there.

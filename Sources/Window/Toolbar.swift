@@ -46,7 +46,7 @@ extension BrowserWindowController: NSToolbarDelegate {
         suggestions.onPick = { [weak self] in self?.go(to: $0) }
         suggestions.onPreload = { [weak self] url in
             guard let self else { return }
-            if let url { self.headStart.preload(url, size: self.container.bounds.size) } else { self.headStart.discard() }
+            if let url { self.preloadAhead(url) } else { self.headStart.discard() }
         }
         addressField.setAccessibilityLabel("Address and search")
     }
