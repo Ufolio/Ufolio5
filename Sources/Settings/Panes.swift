@@ -321,9 +321,7 @@ struct SearchPane: View {
     @AppStorage(Prefs.preloadPages) private var headStart = true
     @AppStorage(Prefs.privateSearchSame) private var privateSame = true
     @AppStorage(Prefs.privateSearchEngine) private var privateEngine = SearchEngine.google.rawValue
-    @AppStorage(Prefs.quickWebsiteSearch) private var quickSearch = true
     @AppStorage(Prefs.performanceMode) private var performanceMode = PerformanceMode.cruise.rawValue
-    @State private var managing = false
     private var gliding: Bool { PerformanceMode.effective(chosen: performanceMode, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) == .glide }
 
     /// Turning it off when Private Browsing's engine was never chosen: the picker showed Google
@@ -359,64 +357,13 @@ struct SearchPane: View {
                                   : "Pages you’re about to open start loading before you press Return. More in Performance.",
                               symbol: "bolt.fill", color: .orange, isOn: gliding ? .constant(false) : $headStart)
                     .disabled(gliding)
-                SettingToggle(title: "Enable Quick Website Search",
-                              detail: "Type a site’s name and what you’re looking for, like “wikipedia mac”, to search that site. Ufolio learns a site when you use its own search box.",
-                              symbol: "text.magnifyingglass", color: .green, isOn: $quickSearch)
-                LabeledContent("Websites") {
-                    Button("Manage Websites…") { managing = true }
-                }
-                .disabled(!quickSearch)
             } header: {
                 Text("Address bar")
             } footer: {
                 Text("Private Browsing suggests searches from this Mac only: nothing you type there is sent to the search engine until you search.")
                     .foregroundStyle(.secondary)
             }
-            .sheet(isPresented: $managing) { ManageQuickSearchSheet() }
         }
-    }
-}
-
-/// Settings › Search › Manage Websites: the sites Quick Website Search knows.
-private struct ManageQuickSearchSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var sites = QuickSearch.all()
-    @State private var selection = Set<String>()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Quick Website Search").font(.headline)
-            Text("Type a site’s name followed by what you’re looking for to search it from the address field.")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            List(sites, selection: $selection) { site in
-                HStack(spacing: 10) {
-                    SiteIcon(host: site.host).frame(width: 16, height: 16)
-                    Text(site.host.hasPrefix("www.") ? String(site.host.dropFirst(4)) : site.host)
-                    Spacer()
-                    Text("\(site.name) …").foregroundStyle(.secondary).font(.callout)
-                }
-                .tag(site.host)
-            }
-            .listStyle(.bordered(alternatesRowBackgrounds: true))
-            .frame(minHeight: 220)
-            .overlay(alignment: .topLeading) { if sites.isEmpty { EmptyNote("No websites yet.").padding(10) } }
-            .onDeleteCommand { remove(selection) }
-            HStack {
-                Button("Remove") { remove(selection) }.disabled(selection.isEmpty)
-                Button("Remove All") { QuickSearch.removeAll(); sites = []; selection = [] }.disabled(sites.isEmpty)
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 460)
-    }
-
-    private func remove(_ hosts: Set<String>) {
-        for host in hosts { QuickSearch.remove(host) }
-        sites = QuickSearch.all()
-        selection = []
     }
 }
 

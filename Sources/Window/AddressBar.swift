@@ -148,7 +148,7 @@ final class AddressField: NSTextField {
 
 /// One line in the suggestions list.
 struct Suggestion: Equatable {
-    enum Kind { case website, search, history, quickSearch, bookmark, openTab }
+    enum Kind { case website, search, history, bookmark, openTab }
     let kind: Kind
     /// What it opens (an address or a search).
     let text: String
@@ -199,7 +199,6 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     /// The window's profile's history, for Top Hits.
     var history: HistoryStore = .shared
     private func searchURL(_ q: String) -> URL {
-        if Prefs.bool(Prefs.quickWebsiteSearch), let site = QuickSearch.url(forTyped: q) { return site }
         return isPrivate ? Prefs.privateSearchURL(for: q) : Prefs.searchURL(for: q)
     }
 
@@ -258,11 +257,6 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let looksLikeAddress = AddressInput.isAddress(q)
         var local = [Suggestion(kind: .search, text: q)]
         if looksLikeAddress { local.insert(Suggestion(kind: .website, text: q), at: 0) }
-        // Quick Website Search: "wikipedia mac" searches Wikipedia, first in the list.
-        if !looksLikeAddress, Prefs.bool(Prefs.quickWebsiteSearch), let hit = QuickSearch.match(q) {
-            let site = hit.site.host.hasPrefix("www.") ? String(hit.site.host.dropFirst(4)) : hit.site.host
-            local.insert(Suggestion(kind: .quickSearch, text: q, title: "Search \(site) for “\(hit.query)”"), at: 0)
-        }
         let earlier = items.filter { $0.kind == .search && $0.text.lowercased().hasPrefix(q.lowercased()) && $0.text != q }
         let pastBefore = items.filter { $0.isPage && ($0.title.lowercased().contains(q.lowercased()) || $0.text.lowercased().contains(q.lowercased())) }
         show(local + pastBefore + earlier.prefix(7))
@@ -445,13 +439,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         case .bookmark: Favicons.shared.icon(for: URL(string: item.text)) ?? Self.bookmarkIcon
         case .website: Favicons.placeholder
         case .search: Self.searchIcon
-        case .quickSearch: QuickSearch.match(item.text).flatMap { Favicons.shared.icon(for: URL(string: "https://\($0.site.host)")) }
-            ?? Self.searchIcon
         }
         switch item.kind {
         case .website: cell.label.stringValue = "Go to \(item.text)"
         case .search: cell.label.stringValue = item.text
-        case .quickSearch: cell.label.stringValue = item.title
         case .history, .bookmark, .openTab:
             // The page's title, then its site in grey, as Safari shows a Top Hit ("Switch to tab"
             // for one that's open).

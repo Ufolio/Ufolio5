@@ -1028,10 +1028,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                                }])
     }
 
-    /// A search typed in the address field: a site's own (Quick Website Search, "wikipedia mac"),
-    /// else the search engine (Private Browsing's in a private window).
+    /// A search typed in the address field: the search engine (Private Browsing's in a private window).
     private func searchURL(for query: String) -> URL {
-        if Prefs.bool(Prefs.quickWebsiteSearch), let site = QuickSearch.url(forTyped: query) { return site }
         return isPrivate ? Prefs.privateSearchURL(for: query) : Prefs.searchURL(for: query)
     }
 
@@ -1590,9 +1588,6 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             if action.navigationType == .backForward { historyMoves.insert(ObjectIdentifier(webView)) }
             else { historyMoves.remove(ObjectIdentifier(webView)) }
         }
-        // Quick Website Search learns a site's search when you use its search box (not in Private Browsing).
-        if action.navigationType == .formSubmitted, mainFrame, !isPrivate, action.request.httpMethod == "GET",
-           Prefs.bool(Prefs.quickWebsiteSearch), let url = action.request.url { QuickSearch.learn(from: url) }
         // <a download> and the like.
         if action.shouldPerformDownload {
             mayDownload(from: webView) { decisionHandler($0 ? .download : .cancel, preferences) }
