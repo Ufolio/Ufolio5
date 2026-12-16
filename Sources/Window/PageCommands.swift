@@ -121,7 +121,15 @@ extension BrowserWindowController {
         panel.nameFieldStringValue = name
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
-            do { try data.write(to: url, options: .atomic) } catch { _ = UfolioAlert(error: error).runModal() }
+            do {
+                try data.write(to: url, options: .atomic)
+                // Marked as from the web, as a download is: a saved page carries the site's scripts, and opened
+                // later it ran them as a file on this Mac, able to read the folder it was saved in.
+                var file = url, values = URLResourceValues()
+                values.quarantineProperties = [kLSQuarantineAgentNameKey as String: "Ufolio",
+                                               kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+                try? file.setResourceValues(values)
+            } catch { _ = UfolioAlert(error: error).runModal() }
         }
     }
 
@@ -136,8 +144,13 @@ extension BrowserWindowController {
             MainActor.assumeIsolated {
                 guard response == .OK, let url = panel.url, let self else { return }
                 let id = self.openTab(nil, select: true)
-                // Only that file's folder can be read by the page.
-                self.webView(for: id)?.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+                // A page downloaded from the web can read only itself: given its folder (usually Downloads), it could
+                // read every other file there and send them anywhere. One made on this Mac keeps its folder, for its
+                // pictures and styles.
+                var file = url
+                let fromWeb = (try? file.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties != nil
+                file.removeCachedResourceValue(forKey: .quarantinePropertiesKey)
+                self.webView(for: id)?.loadFileURL(url, allowingReadAccessTo: fromWeb ? url : url.deletingLastPathComponent())
             }
         }
     }

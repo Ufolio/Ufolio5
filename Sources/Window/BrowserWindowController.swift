@@ -1107,7 +1107,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func displayAddress(_ url: URL) -> String {
-        url.scheme == "about" ? "" : url.absoluteString
+        guard url.scheme != "about" else { return "" }
+        // Never the part before an @: "https://www.apple.com@evil.example/" showed as it was, the real site hidden
+        // at the end (and a password typed into an address was shown to anyone looking).
+        if var c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.user != nil || c.password != nil {
+            c.user = nil; c.password = nil
+            return c.url?.absoluteString ?? url.absoluteString
+        }
+        return url.absoluteString
     }
 
     // MARK: Address field
@@ -1607,6 +1614,21 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     /// A download link that opened a new tab leaves nothing to see in it: the tab goes once the
     /// download has started, as in Safari.
+    /// Opens a link meant for another app once you say so (the app's name and the site asking are shown).
+    private func offerOtherApp(_ url: URL, from webView: WKWebView) {
+        guard let window, let app = NSWorkspace.shared.urlForApplication(toOpen: url), window.attachedSheet == nil else { return }
+        let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
+        let alert = UfolioAlert()
+        alert.messageText = "Open “\(name)”?"
+        alert.informativeText = "\(webView.url?.host ?? "This page") wants to open \(name)."
+        alert.icon = NSWorkspace.shared.icon(forFile: app.path)
+        alert.addButton(withTitle: "Open")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+        }
+    }
+
     private func closeIfOnlyADownload(_ webView: WKWebView) {
         guard webView.backForwardList.currentItem == nil, let id = tabID(of: webView), openedByPage.contains(id),
               tabs.tabs.count > 1 else { return }
@@ -1619,6 +1641,14 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if mainFrame {
             if action.navigationType == .backForward { historyMoves.insert(ObjectIdentifier(webView)) }
             else { historyMoves.remove(ObjectIdentifier(webView)) }
+        }
+        // A link for another app (mailto:, facetime:, zoommtg:…): WebKit can't open it, and it did nothing. Asked
+        // first, as Safari does, and only for a link you clicked (a page can't launch apps by itself).
+        if let url = action.request.url, let scheme = url.scheme?.lowercased(),
+           !["http", "https", "about", "blob", "data", "file", "javascript"].contains(scheme) {
+            decisionHandler(.cancel, preferences)
+            if action.navigationType == .linkActivated || action.navigationType == .formSubmitted { offerOtherApp(url, from: webView) }
+            return
         }
         // <a download> and the like.
         if action.shouldPerformDownload {
