@@ -11,8 +11,12 @@ enum ForceFieldBeam {
     private static var lastPlayed: [ObjectIdentifier: Date] = [:]
     private static let size = NSSize(width: 64, height: 78)
 
+    /// Retired: nothing plays on the toolbar any more. Kept only so callers still build until the
+    /// call in BrowserWindowController goes too (then this file can be deleted).
+    static var enabled = false
+
     static func play(in window: NSWindow, under item: NSToolbarItem) {
-        guard !Motion.reduced,
+        guard enabled, !Motion.reduced,
               Date().timeIntervalSince(lastPlayed[ObjectIdentifier(window)] ?? .distantPast) > 4,
               let frame = window.contentView?.superview, let button = window.drawnView(of: item),
               !button.isHiddenOrHasHiddenAncestor else { return }
