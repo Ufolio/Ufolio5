@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import CryptoKit
+import IOKit.ps
 import SystemConfiguration
 
 /// Ufolio Sync: bookmarks, history, open tabs and settings, the same on every Mac you use,
@@ -60,7 +61,16 @@ final class UfolioSync: ObservableObject {
     private static let computerName: String = {
         (SCDynamicStoreCopyComputerName(nil, nil) as String?).flatMap { $0.isEmpty ? nil : $0 } ?? "Mac"
     }()
+    /// A Mac with a battery of its own. (Its model name used to be looked at for "Book", but Apple silicon MacBooks are
+    /// named like any other Mac, "Mac14,2", so every one of them showed on your other Macs as a desktop.)
     private static let isLaptop: Bool = {
+        if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+           let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
+            for source in sources {
+                if let d = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+                   d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType { return true }
+            }
+        }
         var size = 0
         sysctlbyname("hw.model", nil, &size, nil, 0)
         var model = [CChar](repeating: 0, count: max(size, 1))
@@ -167,6 +177,7 @@ final class UfolioSync: ObservableObject {
         }
         status = .off
         devices = []
+        waits = 0
     }
 
     private var removeAfterRound = false
@@ -192,6 +203,7 @@ final class UfolioSync: ObservableObject {
         await Task.detached { SyncLock.startOver(in: folder) }.value
         others = [:]
         macsInCloud = []
+        waits = 0
         localChanged = true
         await sync()
     }
@@ -584,7 +596,8 @@ final class UfolioSync: ObservableObject {
         var tabs: [SyncFile.Tab] = []
         for window in AppDelegate.shared?.allWindows ?? [] where window.isPersonalWindow {   // Sync is Personal's
             for tab in window.tabs.tabs {
-                guard let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                // Never a name and password from the address (https://user:secret@host/) on your other Macs.
+                guard let address = tab.url, let url = HistoryStore.key(address).map({ _ in Self.withoutCredentials(address) }),
                       seen.insert(url.absoluteString).inserted else { continue }
                 let orbit = window.orbitStore.inUse ? window.orbitStore.orbit(tab.orbit)?.name : nil
                 tabs.append(.init(title: String((tab.title.isEmpty ? url.host ?? "" : tab.title).prefix(200)), url: url, orbit: orbit))
@@ -592,6 +605,12 @@ final class UfolioSync: ObservableObject {
             }
         }
         return tabs
+    }
+
+    private static func withoutCredentials(_ url: URL) -> URL {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.user != nil || c.password != nil else { return url }
+        c.user = nil; c.password = nil
+        return c.url ?? url
     }
 
     private func refreshDevices() {

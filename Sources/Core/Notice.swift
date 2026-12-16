@@ -137,7 +137,7 @@ final class NoticeBoard: ObservableObject {
         var progress: Double   // 1 = downloaded, checked and ready
     }
 
-    @Published var update: Update?
+    @Published var update: Update? { didSet { if update?.version != oldValue?.version { refreshDismissed() } } }
     /// Restarts into the new version (set by the updater).
     var install: () -> Void = { NSSound.beep() }
     /// When the ready update installs by itself (nil: when you choose).
@@ -148,15 +148,32 @@ final class NoticeBoard: ObservableObject {
     @Published private(set) var updateDismissed = false
     static let mutedKey = "updates.mutedUntil"
 
-    init() {
-        if let until = UserDefaults.standard.object(forKey: Self.mutedKey) as? Date, until > Date() { updateDismissed = true }
-    }
+    /// The version closed with ×: a newer one is still told about.
+    private var dismissedVersion: String?
+    private var muteEnds: Timer?
 
-    func dismissUpdate() { updateDismissed = true }
+    init() { refreshDismissed() }
+
+    func dismissUpdate() { dismissedVersion = update?.version; updateDismissed = true }
 
     func muteUpdate() {
         UserDefaults.standard.set(Date().addingTimeInterval(7 * 86_400), forKey: Self.mutedKey)
-        updateDismissed = true
+        refreshDismissed()
+    }
+
+    /// Muted until the date passes (it used to last until Ufolio quit, however long it stayed open), or this version closed.
+    private func refreshDismissed() {
+        let until = UserDefaults.standard.object(forKey: Self.mutedKey) as? Date ?? .distantPast
+        let muted = until > Date()
+        let closed = dismissedVersion != nil && dismissedVersion == update?.version
+        if updateDismissed != (muted || closed) { updateDismissed = muted || closed }
+        muteEnds?.invalidate(); muteEnds = nil
+        if muted {
+            muteEnds = Timer.scheduledTimer(withTimeInterval: until.timeIntervalSinceNow + 1, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshDismissed() }
+            }
+            muteEnds?.tolerance = 60
+        }
     }
 
     /// The update to tell you about: downloaded, checked, and not dismissed.

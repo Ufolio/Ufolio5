@@ -11,7 +11,7 @@ extension BrowserWindowController {
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
         guard let id = tabID(of: webView),
               let asking = Self.url(of: origin),
-              let requester = PermissionRequester.make(frame: asking, top: webView.url) else {
+              let requester = PermissionRequester.make(frame: asking, top: committedURL(webView)) else {
             decisionHandler(.deny)
             return
         }

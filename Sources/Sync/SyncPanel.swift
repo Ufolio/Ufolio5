@@ -49,7 +49,8 @@ struct SyncPanel: View {
             SyncBadge(status: sync.isOn ? sync.status : .off)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Ufolio Sync").font(.system(size: 14, weight: .semibold))
-                Text(sync.isOn ? sync.statusText : "Off")
+                // Ticks while the panel is open: "Up to date · 1 minute ago" used to stay as it was when it opened.
+                TimelineView(.periodic(from: .now, by: 30)) { _ in Text(sync.isOn ? sync.statusText : "Off") }
                     .font(.system(size: 12))
                     .foregroundStyle(isProblem ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .lineLimit(2)
@@ -325,7 +326,7 @@ private struct DeviceRow: View {
                                 .background(Capsule().fill(Color.blue.opacity(0.15)))
                         }
                     }
-                    Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    TimelineView(.periodic(from: .now, by: 30)) { _ in Text(detail) }.font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             .accessibilityElement(children: .combine)

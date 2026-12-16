@@ -34,6 +34,8 @@ final class WindowNotices {
     /// The passing notice's time left on screen, counted down only while it can be read.
     private var remaining: TimeInterval = 0
     private var countdown: Timer?
+    /// While the countdown sleeps (its window in the background): what wakes it.
+    private var wakers: [NSObjectProtocol] = []
     private var lastTick = Date()
     private var hovering = false
     private var wasReadable = true
@@ -113,12 +115,35 @@ final class WindowNotices {
         countdown = nil
     }
 
+    private func sleepUntilFront() {
+        stopCountdown()
+        guard wakers.isEmpty else { return }
+        let wake: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.passing != nil, NSApp.isActive, self.container?.window?.isKeyWindow == true else { return }
+                self.wakers.forEach(NotificationCenter.default.removeObserver); self.wakers = []
+                self.lastTick = Date()
+                self.startCountdown(max(self.remaining, 3))   // a moment to find it before it goes
+            }
+        }
+        let center = NotificationCenter.default
+        wakers = [center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: container?.window, queue: .main, using: wake),
+                  center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: wake)]
+    }
+
     private func tick() {
         guard passing != nil else { stopCountdown(); return }
         let now = Date()
         let elapsed = now.timeIntervalSince(lastTick)
         lastTick = now
         let canRead = readable
+        // Its window behind another, or Ufolio not in front: the timer sleeps until that changes (it used to tick four
+        // times a second, all session, for a window you weren't using).
+        if !canRead, NSApp.isActive == false || container?.window?.isKeyWindow != true {
+            wasReadable = false
+            sleepUntilFront()
+            return
+        }
         if canRead {
             // Back from elsewhere: a moment to find it before it goes.
             if !wasReadable { remaining = max(remaining, 3) }

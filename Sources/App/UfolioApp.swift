@@ -527,12 +527,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// `isPrivate`: a Private Browsing window. Windows a private page opens are private too.
     @discardableResult
-    func openWindow(_ urls: [URL?], inFront: Bool = true, isPrivate: Bool = false, profile: UUID = Profiles.personalID) -> BrowserWindowController {
-        let controller = BrowserWindowController(open: urls, isPrivate: isPrivate, profile: profile)
-        // Windows a page opens stay in its profile (and private, if it is).
-        controller.onNewWindow = { [weak self] url, front in self?.openWindow([url], inFront: front, isPrivate: isPrivate, profile: profile) }
+    func openWindow(_ urls: [URL?], inFront: Bool = true, isPrivate: Bool = false, profile: UUID = Profiles.personalID,
+                    privateStore: WKWebsiteDataStore? = nil) -> BrowserWindowController {
+        let controller = BrowserWindowController(open: urls, isPrivate: isPrivate, profile: profile, privateStore: privateStore)
+        // Windows a page opens stay in its profile (and private, if it is). A private one keeps its opener's private
+        // session: a sign-in pop-up's window used to get a store of its own, so ⌘T there, or the tab moved back, was
+        // signed out.
+        let shared = isPrivate ? controller.websiteData : nil
+        controller.onNewWindow = { [weak self] url, front in
+            self?.openWindow([url], inFront: front, isPrivate: isPrivate, profile: profile, privateStore: shared)
+        }
         controller.onWindowFromPage = { [weak self] configuration in
-            self?.openWindow([], isPrivate: isPrivate, profile: profile).openTabFromPage(configuration: configuration) ?? WKWebView()
+            self?.openWindow([], isPrivate: isPrivate, profile: profile, privateStore: shared).openTabFromPage(configuration: configuration) ?? WKWebView()
         }
         controller.onClose = { [weak self] closed in
             guard let self else { return }

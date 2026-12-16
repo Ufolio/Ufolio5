@@ -28,6 +28,35 @@ final class MenuFiller: NSObject, NSMenuDelegate {
         return menu
     }
 
+    /// A ⌘ shortcut: answered from the items already there. Without this AppKit filled History (up to 380 pages,
+    /// each with its icon) before every shortcut you typed anywhere in Ufolio, a stall on older Macs. The pages
+    /// added have no shortcuts of their own, so the fixed items are all there is to look through.
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+                              action: UnsafeMutablePointer<Selector?>) -> Bool {
+        guard let item = Self.item(in: menu, matching: event), let selector = item.action else { return false }
+        let receiver = item.target ?? NSApp.target(forAction: selector, to: nil, from: item)
+        if let validator = receiver as? NSMenuItemValidation, !validator.validateMenuItem(item) { return false }
+        target.pointee = receiver as AnyObject?
+        action.pointee = selector
+        return true
+    }
+
+    /// The item (here, or in a fixed submenu) whose shortcut is this key press.
+    static func item(in menu: NSMenu, matching event: NSEvent) -> NSMenuItem? {
+        let relevant: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+        let pressed = event.modifierFlags.intersection(relevant)
+        let key = (event.charactersIgnoringModifiers ?? "").lowercased()
+        for item in menu.items where item.isEnabled || item.action != nil {
+            if let sub = item.submenu, sub.delegate == nil, let found = Self.item(in: sub, matching: event) { return found }
+            guard !item.keyEquivalent.isEmpty else { continue }
+            var wanted = item.keyEquivalentModifierMask.intersection(relevant)
+            let equivalent = item.keyEquivalent
+            if equivalent != equivalent.lowercased() { wanted.insert(.shift) }   // "D" means ⇧ as well
+            if equivalent.lowercased() == key, wanted == pressed { return item }
+        }
+        return nil
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let raw = menu.identifier?.rawValue, raw.hasPrefix("filler."),
               let kind = Int(raw.dropFirst("filler.".count)).flatMap(Kind.init) else { return }
@@ -88,6 +117,7 @@ final class MenuFiller: NSObject, NSMenuDelegate {
     private func page(_ title: String, _ url: URL) -> NSMenuItem {
         let item = NSMenuItem(title: Self.shortened(title), action: #selector(BrowserWindowController.openFromMenu(_:)), keyEquivalent: "")
         item.representedObject = url
+        item.target = Self.front   // not the key window: from Settings or the Library they were all greyed out
         item.toolTip = url.absoluteString
         item.image = Favicons.shared.icon(for: url).map(Self.menuSized)
             ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)

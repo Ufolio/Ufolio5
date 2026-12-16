@@ -147,10 +147,7 @@ extension BrowserWindowController {
                 // A page downloaded from the web can read only itself: given its folder (usually Downloads), it could
                 // read every other file there and send them anywhere. One made on this Mac keeps its folder, for its
                 // pictures and styles.
-                var file = url
-                let fromWeb = (try? file.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties != nil
-                file.removeCachedResourceValue(forKey: .quarantinePropertiesKey)
-                self.webView(for: id)?.loadFileURL(url, allowingReadAccessTo: fromWeb ? url : url.deletingLastPathComponent())
+                if let page = self.webView(for: id) { self.userLoad(page, url) }
             }
         }
     }
