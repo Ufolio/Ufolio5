@@ -82,13 +82,23 @@ enum HeadStartPicks {
 /// as soon as it has loaded (or after 8 seconds), so at most one extra page is ever in memory.
 /// Muted, with no pop-ups, downloads or dialogs, and your blocking rules applied. Steps aside
 /// while you open a page (the network is yours) and carries on once it has loaded.
+///
+/// One web view does every site on the list: making a new one each time (a new page process,
+/// every Force Field rule and script set up again) cost more than some of the fetches saved,
+/// right after your own page had loaded. Between sites it shows a blank page with its history
+/// cleared; it's closed once the list is done.
 @MainActor
 final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
     private static let shared = CacheWarmer()
     /// When each site was last fetched ahead: not again within half an hour.
     private static var warmed: [String: Date] = [:]
     private var queue: [URL] = []
+    /// The view, while a site is loading in it (nil between sites and when done).
     private var view: WKWebView?
+    /// The same view between sites, blank, kept for the next one.
+    private var spare: WKWebView?
+    /// The site's own load: callbacks for the blank page, or a load that was stopped, don't count.
+    private var current: WKNavigation?
     private var timeout: DispatchWorkItem?
     private var paused = false
     private var resumeWork: DispatchWorkItem?
@@ -114,7 +124,7 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// You're opening a page: the one being fetched is let go, the rest wait (for resume(), or
+    /// You're opening a page: the one being fetched is stopped, the rest wait (for resume(), or
     /// 15 seconds if your page never finishes).
     static func pause() {
         let w = shared
@@ -152,9 +162,19 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func next() {
         close()
         guard !paused else { return }   // the list waits for resume()
-        guard HeadStart.enabled, !ProcessInfo.processInfo.isLowPowerModeEnabled, !queue.isEmpty else { queue.removeAll(); return }
+        guard HeadStart.enabled, !ProcessInfo.processInfo.isLowPowerModeEnabled, !queue.isEmpty else { finish(); return }
         let url = queue.removeFirst()
         Self.warmed[Domains.site(url.host ?? "")] = Date()
+        let webView = reusableView() ?? makeView()
+        ContentBlocker.shared.update(webView.configuration.userContentController, forHost: url.host)
+        current = webView.load(URLRequest(url: url))
+        view = webView
+        let work = DispatchWorkItem { [weak self] in self?.next() }
+        timeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+    }
+
+    private func makeView() -> WKWebView {
         // Warm pages are never shown: no extension content scripts run in them.
         let webView = WebViewFactory.make(extensions: false)
         webView.frame = NSRect(x: 0, y: 0, width: 1280, height: 800)
@@ -162,36 +182,76 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.uiDelegate = self
         WebKitExtras.setMuted(true, webView)
         webView.setAllMediaPlaybackSuspended(true)
-        ContentBlocker.shared.update(webView.configuration.userContentController, forHost: url.host)
-        webView.load(URLRequest(url: url))
-        view = webView
-        let work = DispatchWorkItem { [weak self] in self?.next() }
-        timeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+        return webView
     }
 
+    /// The view from the last site, its history (and the page kept with it) cleared; nil if this
+    /// WebKit can't clear a history, or there's none.
+    private func reusableView() -> WKWebView? {
+        guard let spare else { return nil }
+        self.spare = nil
+        let list = spare.backForwardList
+        guard list.responds(to: Self.clearHistory) else { WebKitExtras.close(spare); return nil }
+        list.perform(Self.clearHistory)
+        WebViewFactory.apply(spare.configuration.preferences)   // Settings may have changed since
+        return spare
+    }
+
+    /// WebKit's own: clears a history but for the current page (as Head Start uses it).
+    private static let clearHistory = NSSelectorFromString("_clear")
+
+    /// The site being fetched is stopped; the view waits on a blank page (no scripts left running
+    /// in it) for the next one.
     private func close() {
         timeout?.cancel()
+        current = nil
         guard let view else { return }
         self.view = nil
-        view.navigationDelegate = nil
-        view.uiDelegate = nil
         view.stopLoading()
-        WebKitExtras.close(view)
+        view.loadHTMLString("", baseURL: nil)
+        spare = view
     }
 
-    private func finish() { queue.removeAll(); close() }
+    /// The list is done: the view goes, and its page process with it.
+    private func finish() {
+        queue.removeAll()
+        close()
+        if let spare {
+            self.spare = nil
+            spare.navigationDelegate = nil
+            spare.uiDelegate = nil
+            spare.stopLoading()
+            WebKitExtras.close(spare)
+        }
+    }
+
+    private func isCurrent(_ webView: WKWebView, _ navigation: WKNavigation?) -> Bool {
+        webView === view && navigation != nil && navigation === current
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard isCurrent(webView, navigation) else { return }
         // A moment for the files it asks for once loaded, then the next.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self, self.view === webView else { return }
+            guard let self, self.view === webView, self.current === navigation else { return }
             self.next()
         }
     }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { next() }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { next() }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { next() }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if isCurrent(webView, navigation) { next() }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if isCurrent(webView, navigation) { next() }
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // Its process is gone: the view isn't kept for another site.
+        if webView === spare { spare = nil; WebKitExtras.close(webView) }
+        guard webView === view else { return }
+        timeout?.cancel(); current = nil; view = nil
+        webView.navigationDelegate = nil; webView.uiDelegate = nil
+        WebKitExtras.close(webView)
+        next()
+    }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let ok = ["http", "https", "about", "blob", "data"].contains(action.request.url?.scheme?.lowercased() ?? "")
