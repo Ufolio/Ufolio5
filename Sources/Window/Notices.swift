@@ -324,7 +324,9 @@ private struct NoticeCard: View {
                 .id(notice.id)   // another notice's words cross-fade in the same card
                 .transition(.opacity)
         }
-            .padding(Design.Space.l)
+            // Roomier above and below than at the sides, so the words and the button aren't squeezed against the edge.
+            .padding(.horizontal, Design.Space.l)
+            .padding(.vertical, Design.Space.xl)
             .frame(width: 360, alignment: .leading)
             .modifier(NoticeGlass(shape: shape, hovering: hovering))
             .scaleEffect(hovering && !Motion.reduced ? 1.012 : 1, anchor: .bottomTrailing)
@@ -348,16 +350,17 @@ private struct NoticeCard: View {
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: Design.Space.l) {
+        VStack(alignment: .leading, spacing: Design.Space.xl) {
             HStack(alignment: .top, spacing: Design.Space.m) {
                 NoticeArt(kind: notice.kind)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: Design.Space.xs) {
                     Text(notice.title)
                         .font(.headline)
                         .lineLimit(2)
                     Text(notice.detail)
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .lineSpacing(2)
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -504,10 +507,10 @@ private struct NoticeButtonStyle: ButtonStyle {
             .foregroundStyle(Color.primary)
             .lineLimit(1)
             .frame(maxWidth: .infinity)
-            .frame(height: 32)
-            .background(ControlShape(height: 32).fill(Color(nsColor: prominent ? (hovering ? .tertiaryLabelColor : .quaternaryLabelColor)
+            .frame(height: 36)
+            .background(ControlShape(height: 36).fill(Color(nsColor: prominent ? (hovering ? .tertiaryLabelColor : .quaternaryLabelColor)
                                                                                 : (hovering ? .systemFill : .secondarySystemFill))))
-            .contentShape(ControlShape(height: 32))
+            .contentShape(ControlShape(height: 36))
             .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.96 : 1)
             .animation(Motion.hover, value: configuration.isPressed)
             .animation(Motion.hover, value: hovering)
