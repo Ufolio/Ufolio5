@@ -401,7 +401,7 @@ private struct SuggestionCard: View {
         .animation(Motion.spring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
-            Button("Add to Favourites") { model.space.bookmarks.add(url: site.url, title: site.title); model.reload() }
+            Button("Add to Favourites") { model.space.bookmarks.addFavourite(url: site.url, title: site.title); model.reload() }
             Divider()
             Button("Remove from Suggestions") { model.remove(site) }
         }

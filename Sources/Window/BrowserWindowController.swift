@@ -1628,6 +1628,14 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             mayDownload(from: webView) { decisionHandler($0 ? .download : .cancel, preferences) }
             return
         }
+        // Middle-click on a link: a new tab behind, as in every browser (WebKit leaves it to the app, and it opened
+        // in this tab, over the page you were on).
+        if action.navigationType == .linkActivated, action.buttonNumber == 2, let url = action.request.url,
+           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            decisionHandler(.cancel, preferences)
+            openTab(url, select: action.modifierFlags.contains(.shift) != Prefs.bool(Prefs.newTabsActive))
+            return
+        }
         // ⌘-click: a new tab (⇧ makes it the one in front; ⌥ a new window), as Safari.
         if action.navigationType == .linkActivated, action.modifierFlags.contains(.command),
            Prefs.bool(Prefs.commandClickTabs), let url = action.request.url {

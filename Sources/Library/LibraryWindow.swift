@@ -1090,7 +1090,9 @@ private struct HistoryList: View {
         Divider()
         Button("Add to Favourites") {
             model.changeBookmarks("Add to Favourites", undo: undo) {
-                for id in ids { if let e = model.historyStore.entries[id] { model.bookmarkStore.add(url: e.url, title: e.title) } }
+                // Newest first, as listed (a Set has no order: they landed on the Favourites bar every which way).
+                let entries = ids.compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }
+                for e in entries { model.bookmarkStore.addFavourite(url: e.url, title: e.title) }
             }
         }
         Button(ids.count > 1 ? "Copy Addresses" : "Copy Address") { copyAddresses(urls(ids)) }

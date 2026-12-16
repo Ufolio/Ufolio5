@@ -56,8 +56,20 @@ final class BookmarkStore: ObservableObject {
     /// False if it was a bookmark already.
     @discardableResult
     func add(url: URL, title: String, folder: String? = nil) -> Bool {
-        guard !items.contains(where: { Self.key($0.url) == Self.key(url) }) else { return false }
+        // Into a folder: only not twice in that folder. A page bookmarked elsewhere was left out of a new folder
+        // (Add Bookmarks for Open Tabs made folders with pages missing).
+        guard !items.contains(where: { Self.key($0.url) == Self.key(url) && (folder == nil || $0.folder == folder) }) else { return false }
         items.append(Bookmark(title: title, url: url, folder: folder))
+        save()
+        return true
+    }
+
+    /// Add to Favourites: refused only if it's already a Favourite. (Through add(url:), a page bookmarked in a
+    /// folder was quietly not added, and the menu item did nothing.)
+    @discardableResult
+    func addFavourite(url: URL, title: String) -> Bool {
+        guard !favourites.contains(where: { Self.key($0.url) == Self.key(url) }) else { return false }
+        items.append(Bookmark(title: title, url: url, folder: nil))
         save()
         return true
     }

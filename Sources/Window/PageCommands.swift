@@ -156,7 +156,12 @@ extension BrowserWindowController {
     @objc func pasteAndGo(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else { NSSound.beep(); return }
-        go(to: String(text.prefix(4000)))
+        // An address broken over lines (as mail wraps a long link) is joined up, as Safari does; other text's line
+        // breaks become spaces (it was searched for, or opened, with the breaks in it).
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let isAddress = (lines.first.map { $0.contains("://") || $0.lowercased().hasPrefix("www.") } ?? false) && !lines.contains { $0.contains(" ") }
+        let joined = isAddress ? lines.joined() : lines.joined(separator: " ")
+        go(to: String(joined.prefix(4000)))
     }
 
     // MARK: Tabs
@@ -171,7 +176,9 @@ extension BrowserWindowController {
     private func duplicate(_ id: TabID) {
         guard let url = pageURL(id) else { NSSound.beep(); return }
         if tabs.selectedID != id { select(id) }
-        _ = openTab(url, select: true, after: id)   // next to it, whatever Settings › Tabs says of new tabs
+        let copy = openTab(url, select: true, after: id)   // next to it, whatever Settings › Tabs says of new tabs
+        // With its Back and Forward, as Safari duplicates a tab (it started with no history).
+        if let history = webView(for: id)?.interactionState, let fresh = webView(for: copy) { fresh.interactionState = history }
     }
 
     /// Window › Mute Tab / Unmute Tab.
@@ -244,7 +251,8 @@ extension BrowserWindowController {
         menu.addItem(splitMenuItem(for: id))
         menu.addItem(.separator())
         add("Close Tab") { [weak self] in self?.closeTabByUser(id) }
-        add("Close Other Tabs", enabled: many) { [weak self] in
+        // Only when there's another tab it would close (pinned tabs stay): it was on with only pinned ones, and did nothing.
+        add("Close Other Tabs", enabled: shown.contains { $0.id != id && $0.pinnedPage == nil }) { [weak self] in
             guard let self else { return }
             if self.tabs.selectedID != id { self.select(id) }
             // This Orbit's other tabs; pinned tabs stay.
