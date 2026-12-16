@@ -287,25 +287,47 @@ enum Sticker {
         }
     }
 
-    /// A face swept along `v` (in the parent's space) as ONE outline: the union of the face's copies down the sweep.
-    /// (Stroking each copy's outline on its own piles up their soft edges into a hard, stepped ink line that crawls as
-    /// the art moves.) Worked out in the face's own space and kept, so a craft that only moves reuses it every frame.
+    /// A face swept along `v` (in the parent's space) as ONE outline. (Stroking each copy's outline on its own piled up
+    /// their soft edges into a hard, stepped ink line that crawled as the art moved.) Worked out in the face's own space
+    /// and kept, so a craft that only moves reuses it every frame.
     static func slab(_ face: Path, m: CGAffineTransform, along v: CGVector) -> Path {
         let linear = CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: 0, ty: 0)
         let local = CGPoint(x: v.dx, y: v.dy).applying(linear.inverted())
         let key = "\(face.description)|\((local.x * 100).rounded())|\((local.y * 100).rounded())" as NSString
         if let kept = slabs.object(forKey: key) { return Path(kept).applying(m) }
-        // Copies close enough that no gap opens between them at any size the art is drawn: the union is exact, then.
-        let len = hypot(local.x, local.y)
-        let n = min(96, max(2, Int((len / 0.5).rounded(.up))))
-        var union = face.cgPath
-        for j in 1...n {
-            let t = CGFloat(j) / CGFloat(n)
-            var shift = CGAffineTransform(translationX: local.x * t, y: local.y * t)
-            if let copy = face.cgPath.copy(using: &shift) { union = union.union(copy) }
-        }
+        let union = swept(face.cgPath, by: local)
         slabs.setObject(union, forKey: key)
         return Path(union).applying(m)
+    }
+
+    /// `face` swept along `d`, exactly, in three merges: the face, the face at the sweep's end, and the band its outline
+    /// sweeps out (a quadrilateral for each straight piece of it). It used to merge up to 96 copies down the sweep,
+    /// one at a time: art that tilts and turns (the pop-up's mothership, the things in its beam) needs a new slab
+    /// almost every frame, and that held up the pop-up as it opened. The copies also left notches at sharp corners.
+    static func swept(_ face: CGPath, by d: CGPoint) -> CGPath {
+        guard d.x != 0 || d.y != 0 else { return face }
+        let band = CGMutablePath()
+        var start = CGPoint.zero, last = CGPoint.zero
+        func edge(_ a: CGPoint, _ b: CGPoint) {
+            let turn = (b.x - a.x) * d.y - (b.y - a.y) * d.x
+            guard turn != 0 else { return }   // along the sweep: sweeps out no area
+            let quad = [a, b, CGPoint(x: b.x + d.x, y: b.y + d.y), CGPoint(x: a.x + d.x, y: a.y + d.y)]
+            // All wound one way, so the nonzero rule fills them all (opposite ones would cancel out where they overlap).
+            band.addLines(between: turn > 0 ? quad : quad.reversed())
+            band.closeSubpath()
+        }
+        face.flattened(threshold: 0.02).applyWithBlock { element in
+            let e = element.pointee
+            switch e.type {
+            case .moveToPoint: start = e.points[0]; last = start
+            case .addLineToPoint: edge(last, e.points[0]); last = e.points[0]
+            case .closeSubpath: edge(last, start); last = start
+            default: break   // flattened: lines only
+            }
+        }
+        var end = CGAffineTransform(translationX: d.x, y: d.y)
+        guard let moved = face.copy(using: &end) else { return face }
+        return face.union(moved).union(band)
     }
     nonisolated(unsafe) private static let slabs = NSCache<NSString, CGPath>()
 
