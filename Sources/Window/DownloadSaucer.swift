@@ -4,7 +4,7 @@ import SwiftUI
 /// The saucer that brings your downloads down: its alien under the glass dome, a ring of lights,
 /// and the file lowered in its beam as it comes in. The toolbar's Downloads button shows it while
 /// anything downloads, and the downloads pop-up shows it bigger, above the list.
-struct DownloadSaucerArt: View {
+struct DownloadSaucerArt: View, Animatable {
     struct Parts: OptionSet {
         let rawValue: Int
         static let saucer = Parts(rawValue: 1), beam = Parts(rawValue: 2), file = Parts(rawValue: 4)
@@ -14,6 +14,12 @@ struct DownloadSaucerArt: View {
     var parts: Parts = .all
     /// How far the file has come down the beam, 0 (just under the saucer) to 1 (at its foot).
     var progress: CGFloat = 0
+    /// So the file glides down between steps: a Canvas can't animate by itself, and the pop-up's
+    /// animation did nothing (the file jumped).
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
 
     /// The drawing's own size, scaled to whatever frame it's given.
     static let canvas = CGSize(width: 40, height: 34)

@@ -33,11 +33,12 @@ struct SyncPane: View {
                 Section {
                     TextField("Pairing code", text: $typedCode, prompt: Text("XXXX-XXXX-XXXX-XXXX"))
                         .font(.body.monospaced())
-                        .onSubmit(pair)
+                        .onSubmit { if canPair { pair() } }
+                        .onChange(of: typedCode) { wrongCode = false }   // not still saying a code you've since fixed was wrong
                     HStack {
                         if wrongCode { Text("That code didn’t match. Check it on your other Mac.").foregroundStyle(.red) }
                         Spacer()
-                        Button("Pair This Mac", action: pair).disabled(typedCode.count < 16)
+                        Button("Pair This Mac", action: pair).disabled(!canPair)
                     }
                 } header: {
                     Text("Pair this Mac")
@@ -105,6 +106,9 @@ struct SyncPane: View {
             Text("Everything stays on this Mac. Removing it also takes this Mac’s copy out of iCloud Drive.")
         }
     }
+
+    /// A whole code: counted with its dashes, a code three characters short could be tried (and called wrong).
+    private var canPair: Bool { SyncLock.normalized(typedCode) != nil }
 
     private func pair() {
         Task {

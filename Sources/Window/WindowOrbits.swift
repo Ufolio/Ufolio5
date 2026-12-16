@@ -342,7 +342,8 @@ enum ArcImporter {
 
     /// Undo puts the bookmarks and Orbits back as they were; Redo brings the import back.
     private static func register(space: ProfileSpace, bookmarks: BookmarkStore.Snapshot, orbits: [Orbit], undo: UndoManager?) {
-        undo?.registerUndo(withTarget: space) { space in
+        // Weakly: the undo manager kept itself alive through its own Undo action.
+        undo?.registerUndo(withTarget: space) { [weak undo] space in
             MainActor.assumeIsolated {
                 let nowMarks = space.bookmarks.snapshot, nowOrbits = space.orbits.snapshot
                 space.bookmarks.restore(bookmarks)

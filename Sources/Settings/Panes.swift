@@ -13,7 +13,8 @@ struct GeneralPane: View {
     /// What's typed, saved on Return or when you leave the field (not a half-typed address on every key).
     @State private var homepageDraft = ""
     @FocusState private var homepageFocused: Bool
-    @State private var isDefault = DefaultBrowser.isDefault
+    /// Asked when the pane appears, not each time Settings redraws it (every key typed in its search).
+    @State private var isDefault = true
     /// Never a private window's page.
     private var currentPage: URL? { AppDelegate.shared?.frontNormalWindow?.selectedWebView?.url }
 
@@ -57,16 +58,18 @@ struct GeneralPane: View {
                             if let url = currentPage { setHomepage(url.absoluteString) }
                         }
                         .disabled(currentPage == nil)
+                        // The bookmarks of the profile you're browsing in, not always Personal's (and
+                        // greyed by the same list: it was greyed by Personal's, or empty but enabled).
+                        let marks = (MenuFiller.front?.space.bookmarks ?? BookmarkStore.shared).items
                         Menu("Choose Bookmark") {
-                            // The bookmarks of the profile you're browsing in, not always Personal's.
-                            ForEach((MenuFiller.front?.space.bookmarks ?? BookmarkStore.shared).items) { mark in
+                            ForEach(marks) { mark in
                                 Button(mark.title.isEmpty ? (mark.url.host ?? mark.url.absoluteString) : mark.title) {
                                     setHomepage(mark.url.absoluteString)
                                 }
                             }
                         }
                         .fixedSize()
-                        .disabled(BookmarkStore.shared.items.isEmpty)
+                        .disabled(marks.isEmpty)
                     }
                 }
             }
@@ -393,7 +396,8 @@ struct PerformancePane: View {
     @AppStorage(Prefs.preloadPages) private var headStart = true
     @AppStorage(Prefs.headStartNotices) private var headStartNotices = true
     @AppStorage(Prefs.clearCacheOnQuit) private var clearCache = true
-    @State private var usage = MemoryUsage.now()
+    /// Measured by the task below, not each time Settings redraws the pane (every key typed in its search).
+    @State private var usage = MemoryUsage(bytes: 0, liveTabs: 0)
     private static func color(_ mode: PerformanceMode) -> Color {
         switch mode {
         case .warp: .orange

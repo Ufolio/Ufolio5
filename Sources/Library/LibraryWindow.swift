@@ -30,6 +30,8 @@ enum LibraryWindow {
             if !window.setFrameUsingName("Library") { window.center() }
             window.setFrameAutosaveName("Library")
             controller = SettingsWindowController(window: window)   // ⌘W closes it
+            // Closed, it stops re-sorting History as you browse (it's sorted afresh when it opens again).
+            model.isShowing = { controller?.window.map { $0.isVisible || $0.isMiniaturized } ?? false }
         }
         model.refresh()
         controller?.showWindow(nil)
@@ -128,6 +130,8 @@ final class LibraryModel: ObservableObject {
     @Published var historySelection: Set<String> = []
     @Published private(set) var bookmarks: [Bookmark] = []
     @Published private(set) var days: [Day] = []
+    /// Every page found, though a very long History lists only the newest of them.
+    @Published private(set) var historyTotal = 0
     /// History is being sorted (off the main thread): its "No History" waits until it's known.
     @Published private(set) var sortingHistory = false
     /// Counts refreshes, so a slow History sort that's been overtaken is dropped.
@@ -135,6 +139,9 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var folders: [String] = []
     private var watch: Set<AnyCancellable> = []
     private var pending: DispatchWorkItem?
+    /// Whether the window showing this is open. Shut, every page you visited re-filtered and re-sorted
+    /// all of History, and asked for the Privacy Report, for a window nobody could see.
+    var isShowing: () -> Bool = { true }
 
     /// The profile's stores this library shows (the History & Bookmarks window: Personal's).
     let bookmarkStore: BookmarkStore
@@ -158,6 +165,7 @@ final class LibraryModel: ObservableObject {
 
     private func refreshSoon(_ delay: Double = 0.15) {
         pending?.cancel()
+        guard isShowing() else { return }
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.refresh() } }
         pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -188,16 +196,17 @@ final class LibraryModel: ObservableObject {
             // main thread, so typing in the search field never stutters.
             bookmarks = []
             sortingHistory = true
-            let entries = historyStore.entries, since = span.start ?? .distantPast, ticket = generation
+            let entries = historyStore.entries, since = span.start ?? .distantPast, ticket = generation, cap = HistoryStore.maxEntries
             let trackers = historyStore === HistoryStore.shared ? PrivacyLog.shared.report().trackers : 0
             Task { [weak self] in
                 let sorted = await Task.detached(priority: .userInitiated) {
                     var glance = Self.glance(of: entries.values)
                     glance.trackers = trackers
-                    return (days: Self.days(of: entries, since: since, query: q), glance: glance)
+                    return (days: Self.days(of: entries, since: since, query: q, cap: cap), glance: glance)
                 }.value
                 guard let self, self.generation == ticket else { return }
-                self.days = sorted.days
+                self.days = sorted.days.days
+                self.historyTotal = sorted.days.total
                 self.glance = sorted.glance
                 self.sortingHistory = false
             }
@@ -208,16 +217,18 @@ final class LibraryModel: ObservableObject {
         q.isEmpty || title.lowercased().contains(q) || url.absoluteString.lowercased().contains(q)
     }
 
-    /// History since a date matching a search, newest first, grouped by day (at most 5,000 pages).
-    nonisolated private static func days(of entries: [String: HistoryEntry], since: Date, query q: String) -> [Day] {
+    /// History since a date matching a search, newest first, grouped by day (at most `cap` pages, as
+    /// many as History keeps: at 5,000 the rest of a full History was missing, and the count with it),
+    /// and how many pages matched in all.
+    nonisolated private static func days(of entries: [String: HistoryEntry], since: Date, query q: String, cap: Int) -> (days: [Day], total: Int) {
         let list = entries.values.filter { $0.lastVisit >= since && matches($0.title, $0.url, q) }.sorted { $0.lastVisit > $1.lastVisit }
         let calendar = Calendar.current
         var grouped: [(Date, [HistoryEntry])] = []
-        for entry in list.prefix(5_000) {
+        for entry in list.prefix(cap) {
             let day = calendar.startOfDay(for: entry.lastVisit)
             if grouped.last?.0 == day { grouped[grouped.count - 1].1.append(entry) } else { grouped.append((day, [entry])) }
         }
-        return grouped.map { Day(title: dayTitle($0.0), entries: $0.1, sites: HistoryGroup.bySite($0.1)) }
+        return (grouped.map { Day(title: dayTitle($0.0), entries: $0.1, sites: HistoryGroup.bySite($0.1)) }, list.count)
     }
 
     nonisolated private static func glance(of entries: some Sequence<HistoryEntry>) -> Glance {
@@ -737,6 +748,9 @@ private struct BookmarkList: View {
 
     private func marks(_ ids: Set<UUID>) -> [Bookmark] { model.bookmarks.filter { ids.contains($0.id) } }
 
+    /// Only what's listed: a bookmark selected and then hidden by a search was moved unseen.
+    private func shown(_ ids: Set<UUID>) -> Set<UUID> { ids.intersection(model.bookmarks.map(\.id)) }
+
     private func delete(_ ids: Set<UUID>) {
         // Only what's listed: a bookmark selected and then hidden by a search was deleted unseen.
         let ids = ids.intersection(model.bookmarks.map(\.id))
@@ -752,9 +766,9 @@ private struct BookmarkList: View {
             Divider()
             if ids.count == 1, let mark = marks(ids).first { Button("Edit…") { editing = mark } }
             Menu("Move To") {
-                Button("Favourites") { model.changeBookmarks("Move Bookmarks", undo: undo) { model.bookmarkStore.move(ids, toFolder: nil) } }
+                Button("Favourites") { model.changeBookmarks("Move Bookmarks", undo: undo) { model.bookmarkStore.move(shown(ids), toFolder: nil) } }
                 ForEach(model.folders.filter { !BookmarkStore.isFavouritesFolder($0) }, id: \.self) { folder in
-                    Button(folder) { model.changeBookmarks("Move Bookmarks", undo: undo) { model.bookmarkStore.move(ids, toFolder: folder) } }
+                    Button(folder) { model.changeBookmarks("Move Bookmarks", undo: undo) { model.bookmarkStore.move(shown(ids), toFolder: folder) } }
                 }
             }
             Button(ids.count > 1 ? "Copy Addresses" : "Copy Address") { copyAddresses(marks(ids).map(\.url)) }
@@ -807,7 +821,8 @@ private struct BookmarkCard: View {
         .onHover { hovering = $0 }
         .animation(Motion.spring, value: hovering)
         .help(mark.url.absoluteString)
-        .accessibilityLabel("\(mark.title), \(TileIcons.host(mark.url))")
+        // Named as the card reads: an untitled bookmark was read out as ", example.com".
+        .accessibilityLabel(mark.title.isEmpty ? TileIcons.host(mark.url) : "\(mark.title), \(TileIcons.host(mark.url))")
     }
 }
 
@@ -854,6 +869,7 @@ private struct TidyUp: View {
     @State private var dead: [Bookmark]?
     @State private var checked = 0
     @State private var checking = false
+    @State private var checker: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.undoManager) private var undo
 
@@ -893,6 +909,8 @@ private struct TidyUp: View {
         }
         .padding(20)
         .frame(width: 460)
+        // Closed mid-check, it stopped: it went on visiting every bookmarked site unseen.
+        .onDisappear { checker?.cancel() }
     }
 
     private var deadTitle: String {
@@ -917,8 +935,9 @@ private struct TidyUp: View {
         checking = true
         checked = 0
         let marks = model.bookmarkStore.items
-        Task {
+        checker = Task {
             let found = await LinkChecker.dead(marks) { checked = $0 }
+            guard !Task.isCancelled else { return }
             dead = found
             checking = false
         }
@@ -1027,7 +1046,7 @@ private struct HistoryList: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .libraryBar {
             LibraryHeader(title: model.search.isEmpty ? "History" : "Search Results",
-                          subtitle: count(model.days.reduce(0) { $0 + $1.entries.count }, "page", "pages"),
+                          subtitle: count(model.days.isEmpty ? 0 : model.historyTotal, "page", "pages"),
                           symbol: model.search.isEmpty ? LibraryModel.Place.history.symbol : "magnifyingglass",
                           color: model.search.isEmpty ? LibraryModel.Place.history.color : .gray) {
                 Picker("Show", selection: $bySite) {
@@ -1110,7 +1129,7 @@ private struct HistoryList: View {
         Button("Add to Favourites") {
             model.changeBookmarks("Add to Favourites", undo: undo) {
                 // Newest first, as listed (a Set has no order: they landed on the Favourites bar every which way).
-                let entries = ids.compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }
+                let entries = listed(ids).compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }
                 for e in entries { model.bookmarkStore.addFavourite(url: e.url, title: e.title) }
             }
         }
@@ -1122,16 +1141,20 @@ private struct HistoryList: View {
         }
     }
 
+    /// Only pages listed now: a selection hidden by a search or a shorter span was deleted, opened,
+    /// copied or added to Favourites unseen.
+    private func listed(_ ids: Set<String>) -> Set<String> {
+        ids.intersection(model.days.flatMap { $0.entries.map(\.id) })
+    }
+
     private func delete(_ ids: Set<String>) {
-        // Only pages listed now (a selection hidden by a search or a shorter span went too).
-        let listed = Set(model.days.flatMap { $0.entries.map(\.id) + $0.sites.flatMap { $0.entries.map(\.id) } })
-        let ids = ids.intersection(listed)
+        let ids = listed(ids)
         model.removeHistory(ids, name: ids.count == 1 ? "Delete Page" : "Delete Pages", undo: undo)
     }
 
     /// Newest first, as listed (a Set has no order: several pages opened in tabs every which way).
     private func urls(_ ids: Set<String>) -> [URL] {
-        ids.compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }.map(\.url)
+        listed(ids).compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }.map(\.url)
     }
 }
 
@@ -1289,7 +1312,8 @@ private struct RecentlyClosedList: View {
         .sheet(item: $preview) { url in PagePreview(url: url) }
     }
 
-    private func tabs(_ ids: Set<String>) -> [RecentlyClosed.Tab] { closed.tabs.filter { ids.contains($0.id) } }
+    /// Only those listed: a tab selected and then hidden by a search was removed unseen, with no Undo.
+    private func tabs(_ ids: Set<String>) -> [RecentlyClosed.Tab] { shownTabs.filter { ids.contains($0.id) } }
 
     /// The closed tabs matching the search, newest first.
     private var shownTabs: [RecentlyClosed.Tab] {

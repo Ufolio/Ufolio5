@@ -208,8 +208,9 @@ final class Updater: ObservableObject {
             guard let found else { state = .upToDate; return }
             let version = found.version
             guard AppVersion.isNewer(version, than: waiting ?? currentVersion) else { state = .upToDate; return }
-            // A version that didn't start and was rolled back is skipped until a newer one is out.
-            if UserDefaults.standard.string(forKey: Rollback.skipKey) == version {
+            // A version that didn't start and was rolled back is skipped until a newer one is out. Not when
+            // this version is too old to use any more: skipping the only update there was locked you out.
+            if UserDefaults.standard.string(forKey: Rollback.skipKey) == version, UpdateGate.shared.state != .blocked {
                 state = .upToDate
                 return
             }
@@ -403,8 +404,8 @@ final class Updater: ObservableObject {
 
             let version = latest.version
             try await FileDownload.fetch(latest.asset, to: zip) { progress in
+                // Called at whole-percent steps only (see FileDownload).
                 Task { @MainActor in
-                    // Whole-percent steps only: every network tick redrew Settings for nothing.
                     if case .downloading(_, let shown) = Updater.shared.state,
                        Int(progress * 100) != Int(shown * 100) {
                         Updater.shared.state = .downloading(version: version, progress: progress)
@@ -474,11 +475,11 @@ final class Updater: ObservableObject {
             try? FileManager.default.removeItem(at: zip)
 
             // A newer one replaces the one that was waiting.
-            if let older = pending { try? FileManager.default.removeItem(at: older.workDir) }
+            if let older = pending { Self.discard(older.workDir) }
             pending = (latest.version, newApp, workDir)
             state = .ready(version: latest.version)
         } catch {
-            try? FileManager.default.removeItem(at: workDir)
+            Self.discard(workDir)
             // A newer version that didn't download leaves the one already waiting ready to install: it showed as
             // "failed", with no Install button, though a good update was there.
             if let pending, FileManager.default.fileExists(atPath: pending.newApp.path) {
@@ -531,7 +532,7 @@ final class Updater: ObservableObject {
         guard let pending, !FileManager.default.fileExists(atPath: pending.newApp.path) else { return false }
         NSLog("Ufolio: the downloaded update \(pending.version) was cleared from the temporary folder; it will be downloaded again")
         self.pending = nil
-        try? FileManager.default.removeItem(at: pending.workDir)
+        Self.discard(pending.workDir)
         state = .idle
         return true
     }
@@ -588,15 +589,17 @@ final class Updater: ObservableObject {
         let source = """
         #!/bin/bash
         PID="$1"; NEW="$2"; TARGET="$3"; BACKUP="$4"; RELAUNCH="$5"; WORK="$6"
-        PREVDIR="$7"; BUNDLEID="$8"; NEWVERSION="$9"; OLDVERSION="${10}"
+        PREVDIR="$7"; BUNDLEID="$8"; NEWVERSION="$9"; OLDVERSION="${10}"; RUNNING="${11}"
         PREV="$PREVDIR/Ufolio Browser.app"
+        # Not installing after all: Restart to Update still reopens the version you had (it quit and never came back).
+        reopen() { [ "$RELAUNCH" = "1" ] || return 0; if [ -e "$TARGET" ]; then open "$TARGET"; else open "$RUNNING"; fi; }
         exec >> "$HOME/Library/Logs/Ufolio Browser Update.log" 2>&1
         echo "$(date): installing $NEW over $TARGET"
         for i in $(seq 1 300); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
         # Never swap the app while it's still running (quitting was cancelled): try another time.
         if kill -0 "$PID" 2>/dev/null; then echo "Ufolio is still open; not installing now"; rm -rf "$WORK"; exit 0; fi
         # A damaged copy (unpacked short, or changed since) is never put in place of a working one.
-        if ! codesign --verify --deep --strict "$NEW" 2>/dev/null; then echo "the new copy failed its signature check; not installing"; rm -rf "$WORK"; exit 0; fi
+        if ! codesign --verify --deep --strict "$NEW" 2>/dev/null; then echo "the new copy failed its signature check; not installing"; rm -rf "$WORK"; reopen; exit 0; fi
         if [ ! -e "$TARGET" ]; then
           # Installing fresh (from the kept previous version, into Applications): nothing to replace.
           mv "$NEW" "$TARGET" || echo "couldn't put $NEW at $TARGET"
@@ -609,6 +612,8 @@ final class Updater: ObservableObject {
         xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null
         rm -rf "$WORK"
         [ "$RELAUNCH" = "1" ] || exit 0
+        # Couldn't be put in place (installing fresh into Applications): reopen the version you had.
+        [ -e "$TARGET" ] || { open "$RUNNING"; exit 0; }
         # Reopened straight away: watch that the new version actually starts.
         running() {
           ps -axo comm= | { while IFS= read -r EXE; do
@@ -646,7 +651,7 @@ final class Updater: ObservableObject {
             process.arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier),
                                  pending.newApp.path, target, backup, relaunch ? "1" : "0", pending.workDir.path,
                                  Rollback.folder.path, Bundle.main.bundleIdentifier ?? "com.danxharvard.hushbrowser",
-                                 pending.version, currentVersion]
+                                 pending.version, currentVersion, currentBundle.path]
             try process.run()
         } catch {
             NSLog("Ufolio: couldn't start the update: \(error)")
@@ -654,6 +659,12 @@ final class Updater: ObservableObject {
     }
 
     // MARK: Helpers
+
+    /// Deletes a download's folder in the background: a whole unpacked copy of Ufolio took long enough
+    /// to delete that the window stalled.
+    private static func discard(_ folder: URL) {
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
+    }
 
 
 
@@ -672,6 +683,8 @@ private final class FileDownload: NSObject, URLSessionDownloadDelegate {
     private let onProgress: (Double) -> Void
     private var continuation: CheckedContinuation<Void, Error>?
     private var failure: Error?
+    /// The last whole percent reported.
+    private var step = -1
 
     private init(destination: URL, onProgress: @escaping (Double) -> Void) {
         self.destination = destination
@@ -690,9 +703,13 @@ private final class FileDownload: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        if totalBytesExpectedToWrite > 0 {
-            onProgress(min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
-        }
+        // Whole-percent steps only, decided here: every network tick went to the main thread to
+        // be dropped there, thousands of times a download.
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let progress = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+        guard Int(progress * 100) != step else { return }
+        step = Int(progress * 100)
+        onProgress(progress)
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {

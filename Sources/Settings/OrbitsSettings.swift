@@ -115,6 +115,8 @@ private struct OrbitEditor: View {
     let save: (Orbit) -> Void
     @State private var orbit: Orbit
     @State private var emoji: String
+    /// The symbol to go back to when the emoji is cleared.
+    @State private var lastSymbol: String
     @Environment(\.dismiss) private var dismiss
 
     init(title: String, orbit: Orbit, save: @escaping (Orbit) -> Void) {
@@ -122,6 +124,7 @@ private struct OrbitEditor: View {
         self.save = save
         _orbit = State(initialValue: orbit)
         _emoji = State(initialValue: orbit.iconIsEmoji ? orbit.icon : "")
+        _lastSymbol = State(initialValue: orbit.iconIsEmoji ? (Orbit.symbols.first ?? orbit.icon) : orbit.icon)
     }
 
     var body: some View {
@@ -153,13 +156,18 @@ private struct OrbitEditor: View {
                 }
                 HStack(spacing: 8) {
                     Text("Or an emoji").foregroundStyle(.secondary)
-                    TextField("", text: $emoji, prompt: Text("🚀"))
+                    // Named for VoiceOver, which read it as an unlabelled text field.
+                    TextField("Emoji", text: $emoji, prompt: Text("🚀"))
+                        .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 56)
                         .onChange(of: emoji) { _, new in
+                            // Cleared: back to the symbol (the emoji stayed the icon though the field was empty).
+                            if new.isEmpty, orbit.iconIsEmoji { orbit.icon = lastSymbol; return }
                             // Keep only the last emoji typed (the picker may add one after another).
                             guard let last = new.last.map(String.init), Orbit.isEmoji(last) else { if new.isEmpty == false { emoji = "" }; return }
                             if emoji != last { emoji = last }
+                            if !orbit.iconIsEmoji { lastSymbol = orbit.icon }
                             orbit.icon = last
                         }
                     Button("Emoji & Symbols") { NSApp.orderFrontCharacterPalette(nil) }

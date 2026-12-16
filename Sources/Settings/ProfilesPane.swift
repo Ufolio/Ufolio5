@@ -4,8 +4,9 @@ import SwiftUI
 /// with its own name, icon and colour, and its own history, Favourites, cookies and website data.
 struct ProfilesPane: View {
     @AppStorage(Prefs.profilesEnabled) private var enabled = false
-    /// Read again after each change (profiles live in UserDefaults, not an observable store).
-    @State private var profiles = Profiles.all()
+    /// Read again after each change (profiles live in UserDefaults, not an observable store), and
+    /// when the pane appears rather than each time Settings redraws it.
+    @State private var profiles: [Profile] = []
     @State private var editing: Profile?
     @State private var adding = false
     @State private var deleting: Profile?
@@ -51,6 +52,7 @@ struct ProfilesPane: View {
                 }
             }
         }
+        .onAppear { profiles = Profiles.all() }
         .sheet(item: $editing) { profile in
             ProfileEditor(title: "Edit Profile", profile: profile) { changed in
                 Profiles.update(changed)
