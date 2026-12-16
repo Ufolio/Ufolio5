@@ -1810,5 +1810,7 @@ extension BrowserWindowController {
         guard window?.isVisible == true else { return }
         if shieldPopover.contentViewController == nil { prepareForceField() }
         prepareSyncPanel()
+        // Downloads too: its first click used to build the whole list before the pop-up could open.
+        if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList(data: websiteData)) }
     }
 }
