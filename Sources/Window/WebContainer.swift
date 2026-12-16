@@ -160,13 +160,36 @@ final class WebContainer: NSView {
     }
 
     /// The divider dragged to `x` (in this view): the sides follow live; the ratio is kept on letting go.
+    /// While it's dragged the pages are told a live resize is under way, as when the window is resized: WebKit then
+    /// keeps its heavy relayout for the end rather than doing it for every step. The sides are laid out once a frame
+    /// (AppKit gathers the steps), not once per mouse event: a trackpad sends twice as many as the screen shows, and
+    /// each laid both pages out again, so the drag stuttered on busy pages.
     private func dragDivider(to x: CGFloat, done: Bool) {
         let room = frameView.bounds.width - Self.dividerWidth
         guard room > 0 else { return }
+        if !dividerResizing {
+            dividerResizing = true
+            for side in sides { side.webView?.viewWillStartLiveResize() }
+        }
         let left = frameView.convert(NSPoint(x: x, y: 0), from: self).x - Self.dividerWidth / 2
         splitRatio = SplitLayout.clamped(Double(left / room))
-        layoutSubtreeIfNeeded()
-        if done { onRatioChanged(splitRatio) }
+        if done {
+            layoutSubtreeIfNeeded()
+            dividerResizing = false
+            for side in sides { side.webView?.viewDidEndLiveResize() }
+            onRatioChanged(splitRatio)
+        }
+    }
+    private var dividerResizing = false
+
+    /// Split View opening, closing or its sides swapping: a quick cross-fade rather than a jump (still with Reduce Motion).
+    private func crossFade() {
+        guard !Motion.reduced, window != nil, let layer = frameView.layer else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.18
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(fade, forKey: "splitChange")
     }
 
     /// A double-click on the divider: both sides the same width again, easing there.
@@ -250,6 +273,8 @@ final class WebContainer: NSView {
     func show(_ id: TabID?, split: SplitPair? = nil) {
         let split = split.flatMap { $0.contains(id) ? $0 : nil }
         let changed = (split == nil) != (self.split == nil)
+        let swapped = split != nil && self.split != nil && split?.left == self.split?.right && split?.right == self.split?.left
+        if changed || swapped { crossFade() }
         self.split = split
         activeID = id
         let ids: [TabID?] = split.map { [$0.left, $0.right] } ?? [id, nil]
