@@ -57,14 +57,6 @@ struct CrumbVacuum: View {
         .offset(y: side * 0.04)
     }
 
-    /// The beam full on while it hoovers, easing down to a soft glow at rest.
-    private static func beam(_ elapsed: TimeInterval) -> Double {
-        let end = lead + cycle * loops
-        guard elapsed > end else { return 1 }
-        let k = min(1, (elapsed - end) / dim)
-        return 1 - 0.65 * (k * k * (3 - 2 * k))
-    }
-
     // MARK: The crumbs
 
     private struct Crumb {
@@ -89,6 +81,8 @@ struct CrumbVacuum: View {
     private static let chip = Color(red: 0.32, green: 0.19, blue: 0.11)
     /// The foot of the beam, where crumbs lie, and its top, where they vanish into the saucer.
     private static let ground: CGFloat = 31, mouth: CGFloat = 14.5
+    /// The trip's timing, should it move again: a beat for the card, then two trips of 1.7 s.
+    private static let lead: TimeInterval = 0.35, cycle: TimeInterval = 1.7, loops = 2.0
 
     private static func drawCrumbs(_ ctx: GraphicsContext, elapsed: TimeInterval, still: Bool) {
         for (i, crumb) in crumbs.enumerated() {
