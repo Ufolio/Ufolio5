@@ -4,7 +4,7 @@ import AppKit
 /// the site and Ufolio's version, for you to add to and send yourself. Only the site's scheme and
 /// host go in it, never the page's path or query (those can hold names, searches or tokens).
 enum BrokenSiteReport {
-    static let newIssue = "https://github.com/Ufolio/Ufolio2/issues/new"
+    static let newIssue = "https://github.com/Ufolio/Ufolio5/issues/new"
 
     /// "https://example.com", or "https://example.com:8443": the page's address without the rest.
     static func origin(of page: URL) -> String? {

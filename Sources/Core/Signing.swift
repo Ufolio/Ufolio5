@@ -3,7 +3,7 @@ import Foundation
 
 /// Ufolio's own signature check (Ed25519), shared by updates, rules packs and PushQuick.
 enum Signing {
-    static let repo = "Ufolio/Ufolio2"
+    static let repo = "Ufolio/Ufolio5"
     static let publicKey = "I3yEyRvDeqKYFl1rl5LNZNTU5GOsJPi2JaOa3YKfM1g="
 
     static func isSigned(_ data: Data, signature: Data) -> Bool {

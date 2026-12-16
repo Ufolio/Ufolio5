@@ -205,7 +205,7 @@ func render(scale: CGFloat) -> NSBitmapImageRep {
     text("Ufolio", size: 30, weight: .bold, color: rgb(0.97, 0.97, 1), y: 46, kern: 0.2, glow: rgb(0.55, 0.45, 1, 0.6))
     text("The coolest web browser you’ll own.", size: 14.5, weight: .medium, color: rgb(0.80, 0.81, 0.93), y: 79)
     text("Drag Ufolio into the Applications folder to install.", size: 13, weight: .regular, color: rgb(0.70, 0.72, 0.86), y: 352)
-    text("github.com/Ufolio/Ufolio2", size: 10.5, weight: .medium, color: rgb(0.5, 0.52, 0.66), y: height - 22, kern: 0.3)
+    text("github.com/Ufolio/Ufolio5", size: 10.5, weight: .medium, color: rgb(0.5, 0.52, 0.66), y: height - 22, kern: 0.3)
 
     NSGraphicsContext.restoreGraphicsState()
     return rep
