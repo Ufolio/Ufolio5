@@ -187,6 +187,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     /// then couldn't be saved from a Stealth window.)
     private var generatedPasswords: [String] = []
     private var quietUntil = Date.distantPast
+    /// The box you were in when you chose to unlock The Vault, to offer its suggestions once it's open.
+    private var pendingOffer: (kind: String, rect: [Double], host: String, webView: WKWebView?)?
 
     /// At launch: the Contacts permission is worked out in the background (it takes macOS a
     /// moment), the vault is read ahead of the first sign-in form, and look-alike warnings learn
@@ -194,7 +196,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     static func launch() {
         MyCard.refreshStatus()
         Lookalike.extraSites = { Vault.loadedHosts() }
-        DispatchQueue.global(qos: .utility).async { _ = Vault.read() }
+        _ = TheVault.shared   // starts watching for sleep, the screen locking and 15 minutes away
+        DispatchQueue.global(qos: .utility).async { if !Vault.isLocked { _ = Vault.read() } }
     }
 
     /// Connects a tab's web view (each new one, and each woken from sleep).
@@ -243,6 +246,18 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             let username = String((body["username"] as? String ?? "").prefix(256))
             Self.note("submit for \(host), offering to save")
             offerToSave(username: username, password: password, host: host, in: webView)
+        case "card":
+            // A card you typed into a checkout and sent: offered to The Vault (never from a Private window).
+            guard Prefs.bool(Prefs.autofillCards), Vault.isSetUp, !page.isPrivate,
+                  let raw = body["card"] as? [String: Any], let card = Self.card(from: raw) else { return }
+            offerToKeep(card: card, in: webView)
+        case "details":
+            guard Prefs.bool(Prefs.autofillContact), Vault.isSetUp, !page.isPrivate,
+                  let raw = body["fields"] as? [String: Any] else { return }
+            var fields: [String: String] = [:]
+            for (key, value) in raw.prefix(30) { if let v = value as? String, !v.isEmpty { fields[String(key.prefix(40))] = String(v.prefix(200)) } }
+            guard !fields.isEmpty else { return }
+            offerToKeep(details: fields, in: webView)
         default:
             break
         }
@@ -263,7 +278,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     /// prompt), and not when you've chosen to be asked before filling: then clicking into the
     /// box offers it.
     private func autoFillCheck(host: String, in webView: WKWebView) {
-        guard Prefs.bool(Prefs.autofillPasswords), UserAuth.FillLock.current == .never else { return }
+        guard Prefs.bool(Prefs.autofillPasswords), Self.fillsByItself else { return }
         AutofillWork.run({ Vault.read().logins.contains { $0.host == host } }) { [weak self, weak webView] saved in
             guard saved, let self, let webView, self.stillOn(host, webView) else { return }
             webView.evaluateJavaScript("window.__hushWatchSignIn && window.__hushWatchSignIn()", in: nil, in: .defaultClient) { result in
@@ -273,12 +288,28 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     }
 
     private func autoFill(step: String, host: String, in webView: WKWebView) {
-        guard Prefs.bool(Prefs.autofillPasswords), UserAuth.FillLock.current == .never else { return }
+        guard Prefs.bool(Prefs.autofillPasswords), Self.fillsByItself else { return }
         AutofillWork.run({ Vault.read().logins.filter { $0.host == host }.max { $0.modified < $1.modified } }) { [weak self, weak webView] login in
             guard let login, let self, let webView else { return }
             var data: [String: String] = ["auto": "1", "username": login.account]
             if step == "password" { data["password"] = login.password }
             self.send(kind: "login", data: data, host: host, to: webView)
+        }
+    }
+
+    /// Whether a saved password may fill in by itself: with The Vault, only while it's unlocked;
+    /// before it, as Settings › Passwords says.
+    private static var fillsByItself: Bool {
+        Vault.isSetUp ? !Vault.isLocked : UserAuth.FillLock.current == .never
+    }
+
+    /// Asks before filling: with The Vault, unlocking it is the asking (it opens to ask if it's locked);
+    /// before it, Touch ID as Settings › Passwords says.
+    private func whenAllowed(_ reason: String, _ go: @escaping @MainActor () -> Void) {
+        if Vault.isSetUp {
+            TheVault.shared.whenOpen(go)
+        } else {
+            UserAuth.confirm(reason, for: .fill) { ok in if ok { MainActor.assumeIsolated { go() } } }
         }
     }
 
@@ -289,6 +320,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         case login(SavedLogin)
         case card(CardVault.Summary)
         case contact(String?)
+        case identity(UUID, String)
+        case unlock
+
 
         var id: String {
             switch self {
@@ -296,6 +330,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             case .login(let l): return "l" + l.id
             case .card(let c): return "c" + c.id.uuidString
             case .contact: return "me"
+            case .identity(let id, _): return "i" + id.uuidString
+            case .unlock: return "unlock"
             }
         }
     }
@@ -308,6 +344,15 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 guard let self, let webView, !found.isEmpty else { return }
                 self.show(found, at: rect, host: host, in: webView)
             }
+        }
+        // The Vault is locked: one row, to open it; once it is, the suggestions come up here again.
+        if Vault.isLocked, ["login", "card", "contact"].contains(kind) {
+            let wanted = (kind == "login" && Prefs.bool(Prefs.autofillPasswords)) || (kind == "card" && Prefs.bool(Prefs.autofillCards))
+                || (kind == "contact" && Prefs.bool(Prefs.autofillContact))
+            guard wanted else { return }
+            pendingOffer = (kind, rect, host, webView)
+            show([.unlock], at: rect, host: host, in: webView)
+            return
         }
         switch kind {
         case "login":
@@ -324,9 +369,13 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             // you were typing in).
             guard Prefs.bool(Prefs.autofillContact) else { return }
             lookUp {
+                // Your addresses and details in The Vault first, then your contact card.
+                let kept = VaultItems.identities().prefix(5).map { item in
+                    Option.identity(item.id, item.title.isEmpty ? (item.value(for: "name") ?? "Address") : item.title)
+                }
                 let status = MyCard.status
-                guard status != .denied, status != .restricted else { return [] }
-                return [.contact(status == .authorized ? MyCard.displayName : nil)]
+                guard status != .denied, status != .restricted else { return Array(kept) }
+                return Array(kept) + [.contact(status == .authorized ? MyCard.displayName : nil)]
             }
         default:
             return
@@ -368,6 +417,12 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                     return AutofillMenu.Row(id: option.id, symbol: "person.crop.circle.fill",
                                             title: name.map { "Fill with \($0)" } ?? "Fill with My Card…",
                                             subtitle: "From your contact card")
+                case .identity(_, let name):
+                    return AutofillMenu.Row(id: option.id, symbol: "person.text.rectangle.fill", title: "Fill with \(name)",
+                                            subtitle: "From The Vault")
+                case .unlock:
+                    return AutofillMenu.Row(id: option.id, symbol: "lock.fill", title: "Unlock The Vault…",
+                                            subtitle: "To fill in what you keep there")
                 }
             },
             onPick: { [weak self, weak webView] id in
@@ -379,7 +434,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             },
             onManage: { [weak self] in
                 self?.popover?.close()
-                SettingsWindow.show(.passwords)
+                if Vault.isSetUp { VaultWindow.show() } else { SettingsWindow.show(.passwords) }
             }))
         popover = pop
         pop.show(relativeTo: anchor, of: webView, preferredEdge: webView.isFlipped ? .maxY : .minY)
@@ -394,16 +449,14 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             if generatedPasswords.count > 20 { generatedPasswords.removeFirst() }
             send(kind: "newpassword", data: ["password": password], host: host, to: webView)
         case .login(let login):
-            UserAuth.confirm("fill your password for \(host)", for: .fill) { [weak self, weak webView] ok in
-                guard ok else { return }
+            whenAllowed("fill your password for \(host)") { [weak self, weak webView] in
                 AutofillWork.run({ PasswordVault.password(for: login) }) { password in
                     guard let password, let self, let webView else { return }
                     self.send(kind: "login", data: ["username": login.account, "password": password], host: host, to: webView)
                 }
             }
         case .card(let summary):
-            UserAuth.confirm("fill your card details", for: .fill) { [weak self, weak webView] ok in
-                guard ok else { return }
+            whenAllowed("fill your card details") { [weak self, weak webView] in
                 // Read in the background, like passwords: an older card still in the keychain is
                 // slow to read (or asks for your Mac password), and that froze the window.
                 AutofillWork.run({ CardVault.card(summary.id) }) { card in
@@ -425,6 +478,23 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 }
             }
             if MyCard.status == .authorized { go() } else { MyCard.requestAccess { if $0 { go() } } }
+        case .identity(let id, _):
+            whenAllowed("fill your details") { [weak self, weak webView] in
+                AutofillWork.run({ VaultItems.all().first { $0.id == id }?.formFields }) { fields in
+                    guard let fields, !fields.isEmpty, let self, let webView else { return }
+                    self.send(kind: "contact", data: fields, host: host, to: webView)
+                }
+            }
+        case .unlock:
+            // Unlocked, the suggestions for the box you were in come up again.
+            TheVault.shared.whenOpen { [weak self] in
+                guard let self, let pending = self.pendingOffer, let webView = pending.webView else { return }
+                self.pendingOffer = nil
+                webView.window?.makeKeyAndOrderFront(nil)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    self.offer(kind: pending.kind, rect: pending.rect, host: pending.host, in: webView)
+                }
+            }
         }
     }
 
@@ -448,6 +518,11 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         if let last = lastSaveOffer, last.key == key, Date().timeIntervalSince(last.date) < 60 { return }
         lastSaveOffer = (key, Date())
 
+        // The Vault is locked: what's saved can't be compared, so it's offered, and checked once it's open.
+        if Vault.isLocked {
+            showSaveOffer(existing: nil, username: username, password: password, host: host, in: webView)
+            return
+        }
         // Only Ufolio's own vault is checked (in the background): comparing with an older keychain
         // copy would make macOS ask for your Mac password in the middle of signing in.
         AutofillWork.run({ () -> (existing: SavedLogin?, unchanged: Bool) in
@@ -473,8 +548,11 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         alert.symbol = "key.fill"
         alert.subtitle = host
         alert.messageText = existing == nil ? "Save this password?" : "Update your saved password?"
+        if Vault.isSetUp, existing == nil { alert.messageText = "Save this password in The Vault?" }
         alert.informativeText = existing == nil
-            ? "Ufolio can keep the password\(who) on \(host) encrypted on this Mac and fill it in for you next time. It’s only ever filled in on this site."
+            ? (Vault.isSetUp
+               ? "The Vault can keep the password\(who) on \(host) and fill it in for you next time, only ever on this site.\(Vault.isLocked ? " You’ll unlock The Vault to save it." : "")"
+               : "Ufolio can keep the password\(who) on \(host) encrypted on this Mac and fill it in for you next time. It’s only ever filled in on this site.")
             : "The password\(who) on \(host) has changed. Update your saved password?"
         alert.addButton(withTitle: existing == nil ? "Save Password" : "Update Password")
         alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
@@ -484,15 +562,108 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             MainActor.assumeIsolated {
                 switch response {
                 case .alertFirstButtonReturn:
-                    AutofillWork.run({ PasswordVault.save(host: host, account: username, password: password) }) { saved in
-                        if !saved { NSLog("Ufolio: a password for \(host) couldn't be saved") }
+                    let save = {
+                        AutofillWork.run({ PasswordVault.save(host: host, account: username, password: password) }) { saved in
+                            if saved { TheVault.shared.changed() } else { NSLog("Ufolio: a password for \(host) couldn't be saved") }
+                        }
                     }
+                    if Vault.isSetUp { TheVault.shared.whenOpen(save) } else { save() }
                 case .alertThirdButtonReturn:
                     PasswordVault.neverSave = PasswordVault.neverSave + [host]
                 default:
                     break
                 }
             }
+        }
+    }
+}
+
+// MARK: - Keeping cards and details
+
+extension AutofillCenter {
+    /// A card as the page sent it, made whole: digits passing the check, a month and a year.
+    static func card(from raw: [String: Any]) -> SavedCard? {
+        let digits = (raw["number"] as? String ?? "").filter { $0.isASCII && $0.isNumber }
+        guard SavedCard.isValidNumber(digits) else { return nil }
+        var month = Int((raw["month"] as? String ?? "").filter(\.isNumber)) ?? 0
+        var year = Int((raw["year"] as? String ?? "").filter(\.isNumber)) ?? 0
+        if let exp = raw["exp"] as? String {
+            let parts = exp.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+            if parts.count >= 2 { month = parts[0]; year = parts[1] }
+            else if let only = parts.first, String(only).count == 4 { month = only / 100; year = only % 100 }
+        }
+        if year > 0, year < 100 { year += 2000 }
+        guard (1...12).contains(month), (2000...2100).contains(year) else { return nil }
+        let name = String((raw["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+        return SavedCard(name: name, number: digits, expMonth: month, expYear: year)
+    }
+
+    /// Offers to keep a card you've just used, unless it's in The Vault already.
+    func offerToKeep(card: SavedCard, in webView: WKWebView) {
+        let ask = { [weak self, weak webView] in
+            guard let self, let webView else { return }
+            self.askToKeep(title: "Save this card in The Vault?",
+                           text: "\(card.label), expiring \(card.expiry). The Vault can fill it in for you at checkouts.\(Vault.isLocked ? " You’ll unlock The Vault to save it." : "")",
+                           symbol: "creditcard.fill", in: webView) {
+                TheVault.shared.whenOpen {
+                    AutofillWork.run({ () -> Bool in
+                        if Vault.read().cards.contains(where: { $0.digits == card.digits && $0.expMonth == card.expMonth && $0.expYear == card.expYear }) { return true }
+                        return CardVault.save(card)
+                    }) { ok in if ok { TheVault.shared.changed() } }
+                }
+            }
+        }
+        guard !Vault.isLocked else { ask(); return }
+        AutofillWork.run({ Vault.read().cards.contains { $0.digits == card.digits && $0.expMonth == card.expMonth && $0.expYear == card.expYear } }) { known in
+            if !known { ask() }
+        }
+    }
+
+    /// Offers to keep an address and details you've just typed into a form, unless they're kept already.
+    func offerToKeep(details: [String: String], in webView: WKWebView) {
+        var item = VaultItem(kind: .identity)
+        for i in item.fields.indices { if let key = item.fields[i].key, let value = details[key] { item.fields[i].value = value } }
+        if item.value(for: "name") == nil, let given = details["given-name"] {
+            let full = [given, details["family-name"]].compactMap { $0 }.joined(separator: " ")
+            if let i = item.fields.firstIndex(where: { $0.key == "name" }) { item.fields[i].value = full }
+        }
+        if item.value(for: "address-line1") == nil, let street = details["street-address"],
+           let i = item.fields.firstIndex(where: { $0.key == "address-line1" }) { item.fields[i].value = street }
+        item.title = item.value(for: "name") ?? "Address"
+        let summary = [item.value(for: "address-line1"), item.value(for: "postal-code")].compactMap { $0 }.joined(separator: ", ")
+        let same: @Sendable ([VaultItem]) -> Bool = { kept in
+            kept.contains { k in
+                ["name", "address-line1", "postal-code", "email"].allSatisfy { key in
+                    (k.value(for: key) ?? "").lowercased() == (item.value(for: key) ?? "").lowercased()
+                }
+            }
+        }
+        let ask = { [weak self, weak webView] in
+            guard let self, let webView else { return }
+            self.askToKeep(title: "Save these details in The Vault?",
+                           text: "\(item.title)\(summary.isEmpty ? "" : ", " + summary). The Vault can fill them into forms for you.\(Vault.isLocked ? " You’ll unlock The Vault to save them." : "")",
+                           symbol: "person.text.rectangle.fill", in: webView) {
+                TheVault.shared.whenOpen {
+                    AutofillWork.run({ same(VaultItems.identities()) ? true : VaultItems.save(item) }) { ok in if ok { TheVault.shared.changed() } }
+                }
+            }
+        }
+        guard !Vault.isLocked else { ask(); return }
+        AutofillWork.run({ same(VaultItems.identities()) }) { known in if !known { ask() } }
+    }
+
+    private func askToKeep(title: String, text: String, symbol: String, in webView: WKWebView, save: @escaping @MainActor () -> Void) {
+        guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil, !UfolioAlert.isShowing(over: window) else { return }
+        let alert = UfolioAlert()
+        alert.symbol = symbol
+        alert.subtitle = webView.url?.host
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
+        if let icon = Favicons.shared.icon(for: webView.url) { alert.icon = icon }
+        alert.beginSheetModal(for: window) { response in
+            MainActor.assumeIsolated { if response == .alertFirstButtonReturn { save() } }
         }
     }
 }
@@ -519,7 +690,7 @@ private struct AutofillMenu: View {
             }
             Divider().padding(.vertical, 4)
             Button(action: onManage) {
-                Text("Passwords Settings…")
+                Text(Vault.isSetUp ? "Open The Vault…" : "Passwords Settings…")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)

@@ -33,6 +33,8 @@ struct PasswordsPane: View {
     @State private var contactStatus: CNAuthorizationStatus?
     @State private var myName: String?
     @State private var problem: String?
+    /// The Vault set up: passwords and cards live there, behind its own door, not in this pane.
+    @State private var vaultSetUp = Vault.isSetUp
 
     private var filtered: [SavedLogin] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()   // a stray space found nothing
@@ -41,6 +43,28 @@ struct PasswordsPane: View {
 
     var body: some View {
         SettingsPage(pane: .passwords) {
+            Section {
+                LabeledContent {
+                    Button(vaultSetUp ? "Open The Vault…" : "Set Up The Vault…") { VaultWindow.show() }
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("The Vault")
+                            Text(vaultSetUp
+                                 ? "Your passwords, cards, bank details, PINs and notes, locked behind your code and password."
+                                 : "Keep your passwords, cards, bank details, PINs and notes behind a code and password of your own. Your saved passwords and cards move in.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "lock.shield.fill").foregroundStyle(.green)
+                    }
+                }
+            } footer: {
+                if vaultSetUp {
+                    Text(VaultCrypto.summary).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                }
+            }
+
             Section {
                 SettingToggle(title: "Usernames and passwords",
                               detail: "Offers to save passwords when you sign in, and fills them in next time.",
@@ -73,6 +97,7 @@ struct PasswordsPane: View {
                     .foregroundStyle(.secondary)
             }
 
+            if !vaultSetUp {
             Section {
                 Picker("Ask for Touch ID or your Mac password before filling", selection: $fillLock) {
                     ForEach(UserAuth.FillLock.allCases) { Text($0.label).tag($0.rawValue) }
@@ -112,6 +137,7 @@ struct PasswordsPane: View {
             } header: {
                 Text("Credit cards")
             }
+            }
 
             if !neverSave.isEmpty {
                 Section("Never save passwords for") {
@@ -131,7 +157,11 @@ struct PasswordsPane: View {
             }
         }
         .animation(Motion.smooth, value: unlocked)
-        .onAppear(perform: load)
+        .onAppear { vaultSetUp = Vault.isSetUp; load() }
+        .onChange(of: TheVault.shared.revision) { _, _ in
+            let now = Vault.isSetUp
+            if now != vaultSetUp { withAnimation(Motion.smooth) { vaultSetUp = now }; lock() }
+        }
         .onDisappear(perform: lock)
         // The pane outlives its closed window, so closing Settings locks too.
         .onChange(of: SettingsWindow.model.isOpen) { _, open in if !open { lock() } }
@@ -279,7 +309,7 @@ struct PasswordsPane: View {
 
     private func load() {
         neverSave = PasswordVault.neverSave
-        reloadCards()
+        if !Vault.isSetUp { reloadCards() }
         // Asked in the background: checking the Contacts permission takes macOS about 0.2 s, and
         // this pane used to freeze for that long every time it opened.
         AutofillWork.run({ () -> (CNAuthorizationStatus, String?) in

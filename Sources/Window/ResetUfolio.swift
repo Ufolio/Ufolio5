@@ -15,11 +15,13 @@ enum ResetUfolio {
         alert.messageText = "Reset Ufolio?"
         alert.informativeText = "Ufolio goes back to how it was when you first opened it, then reopens. This removes:\n\n"
             + ResetPlan.summary(includingPasswords: false)
-            + "\n\nSaved passwords and cards are kept unless you choose to delete them too."
+            + (Vault.isSetUp ? "\n\nThe Vault and everything in it is kept unless you choose to erase it too."
+                             : "\n\nSaved passwords and cards are kept unless you choose to delete them too.")
+        let also = Vault.isSetUp ? "Also erase The Vault and everything in it" : "Also delete saved passwords and cards"
         alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "Also delete saved passwords and cards"
+        alert.suppressionButton?.title = also
         alert.suppressionButton?.state = .off
-        alert.suppressionButton?.setAccessibilityLabel("Also delete saved passwords and cards")
+        alert.suppressionButton?.setAccessibilityLabel(also)
         alert.addButton(withTitle: "Continue…")
         alert.addButton(withTitle: "Cancel")
         alert.buttons.first?.hasDestructiveAction = true
@@ -37,9 +39,10 @@ enum ResetUfolio {
         alert.symbol = "exclamationmark.triangle.fill"
         alert.alertStyle = .critical
         alert.messageText = "Are you sure? This can’t be undone."
+        let kept = Vault.isSetUp ? "The Vault and everything in it" : "your saved passwords and cards"
         alert.informativeText = passwords
-            ? "Everything listed, and your saved passwords and cards, will be deleted. Ufolio then reopens."
-            : "Everything listed will be deleted. Your saved passwords and cards are kept. Ufolio then reopens."
+            ? "Everything listed, and \(kept), will be deleted. Ufolio then reopens."
+            : "Everything listed will be deleted. \(kept.prefix(1).uppercased() + kept.dropFirst()) \(Vault.isSetUp ? "is" : "are") kept. Ufolio then reopens."
         alert.addButton(withTitle: "Reset Ufolio")
         alert.addButton(withTitle: "Cancel")
         alert.buttons.first?.hasDestructiveAction = true
@@ -80,6 +83,11 @@ enum ResetUfolio {
     /// Saved passwords and cards: emptied inside Ufolio's own vault. Its older items still in the
     /// keychain (read by name only, never changed) are hidden, so they don't come back.
     private static func emptyVault() {
+        // The Vault: everything in it goes, its door too (set it up again afterwards).
+        if Vault.isSetUp {
+            TheVault.shared.eraseEverything()
+            return
+        }
         let oldLogins = Vault.keychainLogins().map(\.id)
         let oldCards = Vault.keychainCards().map { "card\u{0}" + $0.id.uuidString }
         Vault.update { contents in
