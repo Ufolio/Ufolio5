@@ -1,0 +1,442 @@
+import AppKit
+import SwiftUI
+
+/// What's in The Vault, behind the door: a sidebar of kinds, a list, and the one you picked.
+struct VaultInterior: View {
+    private var vault: TheVault { TheVault.shared }
+    @State private var model = VaultContents()
+    @State private var category: VaultCategory = .all
+    @State private var search = ""
+    @State private var selection: VaultEntry.ID?
+    @State private var editing: VaultEditTarget?
+    @State private var changingCodes = false
+    @State private var newRecoveryKey: String?
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: 210)
+                .background(Color(white: 0.085))
+            Divider().overlay(Color.white.opacity(0.06))
+            list
+                .frame(width: 270)
+                .background(Color(white: 0.06))
+            Divider().overlay(Color.white.opacity(0.06))
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(white: 0.045))
+        }
+        .environment(\.colorScheme, .dark)
+        .onAppear { model.load() }
+        .onChange(of: vault.revision) { _, _ in model.load() }
+        .onChange(of: category) { _, _ in if !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
+        .onChange(of: model.entries) { _, _ in if selection == nil || !model.entries.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
+        .sheet(item: $editing) { target in
+            VaultEditor(target: target) { saved in
+                editing = nil
+                if let saved { selection = saved; vault.changed() }
+            }
+        }
+        .sheet(isPresented: $changingCodes) { ChangeCodesSheet { changingCodes = false } }
+        .sheet(item: Binding(get: { newRecoveryKey.map(IdentifiedString.init) }, set: { newRecoveryKey = $0?.value })) { key in
+            NewRecoveryKeySheet(key: key.value) { newRecoveryKey = nil }
+        }
+        .background {
+            // ⌘F to search, ⌘N for a new password, ⌘L to lock.
+            Group {
+                Button("Search") { searchFocused = true }.keyboardShortcut("f")
+                Button("New Password") { editing = .newLogin }.keyboardShortcut("n")
+                Button("Lock") { vault.lock() }.keyboardShortcut("l")
+            }
+            .opacity(0).accessibilityHidden(true)
+        }
+    }
+
+    private var shown: [VaultEntry] {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        return model.entries.filter { category.includes($0) && $0.matches(q) }
+    }
+
+    // MARK: Sidebar
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Image(systemName: "lock.shield.fill").foregroundStyle(VaultLight.open.color)
+                Text("The Vault").font(.system(size: 15, weight: .bold))
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 44)
+            .padding(.bottom, 12)
+            ForEach(VaultCategory.allCases) { kind in
+                let count = model.entries.filter { kind.includes($0) }.count
+                Button { category = kind } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: kind.symbol)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(category == kind ? .black : kind.tint)
+                            .frame(width: 18)
+                        Text(kind.title).font(.system(size: 13))
+                        Spacer()
+                        if count > 0 {
+                            Text("\(count)").font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .foregroundStyle(category == kind ? .black.opacity(0.6) : .white.opacity(0.4))
+                        }
+                    }
+                    .foregroundStyle(category == kind ? .black : .white.opacity(0.88))
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(category == kind ? VaultLight.open.color : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+                .accessibilityLabel("\(kind.title), \(count)")
+                .accessibilityAddTraits(category == kind ? .isSelected : [])
+            }
+            Spacer()
+            Divider().overlay(Color.white.opacity(0.06))
+            HStack {
+                Menu {
+                    Button("Change Code and Password…") { changingCodes = true }
+                    Button("Make a New Recovery Key…") {
+                        AutofillWork.run({ Vault.newRecoveryKey() }) { key in newRecoveryKey = key }
+                    }
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Codes and Recovery Key")
+                Spacer()
+                Button { vault.lock() } label: {
+                    Label("Lock", systemImage: "lock.fill").font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(VaultButtonStyle(prominent: false))
+                .help("Lock The Vault (⌘L)")
+            }
+            .padding(10)
+        }
+    }
+
+    // MARK: List
+
+    private var list: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.45)).font(.system(size: 11))
+                    TextField("Search", text: $search)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .focused($searchFocused)
+                    if !search.isEmpty {
+                        Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.4)) }
+                            .buttonStyle(.plain).accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.07)))
+                Menu {
+                    Button("Password") { editing = .newLogin }
+                    Button("Card") { editing = .newCard }
+                    Divider()
+                    ForEach(VaultItem.Kind.allCases) { kind in
+                        Button(kind.title) { editing = .item(VaultItem(kind: kind), isNew: true) }
+                    }
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Add to The Vault")
+                .accessibilityLabel("Add to The Vault")
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 40)
+            .padding(.bottom, 8)
+
+            if shown.isEmpty {
+                VStack(spacing: 8) {
+                    Spacer()
+                    Image(systemName: search.isEmpty ? category.symbol : "magnifyingglass")
+                        .font(.system(size: 28)).foregroundStyle(.white.opacity(0.2))
+                    Text(search.isEmpty ? (model.loading ? "Opening…" : "Nothing here yet") : "No results")
+                        .font(.system(size: 13)).foregroundStyle(.white.opacity(0.45))
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(shown) { entry in
+                            VaultRow(entry: entry, selected: entry.id == selection)
+                                .onTapGesture { selection = entry.id }
+                                .contextMenu { rowMenu(entry) }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func rowMenu(_ entry: VaultEntry) -> some View {
+        Button("Edit…") { edit(entry) }
+        switch entry {
+        case .login(let login):
+            Button("Copy Username") { VaultClipboard.copy(login.account) }.disabled(login.account.isEmpty)
+            Button("Copy Password") {
+                AutofillWork.run({ PasswordVault.password(for: login) }) { if let p = $0 { VaultClipboard.copy(p) } }
+            }
+        case .card(let card):
+            Button("Copy Card Number") { VaultClipboard.copy(card.digits) }
+        case .item: EmptyView()
+        }
+    }
+
+    private func edit(_ entry: VaultEntry) {
+        switch entry {
+        case .login(let login): editing = .login(login)
+        case .card(let card): editing = .card(card)
+        case .item(let item): editing = .item(item, isNew: false)
+        }
+    }
+
+    // MARK: Detail
+
+    @ViewBuilder private var detail: some View {
+        if let entry = model.entries.first(where: { $0.id == selection }) {
+            VaultDetail(entry: entry, onEdit: { edit(entry) }, onDelete: { delete(entry) })
+                .id(entry.id)
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: "lock.open.fill").font(.system(size: 34)).foregroundStyle(VaultLight.open.color.opacity(0.5))
+                Text(model.entries.isEmpty ? "The Vault is empty" : "Choose something on the left")
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                if model.entries.isEmpty {
+                    Text("Passwords and cards you save as you browse appear here. Add anything else with +.")
+                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.4))
+                        .multilineTextAlignment(.center).frame(maxWidth: 260)
+                }
+            }
+        }
+    }
+
+    private func delete(_ entry: VaultEntry) {
+        let next = shown.firstIndex(where: { $0.id == entry.id }).flatMap { i in
+            shown.indices.contains(i + 1) ? shown[i + 1].id : (i > 0 ? shown[i - 1].id : nil)
+        }
+        AutofillWork.run({ () -> Bool in
+            switch entry {
+            case .login(let login): return PasswordVault.delete(login)
+            case .card(let card): return CardVault.delete(card.id)
+            case .item(let item): return VaultItems.delete(item.id)
+            }
+        }) { ok in
+            if ok { selection = next } else { model.problem = "That couldn’t be deleted. Try again." }
+            vault.changed()
+        }
+    }
+}
+
+private struct IdentifiedString: Identifiable { let value: String; var id: String { value } }
+
+// MARK: - What's inside, read off the main thread
+
+@MainActor @Observable
+final class VaultContents {
+    var entries: [VaultEntry] = []
+    var loading = false
+    var problem: String?
+    private var generation = 0
+
+    func load() {
+        generation += 1
+        let asked = generation
+        loading = entries.isEmpty
+        AutofillWork.run({ () -> [VaultEntry] in
+            guard !Vault.isLocked else { return [] }
+            let contents = Vault.read()
+            let logins = PasswordVault.logins().map(VaultEntry.login)
+            let cards = contents.cards.map(VaultEntry.card)
+            let items = (contents.items ?? []).map(VaultEntry.item)
+            return (logins + cards + items).sorted { $0.sortKey < $1.sortKey }
+        }) { [weak self] found in
+            guard let self, asked == self.generation else { return }
+            self.entries = found
+            self.loading = false
+        }
+    }
+}
+
+enum VaultEntry: Identifiable, Hashable {
+    case login(SavedLogin)
+    case card(SavedCard)
+    case item(VaultItem)
+
+    var id: String {
+        switch self {
+        case .login(let l): "l" + l.id
+        case .card(let c): "c" + c.id.uuidString
+        case .item(let i): "i" + i.id.uuidString
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .login(let l): l.host
+        case .card(let c): c.label
+        case .item(let i): i.title.isEmpty ? i.kind.title : i.title
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .login(let l): l.account.isEmpty ? "(no username)" : l.account
+        case .card(let c): [c.name, "Expires \(c.expiry)"].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .item(let i): i.summary.isEmpty ? i.kind.title : i.summary
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .login: "key.fill"
+        case .card: "creditcard.fill"
+        case .item(let i): i.kind.symbol
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .login: VaultCategory.passwords.tint
+        case .card: VaultCategory.cards.tint
+        case .item(let i): VaultCategory(i.kind).tint
+        }
+    }
+
+    var sortKey: String { title.lowercased() + "\u{0}" + subtitle.lowercased() }
+
+    func matches(_ query: String) -> Bool {
+        guard !query.isEmpty else { return true }
+        switch self {
+        case .login(let l): return l.host.contains(query) || l.account.lowercased().contains(query)
+        case .card(let c): return c.label.lowercased().contains(query) || c.name.lowercased().contains(query)
+        case .item(let i): return i.matches(query)
+        }
+    }
+}
+
+enum VaultCategory: String, CaseIterable, Identifiable {
+    case all, passwords, cards, bank, identity, pin, note, other
+    var id: String { rawValue }
+
+    init(_ kind: VaultItem.Kind) {
+        switch kind {
+        case .bank: self = .bank
+        case .identity: self = .identity
+        case .pin: self = .pin
+        case .note: self = .note
+        case .other: self = .other
+        }
+    }
+
+    var kind: VaultItem.Kind? {
+        switch self {
+        case .bank: .bank
+        case .identity: .identity
+        case .pin: .pin
+        case .note: .note
+        case .other: .other
+        default: nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .all: "Everything"
+        case .passwords: "Passwords"
+        case .cards: "Cards"
+        default: kind?.plural ?? ""
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .all: "square.grid.2x2.fill"
+        case .passwords: "key.fill"
+        case .cards: "creditcard.fill"
+        default: kind?.symbol ?? "questionmark"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .all: Color(white: 0.75)
+        case .passwords: Color(red: 0.35, green: 0.85, blue: 1.0)
+        case .cards: Color(red: 1.0, green: 0.72, blue: 0.3)
+        case .bank: Color(red: 0.4, green: 0.9, blue: 0.55)
+        case .identity: Color(red: 0.75, green: 0.6, blue: 1.0)
+        case .pin: Color(red: 1.0, green: 0.45, blue: 0.5)
+        case .note: Color(red: 1.0, green: 0.9, blue: 0.45)
+        case .other: Color(white: 0.65)
+        }
+    }
+
+    func includes(_ entry: VaultEntry) -> Bool {
+        switch (self, entry) {
+        case (.all, _): true
+        case (.passwords, .login): true
+        case (.cards, .card): true
+        case (_, .item(let item)): item.kind == kind
+        default: false
+        }
+    }
+}
+
+// MARK: - A row in the list
+
+private struct VaultRow: View {
+    let entry: VaultEntry
+    let selected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            icon
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.title).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Text(entry.subtitle).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 46)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(selected ? Color.white.opacity(0.13) : hovering ? Color.white.opacity(0.05) : .clear))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+    }
+
+    @ViewBuilder private var icon: some View {
+        if case .login(let login) = entry, let image = Favicons.shared.icon(for: URL(string: "https://" + login.host)) {
+            Image(nsImage: image).resizable().interpolation(.high).frame(width: 20, height: 20)
+                .frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.9)))
+        } else {
+            Image(systemName: entry.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(entry.tint)
+                .frame(width: 30, height: 30)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(entry.tint.opacity(0.16)))
+        }
+    }
+}

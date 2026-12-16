@@ -207,6 +207,8 @@ enum MainMenu {
             item("Minimise", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
+            item("The Vault", #selector(AppDelegate.showTheVault(_:)), "v", [.command, .option]),
+            .separator(),
             item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "[", [.command, .shift]),
             item("Show Next Tab", #selector(BrowserWindowController.nextTab(_:)), "]", [.command, .shift]),
             // ⌃Tab and ⌃⇧Tab as in Safari: they work without cluttering the menu.
@@ -274,7 +276,7 @@ enum MainMenu {
         "Stop": "xmark", "Reload Page": "arrow.clockwise", "Actual Size": "1.magnifyingglass", "Zoom In": "plus.magnifyingglass",
         "Zoom Out": "minus.magnifyingglass", "Hide Sidebar": "sidebar.left", "Compact Mode": "rectangle.compress.vertical",
         "Split View": "rectangle.split.2x1", "Tab Layout": "rectangle.3.group", "Always Show Tab Bar": "menubar.rectangle",
-        "Show Favourites Bar": "star", "Hide an Element…": "eye.slash", "Show Downloads": "arrow.down.circle",
+        "Show Favourites Bar": "star", "Hide an Element…": "eye.slash", "Show Downloads": "arrow.down.circle", "The Vault": "lock.shield",
         "Show Web Inspector": "hammer", "Always Show Toolbar in Full Screen": "menubar.dock.rectangle",
         "Enter Full Screen": "arrow.up.left.and.arrow.down.right",
         "Show All History": "clock", "Back": "chevron.left", "Forward": "chevron.right", "Home": "house",

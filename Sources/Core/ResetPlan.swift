@@ -61,6 +61,7 @@ enum ResetPlan {
     /// never changes which updates you get or trips the failed-launch check.
     static let keptKeys: Set<String> = [Prefs.betaUpdates, "minimumVersionIssued", "launch.failures", "launch.version"]
     static func keepsSetting(_ key: String) -> Bool {
-        keptKeys.contains(key) || key.hasPrefix("updates.")
+        // The Vault's wrong-guess count and wait stay, or resetting would undo them.
+        keptKeys.contains(key) || key.hasPrefix("updates.") || key.hasPrefix("theVault.")
     }
 }

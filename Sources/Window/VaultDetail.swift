@@ -1,0 +1,518 @@
+import AppKit
+import SwiftUI
+
+// MARK: - The one you picked
+
+struct VaultDetail: View {
+    let entry: VaultEntry
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+    @State private var deleting = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 14) {
+                    Image(systemName: entry.symbol)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(entry.tint)
+                        .frame(width: 52, height: 52)
+                        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(entry.tint.opacity(0.16)))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.title).font(.system(size: 19, weight: .bold)).lineLimit(2).textSelection(.enabled)
+                        Text(kindName).font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                    }
+                    Spacer()
+                }
+                VStack(spacing: 0) { rows }
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
+                if case .item(let item) = entry, !item.notes.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Notes").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
+                        Text(item.notes).font(.system(size: 13)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
+                    }
+                }
+                HStack {
+                    Button("Edit…", action: onEdit).buttonStyle(VaultButtonStyle(prominent: false))
+                    Button("Delete…") { deleting = true }.buttonStyle(VaultButtonStyle(prominent: false))
+                    Spacer()
+                }
+                if let changed { Text(changed).font(.system(size: 11)).foregroundStyle(.white.opacity(0.35)) }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 44)
+            .padding(.bottom, 24)
+        }
+        .confirmationDialog("Delete “\(entry.title)”?", isPresented: $deleting) {
+            Button("Delete", role: .destructive, action: onDelete)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It’s removed from The Vault for good.")
+        }
+    }
+
+    private var kindName: String {
+        switch entry {
+        case .login: "Password"
+        case .card(let c): c.brand
+        case .item(let i): i.kind.title
+        }
+    }
+
+    private var changed: String? {
+        let date: Date?
+        switch entry {
+        case .login(let l): date = l.modified
+        case .card: date = nil
+        case .item(let i): date = i.modified
+        }
+        return date.map { "Last changed " + $0.formatted(date: .abbreviated, time: .shortened) }
+    }
+
+    @ViewBuilder private var rows: some View {
+        switch entry {
+        case .login(let login):
+            VaultFieldRow(label: "Website", value: login.host)
+            divider
+            VaultFieldRow(label: "Username", value: login.account.isEmpty ? "" : login.account)
+            divider
+            VaultFieldRow(label: "Password", value: nil, secret: true, load: { PasswordVault.password(for: login) })
+        case .card(let card):
+            VaultFieldRow(label: "Name on Card", value: card.name)
+            divider
+            VaultFieldRow(label: "Card Number", value: grouped(card.digits), secret: true, masked: "•••• •••• •••• " + card.last4, copyValue: card.digits)
+            divider
+            VaultFieldRow(label: "Expires", value: card.expiry)
+        case .item(let item):
+            let fields = item.fields.filter { !$0.value.isEmpty }
+            if fields.isEmpty {
+                Text("No details yet. Choose Edit to add some.")
+                    .font(.system(size: 12)).foregroundStyle(.white.opacity(0.45))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+            }
+            ForEach(Array(fields.enumerated()), id: \.element.id) { index, field in
+                if index > 0 { divider }
+                VaultFieldRow(label: field.label, value: field.value, secret: field.secret)
+            }
+        }
+    }
+
+    private var divider: some View { Divider().overlay(Color.white.opacity(0.05)).padding(.leading, 14) }
+
+    private func grouped(_ digits: String) -> String {
+        stride(from: 0, to: digits.count, by: 4).map { i in
+            let start = digits.index(digits.startIndex, offsetBy: i)
+            return String(digits[start..<digits.index(start, offsetBy: min(4, digits.count - i))])
+        }.joined(separator: " ")
+    }
+}
+
+/// One labelled value, with Copy, and an eye for secret ones (hidden until you ask).
+struct VaultFieldRow: View {
+    let label: String
+    /// Nil: read when needed with `load` (a password, read from the vault only when shown or copied).
+    var value: String?
+    var secret = false
+    var masked = "••••••••••"
+    var copyValue: String?
+    var load: (@Sendable () -> String?)?
+    @State private var shown = false
+    @State private var loaded: String?
+    @State private var copied = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.5))
+                Text(display)
+                    .font(.system(size: 13.5, design: secret && shown ? .monospaced : .default))
+                    .foregroundStyle(currentValue?.isEmpty ?? false ? .white.opacity(0.3) : .white)
+                    .textSelection(.enabled)
+                    .lineLimit(secret ? 1 : 4)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            if secret {
+                Button { reveal() } label: { Image(systemName: shown ? "eye.slash" : "eye") }
+                    .buttonStyle(.borderless)
+                    .help(shown ? "Hide" : "Show")
+                    .accessibilityLabel(shown ? "Hide \(label)" : "Show \(label)")
+            }
+            if !(currentValue?.isEmpty ?? false) {
+                Button { copy() } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .foregroundStyle(copied ? VaultLight.open.color : .white.opacity(0.7))
+                }
+                .buttonStyle(.borderless)
+                .help("Copy \(label)")
+                .accessibilityLabel(copied ? "Copied" : "Copy \(label)")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
+    private var currentValue: String? { value ?? loaded }
+
+    private var display: String {
+        guard let current = currentValue else { return secret && !shown ? masked : "…" }
+        if current.isEmpty { return "—" }
+        return secret && !shown ? masked : current
+    }
+
+    private func withValue(_ use: @escaping @MainActor (String) -> Void) {
+        if let current = currentValue { use(current); return }
+        guard let load else { return }
+        AutofillWork.run(load) { value in
+            guard let value else { return }
+            loaded = value
+            use(value)
+        }
+    }
+
+    private func reveal() {
+        if shown { shown = false; return }
+        withValue { _ in shown = true }
+    }
+
+    private func copy() {
+        withValue { value in
+            VaultClipboard.copy(copyValue ?? value)
+            withAnimation(.easeOut(duration: 0.15)) { copied = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(.easeOut(duration: 0.2)) { copied = false } }
+        }
+    }
+}
+
+// MARK: - Adding and editing
+
+enum VaultEditTarget: Identifiable {
+    case newLogin
+    case login(SavedLogin)
+    case newCard
+    case card(SavedCard)
+    case item(VaultItem, isNew: Bool)
+
+    var id: String {
+        switch self {
+        case .newLogin: "newLogin"
+        case .login(let l): "l" + l.id
+        case .newCard: "newCard"
+        case .card(let c): "c" + c.id.uuidString
+        case .item(let i, _): "i" + i.id.uuidString
+        }
+    }
+}
+
+struct VaultEditor: View {
+    let target: VaultEditTarget
+    /// Done: the saved entry's id, or nil if cancelled.
+    let done: (String?) -> Void
+
+    var body: some View {
+        Group {
+            switch target {
+            case .newLogin: LoginEditor(original: nil, done: done)
+            case .login(let login): LoginEditor(original: login, done: done)
+            case .newCard: CardEditor(original: nil, done: done)
+            case .card(let card): CardEditor(original: card, done: done)
+            case .item(let item, let isNew): ItemEditor(item: item, isNew: isNew, done: done)
+            }
+        }
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+private struct EditorFrame<Content: View>: View {
+    let title: String
+    let canSave: Bool
+    let saving: Bool
+    let problem: String?
+    let save: () -> Void
+    let cancel: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.headline)
+            content
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red).font(.callout)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(!canSave || saving)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+}
+
+private struct LoginEditor: View {
+    let original: SavedLogin?
+    let done: (String?) -> Void
+    @State private var website = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var showPassword = false
+    @State private var loading = false
+    @State private var saving = false
+    @State private var problem: String?
+
+    var body: some View {
+        EditorFrame(title: original == nil ? "New Password" : "Edit Password", canSave: !website.isEmpty && !password.isEmpty && !loading,
+                    saving: saving, problem: problem, save: save, cancel: { done(nil) }) {
+            Form {
+                TextField("Website", text: $website, prompt: Text("example.com"))
+                TextField("Username", text: $username, prompt: Text("Optional"))
+                LabeledContent("Password") {
+                    HStack(spacing: 6) {
+                        Group {
+                            if showPassword { TextField("Password", text: $password).font(.body.monospaced()) }
+                            else { SecureField("Password", text: $password) }
+                        }
+                        .labelsHidden()
+                        .disabled(loading)
+                        Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
+                            .buttonStyle(.borderless).accessibilityLabel(showPassword ? "Hide password" : "Show password")
+                        Button { password = PasswordGenerator.make(); showPassword = true } label: { Image(systemName: "wand.and.stars") }
+                            .buttonStyle(.borderless).help("Use a Strong Password").accessibilityLabel("Use a strong password")
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear {
+            guard let original else { return }
+            website = original.host
+            username = original.account
+            loading = true
+            AutofillWork.run({ PasswordVault.password(for: original) }) { saved in
+                loading = false
+                if let saved { password = saved } else { problem = "The saved password couldn’t be read." }
+            }
+        }
+    }
+
+    private func save() {
+        guard let host = PasswordVault.host(from: website) else { problem = "Enter a website, like example.com."; return }
+        saving = true
+        let account = username.trimmingCharacters(in: .whitespacesAndNewlines), password = password, original = original
+        AutofillWork.run({ () -> Bool in
+            if let original { return PasswordVault.replace(original, host: host, account: account, password: password) }
+            return PasswordVault.save(host: host, account: account, password: password)
+        }) { ok in
+            saving = false
+            if ok { done("l" + host + "\u{0}" + account) } else { problem = "It couldn’t be saved. Is The Vault still unlocked?" }
+        }
+    }
+}
+
+private struct CardEditor: View {
+    let original: SavedCard?
+    let done: (String?) -> Void
+    @State private var name = ""
+    @State private var number = ""
+    @State private var month = Calendar.current.component(.month, from: Date())
+    @State private var year = Calendar.current.component(.year, from: Date()) + 2
+    @State private var saving = false
+    @State private var problem: String?
+
+    private var digits: String { number.filter { $0.isASCII && $0.isNumber } }
+
+    var body: some View {
+        EditorFrame(title: original == nil ? "New Card" : "Edit Card", canSave: !digits.isEmpty, saving: saving, problem: problem,
+                    save: save, cancel: { done(nil) }) {
+            Form {
+                TextField("Name on Card", text: $name)
+                TextField("Card Number", text: $number)
+                Picker("Expiry Month", selection: $month) {
+                    ForEach(1...12, id: \.self) { m in Text(String(format: "%02d", m)).tag(m) }
+                }
+                Picker("Expiry Year", selection: $year) {
+                    let now = Calendar.current.component(.year, from: Date())
+                    ForEach(Array(Set((now - 1)...(now + 20)).union([year])).sorted(), id: \.self) { y in Text(String(y)).tag(y) }
+                }
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear {
+            guard let original else { return }
+            name = original.name; number = original.digits; month = original.expMonth; year = original.expYear
+        }
+    }
+
+    private func save() {
+        guard SavedCard.isValidNumber(digits) else { problem = "That isn’t a card number. Check the digits."; return }
+        saving = true
+        var card = original ?? SavedCard(name: "", number: "", expMonth: month, expYear: year)
+        card.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        card.number = digits
+        card.expMonth = month
+        card.expYear = year
+        AutofillWork.run({ CardVault.save(card) }) { ok in
+            saving = false
+            if ok { done("c" + card.id.uuidString) } else { problem = "It couldn’t be saved. Is The Vault still unlocked?" }
+        }
+    }
+}
+
+private struct ItemEditor: View {
+    @State var item: VaultItem
+    let isNew: Bool
+    let done: (String?) -> Void
+    @State private var saving = false
+    @State private var problem: String?
+    @State private var shownSecrets: Set<UUID> = []
+
+    var body: some View {
+        EditorFrame(title: (isNew ? "New " : "Edit ") + item.kind.title, canSave: true, saving: saving, problem: problem,
+                    save: save, cancel: { done(nil) }) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Title", text: $item.title, prompt: Text(item.kind.title))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 14, weight: .semibold))
+                    ForEach($item.fields) { $field in
+                        HStack(spacing: 6) {
+                            TextField("Label", text: $field.label)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 130)
+                                .accessibilityLabel("Label")
+                            Group {
+                                if field.secret && !shownSecrets.contains(field.id) {
+                                    SecureField(field.label, text: $field.value)
+                                } else {
+                                    TextField(field.label, text: $field.value)
+                                }
+                            }
+                            .textFieldStyle(.roundedBorder)
+                            if field.secret {
+                                Button {
+                                    if shownSecrets.contains(field.id) { shownSecrets.remove(field.id) } else { shownSecrets.insert(field.id) }
+                                } label: { Image(systemName: shownSecrets.contains(field.id) ? "eye.slash" : "eye") }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel(shownSecrets.contains(field.id) ? "Hide \(field.label)" : "Show \(field.label)")
+                            }
+                            Menu {
+                                Toggle("Hidden Until Shown", isOn: $field.secret)
+                                Button("Remove Field", role: .destructive) { item.fields.removeAll { $0.id == field.id } }
+                            } label: { Image(systemName: "ellipsis.circle") }
+                                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                                .accessibilityLabel("Options for \(field.label)")
+                        }
+                    }
+                    Button { item.fields.append(VaultItem.Field(label: "New Field")) } label: { Label("Add Field", systemImage: "plus") }
+                        .buttonStyle(.borderless)
+                    Text("Notes").font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $item.notes)
+                        .font(.system(size: 13))
+                        .frame(height: item.kind == .note ? 160 : 80)
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(maxHeight: 420)
+        }
+    }
+
+    private func save() {
+        saving = true
+        var item = item
+        item.title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if item.title.isEmpty { item.title = item.summary.isEmpty ? item.kind.title : item.summary }
+        AutofillWork.run({ VaultItems.save(item) }) { ok in
+            saving = false
+            if ok { done("i" + item.id.uuidString) } else { problem = "It couldn’t be saved. Is The Vault still unlocked?" }
+        }
+    }
+}
+
+// MARK: - New codes and a new recovery key
+
+struct ChangeCodesSheet: View {
+    let done: () -> Void
+    @State private var pin = ""
+    @State private var password = ""
+    @State private var newPIN = ""
+    @State private var newPassword = ""
+    @State private var confirm = ""
+    @State private var busy = false
+    @State private var problem: String?
+    @FocusState private var focus: VaultField?
+
+    var body: some View {
+        VaultPanel(width: 360) {
+            VaultHeading(title: "CHANGE CODES", subtitle: "Your current code and password, then new ones. Your recovery key stays the same.")
+            PINBoxes(pin: $pin, focused: $focus, field: .currentPIN, onComplete: { focus = .current })
+            VaultSecureField(title: "Current password", text: $password, focused: $focus, field: .current)
+            Divider().overlay(Color.white.opacity(0.1))
+            PINBoxes(pin: $newPIN, focused: $focus, field: .newPIN, onComplete: { focus = .newPassword })
+            VaultSecureField(title: "New password", text: $newPassword, focused: $focus, field: .newPassword)
+            VaultSecureField(title: "New password again", text: $confirm, focused: $focus, field: .confirm, onSubmit: go)
+            PasswordChecklist(password: newPassword).frame(maxWidth: .infinity, alignment: .leading)
+            if let problem { Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color) }
+            HStack {
+                Button("Cancel", action: done).buttonStyle(VaultButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
+                Button(busy ? "Changing…" : "Change", action: go).buttonStyle(VaultButtonStyle()).disabled(!ready)
+            }
+        }
+        .padding(20)
+        .background(Color.black)
+        .onAppear { focus = .currentPIN }
+    }
+
+    private var ready: Bool {
+        VaultCrypto.isValidPIN(pin) && !password.isEmpty && VaultCrypto.isValidPIN(newPIN)
+            && VaultCrypto.passwordNeeds(newPassword).isEmpty && newPassword == confirm && !busy
+    }
+
+    private func go() {
+        guard ready else { return }
+        busy = true
+        problem = nil
+        let (pin, password, newPIN, newPassword) = (pin, password, newPIN, newPassword)
+        AutofillWork.run({ Vault.changeCodes(pin: pin, password: password, newPIN: newPIN, newPassword: newPassword) }) { ok in
+            busy = false
+            if ok { done() } else { problem = "Your current code or password isn’t right."; self.password = "" }
+        }
+    }
+}
+
+struct NewRecoveryKeySheet: View {
+    let key: String
+    let done: () -> Void
+    @State private var kept = false
+
+    var body: some View {
+        VaultPanel(width: 380) {
+            VaultHeading(title: "NEW RECOVERY KEY", subtitle: "Your old recovery key no longer works. Write this one down and keep it somewhere safe. It won’t be shown again.")
+            Text(key)
+                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.07)))
+            HStack {
+                Button("Copy") { VaultClipboard.copy(key) }.buttonStyle(VaultButtonStyle(prominent: false))
+                Button("Print…") { RecoveryPrint.print(key) }.buttonStyle(VaultButtonStyle(prominent: false))
+            }
+            Toggle("I’ve written it down somewhere safe", isOn: $kept).toggleStyle(.checkbox).font(.system(size: 12))
+            Button("Done", action: done).buttonStyle(VaultButtonStyle()).disabled(!kept).keyboardShortcut(.defaultAction)
+        }
+        .padding(20)
+        .background(Color.black)
+    }
+}

@@ -133,9 +133,16 @@ enum AutofillScript {
         post({ type: 'focus', kind: k, rect: [r.left, r.top, r.width, r.height] });
       }, true);
 
-      // Offer to save a password when a login form is sent.
-      var lastSent = '';
+      // Offer to save a password when a login form is sent, by you: a click or a key press of yours
+      // (isTrusted) in the last few seconds. A page sending its own form by script, with values of its
+      // choosing, made Ufolio offer to save them.
+      var lastSent = '', lastInput = 0;
+      window.addEventListener('pointerdown', function (e) { if (e.isTrusted) lastInput = Date.now(); }, true);
+      window.addEventListener('keydown', function (e) { if (e.isTrusted) lastInput = Date.now(); }, true);
+      function byYou() { return Date.now() - lastInput < 3000; }
       function capture(scope) {
+        if (!byYou()) return;
+        captureDetails(scope || document);
         var pws = Array.prototype.filter.call((scope || document).querySelectorAll('input[type=password]'), function (p) { return p.value; });
         if (!pws.length) return;
         var pw = pws[pws.length - 1];
@@ -157,8 +164,46 @@ enum AutofillScript {
         if (b) { var f = b.form || b.closest('form') || document; setTimeout(function () { capture(f); }, 0); }
       }, true);
       document.addEventListener('keydown', function (e) {
+        if (!e.isTrusted) return;
         if (e.key === 'Enter' && e.target && e.target.type === 'password') capture(e.target.form || document);
+        // Enter in a checkout or address form sends it too.
+        else if (e.key === 'Enter' && e.target && e.target.form) { var f = e.target.form; setTimeout(function () { capture(f); }, 0); }
       }, true);
+
+      // A card or your address and details, typed into a form you send: offered to The Vault (once
+      // each; never what Ufolio itself filled in, never from boxes you can't see).
+      var sentDetails = '';
+      function filledByUfolio(el) { return el.__ufolioFilled !== undefined && el.__ufolioFilled === el.value; }
+      function captureDetails(scope) {
+        // Filled boxes only, and no more than 60, before the costlier can-you-see-it check.
+        var list = Array.prototype.filter.call(scope.querySelectorAll('input, select'), function (el) {
+          return el.value && !el.disabled && el.type !== 'hidden' && el.type !== 'password' && !filledByUfolio(el);
+        }).slice(0, 60).filter(function (el) { return el instanceof HTMLSelectElement ? visible(el) : onScreen(el); });
+        var card = {}, details = {}, count = 0;
+        list.forEach(function (el) {
+          var a = ac(el), w = words(el), v = String(el.value).slice(0, 200);
+          if (a === 'cc-number' || /card.?num|cc.?num|cardnumber|ccnumber/.test(w)) card.number = v.replace(/[^0-9]/g, '');
+          else if (a === 'cc-name' || /name.?on.?card|card.?holder|cc.?name/.test(w)) card.name = v;
+          else if (a === 'cc-exp' || /exp(iry|iration)?.?date|mm.?\/?.?yy/.test(w)) card.exp = v;
+          else if (a === 'cc-exp-month' || /exp.*month|cc.?month/.test(w)) card.month = v;
+          else if (a === 'cc-exp-year' || /exp.*year|cc.?year/.test(w)) card.year = v;
+          else if (el.type !== 'password' && a.indexOf('cc-') !== 0) {
+            var key = contactKey(el);
+            if (key && !details[key]) { details[key] = el instanceof HTMLSelectElement ? (el.options[el.selectedIndex] || {}).text || v : v; count++; }
+          }
+        });
+        if (card.number && card.number.length >= 12 && card.number.length <= 19) {
+          var k = 'c' + card.number;
+          if (k !== sentDetails) { sentDetails = k; post({ type: 'card', card: card }); }
+          return;
+        }
+        // An address: a street or postcode, and a name, and at least four things in all.
+        if (count >= 4 && (details['address-line1'] || details['street-address'] || details['postal-code']) &&
+            (details['name'] || details['given-name'] || details['family-name'])) {
+          var d = 'd' + JSON.stringify(details);
+          if (d !== sentDetails) { sentDetails = d; post({ type: 'details', fields: details }); }
+        }
+      }
 
       // Sign-ins that never send a form (web apps that check the password in the background,
       // and the password step of two-step sign-ins): remember what's typed in a password box,
@@ -262,6 +307,7 @@ enum AutofillScript {
               var o = el.options[i];
               if (o.value.toLowerCase() === want || o.text.trim().toLowerCase() === want) {
                 el.value = o.value;
+                el.__ufolioFilled = el.value;
                 el.dispatchEvent(new Event('change', { bubbles: true }));
                 return true;
               }
@@ -275,6 +321,7 @@ enum AutofillScript {
           lastOffered = el;
         }
         setter.call(el, String(values[0]));
+        el.__ufolioFilled = el.value;
         putting = true;
         try {
           el.dispatchEvent(new Event('input', { bubbles: true }));

@@ -25,6 +25,8 @@ enum Vault {
         var cards: [SavedCard] = []
         /// Passwords still in the keychain that you deleted in Ufolio ("host\0account"): not shown again.
         var hiddenKeychain: [String]? = nil
+        /// Everything else kept in The Vault: bank accounts, addresses, PINs, notes.
+        var items: [VaultItem]? = nil
     }
 
     private static let lock = NSLock()
@@ -34,6 +36,218 @@ enum Vault {
     private static var folder: URL { testFolder ?? AppPaths.support }
     private static var keyFile: URL { folder.appendingPathComponent("Vault.key") }
     private static var dataFile: URL { folder.appendingPathComponent("Passwords.vault") }
+
+    // MARK: The Vault (once it's set up)
+    //
+    // Before The Vault is set up, everything is as it always was: Passwords.vault, opened with
+    // Vault.key. Setting it up moves what's there into TheVault.sealed, opened only with your codes
+    // (see VaultCrypto), and destroys Vault.key: from then on nothing on disk opens it without them.
+
+    private static var lockFile: URL { folder.appendingPathComponent("TheVault.lock") }
+    private static var sealedFile: URL { folder.appendingPathComponent("TheVault.sealed") }
+    /// The Vault's key while it's unlocked (in memory only; gone when it locks or Ufolio quits).
+    private static var openKey: SymmetricKey?
+
+    /// The Vault has been set up (it has codes).
+    static var isSetUp: Bool { FileManager.default.fileExists(atPath: lockFile.path) }
+
+    /// Set up and not unlocked: nothing in it can be read or changed.
+    static var isLocked: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return isSetUp && openKey == nil
+    }
+
+    /// The lock on disk (nil if it isn't there or can't be read).
+    static func readLock() -> VaultCrypto.Lock? {
+        guard let data = try? Data(contentsOf: lockFile) else { return nil }
+        return try? JSONDecoder().decode(VaultCrypto.Lock.self, from: data)
+    }
+
+    enum SetUpProblem: Error { case alreadySetUp, weakCodes, unreadable, couldNotSave, failedCheck }
+
+    /// Sets The Vault up with your codes, moving in everything saved so far, and gives back the
+    /// recovery key (shown to you once, never stored). Slow (a second or two): off the main thread.
+    static func setUp(pin: String, password: String) throws -> String {
+        guard !isSetUp else { throw SetUpProblem.alreadySetUp }
+        // The rules are checked here too, not only by the window.
+        guard VaultCrypto.isValidPIN(pin), VaultCrypto.passwordNeeds(password).isEmpty else { throw SetUpProblem.weakCodes }
+        // What's saved so far, read the old way. A vault that's there but can't be read just now is
+        // never left behind: setting up waits until it can be.
+        let existing = read()
+        lock.lock()
+        let readable = cache != nil || !FileManager.default.fileExists(atPath: dataFile.path)
+        lock.unlock()
+        guard readable else { throw SetUpProblem.unreadable }
+
+        let key = SymmetricKey(size: .bits256)
+        let recovery = try VaultCrypto.makeRecoveryKey()
+        let newLock = try VaultCrypto.makeLock(for: key, pin: pin, password: password, recovery: recovery.bytes)
+
+        lock.lock(); defer { lock.unlock() }
+        guard !isSetUp else { throw SetUpProblem.alreadySetUp }
+        let sealed: Data, lockData: Data
+        do {
+            sealed = try VaultCrypto.seal(try JSONEncoder().encode(existing), with: key)
+            lockData = try JSONEncoder().encode(newLock)
+        } catch { throw SetUpProblem.couldNotSave }
+        // The contents first, then the lock: until the lock is there, nothing has changed.
+        guard writeDurably(sealed, to: sealedFile), writeDurably(lockData, to: lockFile) else {
+            try? FileManager.default.removeItem(at: sealedFile)
+            try? FileManager.default.removeItem(at: lockFile)
+            throw SetUpProblem.couldNotSave
+        }
+        // Read back and opened both ways before anything old goes.
+        guard let backLock = (try? Data(contentsOf: lockFile)).flatMap({ try? JSONDecoder().decode(VaultCrypto.Lock.self, from: $0) }),
+              let byRecovery = VaultCrypto.open(backLock, recovery: recovery.bytes),
+              byRecovery.withUnsafeBytes({ Data($0) }) == key.withUnsafeBytes({ Data($0) }),
+              let backSealed = try? Data(contentsOf: sealedFile),
+              let plain = try? VaultCrypto.open(backSealed, with: key),
+              (try? JSONDecoder().decode(Contents.self, from: plain)) != nil else {
+            try? FileManager.default.removeItem(at: lockFile)
+            try? FileManager.default.removeItem(at: sealedFile)
+            throw SetUpProblem.failedCheck
+        }
+        openKey = key
+        cache = existing
+        lastHosts = existing.logins.map(\.host)
+        // The old key could open the old file: both go for good (overwritten first, not just unlinked).
+        destroy(keyFile)
+        destroy(dataFile)
+        return recovery.text
+    }
+
+    /// Opens The Vault with your codes. False: they're not right (or it isn't set up). Slow: off the main thread.
+    static func unlock(pin: String, password: String) -> Bool {
+        guard let saved = readLock(), let key = VaultCrypto.open(saved, pin: pin, password: password) else { return false }
+        lock.lock(); defer { lock.unlock() }
+        openKey = key
+        cache = nil
+        return true
+    }
+
+    /// Locks The Vault: its key and everything read from it leave memory.
+    static func lockNow() {
+        lock.lock(); defer { lock.unlock() }
+        guard isSetUp else { return }
+        openKey = nil
+        cache = nil
+        lastHosts = []
+    }
+
+    /// Forgotten codes: opened with the recovery key, and given new codes. Slow: off the main thread.
+    static func recover(recoveryKey: String, pin: String, password: String) -> Bool {
+        guard VaultCrypto.isValidPIN(pin), VaultCrypto.passwordNeeds(password).isEmpty else { return false }
+        guard let bytes = VaultCrypto.parseRecoveryKey(recoveryKey), let saved = readLock(),
+              let key = VaultCrypto.open(saved, recovery: bytes),
+              let relocked = try? VaultCrypto.relock(saved, key: key, pin: pin, password: password),
+              let data = try? JSONEncoder().encode(relocked) else { return false }
+        lock.lock(); defer { lock.unlock() }
+        guard writeDurably(data, to: lockFile) else { return false }
+        openKey = key
+        cache = nil
+        return true
+    }
+
+    /// New codes, given the current ones. Slow: off the main thread.
+    static func changeCodes(pin: String, password: String, newPIN: String, newPassword: String) -> Bool {
+        guard VaultCrypto.isValidPIN(newPIN), VaultCrypto.passwordNeeds(newPassword).isEmpty else { return false }
+        guard let saved = readLock(), let key = VaultCrypto.open(saved, pin: pin, password: password),
+              let relocked = try? VaultCrypto.relock(saved, key: key, pin: newPIN, password: newPassword),
+              let data = try? JSONEncoder().encode(relocked) else { return false }
+        lock.lock(); defer { lock.unlock() }
+        guard writeDurably(data, to: lockFile) else { return false }
+        openKey = key
+        return true
+    }
+
+    /// A new recovery key (the old one stops working), while The Vault is unlocked.
+    static func newRecoveryKey() -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let key = openKey, var saved = readLock(), let recovery = try? VaultCrypto.makeRecoveryKey(),
+              let salt = try? VaultCrypto.random(32),
+              let wrapped = try? VaultCrypto.wrap(key, with: VaultCrypto.recoveryKey(recovery.bytes, salt: salt)) else { return nil }
+        saved.recoverySalt = salt
+        saved.byRecovery = wrapped
+        saved.changed = Date()
+        guard let data = try? JSONEncoder().encode(saved), writeDurably(data, to: lockFile) else { return nil }
+        return recovery.text
+    }
+
+    /// Erases The Vault and everything in it, for good (forgotten codes and no recovery key, or
+    /// Reset Ufolio). Afterwards it can be set up again, empty.
+    static func eraseEverything() {
+        lock.lock(); defer { lock.unlock() }
+        openKey = nil
+        cache = nil
+        lastHosts = []
+        for file in [sealedFile, lockFile, keyFile, dataFile] { destroy(file) }
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) {
+            for name in names where name.hasPrefix("TheVault.") || name.hasPrefix("Passwords.damaged-") || name.hasPrefix("Vault.key.damaged-") {
+                destroy(folder.appendingPathComponent(name))
+            }
+        }
+    }
+
+    /// Overwrites a file with random bytes and removes it.
+    private static func destroy(_ file: URL) {
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        if let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue, size > 0,
+           let handle = try? FileHandle(forWritingTo: file) {
+            if let noise = try? VaultCrypto.random(size) { try? handle.write(contentsOf: noise) }
+            try? handle.synchronize()
+            try? handle.close()
+        }
+        do { try FileManager.default.removeItem(at: file) } catch {
+            NSLog("Ufolio: \(file.lastPathComponent) couldn't be removed (\(error.localizedDescription))")
+        }
+    }
+
+    /// Writes a file whole or not at all: beside it, flushed to the disk, then put in its place.
+    private static func writeDurably(_ data: Data, to file: URL) -> Bool {
+        do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch {
+            NSLog("Ufolio: the folder for The Vault couldn't be made (\(error.localizedDescription))")
+        }
+        let temp = file.appendingPathExtension("tmp")
+        try? FileManager.default.removeItem(at: temp)
+        guard FileManager.default.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]),
+              (try? FileHandle(forWritingTo: temp)).map({ handle in defer { try? handle.close() }; return (try? handle.synchronize()) != nil }) == true else {
+            NSLog("Ufolio: \(file.lastPathComponent) couldn't be written")
+            try? FileManager.default.removeItem(at: temp)
+            return false
+        }
+        do {
+            if FileManager.default.fileExists(atPath: file.path) {
+                _ = try FileManager.default.replaceItemAt(file, withItemAt: temp)
+            } else {
+                try FileManager.default.moveItem(at: temp, to: file)
+            }
+            return true
+        } catch {
+            NSLog("Ufolio: \(file.lastPathComponent) couldn't be saved (\(error.localizedDescription))")
+            try? FileManager.default.removeItem(at: temp)
+            return false
+        }
+    }
+
+    /// The Vault's contents, read with its key (with `lock` held). Empty and not kept while it's
+    /// locked, or while the file can't be read: then nothing is saved over it.
+    private static func loadSealedLocked() -> Contents {
+        if let cache { return cache }
+        guard let key = openKey else { return Contents() }
+        guard FileManager.default.fileExists(atPath: sealedFile.path) else {
+            cache = Contents()
+            return Contents()
+        }
+        guard let sealed = try? Data(contentsOf: sealedFile),
+              let plain = try? VaultCrypto.open(sealed, with: key),
+              let decoded = try? JSONDecoder().decode(Contents.self, from: plain) else {
+            NSLog("Ufolio: The Vault couldn't be read just now; it's left exactly as it is")
+            return Contents()
+        }
+        cache = decoded
+        lastHosts = decoded.logins.map(\.host)
+        return decoded
+    }
     /// The keychain's older Ufolio items are only ever looked at by the real app, never by tests.
     private static var usesKeychain: Bool { lock.lock(); defer { lock.unlock() }; return testFolder == nil }
 
@@ -43,6 +257,7 @@ enum Vault {
         lock.lock(); defer { lock.unlock() }
         testFolder = folder
         cache = nil
+        openKey = nil
     }
 
     /// The vault's key: made once (32 random bytes), readable only by you.
@@ -120,6 +335,7 @@ enum Vault {
     nonisolated(unsafe) private static var lastHosts: [String] = []
 
     private static func loadLocked() -> Contents {
+        if isSetUp { return loadSealedLocked() }
         if let cache { return cache }
         var contents = Contents()
         // The key can't be read at the moment: leave the vault exactly as it is (and don't remember
@@ -173,6 +389,17 @@ enum Vault {
         }
         var contents = loadLocked()
         change(&contents)
+        if isSetUp {
+            guard let key = openKey, cache != nil else {
+                NSLog("Ufolio: not saving to The Vault, as it's locked")
+                return false
+            }
+            guard let plain = try? JSONEncoder().encode(contents), let sealed = try? VaultCrypto.seal(plain, with: key),
+                  writeDurably(sealed, to: sealedFile) else { return false }
+            cache = contents
+            lastHosts = contents.logins.map(\.host)
+            return true
+        }
         guard let key = key() else { return false }
         let sealed: Data
         do {
@@ -222,7 +449,7 @@ enum Vault {
     /// Ufolio's passwords still in the keychain (names only, which macOS never asks about),
     /// leaving out ones already in the vault or deleted in Ufolio.
     static func keychainLogins(for host: String? = nil) -> [SavedLogin] {
-        guard usesKeychain else { return [] }
+        guard usesKeychain, !isLocked else { return [] }
         var query: [String: Any] = [kSecClass as String: kSecClassInternetPassword, kSecAttrCreator as String: creator,
                                     kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
         if let host { query[kSecAttrServer as String] = host }
@@ -240,7 +467,7 @@ enum Vault {
 
     /// Reads one password from the keychain (macOS asks this once) and moves it into the vault.
     static func takeFromKeychain(host: String, account: String) -> String? {
-        guard usesKeychain else { return nil }
+        guard usesKeychain, !isLocked else { return nil }
         let query: [String: Any] = [kSecClass as String: kSecClassInternetPassword, kSecAttrCreator as String: creator,
                                     kSecAttrServer as String: host, kSecAttrAccount as String: account,
                                     kSecMatchLimit as String: kSecMatchLimitOne, kSecReturnData as String: true]
@@ -257,7 +484,7 @@ enum Vault {
 
     /// Cards still in the keychain (their labels only, which macOS never asks about).
     static func keychainCards() -> [CardVault.Summary] {
-        guard usesKeychain else { return [] }
+        guard usesKeychain, !isLocked else { return [] }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: cardService,
                                     kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
         var result: CFTypeRef?
@@ -272,7 +499,7 @@ enum Vault {
 
     /// Reads one card from the keychain (macOS asks this once) and moves it into the vault.
     static func takeCardFromKeychain(_ id: UUID) -> SavedCard? {
-        guard usesKeychain else { return nil }
+        guard usesKeychain, !isLocked else { return nil }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: cardService,
                                     kSecAttrAccount as String: id.uuidString, kSecMatchLimit as String: kSecMatchLimitOne,
                                     kSecReturnData as String: true]
