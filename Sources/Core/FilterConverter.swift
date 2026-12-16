@@ -14,7 +14,8 @@ import Foundation
 enum FilterConverter {
     /// Bumped whenever a conversion bug is fixed; lists converted by an older version are redone.
     /// 2: element-hiding rules were mistaken for hosts entries and blocked whole sites.
-    static let version = 2
+    /// 3: a rule with no resource types blocked whole pages, not only what they load.
+    static let version = 3
 
     /// WebKit's limit for one compiled list.
     static let maxRules = 150_000
@@ -133,9 +134,12 @@ enum FilterConverter {
         }
 
         var cosmetic: [[String: Any]] = []
-        // A selector with exceptions goes on its own, hidden everywhere but there.
-        for (selector, sites) in selectorExceptions.sorted(by: { $0.key < $1.key }) where genericSelectors.contains(selector) {
-            genericSelectors.removeAll { $0 == selector }
+        // A selector with exceptions goes on its own, hidden everywhere but there. Looked up in a
+        // set and taken out in one pass: searching the list for each one took minutes on EasyList.
+        let generic = Set(genericSelectors)
+        let excepted = Set(selectorExceptions.keys.filter { generic.contains($0) })
+        if !excepted.isEmpty { genericSelectors.removeAll { excepted.contains($0) } }
+        for (selector, sites) in selectorExceptions.sorted(by: { $0.key < $1.key }) where excepted.contains(selector) {
             cosmetic.append([
                 "trigger": ["url-filter": ".*", "unless-domain": Array(Set(sites)).sorted()],
                 "action": ["type": "css-display-none", "selector": selector],
@@ -166,6 +170,7 @@ enum FilterConverter {
         // exceptions, rather than cut off.
         let rules = blocks + cosmetic
         let kept = Array(exceptions.prefix(maxRules / 10))
+        skipped += exceptions.count - kept.count   // counted, not dropped without a word
         let room = maxRules - kept.count
         var parts: [[[String: Any]]] = []
         var next = 0
@@ -190,7 +195,12 @@ enum FilterConverter {
               let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             throw ConversionError.badJSON
         }
-        var rules = array.filter { $0["trigger"] is [String: Any] && $0["action"] is [String: Any] }
+        // Only actions that hide or block: a list can't, say, strip a site's security headers.
+        var rules = array.filter { rule in
+            guard rule["trigger"] is [String: Any], let action = rule["action"] as? [String: Any],
+                  let type = action["type"] as? String else { return false }
+            return passThroughActions.contains(type)
+        }
         let skipped = array.count - rules.count + max(0, rules.count - maxRules)
         rules = Array(rules.prefix(maxRules))
         guard !rules.isEmpty else { throw ConversionError.badJSON }
@@ -198,6 +208,9 @@ enum FilterConverter {
         return Output(json: String(decoding: out, as: UTF8.self), ruleCount: rules.count,
                       skipped: skipped, format: "Safari content blocker", title: nil)
     }
+
+    /// The action types a Safari list may use.
+    private static let passThroughActions: Set<String> = ["block", "block-cookies", "css-display-none", "ignore-previous-rules", "make-https"]
 
     // MARK: Hosts files
 
@@ -256,6 +269,9 @@ enum FilterConverter {
         "ping": "ping", "popup": "popup", "other": "other", "object": "other",
     ]
 
+    /// Every resource type a page loads (all but "document", and pop-ups, which need $popup).
+    private static let loadedTypes = ["font", "image", "media", "raw", "script", "style-sheet", "svg-document"]
+
     /// Options that don't change what's blocked in WebKit, so they can be ignored.
     /// (Not ~image, ~font or ~media: "everything but images" isn't harmless, and kept as nothing it blocked the images too.)
     private static let harmlessOptions: Set<String> = ["important", "all"]
@@ -309,6 +325,9 @@ enum FilterConverter {
         guard let filter = urlFilter(pattern, allowMatchAll: hasDomainScope || !types.isEmpty) else { return nil }
         trigger["url-filter"] = filter
         if !types.isEmpty { trigger["resource-type"] = types.sorted() }
+        // No types named: everything a page loads, but not the page itself, as other blockers do.
+        // (Left open, a rule meant for an ad's script blocked any page whose address matched.)
+        else if !isException { trigger["resource-type"] = loadedTypes }
 
         let action = isException ? "ignore-previous-rules" : "block"
         return (["trigger": trigger, "action": ["type": action]], isException)

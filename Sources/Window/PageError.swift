@@ -24,11 +24,16 @@ enum PageError {
     /// The page's process ended again soon after it was reloaded for the same reason: a page that keeps crashing
     /// (it was reloaded for ever, the tab flickering and the fans running). Shown once, rather than reloading again.
     static func showCrashed(in webView: WKWebView) {
-        guard let url = webView.url else { return }
+        let html = page(title: "This page keeps having a problem",
+                        detail: "Ufolio reloaded it, and the problem came back. Reload to try again.")
+        // A page whose process ended can have lost its address: then the one in its history, else
+        // the message on its own. Giving up there left the tab blank, with nothing to say why.
+        guard let url = webView.url ?? webView.backForwardList.currentItem?.url else {
+            webView.loadHTMLString(html, baseURL: nil)
+            return
+        }
         arriving[ObjectIdentifier(webView)] = url
-        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: page(
-            title: "This page keeps having a problem",
-            detail: "Ufolio reloaded it, and the problem came back. Reload to try again."))
+        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: html)
     }
 
     /// Web views whose next page is one of these, and those showing one now: neither goes in

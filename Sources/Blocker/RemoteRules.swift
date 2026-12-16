@@ -116,6 +116,9 @@ final class RemoteRules {
             // The saved pack won't compile here (a newer WebKit can refuse a rule an older one took): it's set aside,
             // so the next launch starts from the pack built into Ufolio instead of failing the same way every time.
             NSLog("Ufolio: the saved Force Field rules pack didn't compile, so it was set aside")
+            // Said in Force Field's settings too, not only in the log.
+            ContentBlocker.shared.status = "Force Field’s latest rules couldn’t be set up. The ones built into Ufolio are used until the next update."
+            ContentBlocker.shared.statusIsError = true
             try? FileManager.default.removeItem(at: self.savedFile)
             try? FileManager.default.removeItem(at: self.savedSignature)
         }

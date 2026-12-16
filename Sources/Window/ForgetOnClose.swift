@@ -126,7 +126,7 @@ enum ForgetOnClose {
     /// `announce`: tell you once it's done, if there was anything to clear (SiteForgottenNotice).
     private static func clear(_ site: String, announce: Bool = true) {
         AppDelegate.shared?.allWindows.forEach { $0.headStart.discard() }
-        Shredder.remove(where: { $0 == site }, reporting: { found in
+        Shredder.remove(where: { $0 == site }, includingPrivate: false, reporting: { found in
             MainActor.assumeIsolated { if found && announce { SiteForgottenNotice.cleared(site) } }
         })
     }

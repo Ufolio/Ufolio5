@@ -64,7 +64,10 @@ enum HeadStartPicks {
             guard seen.insert(host).inserted, let used = visits[host], used >= 3 else { continue }
             scored.append((Pick(url: entry.url, title: host, frequent: true), used * 0.8))
         }
-        return scored.sorted { $0.1 > $1.1 }.prefix(limit).map(\.0)
+        // Not a site set to be forgotten when closed, as in warmList: loading it ahead put its cookies back.
+        return scored.sorted { $0.1 > $1.1 }.map(\.0)
+            .filter { !ForgetOnClose.shouldForget(Domains.site($0.url.host ?? "")) }
+            .prefix(limit).map { $0 }
     }
 
     /// Runs `work` on the main thread if the connection is fast and unmetered, and the Mac isn't

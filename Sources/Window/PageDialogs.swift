@@ -21,7 +21,7 @@ extension BrowserWindowController {
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
-        guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return completionHandler() }
+        guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return DialogGuard.unshown(webView) { completionHandler() } }
         let alert = Self.pageAlert(message, from: frame, in: webView)
         alert.addButton(withTitle: "OK")
         alert.beginSheetModal(for: window) { _ in
@@ -31,7 +31,7 @@ extension BrowserWindowController {
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
-        guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return completionHandler(false) }
+        guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return DialogGuard.unshown(webView) { completionHandler(false) } }
         let alert = Self.pageAlert(message, from: frame, in: webView)
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")
@@ -45,7 +45,7 @@ extension BrowserWindowController {
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
-        guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return completionHandler(nil) }
+        guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return DialogGuard.unshown(webView) { completionHandler(nil) } }
         let alert = Self.pageAlert(prompt, from: frame, in: webView)
         let field = NSTextField(string: defaultText ?? "")
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
@@ -75,6 +75,11 @@ extension BrowserWindowController {
         }
         let host = challenge.protectionSpace.host
         let page = webView.url?.host() ?? ""
+        // One sign-in at a time: a page asking again and again (or for every picture) stacked
+        // sheet on sheet. And something else on the page asks only once per page.
+        guard DialogGuard.maySignIn(in: webView, host: host, page: page, retry: challenge.previousFailureCount > 0) else {
+            return completionHandler(.cancelAuthenticationChallenge, nil)
+        }
         let alert = UfolioAlert()
         alert.messageText = "Sign in to \(host)"
         alert.icon = Favicons.shared.icon(for: webView.url)
@@ -101,6 +106,7 @@ extension BrowserWindowController {
         alert.window.initialFirstResponder = name.stringValue.isEmpty ? name : password
         alert.beginSheetModal(for: window) { response in
             MainActor.assumeIsolated {
+                DialogGuard.signInAnswered(in: webView)
                 guard response == .alertFirstButtonReturn else { return completionHandler(.cancelAuthenticationChallenge, nil) }
                 completionHandler(.useCredential, URLCredential(user: name.stringValue, password: password.stringValue, persistence: .forSession))
             }
@@ -219,6 +225,46 @@ enum DialogGuard {
     static func forget(_ webView: WKWebView) {
         recent[ObjectIdentifier(webView)] = nil
         silenced[ObjectIdentifier(webView)] = nil
+        unshownTimes[ObjectIdentifier(webView)] = nil
+        signingIn.remove(ObjectIdentifier(webView))
+        otherSignIn[ObjectIdentifier(webView)] = nil
+    }
+
+    /// When each tab's boxes were last answered without being shown.
+    private static var unshownTimes: [ObjectIdentifier: [Date]] = [:]
+
+    /// Answers a box that isn't shown (silenced, or a tab out of sight). At once, unless the page
+    /// is asking in a loop: then a quarter of a second later, as answering at once let it spin,
+    /// keeping Ufolio busy with nothing on screen.
+    static func unshown(_ webView: WKWebView, _ reply: @escaping @MainActor () -> Void) {
+        let id = ObjectIdentifier(webView), now = Date()
+        let times = ((unshownTimes[id] ?? []).filter { now.timeIntervalSince($0) < 2 } + [now]).suffix(20)
+        unshownTimes[id] = Array(times)
+        guard times.count > 5 else { return reply() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { MainActor.assumeIsolated { reply() } }
+    }
+
+    /// Tabs with a sign-in sheet up.
+    private static var signingIn: Set<ObjectIdentifier> = []
+    /// The page on which something other than the page itself last asked you to sign in, and what asked.
+    private static var otherSignIn: [ObjectIdentifier: (page: String, host: String)] = [:]
+
+    /// Whether a sign-in may be shown now: not while one is up on the tab, and, for something
+    /// else on the page (`host` isn't the page's), only the first time on that page (and its
+    /// retries, after a wrong password).
+    static func maySignIn(in webView: WKWebView, host: String, page: String, retry: Bool) -> Bool {
+        let id = ObjectIdentifier(webView)
+        guard !signingIn.contains(id) else { return false }
+        if !page.isEmpty, host.lowercased() != page.lowercased() {
+            if let asked = otherSignIn[id], asked.page == page, !(retry && asked.host == host) { return false }
+            otherSignIn[id] = (page, host)
+        }
+        signingIn.insert(id)
+        return true
+    }
+
+    static func signInAnswered(in webView: WKWebView) {
+        signingIn.remove(ObjectIdentifier(webView))
     }
 
     private static func site(of webView: WKWebView) -> String { webView.url?.host() ?? "" }

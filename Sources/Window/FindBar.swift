@@ -14,6 +14,12 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     /// Done or Esc.
     var onClose: () -> Void = {}
     private var countWork: DispatchWorkItem?
+    /// What WebKit's own search said for the text last looked for. It searches every frame, the
+    /// count only the page's own text: a match inside an embedded frame read "Not found".
+    private var webKitFound: (text: String, found: Bool)?
+    /// A match Find selected is still the page's selection: emptying the field clears only that,
+    /// never text you'd selected yourself.
+    private var findSelected = false
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 36))
@@ -57,8 +63,12 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         let text = field.stringValue
         guard !text.isEmpty, let webView = webView() else {
             count.stringValue = ""
+            webKitFound = nil
             // Emptied: the last match is no longer highlighted (it stayed selected, as if still found).
-            webView()?.evaluateJavaScript("window.getSelection && window.getSelection().removeAllRanges()", in: nil, in: .defaultClient) { _ in }
+            if findSelected {
+                findSelected = false
+                webView()?.evaluateJavaScript("window.getSelection && window.getSelection().removeAllRanges()", in: nil, in: .defaultClient) { _ in }
+            }
             return
         }
         let config = WKFindConfiguration()
@@ -66,7 +76,13 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         config.caseSensitive = false
         config.wraps = true
         webView.find(text, configuration: config) { [weak self] result in
-            MainActor.assumeIsolated { if !result.matchFound { self?.count.stringValue = "Not found" } }
+            MainActor.assumeIsolated {
+                guard let self, self.field.stringValue == text else { return }
+                self.webKitFound = (text, result.matchFound)
+                if result.matchFound { self.findSelected = true }
+                if !result.matchFound { self.count.stringValue = "Not found" }
+                else if self.count.stringValue == "Not found" { self.count.stringValue = "Found" }
+            }
         }
         countMatches(text, in: webView)
     }
@@ -81,7 +97,11 @@ final class FindBar: NSView, NSSearchFieldDelegate {
             webView?.callAsyncJavaScript("return " + script, arguments: ["q": text], in: nil, in: .defaultClient) { result in
                 MainActor.assumeIsolated {
                     guard let self, self.field.stringValue == text, let n = try? result.get() as? Int else { return }
-                    self.count.stringValue = n == 0 ? "Not found" : n == 1 ? "1 match" : "\(n.formatted()) matches"
+                    // Only a count that agrees with WebKit's search is shown: otherwise just whether it found it.
+                    let webKit = self.webKitFound.flatMap { $0.text == text ? $0.found : nil }
+                    if webKit == false { self.count.stringValue = "Not found"; return }
+                    if n == 0 { self.count.stringValue = webKit == true ? "Found" : "Not found"; return }
+                    self.count.stringValue = n == 1 ? "1 match" : "\(n.formatted()) matches"
                 }
             }
         }

@@ -111,6 +111,8 @@ final class OrbitSidebarModel: ObservableObject {
     @Published var current: OrbitID?
     /// A favicon arrived: the tiles redraw.
     @Published var icons = 0
+    /// False in a Private window: the tiles' icons aren't kept on disk.
+    var keepsIcons = true
 
     var onSelectTab: (TabID) -> Void = { _ in }
     /// A pinned tile dragged onto another: it takes that tile's place.
@@ -134,7 +136,7 @@ struct PinnedTilesView: View {
                 ForEach(Array(model.tiles.enumerated()), id: \.element.id) { index, tile in
                     PinnedTile(tile: tile, selected: tile.id == model.selected, icons: model.icons) { model.onSelectTab(tile.id) }
                         // A pinned tab asleep since launch has no page icon yet: the site's own, fetched once.
-                        .task(id: tile.url) { if let url = tile.url { TileIcons.shared.load(url) { model.icons += 1 } } }
+                        .task(id: tile.url) { if let url = tile.url { TileIcons.shared.load(url, keep: model.keepsIcons) { model.icons += 1 } } }
                         .contextMenu { ContextMenuBridge(menu: model.menuForTab(tile.id)) }
                         .draggable(tile.id.raw.uuidString)
                         .dropDestination(for: String.self) { items, _ in

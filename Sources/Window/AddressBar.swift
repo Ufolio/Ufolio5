@@ -108,11 +108,29 @@ final class AddressField: NSTextField {
 
     func showResting() {
         alignment = .natural
-        let name = hovering ? fullAddress : Self.resting(fullAddress)
+        var name = hovering ? fullAddress : Self.resting(fullAddress)
         // A site's name too long for the field loses its start, never its end: the end is the
         // real site ("paypal.com.sign-in.…" can't push "evil.com" out of sight).
-        keepEnd(name != fullAddress)
+        var head = name != fullAddress
+        // The whole address, cut at its end, lost the real site the same way when its name alone
+        // was too long for the field: then only the name shows, cut at its start.
+        if !head, let host = Self.longHost(name, fits: cell?.drawingRect(forBounds: bounds).width ?? bounds.width, font: font) {
+            name = host
+            head = true
+        }
+        keepEnd(head)
         stringValue = name
+    }
+
+    /// The host of a web address whose start, up to the end of its host, is wider than `width`.
+    private static func longHost(_ address: String, fits width: CGFloat, font: NSFont?) -> String? {
+        guard let url = URL(string: address), let host = url.host, !host.isEmpty,
+              url.scheme == "http" || url.scheme == "https", width > 0,
+              let start = address.range(of: "://") else { return nil }
+        let rest = address[start.upperBound...]
+        let lead = address[..<(rest.firstIndex(where: { "/?#".contains($0) }) ?? address.endIndex)]
+        let wide = (String(lead) as NSString).size(withAttributes: [.font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
+        return wide > width ? host : nil
     }
 
     /// Cut the text short at its start (a site's name) or its end (a whole address, as typed).

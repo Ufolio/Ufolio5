@@ -9,8 +9,10 @@ extension BrowserWindowController {
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        // WebKit hands over the top page's origin; the frame that asked is the requester, so a
+        // camera request from an embedded frame isn't shown, or remembered, as the page's own.
         guard let id = tabID(of: webView),
-              let asking = Self.url(of: origin),
+              let asking = Self.url(of: frame.securityOrigin) ?? Self.url(of: origin),
               let requester = PermissionRequester.make(frame: asking, top: committedURL(webView)) else {
             decisionHandler(.deny)
             return

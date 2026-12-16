@@ -59,9 +59,20 @@ final class Favicons {
                 let fallback = URL(string: "/favicon.ico", relativeTo: pageURL)?.absoluteURL
                 // An icon written into the page itself (data:image/png;base64,…): read as it is. It used to be
                 // dropped, leaving such sites with no icon at all.
+                // Decoded and shrunk off the main thread, as fetched ones are: a large one held up the window.
                 if let href, href.hasPrefix("data:image/"), !href.hasPrefix("data:image/svg"), href.count < 400_000,
-                   let url = URL(string: href), let data = try? Data(contentsOf: url), let image = NSImage(data: data) {
-                    self.loading.remove(key); self.cache.setObject(image, forKey: key as NSString); done(); return
+                   let url = URL(string: href) {
+                    Task { @MainActor in
+                        let small = await Task.detached(priority: .utility) { () -> CGImage? in
+                            guard let data = try? Data(contentsOf: url) else { return nil }
+                            return Self.shrink(data, side: 32)
+                        }.value
+                        self.loading.remove(key)
+                        guard let small else { return }
+                        self.cache.setObject(NSImage(cgImage: small, size: NSSize(width: 16, height: 16)), forKey: key as NSString)
+                        done()
+                    }
+                    return
                 }
                 guard let target = href.flatMap(URL.init(string:)) ?? fallback,
                       ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { self.loading.remove(key); return }
@@ -89,8 +100,45 @@ final class Favicons {
 
     /// The picture drawn into `side` × `side` pixels, or nil if it isn't one.
     nonisolated static func shrink(_ data: Data, side: Int) -> CGImage? {
-        guard let source = NSImage(data: data), source.isValid else { return nil }
+        guard let source = safeImage(data, side: side) else { return nil }
         return draw(source, side: side)
+    }
+
+    /// The most pixels a site's picture may claim before it's decoded: a small file can claim
+    /// enormous ones, and decoding it whole would take gigabytes of memory.
+    nonisolated static let maxPixels = 4096 * 4096
+
+    /// The picture in `data`, decoded no larger than `side` × `side` pixels (or as it is, if
+    /// smaller), nil if it isn't one or it claims too many pixels. One that ImageIO can't read (a
+    /// vector picture) is opened as before: it's drawn at the size asked for, not decoded whole.
+    nonisolated static func safeImage(_ data: Data, side: Int) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetType(source) != nil,
+              CGImageSourceGetCount(source) > 0 else {
+            guard let image = NSImage(data: data), image.isValid else { return nil }
+            return image
+        }
+        // An .ico holds several sizes: the smallest at least `side` across, else the largest.
+        var pick: (index: Int, width: Int, height: Int)?
+        for index in 0..<min(CGImageSourceGetCount(source), 16) {
+            guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
+                  let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+                  w > 0, h > 0, w * h <= maxPixels else { continue }
+            if let p = pick {
+                let better = p.width < side ? w > p.width : (w >= side && w < p.width)
+                if better { pick = (index, w, h) }
+            } else { pick = (index, w, h) }
+        }
+        guard let pick else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceShouldCacheImmediately: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: min(max(pick.width, pick.height), side)]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, pick.index, options as CFDictionary) else { return nil }
+        // One representation at the size decoded, so callers that judge a picture by its pixels still can.
+        let rep = NSBitmapImageRep(cgImage: image)
+        let result = NSImage(size: NSSize(width: image.width, height: image.height))
+        result.addRepresentation(rep)
+        return result
     }
 
     /// Draws a picture into `side` × `side` pixels. Safe off the main thread (its own context).

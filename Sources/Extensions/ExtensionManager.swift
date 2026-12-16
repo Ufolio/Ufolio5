@@ -64,6 +64,9 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     private var announced: Set<ObjectIdentifier> = []
     /// Extensions part-way through loading (a second load of the same one used to fail).
     private var loading: Set<String> = []
+    /// Loading ones unloaded meanwhile (an update replaced their files), and the copy to load instead.
+    private var staleLoads: Set<String> = []
+    private var reloadAfter: [String: InstalledExtension] = [:]
     /// What an extension asks for beyond what you agreed to when you added it (an update of its
     /// app can quietly ask for more): not granted, and you're asked when you next use it.
     private var unapproved: [String: (permissions: Set<WKWebExtension.Permission>, patterns: Set<WKWebExtension.MatchPattern>)] = [:]
@@ -90,8 +93,21 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     }
 
     func load(_ record: InstalledExtension) async {
-        guard contexts[record.id] == nil, loading.insert(record.id).inserted else { return }
-        defer { loading.remove(record.id) }
+        guard contexts[record.id] == nil else { return }
+        guard loading.insert(record.id).inserted else {
+            // An update arriving while the old copy is still loading: loaded once that finishes.
+            if staleLoads.contains(record.id) { reloadAfter[record.id] = record }
+            return
+        }
+        defer {
+            loading.remove(record.id)
+            // Unloaded (updated) while it loaded: the copy just loaded is the old one. It used to
+            // keep running, and the update only took effect after a relaunch.
+            if staleLoads.remove(record.id) != nil {
+                unload(record.id)
+                if let next = reloadAfter.removeValue(forKey: record.id) { Task { await self.load(next) } }
+            }
+        }
         do {
             let ext: WKWebExtension
             if let appex = record.safariBundleURL {
@@ -110,6 +126,16 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
             let extraPatterns = ext.allRequestedMatchPatterns.filter { !approved.patterns.contains($0.string) }
             for permission in ext.requestedPermissions.subtracting(extraPermissions) { context.setPermissionStatus(.grantedExplicitly, for: permission) }
             for pattern in ext.allRequestedMatchPatterns.subtracting(extraPatterns) { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+            // Optional access you allowed when it asked while running: it had to ask again after every relaunch.
+            for permission in ext.optionalPermissions where approved.permissions.contains(permission.rawValue) {
+                context.setPermissionStatus(.grantedExplicitly, for: permission)
+            }
+            if !ext.optionalPermissionMatchPatterns.isEmpty {
+                let required = Set(ext.allRequestedMatchPatterns.map(\.string))
+                for text in approved.patterns where !required.contains(text) {
+                    if let pattern = try? WKWebExtension.MatchPattern(string: text) { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+                }
+            }
             if extraPermissions.isEmpty && extraPatterns.isEmpty {
                 unapproved[record.id] = nil
             } else {
@@ -136,6 +162,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
 
     func unload(_ id: String) {
         unapproved[id] = nil
+        if loading.contains(id) { staleLoads.insert(id) }
         guard let context = contexts.removeValue(forKey: id) else { return }
         try? controller.unload(context)
     }
@@ -268,6 +295,10 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
         let yes = ask(title: "“\(name)” wants access to more sites",
                       message: all ? "It’s asking to read and change your data on all websites." : "It’s asking for access to: \(sites)",
                       yes: "Allow", icon: extensionContext.webExtension.icon(for: CGSize(width: 64, height: 64)))
+        // Kept, so it's still allowed after a relaunch.
+        if yes { let id = extensionContext.uniqueIdentifier
+            ExtensionStore.shared.addGrantedAccess(for: id, permissions: [], patterns: matchPatterns.map(\.string))
+        }
         completionHandler(yes ? matchPatterns : [], nil)
     }
 
@@ -278,6 +309,9 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
         let yes = ask(title: "“\(name)” wants more access",
                       message: "It’s asking for: " + permissions.map(\.rawValue).sorted().joined(separator: ", "),
                       yes: "Allow", icon: extensionContext.webExtension.icon(for: CGSize(width: 64, height: 64)))
+        if yes { let id = extensionContext.uniqueIdentifier
+            ExtensionStore.shared.addGrantedAccess(for: id, permissions: permissions.map(\.rawValue), patterns: [])
+        }
         completionHandler(yes ? permissions : [], nil)
     }
 
