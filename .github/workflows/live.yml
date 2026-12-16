@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
