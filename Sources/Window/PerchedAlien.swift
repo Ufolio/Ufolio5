@@ -2,23 +2,27 @@ import SwiftUI
 
 /// The little alien who sits on the edge of a start-page card, legs over the side: drawn as the
 /// Force Field pilot is (the same skin, almond eyes and glowing antennae), so it's one character.
-/// It swings its legs slowly, blinks now and then, and waves when you click it. Still with Reduce
-/// Motion, and it draws nothing at all while the start page isn't on screen.
+/// Still, a picture drawn once and kept (see StillArt), but it waves when you click it (not with
+/// Reduce Motion). Its leg swing and blink are kept in draw(_:t:wave:), should it ever move again.
 struct PerchedAlien: View {
     static let size = CGSize(width: 44, height: 60)
     /// How far down the drawing its seat is: this line sits on the card's top edge.
     static let seat: CGFloat = 43
 
     @State private var waveStart: Date?
-    @Environment(\.controlActiveState) private var active
 
     var body: some View {
-        let still = Motion.reduced || active == .inactive
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: still && waveStart == nil)) { timeline in
-            Canvas { ctx, _ in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                let wave = waveStart.map { timeline.date.timeIntervalSince($0) }.flatMap { $0 < Self.waveLength ? $0 : nil }
-                Self.draw(ctx, t: still ? 0 : t, wave: wave)
+        Group {
+            if let waveStart, !Motion.reduced {
+                // Only while it waves (you clicked it) does it move, and only its arm.
+                TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
+                    Canvas { ctx, _ in
+                        let wave = timeline.date.timeIntervalSince(waveStart)
+                        Self.draw(ctx, t: 0, wave: wave < Self.waveLength ? wave : nil)
+                    }
+                }
+            } else {
+                StillArt("start.perchedAlien") { Canvas { ctx, _ in Self.draw(ctx, t: 0, wave: nil) } }
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)

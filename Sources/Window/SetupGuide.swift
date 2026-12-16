@@ -413,7 +413,8 @@ private struct Choices: View {
 /// The saucer beaming up a symbol (a bookmark's star, a link).
 private struct BeamUp: View {
     let symbol: String
-    @State private var lifted = false
+    /// Up the beam, held still: Ufolio's art doesn't move.
+    private let lifted = true
 
     var body: some View {
         ZStack {
@@ -422,13 +423,9 @@ private struct BeamUp: View {
                 .foregroundStyle(.yellow)
                 .shadow(color: .yellow.opacity(0.6), radius: 8)
                 .offset(y: lifted ? 40 : 64)
-            SaucerArt().frame(width: 190, height: 190).offset(y: -30)
+            StillArt("setup.saucer") { SaucerArt() }.frame(width: 190, height: 190).offset(y: -30)
         }
         .frame(height: 200)
-        .onAppear {
-            guard !Motion.reduced else { lifted = true; return }
-            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { lifted = true }
-        }
         .accessibilityHidden(true)
     }
 }
