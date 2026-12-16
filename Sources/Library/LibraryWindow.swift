@@ -317,6 +317,7 @@ struct LibraryRoot: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 224)
+                .background { Frost(material: .sidebar).ignoresSafeArea() }
             Group {
                 switch model.place {
                 case .history: HistoryList(model: model)
@@ -325,8 +326,12 @@ struct LibraryRoot: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Solid behind the lists, frosted only behind the sidebar, as Settings: frosted edge to edge,
+            // every frame of a scroll through History had the window server blur what's behind the whole
+            // window again, and on a Mac whose graphics can't keep up (an older GPU, or macOS on a patched
+            // driver) scrolling stuttered.
+            .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
         }
-        .background { Frost(material: .sidebar).ignoresSafeArea() }
         .onAppear { DispatchQueue.main.async { searchFocused = false } }   // not lit up on opening; ⌘F or a click
         .background {
             // ⌘F: to the search field, as in Safari's and Finder's windows.
