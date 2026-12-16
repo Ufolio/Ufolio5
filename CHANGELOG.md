@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.0.0-beta.8
+
+- HEAD START: a page loaded ahead now appears the instant you press Return, in any tab, with Back still working
+- HEAD START: says a page is ready only once it really has finished loading
+- GOOGLE: signing in no longer says "This browser or app may not be secure"
+- SMOOTHER POP-UPS: Force Field, Sync, Downloads and AutoFill open without a stutter
+- FASTER: web apps like Gmail and YouTube keep their offline copies when you quit, and the page cache holds up to 1 GB
+- FASTER: less work as each page loads, and the look-alike site check runs in the background
+- ANIMATIONS: the saucer's beam melts softly away instead of ending in an edge
+- INSTALLER: the styled "drag to Applications" window is back
+- Bug fixes and performance improvements
+
 ## 5.0.0-beta.7
 
 - NEW LOOK: a new icon and logo, the website's saucer beaming on a night sky, with new sticker lettering
