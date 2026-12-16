@@ -48,6 +48,20 @@ func registerFeatureTests() {
         expect(Lookalike.check(host: "paypa1.com") == nil, "off")
         UserDefaults.standard.removeObject(forKey: Prefs.lookalikeWarning)
     }
+    test("look-alike answers are remembered per site, and worked out again when your sites change") {
+        UserDefaults.standard.set(true, forKey: Prefs.lookalikeWarning)
+        defer { UserDefaults.standard.removeObject(forKey: Prefs.lookalikeWarning); Lookalike.extraSites = { [] }; Lookalike.refreshKnown() }
+        Lookalike.extraSites = { [] }
+        Lookalike.refreshKnown()
+        expect(Lookalike.check(host: "paypa1.com")?.real == "paypal.com", "flagged")
+        expect(Lookalike.check(host: "paypa1.com")?.real == "paypal.com", "flagged again, from the remembered answer")
+        expect(Lookalike.check(host: "rnybankexample.com") == nil, "not yet a site you use")
+        Lookalike.extraSites = { ["mybankexample.com"] }
+        Lookalike.refreshKnown()
+        expect(Lookalike.check(host: "rnybankexample.com")?.real == "mybankexample.com",
+               "your new site protects you at once: the remembered answer was dropped")
+        expect(Lookalike.check(host: "mybankexample.com") == nil, "the real one isn't flagged")
+    }
     test("settings keys match Ufolio2's") {
         expect(Prefs.javaScript == "javaScriptEnabled", "javaScript key")
         expect(Prefs.defaults[Prefs.preloadPages] as? Bool == true, "Head Start on by default")

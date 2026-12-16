@@ -16,9 +16,6 @@ enum Lookalike {
     private static var knownSet: Set<String> = []
     private static var builtAt = Date.distantPast
 
-    /// Rebuilds the list of sites you use (at most once a minute) in the background. It reads
-    /// saved passwords from the keychain, which can stall for a long time, so it must never
-    /// happen on the main thread in the middle of loading a page.
     /// Sites people are most often tricked into copying. Bookmarks, history and saved passwords
     /// join them once v5 has those (`extraSites`).
     static let wellKnown = ["paypal.com", "apple.com", "icloud.com", "google.com", "gmail.com", "youtube.com",
@@ -31,18 +28,52 @@ enum Lookalike {
     /// More sites you use (bookmarks, frequent history, saved passwords), once v5 keeps them.
     nonisolated(unsafe) static var extraSites: () -> [String] = { [] }
 
-    /// Rebuilds the list of sites you use (cheap: a few hundred names at most).
+    /// Rebuilds the list of sites you use, here and now (the very first check, if it comes before
+    /// `prepare()` has finished, and tests).
     static func refreshKnown() {
-        var sites = Set(wellKnown + extraSites().map(Domains.site))
+        install(index(of: wellKnown + extraSites()))
+    }
+
+    /// Builds the list away from the main thread: at launch, and when a check finds it over a
+    /// minute old. The names are gathered here (the vault's hosts, already in memory); working out
+    /// every one's look-alike skeleton happens in the background.
+    static func prepare() {
+        guard !building else { return }
+        building = true
+        let names = wellKnown + extraSites()
+        DispatchQueue.global(qos: .utility).async {
+            let built = index(of: names)
+            DispatchQueue.main.async {
+                building = false
+                install(built)
+            }
+        }
+    }
+    private static var building = false
+
+    private typealias Index = (known: [Known], sites: Set<String>)
+
+    private static func index(of names: [String]) -> Index {
+        var sites = Set(names.map(Domains.site))
         sites.remove("")
         let popular = Set(wellKnown)
-        known = sites.map { site in
+        let known = sites.map { site in
             let skeleton = skeleton(site)
             return Known(site: site, skeleton: skeleton, label: label(of: skeleton), ending: ending(of: site), popular: popular.contains(site))
         }
-        knownSet = sites
-        builtAt = Date()
+        return (known, sites)
     }
+
+    private static func install(_ index: Index) {
+        known = index.known
+        knownSet = index.sites
+        builtAt = Date()
+        verdicts.removeAll()   // worked out against the old list
+    }
+
+    /// Each site's answer against the current list, so a site is compared with every one you use
+    /// only once (Head Start asks at every pause in typing, and again as the page opens).
+    private static var verdicts: [String: Match?] = [:]
 
     static func allowedAnyway(_ site: String) -> Bool {
         sessionAllowed.contains(site) || (UserDefaults.standard.stringArray(forKey: "lookalikeAllowed") ?? []).contains(site)
@@ -62,17 +93,26 @@ enum Lookalike {
     /// Checks a host before its page loads.
     static func check(host: String) -> Match? {
         guard Prefs.bool(Prefs.lookalikeWarning), Live.isOn("lookalike") else { return nil }
-        // Rebuilt just after this check, never during it: reading every bookmark and your most
-        // visited history used to hold up the page you were opening, once a minute.
+        // Rebuilt in the background, never during a check: it used to hold up the page you were
+        // opening, once a minute. A check before the launch's list is ready builds it here rather
+        // than going unchecked: a warning is never skipped for speed.
         if builtAt == .distantPast {
-            refreshKnown()   // the very first check needs the list
+            refreshKnown()
         } else if Date().timeIntervalSince(builtAt) > 60 {
-            builtAt = Date()   // once, even if several pages open before it runs
-            DispatchQueue.main.async { refreshKnown() }
+            builtAt = Date()   // once, even if several pages open before it's done
+            prepare()
         }
         let site = Domains.site(host)
         guard !site.isEmpty, !knownSet.contains(site), !allowedAnyway(site) else { return nil }
+        if let verdict = verdicts[site] { return verdict }
+        let verdict = compare(site)
+        if verdicts.count >= 2_000 { verdicts.removeAll() }   // a long session's worth, at most
+        verdicts[site] = verdict
+        return verdict
+    }
 
+    /// `site` against every site you use.
+    private static func compare(_ site: String) -> Match? {
         let decoded = Punycode.decodeHost(site)
         let visitedSkeleton = skeleton(decoded)
         let visitedLabel = label(of: visitedSkeleton)
