@@ -141,8 +141,8 @@ struct StickerSaucer: View {
                     Sticker.draw(lit, frame: 0, in: layer, pixels: k * scale, colour: colour)
                     layer.blendMode = .destinationIn
                     layer.fill(Path(CGRect(x: 0, y: 0, width: 400, height: 400)),
-                               with: .linearGradient(Gradient(colors: [.black, .black.opacity(0)]),
-                                                     startPoint: CGPoint(x: 0, y: 230), endPoint: CGPoint(x: 0, y: 395)))
+                               with: .linearGradient(MothershipScene.melt,
+                                                     startPoint: CGPoint(x: 0, y: 236), endPoint: CGPoint(x: 0, y: 392)))
                 }
             }
             Sticker.draw(parts.art, frame: 0, in: c, pixels: k * scale, colour: colour)

@@ -201,8 +201,13 @@ struct MothershipScene: View {
 
     /// The part of the website's 500 unit square the pop-up shows: the stars, the saucer and its beam.
     private static let view = CGRect(x: 60, y: 32, width: 384, height: 448)
-    /// The website's hero fades its foot out (a mask from 78% of the square to 99%): the beam melts into the page.
-    private static let fade: (from: CGFloat, to: CGFloat) = (390, 495)
+    /// The beam melts into what's under it. Gone before its foot (at 462 to 472 as the saucer bobs, and the pop-up
+    /// shows down to 480), so it never ends in an edge; eased at both ends, so there's no line where the fade starts.
+    private static let fade: (from: CGFloat, to: CGFloat) = (322, 460)
+    /// Smoothstep: full, easing out, easing in to nothing. Every saucer's beam fades by it.
+    static let melt = Gradient(stops: [0, 0.2, 0.4, 0.6, 0.8, 1].map { x in
+        Gradient.Stop(color: .black.opacity(1 - x * x * (3 - 2 * x)), location: x)
+    })
 
     var body: some View {
         Canvas { ctx, size in
@@ -236,7 +241,7 @@ struct MothershipScene: View {
                              colour: { paint in colour(paint) }, overrides: overrides)
                 layer.blendMode = .destinationIn
                 layer.fill(Path(CGRect(x: -2000, y: -2000, width: 4500, height: 4500)),
-                           with: .linearGradient(Gradient(colors: [.black, .clear]),
+                           with: .linearGradient(Self.melt,
                                                  startPoint: CGPoint(x: 0, y: Self.fade.from), endPoint: CGPoint(x: 0, y: Self.fade.to)))
             }
 
