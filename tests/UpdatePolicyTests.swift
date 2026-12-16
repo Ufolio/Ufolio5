@@ -1,6 +1,14 @@
 import Foundation
 
 func registerUpdatePolicyTests() {
+    test("updates: from the kept previous version, the update goes to Applications, never over it") {
+        let kept = URL(fileURLWithPath: "/Users/u/Library/Application Support/Hush Browser/Previous Version.noindex/Ufolio Browser.app")
+        expect(UpdatePolicy.installTarget(running: kept, kept: kept).path == "/Applications/Ufolio Browser.app", "the kept copy isn't replaced")
+        let installed = URL(fileURLWithPath: "/Applications/Ufolio Browser.app")
+        expect(UpdatePolicy.installTarget(running: installed, kept: kept) == installed, "an installed copy updates in place")
+        let elsewhere = URL(fileURLWithPath: "/Users/u/Desktop/Ufolio Browser.app")
+        expect(UpdatePolicy.installTarget(running: elsewhere, kept: kept) == elsewhere, "wherever else it runs from, in place")
+    }
     let day: TimeInterval = 86_400
     let downloaded = Date(timeIntervalSince1970: 1_800_000_000)
 

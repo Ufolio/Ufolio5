@@ -543,7 +543,8 @@ final class Updater: ObservableObject {
     var canInstallInPlace: Bool {
         let bundle = currentBundle
         guard bundle.pathExtension == "app", !bundle.path.hasPrefix("/Volumes/") else { return false }
-        return FileManager.default.isWritableFile(atPath: bundle.deletingLastPathComponent().path)
+        let target = UpdatePolicy.installTarget(running: bundle, kept: Rollback.previousApp)
+        return FileManager.default.isWritableFile(atPath: target.deletingLastPathComponent().path)
     }
 
     /// A tiny script waits for Hush to quit, swaps the app (keeping a backup until the
@@ -564,7 +565,10 @@ final class Updater: ObservableObject {
             try? text.split(separator: "\n", omittingEmptySubsequences: false).suffix(200).joined(separator: "\n")
                 .write(to: log, atomically: true, encoding: .utf8)
         }
-        let target = currentBundle.path
+        // Running the kept previous version (see Rollback): the update goes to Applications, not over it. Swapped
+        // in place, the new version was put where the old one is kept, then replaced by it again: Install only
+        // reopened the old version.
+        let target = UpdatePolicy.installTarget(running: currentBundle, kept: Rollback.previousApp).path
         let backup = target + ".old-\(Int(Date().timeIntervalSince1970))"
         let script = pending.workDir.appendingPathComponent("install.sh")
         let source = """
@@ -577,7 +581,10 @@ final class Updater: ObservableObject {
         for i in $(seq 1 300); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
         # Never swap the app while it's still running (quitting was cancelled): try another time.
         if kill -0 "$PID" 2>/dev/null; then echo "Ufolio is still open; not installing now"; rm -rf "$WORK"; exit 0; fi
-        if mv "$TARGET" "$BACKUP" && mv "$NEW" "$TARGET"; then
+        if [ ! -e "$TARGET" ]; then
+          # Installing fresh (from the kept previous version, into Applications): nothing to replace.
+          mv "$NEW" "$TARGET" || echo "couldn't put $NEW at $TARGET"
+        elif mv "$TARGET" "$BACKUP" && mv "$NEW" "$TARGET"; then
           # The version it replaces is kept, so you can go back if the new one won't start.
           mkdir -p "$PREVDIR" && rm -rf "$PREV" && mv "$BACKUP" "$PREV" || rm -rf "$BACKUP"
         else
@@ -631,6 +638,7 @@ final class Updater: ObservableObject {
     }
 
     // MARK: Helpers
+
 
 
 
