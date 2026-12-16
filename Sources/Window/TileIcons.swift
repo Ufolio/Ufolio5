@@ -187,6 +187,7 @@ final class TileIcons {
         // Google and others name no large icon, only their logo as the page's image (`itemprop="image"`).
         if found.isEmpty, let m = imageMeta.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)), let r = Range(m.range, in: html),
            let content = attribute("content", String(html[r])), let url = URL(string: content, relativeTo: base)?.absoluteURL,
+           ["http", "https"].contains(url.scheme?.lowercased() ?? ""),   // not a javascript: or file: "image"
            !url.path.lowercased().hasSuffix(".svg") {
             found.append((url, 128))
         }

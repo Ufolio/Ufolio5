@@ -367,12 +367,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 continue
             }
             let url = webView.url
+            let history = webView.interactionState   // Back and Forward come along (a plain reload lost them)
             let hadKeyboard = window?.firstResponder.map { ($0 as? NSView)?.isDescendant(of: webView) == true } ?? false
             // Let go as any page is: a camera or microphone question it had left waiting would
             // otherwise be asked of the new page (forgetWebView also starts it with Force Field up).
             forgetWebView(id)
             let fresh = makeWebView(for: id, configuration: nil)
-            if let url { fresh.load(URLRequest(url: url)) }
+            if let history { fresh.interactionState = history } else if let url { fresh.load(URLRequest(url: url)) }
             showPages()
             if hadKeyboard { window?.makeFirstResponder(fresh) }   // typing carries on in the page
         }
@@ -1149,11 +1150,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // same address mustn't inherit its silenced dialogs or error state).
         if let old = container.webView(for: id) {
             lastCleaned[ObjectIdentifier(old)] = nil; upgrading[ObjectIdentifier(old)] = nil
+            historyMoves.remove(ObjectIdentifier(old))
             PageError.forget(old); DialogGuard.forget(old); DownloadGate.forget(old); WebsiteColorPainter.forget(old)
         }
+        // Nothing of the old page's carries over: its camera question, Force Field lowered for its visit, its count.
+        denyPendingPermissions(tab: id)
+        loweredVisits.raise(id)
+        blockCounts[id]?.reset()
+        pendingScroll[id] = nil
         container.replace(id, with: webView)
         attach(webView, for: id)
+        // It arrived while out of sight, so what a page's arrival does happens now: History, the site's zoom, things
+        // you've hidden there, the Privacy Report. (It used to be skipped: such visits never reached History.)
+        if !webView.isLoading || webView.backForwardList.currentItem?.url == webView.url { pageArrived(webView) }
         pageChanged(id, webView, titleChanged: true)   // loaded ahead: its title is its own
+        if !isPrivate, let url = webView.url, let title = webView.title, !title.isEmpty { space.history.updateTitle(url, title: title) }
         refreshChrome()
     }
 
@@ -1560,9 +1571,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             PageError.show(error, in: webView)   // behind the question, so Go Back never leaves a blank tab
             warn(webView, url: plain, site: site, title: Live.text("warning.http.title", "This website isn’t secure"),
                  detail: Live.text("warning.http.detail", "\(host) doesn’t use an encrypted connection, so others on your network could see or change what you send it.", ["site": host]),
-                 remember: { ContentBlocker.shared.allowPlainHTTP(host) })
+                 remember: { [isPrivate] in ContentBlocker.shared.allowPlainHTTP(host, privately: isPrivate) })
         } else {
-            ContentBlocker.shared.allowPlainHTTP(host)   // first, or the plain load is upgraded again
+            ContentBlocker.shared.allowPlainHTTP(host, privately: isPrivate)   // first, or the plain load is upgraded again
             webView.load(URLRequest(url: plain))
         }
         return true
@@ -1609,7 +1620,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             if action.modifierFlags.contains(.option) { onNewWindow(url, front) } else { openTab(url, select: front) }
             return
         }
-        if mainFrame, let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+        // Not for a link opening a new tab (no target frame: WebKit asks this tab first). Cleaning or warning here loaded
+        // the page in THIS tab, over the one you were reading; the new tab does its own, as it opens.
+        if mainFrame, action.targetFrame != nil, let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
             // Skip tracking redirects and AMP copies, straight to the real page.
             if action.navigationType != .backForward, let real = CleanLinks.skipRedirect(url) {
                 decisionHandler(.cancel, preferences); webView.load(URLRequest(url: real)); return
@@ -1639,7 +1652,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             // Upgraded to https by Force Field: if the secure page won't open, fallBackToHTTP offers
             // the plain one (and warns first then, rather than here).
             let local = AddressInput.isLocal(url.host ?? "")
-            let upgraded = Prefs.bool(Prefs.httpsUpgrade) && !ContentBlocker.shared.allowsPlainHTTP(url.host) && !local
+            let upgraded = Prefs.bool(Prefs.httpsUpgrade) && !ContentBlocker.shared.allowsPlainHTTP(url.host, privately: isPrivate) && !local
             if scheme == "http", upgraded { upgrading[ObjectIdentifier(webView)] = url } else { upgrading[ObjectIdentifier(webView)] = nil }
             if scheme == "http", !upgraded, !local, Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site) {
                 decisionHandler(.cancel, preferences)
@@ -1696,6 +1709,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// here is still the last page's).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         upgrading[ObjectIdentifier(webView)] = nil   // the secure page opened
+        pageArrived(webView)
+    }
+
+    /// A page is in the tab: as it commits, or as Head Start hands over one it loaded ahead.
+    private func pageArrived(_ webView: WKWebView) {
         raiseVisitIfLeaving(webView, for: webView.url?.host)   // in case a page arrived from another site unasked
         applySiteZoom(webView)
         let failed = PageError.committed(webView)   // "can't open this page": not a visit
@@ -1703,8 +1721,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if !isPrivate, !failed, let url = webView.url { space.history.record(url, title: "") }
         ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
         ElementHider.apply(in: webView, from: hiddenElements)   // things you've hidden on this site
-        // A private window's sites are never counted: the report is saved on disk.
-        if !isPrivate, !failed, let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") {
+        // A private window's sites are never counted: the report is saved on disk. Nor another profile's: the report is
+        // Personal's, cleared with Personal's history (Work's sites stayed in it after Work's history was cleared).
+        if isPersonalWindow, !failed, let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") {
             PrivacyLog.shared.visited(Domains.site(host))
         }
     }
@@ -1748,7 +1767,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
               (action.value(forKey: "blockedLoad") as? Bool) == true,
               BuiltInRules.category(of: identifier) != .other else { return }
         BlockStats.shared.record(identifier)
-        if !isPrivate, let tracker = url.host, let page = webView.url?.host {   // the start page's Privacy Report (it names sites, so not private ones)
+        if isPersonalWindow, let tracker = url.host, let page = webView.url?.host {   // the start page's Privacy Report (it names sites, so not private ones)
             PrivacyLog.shared.blocked(tracker: Domains.site(tracker), on: Domains.site(page))
         }
         guard let id = tabID(of: webView), let total = blockCounts[id]?.note(ad: BuiltInRules.category(of: identifier) == .ads) else { return }

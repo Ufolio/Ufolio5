@@ -55,7 +55,12 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     /// Next (`backwards: false`) or previous match of what's typed.
     func find(backwards: Bool = false) {
         let text = field.stringValue
-        guard !text.isEmpty, let webView = webView() else { count.stringValue = ""; return }
+        guard !text.isEmpty, let webView = webView() else {
+            count.stringValue = ""
+            // Emptied: the last match is no longer highlighted (it stayed selected, as if still found).
+            webView()?.evaluateJavaScript("window.getSelection && window.getSelection().removeAllRanges()", in: nil, in: .defaultClient) { _ in }
+            return
+        }
         let config = WKFindConfiguration()
         config.backwards = backwards
         config.caseSensitive = false

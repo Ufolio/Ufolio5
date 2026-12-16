@@ -147,6 +147,7 @@ enum PageCleanups {
           return WALL_WORDS.test(text) || (LIST_WORDS.test(text) && AD_WORDS.test(text));
         }
 
+        var unlockedForKnown = false;
         function removeAdWall() {
           var w = vw(), h = vh(), seen = [], layers = [], central = [];
           var points = [[w / 2, h / 2], [w / 2, h / 3], [w / 2, h * 2 / 3], [w / 3, h / 2], [w * 2 / 3, h / 2]];
@@ -208,6 +209,9 @@ enum PageCleanups {
           // to stop it scrolling). An app that scrolls inside its own panel locks the page itself,
           // and undoing that broke its layout on every look.
           if (!hidden && document.documentElement.scrollHeight <= h + 1) return true;
+          // A known banner's lock is undone once: later, a lock is the page's own (its photo viewer or dialog), and
+          // undoing it on every look let the page scroll away behind it.
+          if (!hidden) { if (unlockedForKnown) return true; unlockedForKnown = true; }
           if (hidden) {
             // The dimmed backdrop behind a sheet: a near-empty layer over most of the window.
             var stack = document.elementsFromPoint(vw() / 2, h / 2);

@@ -54,7 +54,9 @@ enum Lookalike {
     private typealias Index = (known: [Known], sites: Set<String>)
 
     private static func index(of names: [String]) -> Index {
-        var sites = Set(names.map(Domains.site))
+        // Without a port: a login saved for "example.com:8443" is example.com (it used to be kept as written, so
+        // copies of example.com went unflagged).
+        var sites = Set(names.map { Domains.site(PasswordVault.withoutPort($0) ?? $0) }.filter { !$0.contains(":") })
         sites.remove("")
         let popular = Set(wellKnown)
         let known = sites.map { site in

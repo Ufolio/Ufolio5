@@ -11,7 +11,7 @@ enum PageError {
         guard error.domain == NSURLErrorDomain, error.code != NSURLErrorCancelled,
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-        arriving.insert(ObjectIdentifier(webView))
+        arriving[ObjectIdentifier(webView)] = url
         // Offline: the alien who's lost contact, and a game while you wait.
         if [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed].contains(error.code) {
             webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: OfflinePage.html)
@@ -23,19 +23,21 @@ enum PageError {
 
     /// Web views whose next page is one of these, and those showing one now: neither goes in
     /// History (nor its title over the address's real one).
-    private static var arriving = Set<ObjectIdentifier>(), showing = Set<ObjectIdentifier>()
+    /// Kept with the address it's for: an error page you left before it arrived (typing another address at once)
+    /// marked the next real page as one, which then never went in History.
+    private static var arriving: [ObjectIdentifier: URL] = [:], showing = Set<ObjectIdentifier>()
 
     /// A page arrived in this web view: true when it's one of these.
     static func committed(_ webView: WKWebView) -> Bool {
         let id = ObjectIdentifier(webView)
-        if arriving.remove(id) != nil { showing.insert(id); return true }
+        if let expected = arriving.removeValue(forKey: id), expected == webView.url { showing.insert(id); return true }
         showing.remove(id)
         return false
     }
     static func isShowing(_ webView: WKWebView) -> Bool { showing.contains(ObjectIdentifier(webView)) }
     /// A web view closed.
     static func forget(_ webView: WKWebView) {
-        arriving.remove(ObjectIdentifier(webView)); showing.remove(ObjectIdentifier(webView))
+        arriving[ObjectIdentifier(webView)] = nil; showing.remove(ObjectIdentifier(webView))
     }
 
     private static func words(for code: Int, host: String) -> (String, String) {

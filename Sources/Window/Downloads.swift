@@ -36,14 +36,25 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
 
     func remove(_ item: DownloadItem) {
         item.cancel()
+        Self.trashPartial(item)
         items.removeAll { $0 === item }
         refresh()
     }
 
-    /// Clears a window's finished, failed and stopped downloads from its list (the files stay).
+    /// Clears a window's finished, failed and stopped downloads from its list (finished files stay).
     func clear(in data: WKWebsiteDataStore) {
-        items.removeAll { $0.state != .running && $0.belongs(to: data) }
+        let going = items.filter { $0.state != .running && $0.belongs(to: data) }
+        going.forEach(Self.trashPartial)
+        items.removeAll { item in going.contains { $0 === item } }
         refresh()
+    }
+
+    /// A stopped or failed download's part-file, once it can no longer be resumed from the list: to the Trash. Left
+    /// under its real name, it looked like a whole file in Downloads ("installer.dmg", cut short).
+    private static func trashPartial(_ item: DownloadItem) {
+        guard item.state == .stopped || item.state == .failed, let file = item.file,
+              FileManager.default.fileExists(atPath: file.path) else { return }
+        try? FileManager.default.trashItem(at: file, resultingItemURL: nil)
     }
 
     /// A private window closed: its list goes with it. One still downloading finishes and saves
@@ -219,6 +230,12 @@ final class DownloadItem: ObservableObject, Identifiable {
     func finished() {
         state = .done
         if let file { Self.quarantine(file, from: source) }
+        // The last count WebKit gave, and the file itself: the shown size was only sampled every 0.1 s, so a quick
+        // download showed "Zero KB" and a bigger one its size a moment before it ended.
+        let counts = latest.withLock { $0 }
+        received = max(received, counts.done)
+        if counts.all > 0 { total = counts.all }
+        if let file, let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize { received = max(received, Int64(size)) }
         if total == 0 || received < total { total = max(received, total); received = total }
         watch = nil
         center?.didFinish(self)
@@ -267,6 +284,8 @@ final class DownloadItem: ObservableObject, Identifiable {
             self.download = download
             download.delegate = center
             center.reattach(download, to: self)
+            // Speed worked out afresh: the old counts made it hugely negative after a restart from zero.
+            self.bytesPerSecond = 0; self.lastBytes = self.received; self.lastTick = Date()
             self.state = .running
             self.watch(download)
             center.refresh()
@@ -275,6 +294,9 @@ final class DownloadItem: ObservableObject, Identifiable {
             self.resumeData = nil
             webView.resumeDownload(fromResumeData: resumeData) { download in adopt(download) }
         } else if let source, ["http", "https"].contains(source.scheme?.lowercased() ?? "") {
+            // Starting again from nothing: the broken first copy goes (it was left beside the new "name 2").
+            if let file, FileManager.default.fileExists(atPath: file.path) { try? FileManager.default.trashItem(at: file, resultingItemURL: nil) }
+            received = 0; total = 0; lastBytes = 0
             webView.startDownload(using: URLRequest(url: source)) { download in adopt(download) }
         }
     }

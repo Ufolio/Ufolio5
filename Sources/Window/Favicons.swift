@@ -57,6 +57,12 @@ final class Favicons {
                 guard let self else { return }
                 let href = (try? result.get()) as? String
                 let fallback = URL(string: "/favicon.ico", relativeTo: pageURL)?.absoluteURL
+                // An icon written into the page itself (data:image/png;base64,…): read as it is. It used to be
+                // dropped, leaving such sites with no icon at all.
+                if let href, href.hasPrefix("data:image/"), !href.hasPrefix("data:image/svg"), href.count < 400_000,
+                   let url = URL(string: href), let data = try? Data(contentsOf: url), let image = NSImage(data: data) {
+                    self.loading.remove(key); self.cache.setObject(image, forKey: key as NSString); done(); return
+                }
                 guard let target = href.flatMap(URL.init(string:)) ?? fallback,
                       ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { self.loading.remove(key); return }
                 Task { @MainActor in

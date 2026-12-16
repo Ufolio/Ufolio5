@@ -131,9 +131,14 @@ final class WindowNotices {
         present()
     }
 
-    /// The 10 seconds count down all the time, except while the pointer is on the notice:
-    /// you're reading it, so it waits.
-    private var readable: Bool { !hovering }
+    /// The 10 seconds count down only while you could be reading it: not while the pointer is on it, nor while its
+    /// window isn't the one in front, nor while you're away from the Mac (a minute without a key or click). It used
+    /// to count down regardless, so a notice for a window behind another came and went unseen.
+    private var readable: Bool {
+        guard !hovering, NSApp.isActive, container?.window?.isKeyWindow == true else { return false }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        return idle < 60
+    }
 
     private func present(bump: Bool = false) {
         let entry = passing ?? standing

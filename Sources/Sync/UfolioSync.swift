@@ -553,7 +553,7 @@ final class UfolioSync: ObservableObject {
         applying = true
         defer { DispatchQueue.main.async { self.applying = false } }
         var marksPut = true
-        if syncs(.bookmarks), mine.bookmarks != nil, BookmarkStore.shared.isUsable {
+        if syncs(.bookmarks), mine.bookmarks != nil, BookmarkStore.shared.canTakeFromSync {
             if let marksBefore, BookmarkStore.shared.items != marksBefore {
                 localChanged = true   // changed meanwhile: next round
                 marksPut = false

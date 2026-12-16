@@ -241,7 +241,10 @@ extension BrowserWindowController {
     func backToPinnedPage(_ id: TabID) {
         guard let pageID = tab(id)?.pinnedPage, let page = orbitStore.pinnedPage(pageID) else { return }
         if let webView = webView(for: id) { webView.load(URLRequest(url: page.url)) }
-        else { tabs.update(id) { $0.url = page.url; $0.title = page.title; $0.scrollY = 0 } }
+        else {
+            tabs.update(id) { $0.url = page.url; $0.title = page.title; $0.scrollY = 0 }
+            refreshTabUI(id)   // asleep: its tile showed the old page's title and icon
+        }
     }
 
     /// Moves a tab into another Orbit (the window shows the next tab here, or a new one).

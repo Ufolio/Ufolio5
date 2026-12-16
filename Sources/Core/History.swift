@@ -100,9 +100,14 @@ final class HistoryStore: ObservableObject {
     private let removalsKey = "hiddenFrequentHosts.syncRemovals", clearedKey = "hiddenFrequentHosts.syncClearedAt"
     private let restorationsKey = "history.syncRestorations"
 
+    /// Only Personal's history is synced, so only it keeps Sync's notes (what was removed, put back or cleared). They
+    /// live in shared settings: another profile clearing its history used to clear Personal's on every Mac.
+    private let syncs: Bool
+
     /// `file` nil: in memory only, loaded at once (tests).
     init(file: URL?) {
         self.file = file
+        syncs = file.map { $0.standardizedFileURL == AppPaths.support.appendingPathComponent("history.json").standardizedFileURL } ?? true
         guard let file else { isLoaded = true; return }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let read = AppPaths.read([HistoryEntry].self, from: file)
@@ -178,13 +183,13 @@ final class HistoryStore: ObservableObject {
     // MARK: Removing (noted for Sync, so a page removed here goes from your other Macs too)
 
     private(set) var removals: [String: Date] {
-        get { Self.forSync(removalsKey) }
-        set { Self.setForSync(newValue, removalsKey) }
+        get { syncs ? Self.forSync(removalsKey) : [:] }
+        set { if syncs { Self.setForSync(newValue, removalsKey) } }
     }
     /// Pages Undo put back, so Sync brings them back on your other Macs too.
     private(set) var restorations: [String: Date] {
-        get { Self.forSync(restorationsKey) }
-        set { Self.setForSync(newValue, restorationsKey) }
+        get { syncs ? Self.forSync(restorationsKey) : [:] }
+        set { if syncs { Self.setForSync(newValue, restorationsKey) } }
     }
     private static func forSync(_ key: String) -> [String: Date] {
         (UserDefaults.standard.dictionary(forKey: key) as? [String: Date]) ?? [:]
@@ -197,8 +202,8 @@ final class HistoryStore: ObservableObject {
         UserDefaults.standard.set(trimmed.isEmpty ? nil : trimmed, forKey: key)
     }
     private(set) var clearedAt: Date? {
-        get { UserDefaults.standard.object(forKey: clearedKey) as? Date }
-        set { UserDefaults.standard.set(newValue, forKey: clearedKey) }
+        get { syncs ? UserDefaults.standard.object(forKey: clearedKey) as? Date : nil }
+        set { if syncs { UserDefaults.standard.set(newValue, forKey: clearedKey) } }
     }
     /// Sync has written these to iCloud Drive: they're no longer waiting to be sent. Sync only
     /// reads them before that, so a round cut short (or a quit) never loses them. One removed or

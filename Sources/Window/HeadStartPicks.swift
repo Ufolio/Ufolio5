@@ -21,8 +21,11 @@ enum HeadStartPicks {
     @MainActor static func warmList(space: ProfileSpace) -> [URL] {
         let frequent = space.history.entries.values
             .filter { $0.url.scheme?.lowercased() == "https" }
+            // Not a site set to be forgotten when closed: warming it at launch put its cookies back for nothing.
+            .filter { !ForgetOnClose.shouldForget(Domains.site($0.url.host ?? "")) }
             .map { [now = Date()] in ($0.url, $0.score(at: now)) }
-        return HeadStartPlan.warmList(favourites: space.bookmarks.favourites.map(\.url), frequent: frequent)
+        return HeadStartPlan.warmList(favourites: space.bookmarks.favourites.map(\.url)
+            .filter { !ForgetOnClose.shouldForget(Domains.site($0.host ?? "")) }, frequent: frequent)
     }
 
     /// You visit `url`'s site often, by History.

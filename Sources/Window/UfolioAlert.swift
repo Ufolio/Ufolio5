@@ -167,6 +167,8 @@ final class UfolioAlert {
             let code = event.keyCode, window = event.window
             let used = MainActor.assumeIsolated { () -> Bool in
                 guard let self, window === self.window else { return false }
+                // Mid-word in an input method (Japanese, Chinese…), Return confirms the word and Esc drops it: theirs.
+                if let editor = self.window.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
                 let key: String
                 switch code {
                 case 36, 76: key = "\r"

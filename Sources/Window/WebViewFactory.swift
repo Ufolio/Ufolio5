@@ -27,9 +27,9 @@ enum WebViewFactory {
         }
         config.preferences.isElementFullscreenEnabled = true
         config.allowsAirPlayForMediaPlayback = true
-        // Settings › Force Field › Videos wait for a click. Read as each web view is made: open tabs
-        // follow it from their next one.
-        if Prefs.bool(Prefs.autoplayWaits) { config.mediaTypesRequiringUserActionForPlayback = .all }
+        // Videos wait for a click (Settings › Force Field, or one site's own choice) is Force Field's page script,
+        // set as each site loads (SiteAutoplay): built into the tab here, it couldn't be turned off for one site.
+        config.mediaTypesRequiringUserActionForPlayback = []
         apply(config.preferences)
         ContentBlocker.shared.attach(config.userContentController, privately: isPrivate)
         LocationBridge.shared.attach(config.userContentController)   // pages may ask for your location

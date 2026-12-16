@@ -47,6 +47,10 @@ enum ElementHider {
     /// with a selector for it (an id where it has a steady one, else a short path of tags,
     /// classes and positions), Esc with nothing.
     private static let pickerScript = """
+    // Once at a time: asked twice, two pickers ran, and the second took your next ordinary click (hiding what you
+    // clicked, for good).
+    if (window.__ufolioPicking) return '';
+    window.__ufolioPicking = true;
     return await new Promise(function (resolve) {
       var box = document.createElement('div'), tip = document.createElement('div'), hint = document.createElement('div');
       var z = '2147483647';
@@ -110,6 +114,7 @@ enum ElementHider {
         removeEventListener('mousedown', swallow, true); removeEventListener('mouseup', swallow, true);
         removeEventListener('keydown', key, true);
         box.remove(); tip.remove(); hint.remove();
+        window.__ufolioPicking = false;
         resolve(value);
       }
       function click(e) { swallow(e); var el = current || target(e); done(el ? selector(el) : ''); }

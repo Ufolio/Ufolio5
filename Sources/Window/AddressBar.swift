@@ -252,6 +252,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     func update(_ raw: String) {
         typed = raw
+        // Typing ends a pick made with the arrows (as in Safari): left picked, Return switched to that row's tab
+        // rather than opening what you'd typed since.
+        if table.selectedRow >= 0 { table.deselectAll(nil) }
         let q = raw.trimmingCharacters(in: .whitespaces)
         fetch?.cancel()
         preloadWork?.cancel()   // a row rested on before you typed again
@@ -655,7 +658,12 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let ok = ["http", "https", "about", "blob", "data"].contains(action.request.url?.scheme?.lowercased() ?? "")
         if !ok, action.targetFrame?.isMainFrame ?? true { discard() }
-        preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript)
+        // The site's Force Field "Block all" scripts too, as the tab itself would: a page loaded ahead and handed over
+        // had run its scripts on a site set to block them.
+        let host = (action.targetFrame?.isMainFrame ?? true) ? action.request.url?.host : webView.url?.host
+        let blocked = host.map { !ContentBlocker.shared.isShieldsDown($0, privately: false)
+            && ShieldSettings.shared.effective(for: $0, privately: false).scripts == .blockAll } ?? false
+        preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !blocked
         decisionHandler(ok ? .allow : .cancel, preferences)
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,

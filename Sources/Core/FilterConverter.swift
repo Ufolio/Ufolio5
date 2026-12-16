@@ -82,8 +82,8 @@ enum FilterConverter {
             if line.hasPrefix("#") && !line.hasPrefix("##") && !line.hasPrefix("#@#") { continue }
 
             switch hostsEntry(line) {
-            case .domain(let domain):
-                blocks.append(blockDomain(domain))
+            case .domains(let domains):
+                blocks += domains.map(blockDomain)
                 hostLines += 1
                 continue
             case .ignore:
@@ -182,7 +182,7 @@ enum FilterConverter {
 
     // MARK: Hosts files
 
-    private enum HostsLine { case domain(String), ignore, notHosts }
+    private enum HostsLine { case domains([String]), ignore, notHosts }
 
     private static let localNames: Set<String> = [
         "localhost", "localhost.localdomain", "local", "broadcasthost", "ip6-localhost", "ip6-loopback",
@@ -199,14 +199,14 @@ enum FilterConverter {
         if withoutComment.contains("#") { return .notHosts }
         let parts = withoutComment.split(whereSeparator: { $0 == " " || $0 == "\t" })
         if parts.count >= 2, ["0.0.0.0", "127.0.0.1", "::", "::1", "0"].contains(String(parts[0])) {
-            let domain = parts[1].lowercased()
-            if localNames.contains(domain) { return .ignore }
-            return isValidDomain(domain) ? .domain(domain) : .ignore
+            // Every name on the line ("0.0.0.0 ads.example.com tracker.example.com"): only the first was blocked.
+            let domains = parts.dropFirst().map { $0.lowercased() }.filter { isValidDomain($0) && !localNames.contains($0) }
+            return domains.isEmpty ? .ignore : .domains(domains)
         }
         if parts.count == 1 && !line.hasPrefix("#") {
             let candidate = parts[0].lowercased()
             if isValidDomain(candidate) && candidate.contains(".") && !localNames.contains(candidate) {
-                return .domain(candidate)
+                return .domains([candidate])
             }
         }
         return .notHosts

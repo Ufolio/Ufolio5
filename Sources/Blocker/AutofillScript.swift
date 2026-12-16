@@ -294,11 +294,13 @@ enum AutofillScript {
         if (el.type === 'tel' || /phone|mobile|(^|\s)tel/.test(w)) return 'tel';
         if (/company|organi[sz]ation/.test(w)) return 'organization';
         if (/address.?(line)?.?2|apartment|suite|flat/.test(w)) return 'address-line2';
-        if (/address|street/.test(w)) return 'address-line1';
+        // The address's parts before the street: "address[city]" or "shipping_address_zip" is a city or a postcode,
+        // and used to be given the street.
         if (/city|town/.test(w)) return 'address-level2';
         if (/state|county|province|region/.test(w)) return 'address-level1';
         if (/zip|post.?code|postal/.test(w)) return 'postal-code';
         if (/country/.test(w)) return 'country-name';
+        if (/address|street/.test(w)) return 'address-line1';
         return null;
       }
 
@@ -308,7 +310,12 @@ enum AutofillScript {
         var list = fields((active && active.form) || document, kind !== 'newpassword');
         held = null;   // anything filled now replaces a password still waiting
         if (kind === 'newpassword') {
-          var boxes = list.filter(function (el) { return el.type === 'password' && ac(el) !== 'current-password' && !el.value; });
+          // Never the box for the password you have now (a change-password form without autocomplete names it only in
+          // words): the new one typed there made the change fail.
+          var boxes = list.filter(function (el) {
+            return el.type === 'password' && ac(el) !== 'current-password' && !el.value &&
+              !/current|old|existing|present/.test(words(el));
+          });
           boxes.forEach(function (el) { put(el, data.password); });
           return boxes.length > 0;
         }

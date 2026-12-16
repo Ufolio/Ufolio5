@@ -189,6 +189,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         // frame with a long list, and reset the row under the pointer mid-click.
         let same = split == self.split && tabs.count == self.tabs.count && zip(tabs, self.tabs).allSatisfy {
             $0.id == $1.id && $0.title == $1.title && $0.url == $1.url && $0.isSuspended == $1.isSuspended
+                && $0.audio == $1.audio && $0.capture == $1.capture   // a speaker or camera mark that came or went
         }
         self.tabs = tabs
         self.split = split

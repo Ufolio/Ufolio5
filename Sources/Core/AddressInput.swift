@@ -12,6 +12,8 @@ enum AddressInput {
         if s.contains(" ") { return search(s) }
 
         let host = String(s.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
+        // An IPv6 address, "[::1]:8080" or "[fe80::1]/admin": opened (it used to be searched for, sent to the search engine).
+        if host.hasPrefix("["), host.contains("]") { return URL(string: "http://" + s) ?? search(s) }
         var name = host.split(separator: ":", maxSplits: 1).first.map(String.init) ?? host
         if name.hasSuffix(".") { name.removeLast() }   // "example.com." is example.com, as typed in Safari
         if isLocal(name) { return URL(string: "http://" + s) }
@@ -38,6 +40,11 @@ enum AddressInput {
         return false
     }
 
+    private static func isPunycodeLabel(_ label: Substring) -> Bool {
+        label.lowercased().hasPrefix("xn--") && label.count > 4
+            && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+    }
+
     private static func isIPv4(_ s: String) -> Bool {
         let parts = s.split(separator: ".", omittingEmptySubsequences: false)
         return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
@@ -46,8 +53,9 @@ enum AddressInput {
     /// Has a dot and ends in a top-level domain of two or more letters, e.g. "example.com".
     private static func looksLikeDomain(_ s: String) -> Bool {
         let labels = s.split(separator: ".", omittingEmptySubsequences: false)
+        // Letters, or an international ending written in ASCII ("xn--p1ai", .рф), which has digits and hyphens.
         guard labels.count >= 2, let tld = labels.last, tld.count >= 2,
-              tld.allSatisfy({ $0.isLetter }) else { return false }
+              tld.allSatisfy({ $0.isLetter }) || isPunycodeLabel(tld) else { return false }
         return labels.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } }
     }
 }

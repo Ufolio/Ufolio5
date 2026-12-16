@@ -109,7 +109,8 @@ final class LivePack: @unchecked Sendable {
         let pack = self.pack
         guard pack.switches?[feature] ?? true else { return false }
         guard let host = host?.lowercased(), !host.isEmpty, let sites = pack.sites else { return true }
-        let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        var bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        while bare.hasSuffix(".") { bare.removeLast() }   // "example.com." is example.com: its site fixes apply
         for (site, fix) in sites where bare == site || bare.hasSuffix("." + site) {
             if fix.off?.contains(feature) == true { return false }
         }

@@ -90,19 +90,22 @@ enum CleanLinks {
 
     /// Google's AMP copies of articles → the publisher's own page.
     private static func unAMP(_ url: URL, host: String) -> URL? {
-        let path = url.path
+        // As written (a trailing slash kept: "/news/" isn't always "/news"), with the query carried over.
+        let path = url.path(percentEncoded: true)
+        let query = url.query(percentEncoded: true).map { "?" + $0 } ?? ""
         if isGoogle(host), path.hasPrefix("/amp/") {
             var rest = String(path.dropFirst("/amp/".count))
             let secure = rest.hasPrefix("s/")
             if secure { rest = String(rest.dropFirst(2)) }
-            return validTarget((secure ? "https://" : "http://") + rest + (url.query.map { "?" + $0 } ?? ""), from: host)
+            return validTarget((secure ? "https://" : "http://") + rest + query, from: host)
         }
         if host.hasSuffix(".cdn.ampproject.org") {
             let parts = path.split(separator: "/", maxSplits: 3).map(String.init)   // ["c" or "v", "s"?, host, path]
             guard parts.count >= 3, ["c", "v"].contains(parts[0]) else { return nil }
             let secure = parts[1] == "s"
             let tail = secure ? parts.dropFirst(2) : parts.dropFirst(1)
-            return validTarget((secure ? "https://" : "http://") + tail.joined(separator: "/"), from: host)
+            // The query too: "…/article.php?id=123" lost its "?id=123" and opened the wrong page.
+            return validTarget((secure ? "https://" : "http://") + tail.joined(separator: "/") + query, from: host)
         }
         return nil
     }
@@ -127,7 +130,13 @@ enum CleanLinks {
       var html = document.documentElement;
       if (!html || !(html.hasAttribute('amp') || html.hasAttribute('⚡'))) return;
       var link = document.querySelector('link[rel="canonical"]');
-      if (!link || !/^https?:/.test(link.href) || link.href === location.href) return;
+      if (!link || !/^https?:/.test(link.href)) return;
+      // Only to another page: a canonical naming this one (give or take http, www, a trailing slash, the query or a
+      // #section) used to reload it forever, or drop the #section.
+      var to = new URL(link.href), here = new URL(location.href);
+      function same(u) { return u.hostname.replace(/^www\\./, '') + u.pathname.replace(/\\/+$/, ''); }
+      if (same(to) === same(here)) return;
+      try { if (sessionStorage.getItem('__ufolioDeAMP') === link.href) return; sessionStorage.setItem('__ufolioDeAMP', link.href); } catch (e) {}
       location.replace(link.href);
     })();
     """, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient)

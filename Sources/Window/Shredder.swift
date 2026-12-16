@@ -18,6 +18,7 @@ enum Shredder {
         guard !site.isEmpty else { done(); return }
         letGoOfPagesLoadedAhead()
         ProfileSpace.forgetPermissions(site: site)   // Shred All keeps them: they're your choices, not a site's data
+        for window in AppDelegate.shared?.allWindows ?? [] where window.isPrivate { _ = window.permissionStore.forget(site: site) }
         remove(where: { $0 == site }) {
             for window in AppDelegate.shared?.allWindows ?? [] {
                 for webView in window.container.webViews.values
@@ -55,7 +56,11 @@ enum Shredder {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         let group = DispatchGroup()
         var found = false   // the stores answer on the main thread
-        for store in ProfileSpace.allDataStores() {
+        // Private windows' own data too: shredding a site there left you signed in to it.
+        var stores = ProfileSpace.allDataStores()
+        for window in AppDelegate.shared?.allWindows ?? [] where window.isPrivate
+            && !stores.contains(where: { $0 === window.websiteData }) { stores.append(window.websiteData) }
+        for store in stores {
             group.enter()
             store.fetchDataRecords(ofTypes: types) { records in
                 let picked = records.filter { matches(Domains.site($0.displayName)) }

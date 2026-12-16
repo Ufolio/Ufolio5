@@ -26,7 +26,7 @@ final class BookmarkStore: ObservableObject {
         guard let file else { return }
         switch AppPaths.read([Bookmark].self, from: file) {
         case .found(let saved): items = saved
-        case .damaged: items = []   // an unreadable file is kept as a copy
+        case .damaged: items = []; startedDamaged = true   // an unreadable file is kept as a copy
         case .unreadable: keepFile = true   // there but couldn't be opened: never saved over
         case .none:
             items = Self.starters.map { Bookmark(title: $0.title, url: $0.url) }   // first launch only
@@ -37,7 +37,12 @@ final class BookmarkStore: ObservableObject {
     private var keepFile = false
     /// Whether `items` are really your bookmarks. Not when the file couldn't be read: the list is
     /// empty then, and Sync would tell your other Macs every bookmark was deleted.
-    var isUsable: Bool { !keepFile }
+    var isUsable: Bool { !keepFile && !startedDamaged }
+    /// Whether Sync may put bookmarks here (also when the file was damaged: that's how they come back).
+    var canTakeFromSync: Bool { !keepFile }
+    /// The file was there but damaged, so `items` started empty, though they aren't: until the first change here (or
+    /// Sync's), the empty list isn't sent, or every Mac would delete all its bookmarks.
+    private var startedDamaged = false
 
     /// The bookmarks a new Ufolio starts with (as Ufolio2: Sync leaves them out when joining).
     static let starters: [(title: String, url: URL)] = [
@@ -203,6 +208,7 @@ final class BookmarkStore: ObservableObject {
     private let saveQueue = DispatchQueue(label: "ufolio.bookmarks.save", qos: .utility)
 
     private func save() {
+        startedDamaged = false   // a change made here (or by Sync): the list is real now
         saveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.saveNow() }
         saveWork = work

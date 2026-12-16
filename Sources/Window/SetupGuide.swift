@@ -298,7 +298,8 @@ private struct SetupGuideView: View {
             importMessage = "Ufolio couldn’t read \(source.browser)’s bookmarks."
             return
         }
-        let added = BookmarkStore.shared.importing(BookmarkImport.chrome(data))
+        // Into the profile you're using (it always went to Personal's).
+        let added = (MenuFiller.front?.space.bookmarks ?? .shared).importing(BookmarkImport.chrome(data))
         withAnimation(Motion.spring) { imported[source.browser] = added }
     }
 

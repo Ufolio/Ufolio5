@@ -309,13 +309,19 @@ final class ContentBlocker: ObservableObject {
     private var plainHTTPHosts: Set<String> = []
 
     /// Lets `host` load over plain http until Ufolio quits, and sets its open tabs up again.
-    func allowPlainHTTP(_ host: String) {
+    func allowPlainHTTP(_ host: String, privately: Bool = false) {
         let host = host.lowercased()
-        guard plainHTTPHosts.insert(host).inserted else { return }
+        // From a Stealth window: Stealth's only, gone as it ends (it used to reach normal windows, and outlive Stealth).
+        if privately { guard privatePlainHTTPHosts.insert(host).inserted else { return } }
+        else { guard plainHTTPHosts.insert(host).inserted else { return } }
         reconfigure { $0?.lowercased() == host }
     }
+    private var privatePlainHTTPHosts: Set<String> = []
 
-    func allowsPlainHTTP(_ host: String?) -> Bool { host.map { plainHTTPHosts.contains($0.lowercased()) } ?? false }
+    func allowsPlainHTTP(_ host: String?, privately: Bool = false) -> Bool {
+        guard let host = host?.lowercased() else { return false }
+        return plainHTTPHosts.contains(host) || (privately && privatePlainHTTPHosts.contains(host))
+    }
 
     /// Called as a tab starts loading a page, so per-site shields apply to it.
     func update(_ controller: WKUserContentController, forHost host: String?) {
@@ -331,7 +337,7 @@ final class ContentBlocker: ObservableObject {
         if down(old) != down(host) || shields.effective(for: old, privately: privately) != shields.effective(for: host, privately: privately)
             || YouTubeAds.applies(to: old) != YouTubeAds.applies(to: host)
             || PageCleanups.siteFixDiffers(old, host)
-            || allowsPlainHTTP(old) != allowsPlainHTTP(host)
+            || allowsPlainHTTP(old, privately: privately) != allowsPlainHTTP(host, privately: privately)
             || SiteAllowances.shared.domains(for: old, privately: privately) != SiteAllowances.shared.domains(for: host, privately: privately) {
             configure(controller)
         }
@@ -451,7 +457,7 @@ final class ContentBlocker: ObservableObject {
         }
         // Secure connections are a privacy setting of their own, kept even when Hush Guard is off.
         // …except on a site you chose to open over plain http (it has no secure version).
-        if Prefs.bool(Prefs.httpsUpgrade), !allowsPlainHTTP(hostOf.object(forKey: controller) as String?),
+        if Prefs.bool(Prefs.httpsUpgrade), !allowsPlainHTTP(hostOf.object(forKey: controller) as String?, privately: isPrivate(controller)),
            let list = compiled[BuiltInRules.httpsUpgrade.identifier] { controller.add(list) }
         if Prefs.bool(Prefs.globalPrivacyControl) { controller.addUserScript(UserScripts.globalPrivacyControl) }
         if CleanLinks.deAMPEnabled { controller.addUserScript(CleanLinks.deAMPScript) }
@@ -492,9 +498,14 @@ final class ContentBlocker: ObservableObject {
     func isShieldsDown(_ host: String, privately: Bool = false) -> Bool {
         let h = Self.normalize(host)
         if !Live.isOn("forceField", host: h) { return true }   // PushQuick site fix: Force Field off here
-        return shieldsDown.contains { h == $0 || h.hasSuffix("." + $0) }
-            || (privately && sessionShieldsDown.contains { h == $0 || h.hasSuffix("." + $0) })
+        let covers = { (site: String) in h == site || h.hasSuffix("." + site) }
+        if privately, sessionShieldsUp.contains(where: covers) { return false }
+        return shieldsDown.contains(where: covers) || (privately && sessionShieldsDown.contains(where: covers))
     }
+
+    /// Sites Force Field was switched back ON for from a Stealth window, though off in the saved list: Stealth only,
+    /// until it ends. (Switching it on there used to take the site off the saved list, for normal windows too.)
+    private var sessionShieldsUp: Set<String> = []
 
     /// Sites Force Field was switched off for from a Stealth window: until Ufolio quits only,
     /// never written down (the saved list would otherwise record a site visited in Stealth).
@@ -503,8 +514,10 @@ final class ContentBlocker: ObservableObject {
     /// The last Stealth window closed: what it changed goes with it.
     func stealthEnded() {
         SiteAllowances.shared.stealthEnded()
-        guard !sessionShieldsDown.isEmpty else { return }
+        privatePlainHTTPHosts = []
+        guard !sessionShieldsDown.isEmpty || !sessionShieldsUp.isEmpty else { return }
         sessionShieldsDown = []
+        sessionShieldsUp = []
         refresh()
     }
 
@@ -514,11 +527,18 @@ final class ContentBlocker: ObservableObject {
         // window: noted before the change, compared after.
         let wasDown = Set(controllers.allObjects.filter { c in (hostOf.object(forKey: c) as String?).map { isShieldsDown($0, privately: isPrivate(c)) } ?? false }
             .map(ObjectIdentifier.init))
-        if up {
+        if up && privately {
+            sessionShieldsDown = sessionShieldsDown.filter { !(h == $0 || h.hasSuffix("." + $0)) }
+            if isShieldsDown(h, privately: true) { sessionShieldsUp.insert(h) }   // off in the saved list: on here only
+        } else if up {
             shieldsDown.removeAll { h == $0 || h.hasSuffix("." + $0) }
             sessionShieldsDown = sessionShieldsDown.filter { !(h == $0 || h.hasSuffix("." + $0)) }
         } else if !isShieldsDown(h, privately: privately) {
-            if privately { sessionShieldsDown.insert(h) } else {
+            if privately {
+                // Off again in Stealth: undoing a Stealth-only switch-on is enough when the saved list has it off.
+                sessionShieldsUp = sessionShieldsUp.filter { !(h == $0 || h.hasSuffix("." + $0)) }
+                if !isShieldsDown(h, privately: true) { sessionShieldsDown.insert(h) }
+            } else {
                 shieldsDown.append(h)
                 shieldsDown.sort()
             }
@@ -718,6 +738,10 @@ final class ContentBlocker: ObservableObject {
                 for id in oldIdentifiers where !finished.identifiers.contains(id) {
                     self.compiled[id] = nil
                     self.store.removeContentRuleList(forIdentifier: id) { _ in }
+                }
+                // …and their rule files (megabytes each), which were kept for good.
+                for part in finished.identifiers.count..<max(finished.identifiers.count, oldIdentifiers.count) {
+                    try? FileManager.default.removeItem(at: self.jsonFile(for: finished, part: part))
                 }
                 if let i = self.lists.firstIndex(where: { $0.id == finished.id }) {
                     // Keep the on/off switch as it is now (it may have changed while updating).
@@ -1188,6 +1212,8 @@ enum UserScripts {
         while (walker.nextNode()) labels.push(walker.currentNode.parentElement);
         labels.forEach(function (label) {
           if (!label || label.dataset.hushCollapsed) return;
+          // A link or menu item that says "Advertising" (a footer's "Advertise with us") is the site's own, not a caption.
+          if (label.closest('a[href], button, nav, footer, [role="navigation"], [role="menu"]')) return;
           // Climb to the largest ancestor (max 4 levels) that still holds nothing but the label.
           var target = label, node = label;
           for (var depth = 0; depth < 4 && node.parentElement && node.parentElement !== document.body; depth++) {
@@ -1254,6 +1280,15 @@ enum UserScripts {
         done = true;
         return true;
       }
+      // A consent tool's own reject button, found by its exact id: pressed even while the tool is hidden (the
+      // hide-banners style sheet takes it off screen, so it measures nothing, and it used to be skipped, leaving
+      // the choice unmade: tools that count silence as yes went on tracking).
+      function pressKnown(el) {
+        if (!el || done || !el.isConnected || el.disabled) return false;
+        el.click();
+        done = true;
+        return true;
+      }
       function inShadow(root, sel) {
         var found = root.querySelector(sel);
         if (found) return found;
@@ -1266,10 +1301,10 @@ enum UserScripts {
       function attempt() {
         if (done) return;
         for (var i = 0; i < DIRECT.length; i++) {
-          if (press(document.querySelector(DIRECT[i]))) return;
+          if (pressKnown(document.querySelector(DIRECT[i]))) return;
         }
         var uc = document.querySelector('#usercentrics-root');
-        if (uc && uc.shadowRoot && press(inShadow(uc.shadowRoot, 'button[data-testid="uc-deny-all-button"]'))) return;
+        if (uc && uc.shadowRoot && pressKnown(inShadow(uc.shadowRoot, 'button[data-testid="uc-deny-all-button"]'))) return;
         var boxes = document.querySelectorAll(CONTAINERS);
         for (var b = 0; b < boxes.length; b++) {
           var box = boxes[b];
