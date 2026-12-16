@@ -10,15 +10,18 @@ enum GuardPalette {
 
 }
 
-/// The Force Field animation: ufoliobrowser.com's mothership, drawn up to 60 times a second while the panel is on screen
-/// and in front (with Force Field off it's grey and beamless). With Reduce Motion it's the website's still frame.
+/// ufoliobrowser.com's mothership (with Force Field off it's grey and beamless). The setup guide plays it, up to 60
+/// times a second while on screen and in front; the Force Field pop-up shows the website's still frame, as does Reduce
+/// Motion everywhere.
 struct GuardIllustration: View {
     let on: Bool
+    /// The still frame only, never moving (the Force Field pop-up: it opens at once, and nothing in it redraws).
+    var still = false
     /// Goes up each time a broken-site report is sent: the saucer flies it off (see SaucerFlight).
     var reportsSent = 0
     @AppStorage(Prefs.reduceMotion) private var ufolioStill = false
     @Environment(\.accessibilityReduceMotion) private var macStill
-    private var reduceMotion: Bool { ufolioStill || macStill }
+    private var reduceMotion: Bool { still || ufolioStill || macStill }
     /// Still once the panel's window is behind another, rather than drawing on unseen.
     @Environment(\.controlActiveState) private var activeState
     @Environment(\.colorScheme) private var scheme

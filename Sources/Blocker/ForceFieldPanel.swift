@@ -113,7 +113,7 @@ struct ForceFieldPanel: View {
     /// The saucer straight on the pop-up's frosted glass (no sky of its own), with how things
     /// stand on a frosted pill.
     private var hero: some View {
-        GuardIllustration(on: guarding, reportsSent: reportsSent)
+        GuardIllustration(on: guarding, reportsSent: reportsSent, still: true)
             .frame(height: 176)
             .padding(.top, 4)
             .padding(.bottom, 30)
@@ -317,29 +317,15 @@ private struct StatTile: View {
 }
 
 /// A green dot that breathes while a count is live (steady with Reduce Motion).
+/// A steady green dot: the pop-up has nothing moving in it.
 private struct LiveDot: View {
     let label: String
-    @State private var on = false
 
     var body: some View {
-        // Starts breathing once its pop-up has opened, not during the opening (see PopoverSettle).
-        WhenSettled { settled, _ in
-            Circle().fill(Color.green)
-                .frame(width: 7, height: 7)
-                .opacity(on ? 1 : 0.35)
-                .help(label)
-                .accessibilityLabel(label)
-                .onChange(of: settled, initial: true) { _, settled in
-                    guard !Motion.reduced else { on = true; return }
-                    guard settled else {
-                        // Still, at its first frame (dim), until the pop-up is open again.
-                        var still = Transaction(); still.disablesAnimations = true
-                        withTransaction(still) { on = false }
-                        return
-                    }
-                    withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { on = true }
-                }
-        }
+        Circle().fill(Color.green)
+            .frame(width: 7, height: 7)
+            .help(label)
+            .accessibilityLabel(label)
     }
 }
 
