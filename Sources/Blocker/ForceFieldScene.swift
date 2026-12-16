@@ -26,10 +26,15 @@ struct GuardIllustration: View {
     @State private var since = Date()
 
     var body: some View {
-        SaucerFlightAnimator(trigger: reportsSent, reduced: reduceMotion) { flight in
-            TimelineView(.animation(minimumInterval: 1.0 / PerformanceMode.current.animationRate, paused: reduceMotion || activeState == .inactive)) { context in
-                MothershipScene(on: on, t: reduceMotion ? nil : context.date.timeIntervalSince(since),
-                                light: scheme == .light, flight: flight)
+        // In a pop-up, held on its first frame while the pop-up opens (its opening animation gets
+        // every frame), then moving on from that same frame (see PopoverSettle).
+        WhenSettled { settled, settledAt in
+            SaucerFlightAnimator(trigger: reportsSent, reduced: reduceMotion) { flight in
+                TimelineView(.animation(minimumInterval: 1.0 / PerformanceMode.current.animationRate,
+                                        paused: reduceMotion || !settled || activeState == .inactive)) { context in
+                    MothershipScene(on: on, t: reduceMotion ? nil : settled ? max(0, context.date.timeIntervalSince(max(since, settledAt))) : 0,
+                                    light: scheme == .light, flight: flight)
+                }
             }
         }
         // Each time it's shown, the loop starts again from the first lift.

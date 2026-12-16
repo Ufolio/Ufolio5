@@ -55,6 +55,7 @@ registerPasswordTests()
 registerSplitViewTests()
 registerTabWidthsTests()
 registerPageCacheTests()
+registerPopoverSettleTests()
 registerSettingsExtrasTests()
 
 print("\(passed) passed, \(failed) failed")

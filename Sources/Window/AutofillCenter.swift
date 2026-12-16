@@ -345,10 +345,13 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         if !webView.isFlipped { anchor.origin.y = webView.bounds.height - top - h }
         guard webView.bounds.intersects(anchor) else { return }
 
-        let pop = NSPopover()
+        // One pop-up, made once and given each field's choices (a new one each time opened at the
+        // standard 320 × 320 and then shrank to fit, jumping as it appeared). setSwiftUI measures
+        // the choices before it opens, so it opens at its own size, under the field.
+        let pop = popover ?? NSPopover()
         pop.behavior = .transient
         pop.animates = !Motion.reduced
-        pop.contentViewController = NSHostingController(rootView: AutofillMenu(
+        pop.setSwiftUI(AutofillMenu(
             rows: options.map { option in
                 switch option {
                 case .generate(let password):
@@ -375,7 +378,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             onManage: { [weak self] in
                 self?.popover?.close()
                 SettingsWindow.show(.passwords)
-            }).brandTint())
+            }))
         popover = pop
         pop.show(relativeTo: anchor, of: webView, preferredEdge: webView.isFlipped ? .maxY : .minY)
     }

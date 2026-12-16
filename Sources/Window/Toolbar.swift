@@ -494,27 +494,107 @@ extension BrowserWindowController {
 /// A toolbar button's pop-up. A transient pop-up closes itself as the mouse goes down outside it,
 /// its own button included, and the button's click then opened it straight back up: a click on the
 /// button now closes it, as in Safari.
+///
+/// It also tells its content when it has finished opening (`settle`, see PopoverSettle), so
+/// nothing in it animates while it grows, and nothing draws once it's closed.
 @MainActor
 final class ToolbarPopover: NSPopover {
     private var closedAt = Date.distantPast
-    private var watch: NSObjectProtocol?
+    private var watches: [NSObjectProtocol] = []
+    /// Open (its opening animation done), for the content's own animations.
+    let settle = PopoverSettle(settled: false)
+    /// What the timing log calls it (its content's type).
+    var traceName = "pop-up"
+    private var showStarted: CFTimeInterval = 0
+    /// Timing log only: the screen's frames from the click until half a second after it's open
+    /// (when the content's own animations start), to count any that were late.
+    private var frameLink: CADisplayLink?
+    private var frames: [CFTimeInterval] = []
 
     override init() {
         super.init()
         behavior = .transient
-        watch = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: self, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.closedAt = Date() }
-        }
+        let center = NotificationCenter.default
+        watches = [
+            center.addObserver(forName: NSPopover.willShowNotification, object: self, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.willShow() }
+            },
+            center.addObserver(forName: NSPopover.didShowNotification, object: self, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.didShow() }
+            },
+            center.addObserver(forName: NSPopover.didCloseNotification, object: self, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.closedAt = Date()
+                    self?.settle.set(false)
+                }
+            },
+        ]
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { if let watch { NotificationCenter.default.removeObserver(watch) } }
+    deinit { watches.forEach(NotificationCenter.default.removeObserver) }
+
+    private func willShow() {
+        showStarted = CACurrentMediaTime()
+        settle.set(false)
+        if PopoverTrace.isOn, let view = contentViewController?.view {
+            frames = []
+            frameLink?.invalidate()
+            frameLink = view.displayLink(target: self, selector: #selector(frameDrawn(_:)))
+            frameLink?.add(to: .main, forMode: .common)
+        }
+        // didShow is AppKit's word that it's open; if it never comes, the content moves anyway.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, self.isShown, !self.settle.settled else { return }
+            self.settle.set(true)
+            PopoverTrace.log("\(self.traceName): open (fallback, no didShow) after 350 ms")
+        }
+    }
+
+    private func didShow() {
+        settle.set(true)
+        PopoverTrace.log("\(traceName): opening animation took \(PopoverTrace.ms(since: showStarted))")
+        guard frameLink != nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reportFrames() }
+    }
+
+    @objc private func frameDrawn(_ link: CADisplayLink) { frames.append(link.timestamp) }
+
+    /// Frames more than 1.5 refreshes apart were dropped: that's a stutter you can see.
+    private func reportFrames() {
+        guard let link = frameLink else { return }
+        let refresh = link.duration > 0 ? link.duration : 1.0 / 60
+        link.invalidate()
+        frameLink = nil
+        let gaps = zip(frames.dropFirst(), frames).map { $0 - $1 }
+        let longest = (gaps.max() ?? 0) * 1000
+        let late = gaps.filter { $0 > refresh * 1.5 }.count
+        PopoverTrace.log(String(format: "%@: %d frames from opening to 0.5 s after, longest gap %.1f ms, %d late (refresh %.1f ms)",
+                                traceName, frames.count, longest, late, refresh * 1000))
+    }
 
     /// True when this click is for closing: it's open, or it closed itself a moment ago on this same click.
     func closeIfOpen() -> Bool {
         if isShown { performClose(nil); return true }
         return Date().timeIntervalSince(closedAt) < 0.3
+    }
+}
+
+/// Timings for Project Butter, only when asked for: UFOLIO_POPOVER_TRACE=1 on a test build
+/// (UFOLIO_TESTS=1 ./scripts/build-app.sh). Written to the system log as "Ufolio pop-up: …".
+enum PopoverTrace {
+    static let isOn = TestHooks.value("UFOLIO_POPOVER_TRACE") != nil
+    static func log(_ message: @autoclosure () -> String) {
+        if isOn { NSLog("Ufolio pop-up: %@", message()) }
+    }
+    static func ms(since start: CFTimeInterval) -> String { String(format: "%.1f ms", (CACurrentMediaTime() - start) * 1000) }
+
+    /// The view's own name from its type: "ForceFieldPanel" from ModifiedContent<IDView<ForceFieldPanel, …>, …>.
+    static func name<T>(of type: T.Type) -> String {
+        let skip: Set<Substring> = ["ModifiedContent", "IDView", "SwiftUI", "String", "Bool", "Optional", "Swift"]
+        return "\(type)".split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .first { !skip.contains($0) && !$0.hasPrefix("_") }.map(String.init) ?? "pop-up"
     }
 }
 
@@ -526,7 +606,17 @@ extension NSPopover {
     ///
     /// The views are made once and then updated: a click on the button used to build the whole
     /// pop-up from nothing (every view, its layout, its first drawing) before it could appear.
-    func setSwiftUI<Content: View>(_ view: Content) { install(view.brandTint()) }
+    ///
+    /// In a ToolbarPopover the content also learns when the pop-up has finished opening
+    /// (`\.popoverSettle`), so its own animations wait for that.
+    func setSwiftUI<Content: View>(_ view: Content) {
+        let start = CACurrentMediaTime()
+        let toolbar = self as? ToolbarPopover
+        let name = PopoverTrace.isOn ? PopoverTrace.name(of: Content.self) : ""
+        toolbar?.traceName = name
+        install(view.brandTint().environment(\.popoverSettle, toolbar?.settle))
+        PopoverTrace.log("\(name): content made and measured in \(PopoverTrace.ms(since: start))")
+    }
 
     private func install<Root: View>(_ root: Root) {
         let host: NSHostingController<Root>
