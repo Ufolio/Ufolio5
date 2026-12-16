@@ -150,7 +150,8 @@ enum PasswordVault {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !text.contains(" ") else { return nil }
         let withScheme = text.contains("://") ? text : "https://" + text
-        guard let parts = URLComponents(string: withScheme), let host = parts.host, !host.isEmpty,
+        // As the web has it: "bücher.de" is xn--bcher-kva.de, the name pages sign in from (kept in Unicode, it never filled).
+        guard let parts = URLComponents(string: withScheme), let host = parts.encodedHost ?? parts.host, !host.isEmpty,
               host.contains(".") || host.contains(":") || host == "localhost" else { return nil }
         // This Mac's own server is kept with its port, as AutoFill matches it ("localhost:3000").
         if ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased()) {

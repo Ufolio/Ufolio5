@@ -722,6 +722,8 @@ private struct BookmarkList: View {
     private func marks(_ ids: Set<UUID>) -> [Bookmark] { model.bookmarks.filter { ids.contains($0.id) } }
 
     private func delete(_ ids: Set<UUID>) {
+        // Only what's listed: a bookmark selected and then hidden by a search was deleted unseen.
+        let ids = ids.intersection(model.bookmarks.map(\.id))
         guard !ids.isEmpty else { return }
         model.changeBookmarks(ids.count == 1 ? "Delete Bookmark" : "Delete Bookmarks", undo: undo) { model.bookmarkStore.remove(ids: ids) }
     }
@@ -1100,6 +1102,9 @@ private struct HistoryList: View {
     }
 
     private func delete(_ ids: Set<String>) {
+        // Only pages listed now (a selection hidden by a search or a shorter span went too).
+        let listed = Set(model.days.flatMap { $0.entries.map(\.id) + $0.sites.flatMap { $0.entries.map(\.id) } })
+        let ids = ids.intersection(listed)
         model.removeHistory(ids, name: ids.count == 1 ? "Delete Page" : "Delete Pages", undo: undo)
     }
 

@@ -39,7 +39,14 @@ final class PrivacyLog {
     /// `file` nil: kept in memory only (tests).
     init(file: URL?) {
         self.file = file
-        if let file, let saved = AppPaths.load([String: Day].self, from: file) { days = saved }
+        // A file that couldn't be opened just now isn't overwritten with nothing (the month's report was lost).
+        if let file {
+            switch AppPaths.read([String: Day].self, from: file) {
+            case .found(let saved): days = saved
+            case .none, .damaged: break
+            case .unreadable: unreadable = true
+            }
+        }
     }
 
     private static let dayFormat: DateFormatter = {
@@ -150,20 +157,14 @@ final class PrivacyLog {
     /// give the same 30 keys, so a clock change in the month can't make it differ.
     private func recentDays(_ now: Date) -> Set<String> {
         if let recentKeys, recentKeys.from <= now, now < recentKeys.until { return recentKeys.keys }
+        // By calendar days, not 24-hour steps: just after the spring clock change those skipped a day.
         var keys: Set<String> = []
-        var from = Date.distantPast, until = Date.distantFuture
         for i in 0..<30 {
-            let back = Double(i) * 86_400
-            let date = now.addingTimeInterval(-back)
-            keys.insert(Self.key(date))
-            if let day = Self.dayCalendar.dateInterval(of: .day, for: date) {
-                from = max(from, day.start.addingTimeInterval(back))
-                until = min(until, day.end.addingTimeInterval(back))
-            } else {
-                until = from   // not kept
-            }
+            if let date = Self.dayCalendar.date(byAdding: .day, value: -i, to: now) { keys.insert(Self.key(date)) }
         }
-        recentKeys = from < until ? (keys, from, until) : nil
+        if let today = Self.dayCalendar.dateInterval(of: .day, for: now) {
+            recentKeys = (keys, today.start, today.end)   // the same 30 keys all today
+        } else { recentKeys = nil }
         return keys
     }
 
@@ -176,7 +177,7 @@ final class PrivacyLog {
     /// Days added since the last prune are all after its cutoff, so pruning again to the same
     /// cutoff would drop nothing.
     private func changed(_ date: Date) {
-        let cutoff = Self.key(date.addingTimeInterval(-29 * 86_400), cached: &cutoffKey)
+        let cutoff = Self.key(Self.dayCalendar.date(byAdding: .day, value: -29, to: date) ?? date.addingTimeInterval(-29 * 86_400), cached: &cutoffKey)
         if prunedTo != cutoff {
             totals = nil   // days it counted may go
             days = days.filter { $0.key >= cutoff }
@@ -197,8 +198,10 @@ final class PrivacyLog {
 
     /// Written away from the main thread (this ran every 10 seconds while you browsed); `waiting`
     /// as Ufolio quits.
+    private var unreadable = false
+
     func saveNow(waiting: Bool = false) {
-        guard let file else { return }
+        guard let file, !unreadable else { return }
         let snapshot = days
         let write = { if let data = try? JSONEncoder().encode(snapshot) { try? data.write(to: file, options: .atomic) } }
         if waiting { saveQueue.sync(execute: write) } else { saveQueue.async(execute: write) }

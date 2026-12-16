@@ -50,6 +50,7 @@ struct GeneralPane: View {
                     .focused($homepageFocused)
                     .onSubmit { homepage = homepageDraft }
                     .onChange(of: homepageFocused) { _, focused in if !focused { homepage = homepageDraft } }
+                    .onDisappear { if homepage != homepageDraft { homepage = homepageDraft } }   // typed, then Settings closed
                 LabeledContent("") {
                     HStack {
                         Button("Set to Current Page") {
@@ -57,7 +58,8 @@ struct GeneralPane: View {
                         }
                         .disabled(currentPage == nil)
                         Menu("Choose Bookmark") {
-                            ForEach(BookmarkStore.shared.items) { mark in
+                            // The bookmarks of the profile you're browsing in, not always Personal's.
+                            ForEach((MenuFiller.front?.space.bookmarks ?? BookmarkStore.shared).items) { mark in
                                 Button(mark.title.isEmpty ? (mark.url.host ?? mark.url.absoluteString) : mark.title) {
                                     setHomepage(mark.url.absoluteString)
                                 }
@@ -628,8 +630,11 @@ private struct WebsiteDataSheet: View {
             .overlay(alignment: .topLeading) { if !loading && shown.isEmpty { EmptyNote("No website data.").padding(10) } }
             .frame(minHeight: 280)
             HStack {
-                Button("Remove") { remove(records.filter { selection.contains($0.displayName) }) }.disabled(selection.isEmpty)
-                Button("Remove All") { remove(records) }.disabled(records.isEmpty)
+                // What's listed: a row selected and then filtered out of sight isn't removed, and while searching,
+                // Remove All is "all of these" (it removed every site's data, the hidden ones too).
+                Button("Remove") { remove(shown.filter { selection.contains($0.displayName) }) }
+                    .disabled(!shown.contains { selection.contains($0.displayName) })
+                Button(filter.isEmpty ? "Remove All" : "Remove All Shown") { remove(shown) }.disabled(shown.isEmpty)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }

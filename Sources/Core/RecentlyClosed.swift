@@ -9,6 +9,8 @@ final class RecentlyClosed: ObservableObject {
         var url: URL
         var title: String
         var closed: Date
+        /// The Orbit it was in, to go back to (it reopened in whichever Orbit you were looking at).
+        var orbit: UUID? = nil
         var id: String { url.absoluteString }
     }
 
@@ -28,10 +30,10 @@ final class RecentlyClosed: ObservableObject {
         }
     }
 
-    func add(_ url: URL, title: String, closed: Date = Date()) {
+    func add(_ url: URL, title: String, closed: Date = Date(), orbit: UUID? = nil) {
         guard url.scheme == "http" || url.scheme == "https" else { return }   // not start pages or blank tabs
         var list = tabs.filter { $0.url != url }
-        list.insert(Tab(url: url, title: title.isEmpty ? (url.host ?? url.absoluteString) : title, closed: closed), at: 0)
+        list.insert(Tab(url: url, title: title.isEmpty ? (url.host ?? url.absoluteString) : title, closed: closed, orbit: orbit), at: 0)
         tabs = Array(list.prefix(Self.limit))
         save()
     }

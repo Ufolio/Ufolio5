@@ -117,6 +117,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }()
     /// The Orbit whose tabs this window shows.
     var currentOrbit = OrbitStore.firstID
+    /// Closed by Merge All Windows: its tabs went to another window.
+    var mergedAway = false
     let orbitModel = OrbitSidebarModel()
     var orbitWatch: AnyCancellable?
     weak var orbitItem: NSToolbarItem?
@@ -493,7 +495,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             // A sleeping tab has no page, only its saved address and title.
             let state = tabs.tabs.first { $0.id == id }
             if remembering, let url = container.webView(for: id)?.url ?? state?.url {
-                closedTabs.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "")
+                closedTabs.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "", orbit: state?.orbit.raw)
             }
             ExtensionEvents.tabClosed(id, in: self)
             extensionTabs[id] = nil
@@ -705,6 +707,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// History › Reopen Last Closed Tab (⇧⌘T).
     @objc func reopenClosedTab(_ sender: Any?) {
         guard let tab = closedTabs.popLatest() else { NSSound.beep(); return }
+        if let raw = tab.orbit, let orbit = orbitStore.orbit(OrbitID(raw))?.id, orbit != currentOrbit { switchOrbit(to: orbit) }
         openTab(tab.url, select: true)
     }
 
@@ -1470,7 +1473,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        MenuFiller.shared.windowClosed(savedWindow)   // History › Reopen Last Closed Window
+        if !mergedAway { MenuFiller.shared.windowClosed(savedWindow) }   // History › Reopen Last Closed Window
         denyAllPendingPermissions()   // WebKit must hear back about every request, even as the window goes
         if let privateStore { DownloadCenter.shared.closing(private: privateStore) }   // a private window's list goes with it
         sleepTimer?.invalidate()

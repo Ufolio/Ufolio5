@@ -250,8 +250,12 @@ extension BrowserWindowController {
 
     /// Bookmarks › Add Bookmarks for Open Tabs…: every page open here into a new folder you name.
     @objc func addBookmarksForOpenTabs(_ sender: Any?) {
-        let pages = tabs.tabs.compactMap { tab -> (URL, String)? in
-            guard let url = webView(for: tab.id)?.url ?? tab.url, ["http", "https"].contains(url.scheme ?? "") else { return nil }
+        // The tabs of the Orbit you're looking at, each page once (every Orbit's went in, and a page open twice
+        // was bookmarked twice).
+        var seen = Set<URL>()
+        let pages = visibleTabs.compactMap { tab -> (URL, String)? in
+            guard let url = webView(for: tab.id)?.url ?? tab.url, ["http", "https"].contains(url.scheme ?? ""),
+                  seen.insert(url).inserted else { return nil }
             return (url, webView(for: tab.id)?.title ?? tab.title)
         }
         guard !pages.isEmpty else { NSSound.beep(); return }

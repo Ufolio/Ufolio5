@@ -206,6 +206,7 @@ final class ExtensionStore: ObservableObject {
             let id = "local-" + UUID().uuidString.lowercased().prefix(12)
             await finishInstall(from: staging, id: String(id), source: nil)
         } catch {
+            try? FileManager.default.removeItem(at: staging)   // a copy that stopped part way was left in the temporary folder
             report("Couldn’t read that folder: \(error.localizedDescription)", error: true)
         }
     }

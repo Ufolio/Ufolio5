@@ -185,7 +185,14 @@ extension BrowserWindowController {
 
     private func moveToNewWindow(_ id: TabID) {
         guard visibleTabs.count > 1, let url = pageURL(id) else { NSSound.beep(); return }
-        onNewWindow(url, true)
+        // In the new window the tab stays in its Orbit (it took whichever Orbit another window last showed).
+        if let app = AppDelegate.shared, let orbit = tab(id)?.orbit {
+            let fresh = app.openWindow([url], isPrivate: isPrivate, profile: space.id)
+            if let moved = fresh.tabs.selectedID, fresh.orbitStore.orbit(orbit) != nil, orbit != fresh.currentOrbit {
+                fresh.tabs.update(moved) { $0.orbit = orbit }
+                fresh.switchOrbit(to: orbit, force: true)
+            }
+        } else { onNewWindow(url, true) }
         closeTabs([id], remembering: false)   // moved, not closed: it's no "recently closed" page
     }
 
@@ -260,7 +267,8 @@ extension BrowserWindowController {
             return (live?.url ?? tab.url, live?.title ?? tab.title, tab.orbit.raw, tab.pinnedPage)
         }
         let selected = tabs.selectedID.flatMap(tabs.index(of:)) ?? 0
-        return SavedSession.window(profile: space.id, tabs: pages, selected: selected, frame: window.frameDescriptor)
+        let seen = tabs.tabs.map { (lastSelected: $0.lastSelected, scrollY: $0.isSuspended ? $0.scrollY : 0) }
+        return SavedSession.window(profile: space.id, tabs: pages, selected: selected, frame: window.frameDescriptor, seen: seen)
     }
 
     /// Puts back a window from last session: every tab asleep (no page loaded, so launch stays
@@ -272,7 +280,11 @@ extension BrowserWindowController {
             // A tab from before Orbits, or from an Orbit since deleted, belongs to the first one.
             let orbit = page.orbit.map(OrbitID.init).flatMap { orbitStore.orbit($0)?.id } ?? first
             let id = tabs.open(page.url, after: ids.last, select: false, now: Date(), orbit: orbit)
-            tabs.update(id) { $0.title = page.title; $0.pinnedPage = page.pinnedPage }
+            tabs.update(id) {
+                $0.title = page.title; $0.pinnedPage = page.pinnedPage
+                if let seen = page.lastSelected { $0.lastSelected = seen }
+                if let y = page.scrollY { $0.scrollY = y }
+            }
             ids.append(id)
             ExtensionEvents.tabOpened(id, in: self)
         }

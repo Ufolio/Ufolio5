@@ -62,6 +62,9 @@ enum FilterConverter {
         var blocks: [[String: Any]] = []
         var exceptions: [[String: Any]] = []
         var genericSelectors: [String] = []
+        /// "example.com#@#.ad-banner": sites where an everywhere-hidden selector is to show after all (it was dropped,
+        /// and the selector stayed hidden there, breaking what EasyList's exceptions exist to put right).
+        var selectorExceptions: [String: [String]] = [:]
         var scopedSelectors: [String: [String]] = [:] // domain list text → selectors
         var skipped = 0
         var title: String?
@@ -94,6 +97,14 @@ enum FilterConverter {
 
             abpLines += 1
 
+            if let range = line.range(of: "#@#"), !line.contains("#@#+js") {
+                let selector = String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                if let scope = parseDomains(String(line[..<range.lowerBound]), separator: ","), !scope.include.isEmpty,
+                   scope.exclude.isEmpty, isSupportedSelector(selector) {
+                    selectorExceptions[selector, default: []] += scope.include
+                    continue
+                }
+            }
             // Element hiding the WebKit engine can't do (exceptions, scriptlets, extended CSS).
             if ["#@#", "#?#", "#$#", "#%#", "#@$#", "#@?#", "$$", "#+js"].contains(where: line.contains) {
                 skipped += 1
@@ -122,6 +133,14 @@ enum FilterConverter {
         }
 
         var cosmetic: [[String: Any]] = []
+        // A selector with exceptions goes on its own, hidden everywhere but there.
+        for (selector, sites) in selectorExceptions.sorted(by: { $0.key < $1.key }) where genericSelectors.contains(selector) {
+            genericSelectors.removeAll { $0 == selector }
+            cosmetic.append([
+                "trigger": ["url-filter": ".*", "unless-domain": Array(Set(sites)).sorted()],
+                "action": ["type": "css-display-none", "selector": selector],
+            ])
+        }
         for chunk in stride(from: 0, to: genericSelectors.count, by: selectorsPerRule) {
             let selectors = genericSelectors[chunk..<min(chunk + selectorsPerRule, genericSelectors.count)]
             cosmetic.append([
@@ -205,7 +224,9 @@ enum FilterConverter {
         }
         if parts.count == 1 && !line.hasPrefix("#") {
             let candidate = parts[0].lowercased()
-            if isValidDomain(candidate) && candidate.contains(".") && !localNames.contains(candidate) {
+            // Not a file name from an ad-block list ("-ad-loader.js"): no real host starts or ends a label with - or _.
+            let labelsOK = candidate.split(separator: ".").allSatisfy { !$0.hasPrefix("-") && !$0.hasSuffix("-") && !$0.hasPrefix("_") }
+            if isValidDomain(candidate) && candidate.contains(".") && labelsOK && !localNames.contains(candidate) {
                 return .domains([candidate])
             }
         }
@@ -231,12 +252,13 @@ enum FilterConverter {
 
     private static let resourceTypes: [String: String] = [
         "script": "script", "image": "image", "stylesheet": "style-sheet", "css": "style-sheet",
-        "font": "font", "media": "media", "xmlhttprequest": "raw", "xhr": "raw", "websocket": "raw",
+        "font": "font", "media": "media", "xmlhttprequest": "raw", "xhr": "raw", "websocket": "websocket",
         "ping": "ping", "popup": "popup", "other": "other", "object": "other",
     ]
 
     /// Options that don't change what's blocked in WebKit, so they can be ignored.
-    private static let harmlessOptions: Set<String> = ["important", "all", "~media", "~font", "~image"]
+    /// (Not ~image, ~font or ~media: "everything but images" isn't harmless, and kept as nothing it blocked the images too.)
+    private static let harmlessOptions: Set<String> = ["important", "all"]
 
     private static func networkRule(_ line: String) -> ([String: Any], Bool)? {
         var text = Substring(line)
@@ -307,6 +329,13 @@ enum FilterConverter {
         if body.hasSuffix("|") {
             anchoredEnd = true
             body = body.dropLast()
+        }
+        // A closing ^ after a path ("||example.com/ad.js^") also matches the address's end, as it does in ABP; as
+        // "one more separator" it never matched the file itself. (After a bare domain it stays: there it keeps
+        // "example.com" from matching "example.com.evil".)
+        if !anchoredEnd, body.hasSuffix("^"), body.dropLast().contains("/") {
+            body = body.dropLast()
+            while body.hasSuffix("^") { body = body.dropLast() }
         }
         if body.isEmpty && out.isEmpty {
             return allowMatchAll ? ".*" : nil

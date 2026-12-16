@@ -10,7 +10,12 @@ enum Domains {
         "com.vn", "co.th", "com.pk", "com.ng", "ac.jp", "org.in",
         // Hosts where everyone gets a subdomain: each one is its own site.
         "github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "herokuapp.com", "blogspot.com", "web.app",
+        "appspot.com", "azurewebsites.net", "cloudfront.net", "firebaseapp.com", "workers.dev", "myshopify.com",
+        "onrender.com", "fly.dev", "glitch.me", "wordpress.com", "tumblr.com", "substack.com",
     ]
+    /// Second-level names countries use as suffixes ("souq.com.sa" is souq's, not com.sa's): a country's
+    /// missing from the list above made every site under it one "site", shredded and protected together.
+    private static let genericSecondLevel: Set<String> = ["com", "co", "org", "net", "gov", "edu", "ac", "or", "ne", "go", "gob", "nic", "mil"]
 
     static func site(_ host: String) -> String {
         // IP addresses are whole sites, so local devices ending in .1.1 aren't lumped together.
@@ -20,6 +25,7 @@ enum Domains {
         guard parts.count > 2 else { return parts.joined(separator: ".") }
         let lastTwo = parts.suffix(2).joined(separator: ".")
         if twoPartSuffixes.contains(lastTwo) { return parts.suffix(3).joined(separator: ".") }
+        if parts[parts.count - 1].count == 2, genericSecondLevel.contains(parts[parts.count - 2]) { return parts.suffix(3).joined(separator: ".") }
         return lastTwo
     }
 }

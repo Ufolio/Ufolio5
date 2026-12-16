@@ -43,6 +43,14 @@ final class AutoInstall {
         switch UpdatePolicy.decide(now: Date(), firstReady: first, installsByItself: Prefs.bool(Prefs.autoInstallUpdates),
                                    mandatory: UpdateGate.shared.state != .ok) {
         case .installNow:
+            // Not in the middle of a download: restarting by itself stopped it with no question (it's asked when
+            // you quit). Looked at again in a minute.
+            if DownloadCenter.shared.items.contains(where: { $0.state == .running }) {
+                let timer = Timer(fire: Date().addingTimeInterval(60), interval: 0, repeats: false) { _ in MainActor.assumeIsolated { AutoInstall.shared.review() } }
+                RunLoop.main.add(timer, forMode: .common)
+                deadline = timer
+                return
+            }
             installSoon()
         case .wait(let until):
             board.installsOn = until

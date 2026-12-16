@@ -51,7 +51,8 @@ enum LocalSuggestions {
     static func key(_ url: URL) -> String {
         var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
         c?.fragment = nil
-        let host = (c?.host ?? "").lowercased().strippingWWW
+        // With its port: localhost:3000 and localhost:5173 are different pages (only one was suggested).
+        let host = (c?.host ?? "").lowercased().strippingWWW + (c?.port.map { ":\($0)" } ?? "")
         var path = c?.path ?? ""
         while path.hasSuffix("/") { path.removeLast() }
         let query = c?.query.map { "?" + $0 } ?? ""

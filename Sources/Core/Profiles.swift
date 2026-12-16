@@ -8,6 +8,11 @@ struct Profile: Codable, Identifiable, Equatable, Hashable {
     enum Tint: String, Codable, CaseIterable, Identifiable {
         case blue, purple, pink, red, orange, yellow, green, teal, gray
         var id: String { rawValue }
+        /// A colour this version doesn't know (one from a newer Ufolio) is blue: it used to fail the whole list,
+        /// and every profile but Personal vanished, to be saved over at the next change.
+        init(from decoder: Decoder) throws {
+            self = Tint(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .blue
+        }
     }
     var id: UUID
     var name: String
@@ -45,7 +50,9 @@ enum Profiles {
 
     /// Personal first, then the ones you added, in the order you added them.
     static func all(defaults: UserDefaults = .standard) -> [Profile] {
-        let added = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Profile].self, from: $0) } ?? []
+        // One by one: a damaged entry loses only itself.
+        struct Lossy: Decodable { let profile: Profile?; init(from d: Decoder) throws { profile = try? Profile(from: d) } }
+        let added = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Lossy].self, from: $0) }?.compactMap(\.profile) ?? []
         let saved = added.first { $0.isPersonal } ?? personal
         return [saved] + added.filter { !$0.isPersonal }
     }

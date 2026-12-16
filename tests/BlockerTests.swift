@@ -12,7 +12,8 @@ func registerBlockerTests() {
         let got = ([out.json] + out.extraParts).compactMap { json(Substring($0)) }
         let want = try text("tests/fixtures/filters.expected.json").split(separator: "\n").compactMap(json)
         expect(!want.isEmpty && got == want, "converted rules differ from Ufolio2's")
-        expect(out.ruleCount == 20 && out.skipped == 8, "20 rules, 8 skipped (got \(out.ruleCount), \(out.skipped))")
+        // 21 and 7: example.com#@#.ad-banner is now kept (.ad-banner hidden everywhere but there).
+        expect(out.ruleCount == 21 && out.skipped == 7, "21 rules, 7 skipped (got \(out.ruleCount), \(out.skipped))")
     }
     test("converter skips rules both on and off a domain (WebKit can't say both)") {
         let list = """

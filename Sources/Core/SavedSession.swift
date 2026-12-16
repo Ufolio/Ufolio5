@@ -10,6 +10,10 @@ struct SavedSession: Codable, Equatable {
         /// load (their tabs belong to the first Orbit).
         var orbit: UUID?
         var pinnedPage: UUID?
+        /// When you last looked at it, and how far down it was scrolled: without them every tab was "just seen" at
+        /// each launch (so tabs were never closed automatically, and the wrong one came forward) and woke at the top.
+        var lastSelected: Date? = nil
+        var scrollY: Double? = nil
     }
     struct Window: Codable, Equatable {
         var profile: UUID
@@ -26,12 +30,17 @@ struct SavedSession: Codable, Equatable {
     typealias Page = (url: URL?, title: String, orbit: UUID?, pinnedPage: UUID?)
 
     /// One window's tabs in order. Empty tabs are left out; nil if none had a page.
-    static func window(profile: UUID, tabs: [Page], selected: Int, frame: String) -> Window? {
+    static func window(profile: UUID, tabs: [Page], selected: Int, frame: String,
+                       seen: [(lastSelected: Date, scrollY: Double)] = []) -> Window? {
         var kept: [Tab] = []
         var keptSelected = 0
         for (i, page) in tabs.enumerated() {
             if i == selected { keptSelected = max(0, page.url == nil ? kept.count - 1 : kept.count) }
-            if let url = page.url { kept.append(Tab(url: url, title: page.title, orbit: page.orbit, pinnedPage: page.pinnedPage)) }
+            if let url = page.url {
+                let extra = seen.indices.contains(i) ? seen[i] : nil
+                kept.append(Tab(url: url, title: page.title, orbit: page.orbit, pinnedPage: page.pinnedPage,
+                                lastSelected: extra?.lastSelected, scrollY: extra.map { $0.scrollY > 0 ? $0.scrollY : nil } ?? nil))
+            }
         }
         guard !kept.isEmpty else { return nil }
         return Window(profile: profile, tabs: kept, selected: min(keptSelected, kept.count - 1), frame: frame)

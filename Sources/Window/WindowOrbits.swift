@@ -310,6 +310,13 @@ enum OrbitActions {
     static func delete(_ id: OrbitID, in space: ProfileSpace, store: OrbitStore) {
         guard let target = store.delete(id) else { return }
         for window in AppDelegate.shared?.allWindows ?? [] where window.space === space && !window.isPrivate {
+            // Its pinned tabs never opened in this window are only placeholders: they go, rather than arriving in
+            // the next Orbit as ordinary tabs (the same set in every window that had ever shown it).
+            let placeholders = window.tabs.tabs.filter {
+                $0.orbit == id && $0.pinnedPage != nil && $0.lastSelected == .distantPast
+                    && $0.id != window.tabs.selectedID && window.tabs.split?.partner(of: $0.id) == nil
+            }.map(\.id)
+            if !placeholders.isEmpty, placeholders.count < window.tabs.tabs.count { window.closeTabs(placeholders, remembering: false) }
             window.tabs.moveTabs(from: id, to: target)
         }
     }

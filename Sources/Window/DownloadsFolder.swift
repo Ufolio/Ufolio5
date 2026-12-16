@@ -29,7 +29,12 @@ enum DownloadsFolder {
     /// panel (the download then stops).
     static func destination(for name: String, window: NSWindow?) async -> URL? {
         DownloadAutoRemover.start()
-        guard location == .ask else { return DownloadNames.free(name, in: folder) }
+        // Nor a name a download under way has taken: two of "report.pdf" started together both picked "report.pdf"
+        // (the file isn't there until it starts writing), and the second failed.
+        let taken = Set(DownloadCenter.shared.items.filter { $0.state == .running }.compactMap { $0.file?.standardizedFileURL.path })
+        guard location == .ask else {
+            return DownloadNames.free(name, in: folder) { FileManager.default.fileExists(atPath: $0.path) || taken.contains($0.standardizedFileURL.path) }
+        }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
         panel.directoryURL = systemDownloads

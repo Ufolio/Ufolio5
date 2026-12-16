@@ -236,8 +236,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sessionUnreadable = true
             NSLog("Ufolio: the last session couldn't be opened; it won't be saved over until Ufolio is opened again")
         }
+        // Restarted to update: your windows come back whatever Ufolio opens with (the restart wasn't your quit,
+        // and opening with a new window lost every tab you had open).
+        let afterUpdate = UserDefaults.standard.bool(forKey: Updater.restoreOnceKey)
+        UserDefaults.standard.removeObject(forKey: Updater.restoreOnceKey)
         guard case .found(let session) = read, !session.windows.isEmpty else { return false }
-        guard Prefs.string(Prefs.opensWith) == "lastSession", !Prefs.bool(Prefs.autoShredOnQuit) else {
+        guard Prefs.string(Prefs.opensWith) == "lastSession" || afterUpdate, !Prefs.bool(Prefs.autoShredOnQuit) else {
             // History › Reopen All Windows from Last Session (not when quitting shreds what you did).
             if !Prefs.bool(Prefs.autoShredOnQuit) { MenuFiller.shared.lastSession = session }
             return false
@@ -477,7 +481,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for other in windows where other !== front && other.isPrivate == front.isPrivate && other.space.id == front.space.id {
             // In their order, after the tab you're on; pinned tabs are already in every window.
             var after = front.tabs.selectedID
-            for url in other.unpinnedTabURLs { after = front.openTab(url, select: false, after: after) }
+            // Each keeps its Orbit and title (they all landed in the Orbit in front, untitled).
+            for state in other.tabs.tabs where state.pinnedPage == nil {
+                guard let url = other.webView(for: state.id)?.url ?? state.url else { continue }
+                let title = other.webView(for: state.id)?.title ?? state.title
+                let id = front.openTab(url, select: false, after: after)
+                front.tabs.update(id) { $0.orbit = state.orbit; if !title.isEmpty { $0.title = title } }
+                after = id
+            }
+            front.refreshOrbitUI()
+            other.mergedAway = true   // not offered by Reopen Last Closed Window: its tabs are all still open
             other.window?.close()
         }
     }

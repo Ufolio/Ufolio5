@@ -14,6 +14,7 @@ struct PasswordsPane: View {
     @AppStorage(Prefs.passwordFillLock) private var fillLock = UserAuth.FillLock.never.rawValue
 
     @State private var unlocked = false
+    @State private var lockCount = 0
     /// Touch ID or the password prompt is up: Ufolio stepping back for it doesn't lock the list.
     @State private var asking = false
     @State private var logins: [SavedLogin] = []
@@ -201,7 +202,10 @@ struct PasswordsPane: View {
 
     private func unlock() {
         confirm("show your saved passwords") {
+            let asked = lockCount
             AutofillWork.run({ PasswordVault.logins() }) { all in
+                // Locked again while they were being read (you switched apps): they stay locked.
+                guard asked == lockCount else { return }
                 logins = all
                 unlocked = true
             }
@@ -209,6 +213,7 @@ struct PasswordsPane: View {
     }
 
     private func lock() {
+        lockCount += 1
         unlocked = false
         revealed = [:]
         logins = []
@@ -568,6 +573,11 @@ private struct CardSheet: View {
     private func save() {
         guard SavedCard.isValidNumber(digits) else {
             error = "That card number doesn’t look right."
+            return
+        }
+        let now = Calendar.current.dateComponents([.year, .month], from: Date())
+        if year < now.year ?? 0 || (year == now.year && month < now.month ?? 0) {
+            error = "That card has expired."   // it was saved, and offered at checkouts to be declined
             return
         }
         let card = SavedCard(name: name.trimmingCharacters(in: .whitespaces), number: digits, expMonth: month, expYear: year)

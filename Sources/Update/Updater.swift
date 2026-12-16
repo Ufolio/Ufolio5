@@ -466,6 +466,7 @@ final class Updater: ObservableObject {
                                                     minorVersion: parts.count > 1 ? parts[1] : 0,
                                                     patchVersion: parts.count > 2 ? parts[2] : 0)
                 guard ProcessInfo.processInfo.isOperatingSystemAtLeast(needed) else {
+                    markUnverified(version)   // passed over for a day: it was downloaded again at every check
                     throw UpdateError("Ufolio \(latest.version) needs macOS \(minimum) or later. Update macOS in System Settings › General › Software Update to get it.")
                 }
             }
@@ -478,7 +479,14 @@ final class Updater: ObservableObject {
             state = .ready(version: latest.version)
         } catch {
             try? FileManager.default.removeItem(at: workDir)
-            state = .failed(error.localizedDescription)
+            // A newer version that didn't download leaves the one already waiting ready to install: it showed as
+            // "failed", with no Install button, though a good update was there.
+            if let pending, FileManager.default.fileExists(atPath: pending.newApp.path) {
+                NSLog("Ufolio: update \(latest.version) couldn't be downloaded (\(error.localizedDescription)); \(pending.version) is still ready")
+                state = .ready(version: pending.version)
+            } else {
+                state = .failed(error.localizedDescription)
+            }
         }
     }
 
@@ -495,11 +503,17 @@ final class Updater: ObservableObject {
         // The installer starts only once Ufolio is really quitting (installOnQuit): started
         // here, a cancelled quit left it waiting to swap and reopen on some later quit.
         relaunchOnQuit = true
+        UserDefaults.standard.set(true, forKey: Self.restoreOnceKey)
         NSApp.terminate(nil)
         // Quitting can finish a few seconds later (clearing data on quit); still open well after
         // that, it was cancelled: a later quit installs without reopening, as usual.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { Updater.shared.relaunchOnQuit = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+            Updater.shared.relaunchOnQuit = false
+            UserDefaults.standard.removeObject(forKey: Updater.restoreOnceKey)
+        }
     }
+    /// Set as Ufolio restarts to update: the next launch puts your windows back.
+    static let restoreOnceKey = "updates.restoreOnce"
     private var relaunchOnQuit = false
     private var isChecking = false
 
@@ -581,6 +595,8 @@ final class Updater: ObservableObject {
         for i in $(seq 1 300); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
         # Never swap the app while it's still running (quitting was cancelled): try another time.
         if kill -0 "$PID" 2>/dev/null; then echo "Ufolio is still open; not installing now"; rm -rf "$WORK"; exit 0; fi
+        # A damaged copy (unpacked short, or changed since) is never put in place of a working one.
+        if ! codesign --verify --deep --strict "$NEW" 2>/dev/null; then echo "the new copy failed its signature check; not installing"; rm -rf "$WORK"; exit 0; fi
         if [ ! -e "$TARGET" ]; then
           # Installing fresh (from the kept previous version, into Applications): nothing to replace.
           mv "$NEW" "$TARGET" || echo "couldn't put $NEW at $TARGET"

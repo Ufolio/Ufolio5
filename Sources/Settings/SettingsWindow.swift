@@ -131,7 +131,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .forceField: "Ads, trackers and cookie pop-ups, stopped before they load."
         case .privacy: "Ufolio keeps what you do on one site from following you to the next."
         case .passwords: "Kept encrypted on this Mac. Save a password once and it fills in from then on, only on its own site."
-        case .websites: "Choose which websites can use your camera and microphone."
+        case .websites: "Choose which websites can use your camera, microphone and location."
         case .updates: "Keep Ufolio up to date with the latest features and fixes."
         case .advanced: "Accessibility, style sheets, proxies and tools for web developers."
         }
@@ -139,10 +139,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// Words a search in the sidebar matches, beyond the title.
     var keywords: String {
         switch self {
-        case .general: "default browser homepage new window new tab opens with setup guide last tab"
+        case .general: "default browser homepage new window new tab opens with setup guide last tab downloads save folder remove download items"
         case .appearance: "layout vertical original sidebar full address picture in picture motion zoom compact accent colour color website colour sound arrival launch"
         case .tabs: "open pages windows command click switch tabs shortcuts active orbits close tabs automatically pop-up"
-        case .search: "engine google duckduckgo bing suggestions quick website search private head start preload"
+        case .search: "engine google duckduckgo bing ecosia suggestions private head start preload"
         case .profiles: "profile work school personal separate cookies history favourites"
         case .sync: "icloud pairing code macs devices bookmarks history tabs settings"
         case .performance: "memory sleep tabs head start preload cache media energy memory saver warp cruise glide low power battery"
@@ -150,7 +150,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting shred keep hidden elements milestone pop-up"
         case .privacy: "tracking https links redirects amp look-alike fraud javascript website data cookies http warning global privacy control"
         case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save"
-        case .websites: "camera microphone permissions allow deny websites"
+        case .websites: "camera microphone location permissions allow deny ask websites"
         case .updates: "update version beta channel automatic install download release notes"
         case .advanced: "font size tab highlight style sheet proxies developer inspector smooth text minimum font accessibility"
         }
@@ -160,7 +160,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return q.isEmpty || title.lowercased().contains(q) || keywords.contains(q)
+        // Each word on its own ("camera allow" found nothing, though both words are this pane's).
+        let words = q.split(separator: " ").map(String.init)
+        return q.isEmpty || title.lowercased().contains(q)
+            || words.allSatisfy { w in title.lowercased().contains(w) || keywords.contains(w) }
     }
 }
 

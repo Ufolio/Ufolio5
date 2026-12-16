@@ -127,7 +127,9 @@ final class ShieldSettings: ObservableObject {
         var o = privately ? overrides(for: host, privately: true) : (sites[key] ?? SiteOverrides())
         change(&o)
         if privately {
-            sessionSites[key] = o.isEmpty ? nil : o   // back to Default: the saved settings apply again
+            // All back to Default: kept as such while there are saved settings to stand in front of (dropping it let
+            // the saved "Off" come back, so the switch snapped back and the site couldn't be protected in Stealth).
+            sessionSites[key] = (o.isEmpty && sites[key] == nil) ? nil : o
             ContentBlocker.shared.refresh()   // nothing saved, so nothing else re-applies the rules
             return
         }

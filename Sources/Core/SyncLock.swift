@@ -129,6 +129,9 @@ enum SyncLock {
             }
             return .needsCode
         }
+        // There but not readable just now (iCloud mid-download, or locked): wait. It fell through to "no pairing
+        // yet" and, in time, a new pairing was written over the real one, unpairing every other Mac.
+        if FileManager.default.fileExists(atPath: url.path) { return .waiting }
         // Not downloaded yet ("…/.pairing.json.icloud"): ask for it, and wait.
         let placeholder = folder.appendingPathComponent(".pairing.json.icloud")
         if FileManager.default.fileExists(atPath: placeholder.path) {
