@@ -173,7 +173,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var currentOrbit = OrbitStore.firstID
     /// Closed by Merge All Windows: its tabs went to another window.
     var mergedAway = false
-    let orbitModel = OrbitSidebarModel()
+    /// A private window's Orbit tiles fetch icons without keeping them on disk.
+    lazy var orbitModel: OrbitSidebarModel = { let m = OrbitSidebarModel(); m.keepsIcons = !isPrivate; return m }()
     var orbitWatch: AnyCancellable?
     weak var orbitItem: NSToolbarItem?
     var orbitSignature = ""
@@ -677,7 +678,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         } else {
             tabBar.reload(shown, selected: tabs.selectedID, pinned: Set(pinned.map(\.id)), split: splitTabs)
             for tab in pinned where Favicons.shared.icon(for: tab.url) == nil {   // the site's icon, fetched once
-                if let url = tab.url { TileIcons.shared.load(url) { [weak self] in self?.refreshTabUI(tab.id) } }
+                if let url = tab.url { TileIcons.shared.load(url, keep: !isPrivate) { [weak self] in self?.refreshTabUI(tab.id) } }
             }
         }
         updateTabBarVisibility()
