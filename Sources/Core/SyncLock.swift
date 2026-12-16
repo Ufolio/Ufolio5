@@ -103,7 +103,9 @@ enum SyncLock {
 
     /// How long a Mac with no code waits on an empty folder before making the first pairing.
     static let firstPairingWait: TimeInterval = 60
-    /// When each folder was first seen empty by a Mac with no code.
+    /// How long a paired Mac waits for a new pairing after its own has gone, before putting it back.
+    static let pairingGoneWait: TimeInterval = 600
+    /// When each folder was first seen empty by a Mac with no code (or its pairing gone).
     private static var emptySince: [String: Date] = [:]
 
     /// Before each sync round. The first Mac to sync makes the code; the others need it typed.
@@ -136,10 +138,15 @@ enum SyncLock {
         // A new Mac sees an empty folder: iCloud may not have listed your other Macs' files yet.
         // Wait a while before making a second pairing, but not for ever (it may be the first Mac).
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        if saved == nil, !names.contains(where: { $0.hasSuffix(".json") || $0.hasSuffix(".json.icloud") }) {
+        // A Mac that was paired and finds the pairing gone: another Mac has most likely just run Set Up New Sync
+        // (which clears the folder, then writes a new pairing). Writing one straight away with the old code would
+        // undo that, so it waits for the new one; only if none comes does it put its own back.
+        let vanished = saved != nil && FileManager.default.fileExists(atPath: lastGood.path)
+        let empty = saved == nil && !names.contains(where: { $0.hasSuffix(".json") || $0.hasSuffix(".json.icloud") })
+        if vanished || empty {
             let since = emptySince[folder.path] ?? now
             emptySince[folder.path] = since
-            if now.timeIntervalSince(since) < firstPairingWait { return .waiting }
+            if now.timeIntervalSince(since) < (vanished ? pairingGoneWait : firstPairingWait) { return .waiting }
         }
         emptySince[folder.path] = nil
         // No pairing yet: this Mac starts it (keeping its code if it had one).
@@ -174,7 +181,8 @@ enum SyncLock {
         return files.compactMap { url -> Date? in
             var name = url.lastPathComponent
             if name.hasPrefix("."), name.hasSuffix(".icloud") { name = String(name.dropFirst().dropLast(7)) }   // not downloaded yet
-            guard name.hasSuffix(".json"), name != "pairing.json", name != me + ".json" else { return nil }
+            // "x 2.json" is iCloud's conflict copy of a Mac's file, not another Mac.
+            guard name.hasSuffix(".json"), !name.contains(" "), name != "pairing.json", name != me + ".json" else { return nil }
             return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         }
         .sorted(by: >)
@@ -187,6 +195,8 @@ enum SyncLock {
         for url in files where url.lastPathComponent.hasSuffix(".json") || url.lastPathComponent.hasSuffix(".json.icloud") {
             try? FileManager.default.removeItem(at: url)
         }
+        // The old pairing goes from here too: this Mac is starting afresh, not waiting for its old pairing back.
+        try? FileManager.default.removeItem(at: lastGoodFile(for: codeFile))
         try? Data(newCode().utf8).write(to: codeFile, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: codeFile.path)
     }

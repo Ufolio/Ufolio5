@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if UFOLIO_TESTS
         if let i = CommandLine.arguments.firstIndex(of: "--measure-scroll"), i + 1 < CommandLine.arguments.count,
            let url = URL(string: CommandLine.arguments[i + 1]) {
-            measureScroll(url)
+            measureScroll(url, outPath: i + 2 < CommandLine.arguments.count ? CommandLine.arguments[i + 2] : nil)
             return
         }
         if let i = CommandLine.arguments.firstIndex(of: "--measure-glide"), i + 1 < CommandLine.arguments.count,
@@ -78,7 +78,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         #endif
-        launched = true
         watchMemory()
         watchLeaving()
         LivePack.shared.startUpdates()   // PushQuick (see LivePack.swift)
@@ -94,15 +93,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ExtensionEvents.launch()
         ArrivalSoundPlayer.playAtLaunch()   // the arrival sound (Settings › Appearance)
         AutofillCenter.launch()   // Passwords & AutoFill: the vault read ahead, in the background
-        let restored = restoreLastSession()
-        if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
-        SetupGuide.showIfNeeded()   // over the first window, the first time Ufolio opens
+        // The windows open once Force Field's lists are in place (a few milliseconds; at most a second), so the
+        // pages they restore are protected from their very first request.
+        // Launch counts as finished only then: until the windows are back, the session isn't saved (switching to
+        // another app meanwhile would save an empty one over yours) and links opened meanwhile wait their turn.
+        ContentBlocker.shared.whenReady { [self] in
+            launched = true
+            let restored = restoreLastSession()
+            if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
+            SetupGuide.showIfNeeded()   // over the first window, the first time Ufolio opens
+        }
         keepSessionSaved()
         CacheWarmer.warmAtLaunch()   // Head Start: Favourites and most-visited sites into the cache
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard otherCopy == nil else { return false }
+        guard otherCopy == nil, launched else { return false }   // still opening: its windows are on their way
         // No browser window on screen but one in the Dock: that one comes back (the last opened).
         let onScreen = windows.contains { $0.window?.isVisible == true && $0.window?.isMiniaturized == false }
         if !onScreen, let minimised = windows.last(where: { $0.window?.isMiniaturized == true }) {
@@ -539,25 +545,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if UFOLIO_TESTS
     private var glideMeter: GlideMeter?
 
-    /// For scripts/measure-scroll.sh: loads the page in a visible window, scrolls it smoothly
-    /// down and back for 20 seconds (as a trackpad would, one step a frame), then quits.
-    private func measureScroll(_ url: URL) {
+    /// For scripts/measure-scroll.sh: loads the page in a visible 1200 × 800 window and scrolls it for 20 seconds with
+    /// trackpad scroll events (so WebKit scrolls it as it would under your fingers, off the page's main thread), down
+    /// and back, while the page counts its own frames. Writes "frames dropped worst" to `outPath`, then quits.
+    private func measureScroll(_ url: URL, outPath: String?) {
         let controller = BrowserWindowController(open: [url])
         windows.append(controller)
         controller.showWindow(nil)
+        controller.window?.setFrame(NSRect(x: 80, y: 80, width: 1200, height: 800), display: true)
         NSApp.activate()
-        let scroller = """
-            (() => { let dir = 1; const step = () => {
-              window.scrollBy(0, 8 * dir);
-              if (window.scrollY + innerHeight >= document.body.scrollHeight - 2) dir = -1;
-              if (window.scrollY <= 0) dir = 1;
-              requestAnimationFrame(step); }; requestAnimationFrame(step); })();
-            """
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-            controller.selectedWebView?.evaluateJavaScript(scroller) { _, _ in }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 26) { NSApp.terminate(nil) }
+        scrollDriver = ScrollDriver(controller: controller, outPath: outPath)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.scrollDriver?.start() }
     }
+    private var scrollDriver: ScrollDriver?
     #endif
 }
 

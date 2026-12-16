@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.0.0-beta.7
+
+- NEW LOOK: a new icon and logo, the website's saucer beaming on a night sky, with new sticker lettering
+- ANIMATIONS: the Force Field pop-up and setup guide share the website's mothership, drawn crisp as it bobs
+- PRIVATE WINDOWS: sites you change, switch off or allow in a private window stay that way only there
+- FORCE FIELD: keeps protecting you if a rules update fails, and new site fixes reach open tabs at once
+- SYNC: more reliable pairing and iCloud waits, and the same page bookmarked twice keeps both
+- PUSHQUICK: fixes retry sooner when GitHub is slow, and an older fix can never replace a newer one
+- FASTER: canvas-heavy sites like spreadsheets and editors, and less work cleaning up empty ad space
+- Bug fixes and performance improvements
+
 ## 5.0.0-beta.6
 
 - FORCE FIELD: see what was blocked on each page, allow a company on one site, or lower it just for this visit

@@ -95,9 +95,11 @@ final class ShieldSettings: ObservableObject {
 
     static func key(for host: String) -> String { Domains.site(host) }
 
-    func overrides(for host: String) -> SiteOverrides {
+    /// `privately`: for a private window, whose own changes win while it lasts. A normal window always gets what's
+    /// saved: a site's settings changed in a private window never reach it.
+    func overrides(for host: String, privately: Bool = false) -> SiteOverrides {
         let key = Self.key(for: host)
-        return sessionSites[key] ?? sites[key] ?? SiteOverrides()
+        return (privately ? sessionSites[key] : nil) ?? sites[key] ?? SiteOverrides()
     }
 
     /// Changes made from a Stealth window: until Ufolio quits only, never written down.
@@ -105,10 +107,10 @@ final class ShieldSettings: ObservableObject {
     /// The last Stealth window closed: the site settings it changed go with it.
     func stealthEnded() { if !sessionSites.isEmpty { sessionSites = [:]; ContentBlocker.shared.refresh() } }
 
-    func effective(for host: String?) -> Shields {
+    func effective(for host: String?, privately: Bool = false) -> Shields {
         var result = Self.defaults
         guard let host, !host.isEmpty else { return result }
-        let o = overrides(for: host)
+        let o = overrides(for: host, privately: privately)
         if let v = o.blocking.flatMap(BlockingMode.init(rawValue:)) { result.blocking = v }
         if let v = o.scripts.flatMap(ScriptPolicy.init(rawValue:)) { result.scripts = v }
         if let v = o.fingerprinting.flatMap(FingerprintLevel.init(rawValue:)) { result.fingerprinting = v }
@@ -122,7 +124,7 @@ final class ShieldSettings: ObservableObject {
         let key = Self.key(for: host)
         // As SiteAllowances: a normal window changes what's saved, never a private window's
         // settings for the site (which win while it lasts, and were written down with it).
-        var o = privately ? overrides(for: host) : (sites[key] ?? SiteOverrides())
+        var o = privately ? overrides(for: host, privately: true) : (sites[key] ?? SiteOverrides())
         change(&o)
         if privately {
             sessionSites[key] = o.isEmpty ? nil : o   // back to Default: the saved settings apply again

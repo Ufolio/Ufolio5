@@ -26,9 +26,24 @@ jobs:
 
       - name: Check the pack
         run: |
+          # The published pack, from git (raw.githubusercontent.com is cached for minutes, so a pack pushed twice
+          # quickly was checked against the one before last, and two different packs went out under one version).
+          if git ls-remote --exit-code --heads origin live-pack >/dev/null; then
+            git fetch -q --depth 1 origin live-pack && git show FETCH_HEAD:live.json > published.json
+          else
+            echo '{"version": 0}' > published.json   # nothing published yet
+          fi
           python3 -I - <<'PY'
-          import json, re, sys, urllib.request
-          p = json.load(open("live/live.json"))
+          import json, math, re, sys
+          # Swift's decoder, which every copy of Ufolio reads this with, refuses NaN and Infinity, and a whole pack it
+          # can't read is ignored everywhere without a word: so are they here.
+          def refuse(c): raise ValueError(f"{c} isn't allowed in the pack")
+          p = json.load(open("live/live.json"), parse_constant=refuse)
+          assert isinstance(p, dict), "the pack must be an object"
+          for k in ("text", "switches", "sites", "lists", "tuning"):
+              assert isinstance(p.get(k, {}), dict), f"{k} must be an object, like {{}}"
+          for k in ("targeted", "announcements"):
+              assert isinstance(p.get(k, []), list), f"{k} must be a list, like []"
           v = p.get("version")
           assert isinstance(v, int) and v > 0, "version must be a whole number above 0"
           for k, t in (p.get("text") or {}).items():
@@ -71,13 +86,10 @@ jobs:
           for b in L.get("starterBookmarks") or []:
               assert isinstance(b.get("title"), str) and str(b.get("url", "")).startswith("https://"), "starter bookmarks need a title and an https url"
           for k, n in (p.get("tuning") or {}).items():
-              assert isinstance(n, (int, float)) and not isinstance(n, bool), f"tuning {k} must be a number"
-          try:
-              live = json.load(urllib.request.urlopen("https://raw.githubusercontent.com/${{ github.repository }}/live-pack/live.json", timeout=20))
-              if v <= live["version"]:
-                  print(f"::error::Raise \"version\" above {live['version']}: Ufolio only takes a newer pack."); sys.exit(1)
-          except urllib.error.HTTPError as e:
-              if e.code != 404: raise
+              assert isinstance(n, (int, float)) and not isinstance(n, bool) and math.isfinite(n), f"tuning {k} must be a number"
+          live = json.load(open("published.json"))
+          if v <= live["version"]:
+              print(f"::error::Raise \"version\" above {live['version']}: Ufolio only takes a newer pack."); sys.exit(1)
           print(f"live pack version {v} looks good")
           PY
 

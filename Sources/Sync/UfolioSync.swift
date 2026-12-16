@@ -29,6 +29,8 @@ final class UfolioSync: ObservableObject {
     /// While this Mac needs the code: when each Mac already syncing last did (newest first).
     @Published private(set) var macsInCloud: [Date] = []
     @Published private(set) var lastSynced: Date?
+    /// Rounds in a row that found iCloud still bringing the pairing down.
+    private var waits = 0
 
     private enum Key {
         static let on = "sync.on", device = "sync.device", name = "sync.name", last = "sync.last"
@@ -118,11 +120,19 @@ final class UfolioSync: ObservableObject {
         if let mineLoad { task = mineLoad } else {
             let url = mineFile
             task = Task { @MainActor in
-                let file = await Task.detached(priority: .utility) {
-                    AppPaths.load(SyncFile.self, from: url, decoder: SyncEngine.decoder)?.repairingDates()
+                let saved = await Task.detached(priority: .utility) {
+                    AppPaths.read(SyncFile.self, from: url, decoder: SyncEngine.decoder)
                 }.value
                 // turnOff(removeThisMac:) may have started afresh meanwhile: that wins.
-                if !self.mineLoaded { self.mine = file ?? SyncFile(); self.mineLoaded = true }
+                if !self.mineLoaded {
+                    switch saved {
+                    case .found(let file): self.mine = file.repairingDates(); self.mineLoaded = true
+                    case .none, .damaged: self.mine = SyncFile(); self.mineLoaded = true   // a damaged file is kept aside
+                    // There but couldn't be opened: never started afresh over it (every change this Mac hadn't sent
+                    // yet would lose to the other Macs' older copies). Tried again next round.
+                    case .unreadable: break
+                    }
+                }
                 self.mineLoad = nil
             }
             mineLoad = task
@@ -146,20 +156,31 @@ final class UfolioSync: ObservableObject {
         timer?.invalidate(); timer = nil
         observers.removeAll()
         soon?.cancel()
-        if removeThisMac, let folder = Self.folder {
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(deviceID + ".json"))
+        if removeThisMac {
             mine = SyncFile()
             mineLoaded = true   // a read still under way mustn't bring the old records back
-            try? FileManager.default.removeItem(at: mineFile)
             lastWritten = nil
+            removeThisMacsFiles()
+            // A round already writing (off the main thread) would put both files back as it finishes: they go
+            // again once it has.
+            if running { removeAfterRound = true }
         }
         status = .off
         devices = []
     }
 
+    private var removeAfterRound = false
+
+    /// This Mac's file in iCloud Drive and its own records here.
+    private func removeThisMacsFiles() {
+        if let folder = Self.folder { try? FileManager.default.removeItem(at: folder.appendingPathComponent(deviceID + ".json")) }
+        try? FileManager.default.removeItem(at: mineFile)
+    }
+
     /// The pairing code from one of your Macs that already syncs. False if it's not right.
     func pair(with typed: String) async -> Bool {
-        guard let folder = Self.folder, SyncLock.pair(with: typed, in: folder) else { return false }
+        // Off the main thread: the pairing file is in iCloud Drive, which can take a while to open.
+        guard let folder = Self.folder, await Task.detached(operation: { SyncLock.pair(with: typed, in: folder) }).value else { return false }
         await sync()
         return true
     }
@@ -168,7 +189,7 @@ final class UfolioSync: ObservableObject {
     /// then need the new one.
     func startOver() async {
         guard let folder = Self.folder else { return }
-        SyncLock.startOver(in: folder)
+        await Task.detached { SyncLock.startOver(in: folder) }.value
         others = [:]
         macsInCloud = []
         localChanged = true
@@ -268,10 +289,16 @@ final class UfolioSync: ObservableObject {
         if status != .upToDate && status != .needsCode { status = .syncing }
         defer {
             running = false
+            if removeAfterRound { removeAfterRound = false; removeThisMacsFiles() }
             if again { again = false; syncSoon(after: 1) }
         }
         await loadMine()
         guard round == generation, isOn else { return }   // turned off meanwhile
+        guard mineLoaded else {
+            status = .failed("This Mac’s Sync records couldn’t be opened. Ufolio will try again in a minute.")
+            syncSoon(after: 60)
+            return
+        }
         // History removals and restorations read from this Mac: they stay saved here until this
         // round has written them, so a round that stops part-way (or a quit) never loses them.
         var taken: (removals: [String: Date], restorations: [String: Date]) = ([:], [:])
@@ -306,8 +333,15 @@ final class UfolioSync: ObservableObject {
                 macsInCloud = found.macs
                 status = .needsCode
                 return
-            case .waiting: syncSoon(after: 5); return
+            case .waiting:
+                // iCloud hasn't brought the pairing down yet: tried again, less and less often, and said so after
+                // a minute or so, rather than every 5 seconds forever while the panel still said "Up to date".
+                waits += 1
+                if waits >= 5 { status = .failed("Waiting for iCloud Drive to bring Sync’s files to this Mac.") }
+                syncSoon(after: min(5 * pow(2, Double(waits - 1)), 300))
+                return
             }
+            waits = 0
             guard case .ready(let key) = found.lock, let read = found.read else { return }
             for (id, entry) in read.changed { others[id] = entry }
             for id in others.keys where !read.present.contains(id) { others[id] = nil }
@@ -324,10 +358,13 @@ final class UfolioSync: ObservableObject {
             // Going through bookmarks and all of history happens off the main thread, so
             // browsing never stutters while Sync works.
             let others = others.values.map(\.file), kinds = kinds
+            // Joining if any other Mac is there, read yet or not (iCloud may still be bringing its file down):
+            // otherwise a Mac that just paired sends its starter bookmarks to every Mac.
+            let joining = !others.isEmpty || !read.present.isEmpty
             var here = take()
             let merged = await Task.detached(priority: .utility) { [mine] in
                 var file = mine
-                Self.collect(here, into: &file, joining: !others.isEmpty)
+                Self.collect(here, into: &file, joining: joining)
                 let ownMarks = file   // this Mac's bookmarks before the other Macs' join them
                 SyncEngine.merge(others, into: &file, kinds: kinds)
                 var wanted = here.history != nil && file.history != nil ? SyncEngine.history(from: file, now: Date()) : nil

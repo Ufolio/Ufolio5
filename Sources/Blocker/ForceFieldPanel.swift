@@ -36,7 +36,7 @@ struct ForceFieldPanel: View {
         self.onToggle = onToggle
         self.isPrivate = isPrivate
         self.onSiteChange = onSiteChange
-        _shieldsUp = State(initialValue: !(host.map(ContentBlocker.shared.isShieldsDown) ?? false))
+        _shieldsUp = State(initialValue: !(host.map { ContentBlocker.shared.isShieldsDown($0, privately: isPrivate) } ?? false))
     }
 
     private var everywhereOff: Bool { !Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled) }
@@ -213,7 +213,7 @@ struct ForceFieldPanel: View {
                     SymbolTile(symbol: "slider.horizontal.3", tint: GuardPalette.violet)
                     Text("This site").font(.headline)
                     Spacer()
-                    if let host, !siteShields.overrides(for: host).isEmpty {
+                    if let host, !siteShields.overrides(for: host, privately: isPrivate).isEmpty {
                         Text("Custom").font(.subheadline).foregroundStyle(.secondary)
                     }
                     Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
@@ -475,7 +475,7 @@ struct SiteSwitches: View {
     let onChange: () -> Void
     @ObservedObject private var store = ShieldSettings.shared
 
-    private var now: Shields { store.effective(for: host) }
+    private var now: Shields { store.effective(for: host, privately: isPrivate) }
     private var defaults: Shields { ShieldSettings.defaults }
     private var site: String { Domains.site(host) }
 
@@ -502,7 +502,7 @@ struct SiteSwitches: View {
                 row("play.slash.fill", .purple, "Videos wait for a click", "Nothing plays by itself until you click the page", autoplay)
             }
             .guardCard()
-            if !store.overrides(for: host).isEmpty {
+            if !store.overrides(for: host, privately: isPrivate).isEmpty {
                 Button("Use Settings for This Site") { store.reset(host, privately: isPrivate); onChange() }
                     .buttonStyle(.link)
                     .font(.callout)

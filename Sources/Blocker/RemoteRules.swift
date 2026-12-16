@@ -38,6 +38,17 @@ final class RemoteRules {
     private var savedSignature: URL { AppPaths.support.appendingPathComponent("forcefield.json.sig") }
     private var timer: Timer?
     private var checking = false
+    private var retryPending = false
+
+    /// A check that didn't get through is tried once more soon, rather than 4 hours later.
+    private func retry(after seconds: TimeInterval) {
+        guard !retryPending else { return }
+        retryPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            self?.retryPending = false
+            self?.checkForUpdate()
+        }
+    }
 
     private init() {
         var best = Bundle.main.url(forResource: "forcefield", withExtension: "json")
@@ -58,16 +69,18 @@ final class RemoteRules {
     func isOn(_ name: String) -> Bool { pack.switches?[name] ?? true }
 
     /// The pack's own rules, as a WebKit rule list (third-party blocking and element hiding).
-    var ruleJSON: String? {
+    var ruleJSON: String? { Self.ruleJSON(for: pack) }
+
+    static func ruleJSON(for pack: Pack) -> String? {
         var rules: [[String: Any]] = []
-        for domain in pack.blockDomains ?? [] where Self.isDomain(domain) {
+        for domain in pack.blockDomains ?? [] where isDomain(domain) {
             rules.append(BuiltInRules.blockThirdParty(domain))
         }
         let selectors = (pack.hideSelectors ?? []).filter { !$0.isEmpty }
         if !selectors.isEmpty {
             rules.append(["trigger": ["url-filter": ".*"], "action": ["type": "css-display-none", "selector": selectors.joined(separator: ", ")]])
         }
-        for (site, selector) in pack.siteHide ?? [:] where Self.isDomain(site) && !selector.isEmpty {
+        for (site, selector) in pack.siteHide ?? [:] where isDomain(site) && !selector.isEmpty {
             rules.append(["trigger": ["url-filter": ".*", "if-domain": ["*" + site.lowercased()]] as [String: Any],
                           "action": ["type": "css-display-none", "selector": selector]])
         }
@@ -98,7 +111,13 @@ final class RemoteRules {
         }
         let id = "ufolio-remote-\(pack.version)"
         ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
-            self?.ruleListID = ok ? id : nil
+            guard let self else { return }
+            if ok { self.ruleListID = id; return }
+            // The saved pack won't compile here (a newer WebKit can refuse a rule an older one took): it's set aside,
+            // so the next launch starts from the pack built into Ufolio instead of failing the same way every time.
+            NSLog("Ufolio: the saved Force Field rules pack didn't compile, so it was set aside")
+            try? FileManager.default.removeItem(at: self.savedFile)
+            try? FileManager.default.removeItem(at: self.savedSignature)
         }
     }
 
@@ -128,19 +147,32 @@ final class RemoteRules {
                       (response as? HTTPURLResponse)?.statusCode == 200, data.count < 500_000 else { return nil }
                 return data
             }
-            guard let data = await fetch("forcefield.json"),
-                  let next = try? JSONDecoder().decode(Pack.self, from: data),
+            guard let data = await fetch("forcefield.json") else { return retry(after: 15 * 60) }
+            guard let next = try? JSONDecoder().decode(Pack.self, from: data),
                   next.version > pack.version else { return }   // nothing newer (an older copy is never taken back)
             guard let sigData = await fetch("forcefield.json.sig"),
-                  let signature = String(data: sigData, encoding: .utf8),
-                  isSigned(data, signature: signature) else {
-                NSLog("Ufolio: a Force Field rules update wasn't signed by Ufolio, so it was ignored")
-                return
+                  let signature = String(data: sigData, encoding: .utf8) else { return retry(after: 15 * 60) }
+            guard isSigned(data, signature: signature) else {
+                // GitHub caches each file on its own for a few minutes: just after a publish the new pack can come
+                // with the old signature. Tried again once the cache has caught up.
+                NSLog("Ufolio: a Force Field rules update didn't match its signature; trying again shortly")
+                return retry(after: 10 * 60)
             }
-            try? data.write(to: savedFile, options: .atomic)
-            try? sigData.write(to: savedSignature, options: .atomic)
-            pack = next
-            apply()
+            // Taken (and saved) only once its rules have compiled: a pack WebKit refuses leaves the working one in
+            // place, rather than replacing it with nothing on this launch and every one after.
+            let take = { [self] in
+                try? data.write(to: savedFile, options: .atomic)
+                try? sigData.write(to: savedSignature, options: .atomic)
+                pack = next
+            }
+            guard let json = Self.ruleJSON(for: next) else { take(); apply(); return }
+            let id = "ufolio-remote-\(next.version)"
+            ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
+                guard let self else { return }
+                guard ok else { return NSLog("Ufolio: a Force Field rules update didn't compile, so the current rules were kept") }
+                take()
+                self.ruleListID = id
+            }
         }
     }
 }

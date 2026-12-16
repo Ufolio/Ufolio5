@@ -200,7 +200,7 @@ private struct SetupGuideView: View {
         case .welcome:
             StepPage(title: nil, detail: "The coolest browser you’ll ever own. Let’s get you set up: it only takes a minute.", pictureHeight: 350) {
                 VStack(spacing: 0) {
-                    Mothership().frame(height: 290)
+                    SetupMothership().frame(height: 290)
                     AlienTitle(text: "Ufolio", size: 54)
                 }
             } extra: {
@@ -214,7 +214,7 @@ private struct SetupGuideView: View {
             }
         case .search:
             StepPage(title: "Choose your search engine", detail: "Used when you type something that isn’t an address. You can change it in Settings at any time.", pictureHeight: 150) {
-                Mothership()
+                SetupMothership()
             } extra: {
                 Choices(selection: $engine, options: SearchEngine.allCases.map { ($0.rawValue, $0.name, nil) })
             }
@@ -256,7 +256,7 @@ private struct SetupGuideView: View {
             }
         case .done:
             StepPage(title: "Ready for lift-off", detail: "Everything here can be changed in Settings, and this guide is in Settings › General if you’d like it again.", pictureHeight: 300) {
-                Mothership()
+                SetupMothership()
             } extra: {
                 EmptyView()
             }

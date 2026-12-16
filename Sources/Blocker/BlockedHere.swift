@@ -122,18 +122,19 @@ final class SiteAllowances: ObservableObject {
         saved = UserDefaults.standard.dictionary(forKey: Self.key) as? [String: [String]] ?? [:]
     }
 
-    /// The companies (by site) let through on `host`'s site; a private window's choice wins while it lasts.
-    func domains(for host: String?) -> Set<String> {
+    /// The companies (by site) let through on `host`'s site. `privately`: for a private window, whose own choice wins
+    /// while it lasts; a normal window only ever gets what's saved.
+    func domains(for host: String?, privately: Bool = false) -> Set<String> {
         guard let host, !host.isEmpty else { return [] }
         let site = Domains.site(host)
-        return Set(session[site] ?? saved[site] ?? [])
+        return Set((privately ? session[site] : nil) ?? saved[site] ?? [])
     }
 
     func set(_ domains: [String], allowed: Bool, on host: String, privately: Bool) {
         let site = Domains.site(host)
         // A normal window's change starts from what's saved: from what's in force, a private
         // window's companies (which win while it lasts) were written down with it.
-        var now = privately ? self.domains(for: host) : Set(saved[site] ?? [])
+        var now = privately ? self.domains(for: host, privately: true) : Set(saved[site] ?? [])
         if allowed { now.formUnion(domains) } else { now.subtract(domains) }
         let list = now.sorted()
         if privately {
@@ -154,8 +155,13 @@ final class SiteAllowances: ObservableObject {
         sites.forEach(applied(to:))
     }
 
+    /// Every set of companies some site lets through, in any window.
+    var inUse: Set<Set<String>> {
+        Set(saved.keys.map { domains(for: $0) } + session.keys.map { domains(for: $0, privately: true) })
+    }
+
     private func applied(to site: String) {
-        AllowRules.shared.prune(keeping: Set((saved.keys.map { domains(for: $0) } + session.keys.map { domains(for: $0) })))
+        AllowRules.shared.prune(keeping: inUse)
         // The site's tabs get their rules again now; the page itself loads again once the
         // pop-up closes (as with the site's other switches).
         ContentBlocker.shared.reconfigure { $0.map(Domains.site) == site }
@@ -177,6 +183,8 @@ final class AllowRules: @unchecked Sendable {
 
     private var lists: [String: WKContentRuleList] = [:]
     private var setOf: [String: Set<String>] = [:]
+    /// The list each copy was made from.
+    private var baseOf: [String: String] = [:]
     private var compiling: Set<String> = []
     /// Copies WebKit wouldn't compile: not tried again on every page until Ufolio opens again.
     private var failed: Set<String> = []
@@ -214,9 +222,9 @@ final class AllowRules: @unchecked Sendable {
 
     /// The copy of `identifier` a page on `host` should get, if it lets anything through and the
     /// copy is ready (until then the usual list applies, and the tab is set up again once it is).
-    func list(replacing identifier: String, host: String?) -> WKContentRuleList? {
+    func list(replacing identifier: String, host: String?, privately: Bool = false) -> WKContentRuleList? {
         guard Self.exempts(identifier) else { return nil }
-        let domains = SiteAllowances.shared.domains(for: host)
+        let domains = SiteAllowances.shared.domains(for: host, privately: privately)
         guard !domains.isEmpty else { return nil }
         let id = Self.variantID(of: identifier, letting: domains)
         if let list = lists[id] { return list }
@@ -239,8 +247,14 @@ final class AllowRules: @unchecked Sendable {
                 self.compiling.remove(id)
                 if let error { NSLog("Ufolio: couldn't compile an allowed-companies list: \(error)") }
                 guard let list else { self.failed.insert(id); return }
+                // Done after it stopped being wanted (the company was blocked again meanwhile): thrown away.
+                guard SiteAllowances.shared.inUse.contains(domains) else {
+                    self.store?.removeContentRuleList(forIdentifier: id) { _ in }
+                    return
+                }
                 self.lists[id] = list
                 self.setOf[id] = domains
+                self.baseOf[id] = base
                 self.scheduleReconfigure()
             }
         }
@@ -252,15 +266,20 @@ final class AllowRules: @unchecked Sendable {
         reconfigureScheduled = true
         DispatchQueue.main.async {
             self.reconfigureScheduled = false
-            ContentBlocker.shared.reconfigure { !SiteAllowances.shared.domains(for: $0).isEmpty }
+            ContentBlocker.shared.reconfigure { host, privately in !SiteAllowances.shared.domains(for: host, privately: privately).isEmpty }
         }
     }
 
-    /// Copies for companies no site lets through any more are thrown away.
-    func prune(keeping sets: Set<Set<String>>) {
-        for (id, domains) in setOf where !sets.contains(domains) {
+    /// Copies for companies no site lets through any more are thrown away, and (`currentPack`) copies of a rules
+    /// pack that has since been replaced.
+    func prune(keeping sets: Set<Set<String>>, currentPack: String? = nil) {
+        for (id, domains) in setOf {
+            let base = baseOf[id] ?? ""
+            let oldPack = currentPack != nil && base.hasPrefix("ufolio-remote-") && base != currentPack
+            guard !sets.contains(domains) || oldPack else { continue }
             lists[id] = nil
             setOf[id] = nil
+            baseOf[id] = nil
             store?.removeContentRuleList(forIdentifier: id) { _ in }
         }
     }
@@ -312,7 +331,7 @@ struct BlockedHereDisclosure: View {
     @State private var open = false
 
     private var site: String { Domains.site(host) }
-    private var rows: [BlockedCompany] { BlockedCompany.rows(page.entries, allowed: allowances.domains(for: host)) }
+    private var rows: [BlockedCompany] { BlockedCompany.rows(page.entries, allowed: allowances.domains(for: host, privately: isPrivate)) }
     private let rowHeight: CGFloat = 46
 
     var body: some View {

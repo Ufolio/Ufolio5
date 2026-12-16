@@ -22,16 +22,20 @@ enum WebViewFactory {
         setPrivate("_setShouldAllowUserInstalledFonts:", true, on: config.preferences)
         // Text in a page's own layers (fixed headers, anything animated) is smoothed like the rest
         // of the page: WebKit leaves it off by default, and it looked thin and grey beside it.
-        setPrivate("_setSubpixelAntialiasedLayerTextEnabled:", true, on: config.preferences)
+        if TestHooks.value("UFOLIO_SCROLL_VARIANT") != "nosubpixel" {   // scripts/measure-scroll.sh
+            setPrivate("_setSubpixelAntialiasedLayerTextEnabled:", true, on: config.preferences)
+        }
         config.preferences.isElementFullscreenEnabled = true
         config.allowsAirPlayForMediaPlayback = true
         // Settings › Force Field › Videos wait for a click. Read as each web view is made: open tabs
         // follow it from their next one.
         if Prefs.bool(Prefs.autoplayWaits) { config.mediaTypesRequiringUserActionForPlayback = .all }
         apply(config.preferences)
-        ContentBlocker.shared.attach(config.userContentController)
+        ContentBlocker.shared.attach(config.userContentController, privately: isPrivate)
         LocationBridge.shared.attach(config.userContentController)   // pages may ask for your location
-        TextSmoothing.attach(config.userContentController)   // text keeps the Mac's own smoothing
+        if TestHooks.value("UFOLIO_SCROLL_VARIANT") != "nosmooth" {   // scripts/measure-scroll.sh
+            TextSmoothing.attach(config.userContentController)   // text keeps the Mac's own smoothing
+        }
         // Extensions stay out of Private Browsing (as in Safari) and, for now, run in Personal only.
         if #available(macOS 15.4, *), extensions, !isPrivate, store == nil { if config.webExtensionController == nil { ExtensionEvents.attach(config) } }
         let webView = BrowserWebView(frame: .zero, configuration: config)

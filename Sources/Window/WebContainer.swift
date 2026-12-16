@@ -108,7 +108,8 @@ final class WebContainer: NSView {
 
     /// One card round the page; in Split View each side is its own card instead.
     private func styleFrame() {
-        let whole = isCard && split == nil
+        var whole = isCard && split == nil
+        if TestHooks.value("UFOLIO_SCROLL_VARIANT") == "nocorner" { whole = false }   // scripts/measure-scroll.sh
         frameView.layer?.cornerRadius = whole ? cardRadius : 0
         frameView.layer?.borderWidth = whole ? 1 : 0
         frameView.layer?.borderColor = Design.divider.cgColor
@@ -605,7 +606,7 @@ final class WindowFrost: NSVisualEffectView {
     init(tint: NSColor? = nil) {
         super.init(frame: .zero)
         material = .sidebar
-        blendingMode = .behindWindow
+        blendingMode = TestHooks.value("UFOLIO_SCROLL_VARIANT") == "nofrost" ? .withinWindow : .behindWindow   // scripts/measure-scroll.sh
         state = .followsWindowActiveState
         if let tint {
             veil.wantsLayer = true

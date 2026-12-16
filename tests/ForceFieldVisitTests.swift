@@ -1,6 +1,22 @@
 import Foundation
 
 func registerForceFieldVisitTests() {
+    test("A private window's site choices stay in private windows") {
+        let host = "private-choice-test.example"
+        let shields = ShieldSettings.shared, allow = SiteAllowances.shared
+        shields.update(host, privately: true) { $0.scripts = ScriptPolicy.blockAll.rawValue }
+        allow.set(["tracker.example"], allowed: true, on: host, privately: true)
+        expect(shields.overrides(for: host, privately: true).scripts == ScriptPolicy.blockAll.rawValue, "private windows get it")
+        expect(shields.overrides(for: host).isEmpty, "normal windows keep the saved settings")
+        expect(allow.domains(for: host, privately: true) == ["tracker.example"], "private windows let it through")
+        expect(allow.domains(for: host).isEmpty, "normal windows don't")
+        ContentBlocker.shared.setShields(false, for: host, privately: true)
+        expect(ContentBlocker.shared.isShieldsDown(host, privately: true), "Force Field off in private windows")
+        expect(!ContentBlocker.shared.isShieldsDown(host), "and still on in normal ones")
+        shields.stealthEnded(); ContentBlocker.shared.stealthEnded()
+        expect(shields.overrides(for: host, privately: true).isEmpty && allow.domains(for: host, privately: true).isEmpty
+               && !ContentBlocker.shared.isShieldsDown(host, privately: true), "all gone with the last private window")
+    }
     test("report a broken site: only the scheme and host are sent, encoded") {
         let page = URL(string: "https://Shop.Example.co.uk/basket/checkout?token=secret&name=Ann#pay")!
         guard let url = BrokenSiteReport.url(for: page, version: "5.0.0-beta.5"),

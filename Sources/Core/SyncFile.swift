@@ -320,8 +320,16 @@ enum SyncEngine {
         let live = (mine.bookmarks ?? [:]).filter { $0.value.deleted != true }
         let keys = ordered(live.mapValues(\.modified), order: mine.bookmarkOrder)
         let ids = Dictionary(current.map { (BookmarkStore.key($0.url), $0.id) }, uniquingKeysWith: { a, _ in a })
-        return keys.compactMap { key in
-            live[key].map { Bookmark(id: ids[key] ?? UUID(), title: $0.title, url: $0.url, folder: $0.folder) }
+        // Sync keeps one record per page; your other bookmarks of the same page (in another folder, say) stay here,
+        // each after the synced one, rather than being dropped by the next round.
+        var seen = Set<String>(), extras: [String: [Bookmark]] = [:]
+        for bookmark in current {
+            let key = BookmarkStore.key(bookmark.url)
+            if !seen.insert(key).inserted, live[key] != nil { extras[key, default: []].append(bookmark) }
+        }
+        return keys.flatMap { key -> [Bookmark] in
+            guard let r = live[key] else { return [] }
+            return [Bookmark(id: ids[key] ?? UUID(), title: r.title, url: r.url, folder: r.folder)] + (extras[key] ?? [])
         }
     }
 

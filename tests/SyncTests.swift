@@ -15,6 +15,17 @@ func registerSyncTests() {
         expect(onB.contains { $0.url == x.url }, "B has A's bookmark")
         expect(onB.count == starters.count + 1, "no duplicates (\(onB.count))")
     }
+    test("the same page bookmarked twice on a Mac keeps both after syncing") {
+        var a = SyncFile()
+        var copy = Bookmark(title: "Example (work)", url: x.url); copy.folder = "Work"
+        let mine = [x, copy]
+        SyncEngine.collectBookmarks(mine, into: &a, now: Date(), joining: false)
+        let after = SyncEngine.bookmarks(from: a, current: mine)
+        expect(after.count == 2, "both kept (\(after.count))")
+        expect(after.map(\.id) == mine.map(\.id), "in place, as they were")
+        SyncEngine.collectBookmarks(after, into: &a, now: Date(), joining: false)
+        expect(SyncEngine.bookmarks(from: a, current: after).count == 2, "and still both a round later")
+    }
     test("a bookmark removed on one Mac goes from the other, and stays gone") {
         var a = SyncFile(), b = SyncFile()
         let t0 = Date(timeIntervalSinceNow: -60)
@@ -173,6 +184,25 @@ func registerSyncStartOverTests() {
         let g = folder(), gCode = g.appendingPathComponent("code")
         try? Data(SyncLock.newCode().utf8).write(to: gCode)
         if case .ready = SyncLock.state(in: g, codeFile: gCode) {} else { expect(false, "has a code (Set Up New Sync): no wait") }
+    }
+    test("A paired Mac whose pairing vanishes waits for the new one, rather than undoing Set Up New Sync") {
+        let f = folder(), codeFile = f.appendingPathComponent("code")
+        try? Data(SyncLock.newCode().utf8).write(to: codeFile)
+        guard case .ready = SyncLock.state(in: f, codeFile: codeFile) else { expect(false, "paired"); return }
+        let pairing = f.appendingPathComponent("pairing.json")
+        try? FileManager.default.removeItem(at: pairing)   // another Mac's Set Up New Sync cleared the folder
+        let t0 = Date()
+        if case .waiting = SyncLock.state(in: f, codeFile: codeFile, now: t0) {} else { expect(false, "waits") }
+        if case .waiting = SyncLock.state(in: f, codeFile: codeFile, now: t0.addingTimeInterval(120)) {} else { expect(false, "still waits") }
+        expect(!FileManager.default.fileExists(atPath: pairing.path), "doesn't put the old pairing back")
+        let later = SyncLock.state(in: f, codeFile: codeFile, now: t0.addingTimeInterval(SyncLock.pairingGoneWait + 1))
+        if case .ready = later {} else { expect(false, "puts its own back if no new one comes") }
+        // The Mac that started over doesn't wait for its own old pairing.
+        let g = folder(), gCode = g.appendingPathComponent("code")
+        try? Data(SyncLock.newCode().utf8).write(to: gCode)
+        _ = SyncLock.state(in: g, codeFile: gCode)
+        SyncLock.startOver(in: g, codeFile: gCode)
+        if case .ready = SyncLock.state(in: g, codeFile: gCode) {} else { expect(false, "starting over: no wait") }
     }
     test("A damaged pairing file doesn't stop Sync; a real new pairing still asks for its code") {
         let f = folder(), codeFile = f.appendingPathComponent("code")

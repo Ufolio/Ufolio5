@@ -43,8 +43,12 @@ final class LivePack: @unchecked Sendable {
     private var current = Pack(version: 0)
     var pack: Pack { lock.withLock { current } }
     static let signingPrefix = Data("ufolio-live\n".utf8)
+    private static let floorKey = "livePackNewestVersion"
     private var timer: Timer?
     private var checking = false
+    /// A check that didn't get through (offline, GitHub slow, or a pack and signature from two different publishes)
+    /// is tried once more soon, rather than 4 hours later: a kill switch can't wait that long.
+    private var retryPending = false
     private let folder: URL?
 
     private var savedFile: URL? { folder?.appendingPathComponent("live.json") }
@@ -71,6 +75,11 @@ final class LivePack: @unchecked Sendable {
               let next = try? JSONDecoder().decode(Pack.self, from: data) else { return false }
         return lock.withLock {
             guard next.version > current.version else { return false }   // an older pack is never taken back
+            // Nor one older than the newest this Mac has ever taken, if the saved copy has gone missing since.
+            if folder != nil {
+                guard next.version >= UserDefaults.standard.integer(forKey: Self.floorKey) else { return false }
+                UserDefaults.standard.set(next.version, forKey: Self.floorKey)
+            }
             current = next
             return true
         }
@@ -151,13 +160,15 @@ final class LivePack: @unchecked Sendable {
         guard start else { return }
         Task {
             defer { lock.withLock { checking = false } }
-            guard let data = await Self.fetch("live.json"),
-                  let next = try? JSONDecoder().decode(Pack.self, from: data), next.version > pack.version,
-                  let sigData = await Self.fetch("live.json.sig"),
-                  let signature = String(data: sigData, encoding: .utf8) else { return }
+            guard let data = await Self.fetch("live.json") else { return retry(after: 15 * 60) }
+            guard let next = try? JSONDecoder().decode(Pack.self, from: data), next.version > pack.version else { return }
+            guard let sigData = await Self.fetch("live.json.sig"),
+                  let signature = String(data: sigData, encoding: .utf8) else { return retry(after: 15 * 60) }
             guard accept(data, signature: signature) else {
-                NSLog("Ufolio: a PushQuick pack wasn't signed by Ufolio, so it was ignored")
-                return
+                // GitHub caches each file on its own for a few minutes: just after a publish the new pack can come
+                // with the old signature. Tried again once the cache has caught up.
+                NSLog("Ufolio: a PushQuick pack didn't match its signature; trying again shortly")
+                return retry(after: 10 * 60)
             }
             if let savedFile, let savedSignature {
                 try? data.write(to: savedFile, options: .atomic)
@@ -167,14 +178,37 @@ final class LivePack: @unchecked Sendable {
         }
     }
 
+    /// One more check after `seconds`, at most one waiting at a time; the 4 hourly checks carry on as before.
+    private func retry(after seconds: TimeInterval) {
+        let start: Bool = lock.withLock {
+            if retryPending { return false }
+            retryPending = true
+            return true
+        }
+        guard start else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self else { return }
+            self.lock.withLock { self.retryPending = false }
+            self.checkForUpdate()
+        }
+    }
+
     /// Posted on the main thread when a newer pack has been taken.
     static let changed = Notification.Name("ufolioLivePackChanged")
 
     private static func fetch(_ file: String) async -> Data? {
         var request = URLRequest(url: url(file), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 200_000 else { return nil }
+        // Read as it arrives and given up past 200 KB, rather than held in full first.
+        guard let (bytes, response) = try? await URLSession.shared.bytes(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength < 200_000 else { return nil }
+        var data = Data()
+        do {
+            for try await byte in bytes {
+                data.append(byte)
+                if data.count >= 200_000 { return nil }
+            }
+        } catch { return nil }
         return data
     }
 }

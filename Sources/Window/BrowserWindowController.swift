@@ -1649,9 +1649,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         }
         // Script blocking: the site's Force Field setting (Block all turns JavaScript off for it).
         let scriptHost = mainFrame ? action.request.url?.host : webView.url?.host
-        let siteOn = !(scriptHost.map(ContentBlocker.shared.isShieldsDown) ?? false)
+        let siteOn = !(scriptHost.map { ContentBlocker.shared.isShieldsDown($0, privately: isPrivate) } ?? false)
             && !ContentBlocker.shared.isLowered(webView.configuration.userContentController)
-        let scriptsBlocked = siteOn && ShieldSettings.shared.effective(for: scriptHost).scripts == .blockAll
+        let scriptsBlocked = siteOn && ShieldSettings.shared.effective(for: scriptHost, privately: isPrivate).scripts == .blockAll
         preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !scriptsBlocked
         decisionHandler(.allow, preferences)
     }
@@ -1706,7 +1706,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if let id = tabID(of: webView), id == tabs.selectedID, (blockCounts[id]?.count ?? 0) > 0 { celebrateBlocking() }
         // Ad slots can be left empty with nothing blocked (a site that loads no ads once its cookie
         // pop-up is refused): on a page the Force Field protects, they close up too.
-        if Prefs.bool(Prefs.collapseAdSpace), let host = webView.url?.host, !ContentBlocker.shared.isShieldsDown(host) {
+        if Prefs.bool(Prefs.collapseAdSpace), let host = webView.url?.host, !ContentBlocker.shared.isShieldsDown(host, privately: isPrivate) {
             webView.evaluateJavaScript("window.__hushEmptySlots && window.__hushEmptySlots();", in: nil, in: .defaultClient) { _ in }
         }
         Favicons.shared.load(from: webView) { [weak self, weak webView] in   // its tab shows it once it arrives
@@ -1778,7 +1778,7 @@ extension BrowserWindowController {
         guard let id = tabs.selectedID else { return false }
         let host = selectedWebView?.url?.host
         let page = blockCounts[id] ?? PageBlockCount()
-        let shieldsDown = host.map(ContentBlocker.shared.isShieldsDown) ?? false
+        let shieldsDown = host.map { ContentBlocker.shared.isShieldsDown($0, privately: isPrivate) } ?? false
         let visit = visitControls()
         shieldPopover.setSwiftUI(ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, isPrivate: isPrivate, onToggle: { [weak self] up in
             guard let host, let self else { return }

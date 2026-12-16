@@ -26,9 +26,12 @@ enum Fingerprinting {
           function rand(n) { var x = (seed ^ Math.imul((n | 0) + 1, 0x9E3779B1)) >>> 0; x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) / 4294967296; }
           var rate = STRICT ? 0.08 : 0.015;
           // Fingerprinting uses small canvases; big ones (maps, editors, games, video) are left
-          // alone so those pages stay fast.
+          // alone so those pages stay fast. Tiny reads are left alone too: canvas apps find what
+          // you clicked by reading the pixel under the pointer, and one changed the same way on
+          // every read meant clicks never landed on some sites. A fingerprint reads the whole
+          // drawing, never a few pixels.
           function noise(data) {
-            if (!data || data.length > 4 * 160000) return;
+            if (!data || data.length > 4 * 160000 || data.length <= 4 * 256) return;
             for (var i = 0; i < data.length; i += 4) { if (rand(i) < rate) { data[i] = data[i] ^ 1; data[i + 1] = data[i + 1] ^ (rand(i + 1) < 0.5 ? 1 : 0); } }
           }
           // Changed functions still describe themselves as the originals, so pages can't tell.
@@ -143,12 +146,20 @@ enum Fingerprinting {
             getter(Screen.prototype, 'colorDepth', 24);
             getter(Screen.prototype, 'pixelDepth', 24);
             // Font measuring: a hair of noise in text widths, which fingerprinters use to list your fonts.
-            if (window.CanvasRenderingContext2D) {
-              wrap(CanvasRenderingContext2D.prototype, 'measureText', function (target, self, args) {
-                var m = Reflect.apply(target, self, args);
-                try { var w = m.width + (rand(String(args[0]).length + 7) - 0.5) * 0.02; getter(m, 'width', w); } catch (e) {}
-                return m;
-              });
+            // Set once on TextMetrics itself, keyed on the width (the same text gets the same nudge on a site):
+            // it used to make a new getter on every measureText call, and canvas apps that lay out text (sheets,
+            // editors) measure thousands of times a frame.
+            if (window.TextMetrics) {
+              try {
+                var widthDesc = Object.getOwnPropertyDescriptor(TextMetrics.prototype, 'width');
+                if (widthDesc && widthDesc.get) {
+                  var realWidth = widthDesc.get;
+                  var nudged = { get width() { var w = realWidth.call(this); return w + (rand(Math.round(w * 64) + 7) - 0.5) * 0.02; } };
+                  var nudgedGet = Object.getOwnPropertyDescriptor(nudged, 'width').get;
+                  natives.set(nudgedGet, realWidth);
+                  Object.defineProperty(TextMetrics.prototype, 'width', { get: nudgedGet, configurable: true, enumerable: widthDesc.enumerable });
+                }
+              } catch (e) {}
             }
           }
         })();

@@ -203,7 +203,7 @@ struct SyncPanel: View {
     private var devices: some View {
         VStack(alignment: .leading, spacing: 0) {
             SectionTitle("Your Macs")
-            if sync.devices.isEmpty {
+            if !sync.devices.contains(where: { !$0.isThisMac }) {   // this Mac is always listed
                 Text("Turn on Sync on your other Macs with this pairing code: \(SyncLock.code ?? "…")")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                     .textSelection(.enabled)

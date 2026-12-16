@@ -30,14 +30,21 @@ struct DownloadSaucerArt: View {
         .accessibilityHidden(true)
     }
 
-    private static let laser = Color(red: 0.62, green: 0.94, blue: 0.48)
+    private static let green = UfolioArt.color(UfolioArt.hex(.ok))
+    private static let core = UfolioArt.color(UfolioArt.hex(.tint))
 
+    /// The website's beam: green with a pale core, fading out at its foot.
     private static func drawBeam(_ ctx: GraphicsContext) {
-        var beam = Path()
-        beam.move(to: CGPoint(x: 14.5, y: 13)); beam.addLine(to: CGPoint(x: 25.5, y: 13))
-        beam.addLine(to: CGPoint(x: 31.5, y: 33.5)); beam.addLine(to: CGPoint(x: 8.5, y: 33.5)); beam.closeSubpath()
-        ctx.fill(beam, with: .linearGradient(Gradient(colors: [laser.opacity(0.55), laser.opacity(0)]),
-                                             startPoint: CGPoint(x: 20, y: 13), endPoint: CGPoint(x: 20, y: 33.5)))
+        func cone(_ top: CGFloat, _ foot: CGFloat) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: 20 - top, y: 14)); p.addLine(to: CGPoint(x: 20 + top, y: 14))
+            p.addLine(to: CGPoint(x: 20 + foot, y: 33.5)); p.addLine(to: CGPoint(x: 20 - foot, y: 33.5)); p.closeSubpath()
+            return p
+        }
+        let fade = { (c: Color) in GraphicsContext.Shading.linearGradient(Gradient(colors: [c.opacity(0.85), c.opacity(0)]),
+                                                                          startPoint: CGPoint(x: 20, y: 14), endPoint: CGPoint(x: 20, y: 33.5)) }
+        ctx.fill(cone(5.2, 12), with: fade(green))
+        ctx.fill(cone(2.6, 6), with: fade(core))
     }
 
     private static func drawFile(_ ctx: GraphicsContext, drop: CGFloat) {
@@ -56,31 +63,14 @@ struct DownloadSaucerArt: View {
         }
     }
 
+    /// The sticker saucer (UfolioArt), its hull where the old one's was.
+    private static let saucer = Sticker.Scene(frames: 1, layers: [Sticker.Layer(id: "craft", p: CGPoint(x: 200, y: 102))]
+        + [Sticker.Layer(parent: "craft", shapes: UfolioArt.saucerBody)] + UfolioArt.lights(on: "craft", chasing: false))
+
     private static func drawSaucer(_ ctx: GraphicsContext) {
-        // The dome, with the pilot inside.
-        let dome = CGRect(x: 13, y: 2, width: 14, height: 12)
-        ctx.fill(Path(ellipseIn: dome), with: .linearGradient(Gradient(colors: [Color(red: 0.80, green: 0.93, blue: 1).opacity(0.75),
-                                                                                Color(red: 0.55, green: 0.72, blue: 0.95).opacity(0.45)]),
-                                                              startPoint: CGPoint(x: 20, y: dome.minY), endPoint: CGPoint(x: 20, y: dome.maxY)))
-        ctx.fill(Path(ellipseIn: CGRect(x: 17, y: 5.6, width: 6, height: 6)),
-                 with: .linearGradient(Gradient(colors: [Color(red: 0.62, green: 1, blue: 0.55), Color(red: 0.20, green: 0.70, blue: 0.40)]),
-                                       startPoint: CGPoint(x: 20, y: 5.6), endPoint: CGPoint(x: 20, y: 11.6)))
-        for side: CGFloat in [-1, 1] {
-            ctx.fill(Path(ellipseIn: CGRect(x: 20 + side * 1.25 - 0.85, y: 7.6, width: 1.7, height: 1.4)), with: .color(Color(red: 0.04, green: 0.06, blue: 0.08)))
-        }
-        ctx.stroke(Path(ellipseIn: dome), with: .color(.white.opacity(0.55)), lineWidth: 0.5)
-        ctx.fill(Path(ellipseIn: CGRect(x: 15.5, y: 3.4, width: 5, height: 2.2)), with: .color(.white.opacity(0.5)))
-        // The disc, lit from above, and its lights.
-        let disc = CGRect(x: 3, y: 8.4, width: 34, height: 9.4)
-        ctx.fill(Path(ellipseIn: disc), with: .linearGradient(Gradient(colors: [Color(red: 0.88, green: 0.85, blue: 1), Color(red: 0.55, green: 0.50, blue: 0.85)]),
-                                                              startPoint: CGPoint(x: 20, y: disc.minY), endPoint: CGPoint(x: 20, y: disc.maxY)))
-        ctx.stroke(Path(ellipseIn: disc.insetBy(dx: 0.25, dy: 0.25)), with: .color(.white.opacity(0.35)), lineWidth: 0.5)
-        let lights: [(CGFloat, CGFloat, Color)] = [(9, 13.2, .init(red: 1, green: 0.83, blue: 0.42)), (14.5, 14.6, .init(red: 1, green: 0.48, blue: 0.61)),
-                                                   (20, 15.1, .init(red: 0.48, green: 0.88, blue: 1)), (25.5, 14.6, .init(red: 1, green: 0.83, blue: 0.42)),
-                                                   (31, 13.2, .init(red: 0.62, green: 0.94, blue: 0.48))]
-        for (x, y, colour) in lights {
-            ctx.fill(Path(ellipseIn: CGRect(x: x - 1, y: y - 1, width: 2, height: 2)), with: .color(colour))
-        }
+        var c = ctx
+        c.scaleBy(x: 0.1, y: 0.1)
+        Sticker.draw(saucer, frame: 0, in: c, pixels: 0.2, colour: { UfolioArt.colour($0) })
     }
 
     /// One part, drawn once at the screen's scale, for a Core Animation layer.

@@ -13,6 +13,12 @@ struct FilterList: Codable, Identifiable, Equatable {
     var updatedAt = Date()
     /// FilterConverter.version that produced this list's rules (nil = version 1).
     var converterVersion: Int?
+    /// When it was last tried, whether or not that worked: a list that won't download, or whose download was refused,
+    /// is tried at most once a day, not again 90 seconds into every launch (up to 60 MB each time).
+    var triedAt: Date?
+    /// How many rules a download had when it was refused for shrinking the list by more than half: the same again
+    /// on a later try is the list really getting smaller (it's taken), not a wifi login page.
+    var refusedCount: Int?
 
     var isOutdated: Bool { (converterVersion ?? 1) < FilterConverter.version }
 
@@ -78,7 +84,13 @@ final class ContentBlocker: ObservableObject {
                     NotificationCenter.default.post(name: .ufolioLivePreferencesChanged, object: nil)   // pop-ups, fraud warnings
                 }
             }
+        // A new PushQuick pack (a site's fix, Force Field or its page scripts switched for a site): open tabs take it
+        // now, not only tabs opened afterwards.
+        livePackObserver = NotificationCenter.default.addObserver(forName: LivePack.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
     }
+    private var livePackObserver: NSObjectProtocol?
 
     private var lastSignature = ""
     /// The per-site settings when the signature was last taken, to tell which sites changed.
@@ -160,23 +172,62 @@ final class ContentBlocker: ObservableObject {
 
     /// Uses WebKit's cached compiled list, or compiles it again if the cache was cleared.
     private func loadCompiled(_ identifier: String, source: @escaping () -> String?) {
+        loading += 1
         store.lookUpContentRuleList(forIdentifier: identifier) { [weak self] list, _ in
             if let list {
                 self?.install(list, as: identifier)
+                self?.loaded()
                 return
             }
             // The rules are read (or built) in the background: a big list's file is tens of
             // megabytes, and reading it on the main thread froze Ufolio as it opened.
             DispatchQueue.global(qos: .utility).async {
-                guard let json = source() else { return }
+                guard let json = source() else {
+                    DispatchQueue.main.async { self?.couldntLoad(identifier, "its rules file is missing"); self?.loaded() }
+                    return
+                }
                 DispatchQueue.main.async {
                     self?.store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, error in
                         if let list { self?.install(list, as: identifier) }
-                        if let error { NSLog("Ufolio: couldn't compile \(identifier): \(error)") }
+                        if let error { self?.couldntLoad(identifier, error.localizedDescription) }
+                        self?.loaded()
                     }
                 }
             }
         }
+    }
+
+    /// A list that couldn't be set up protects nothing: said in Force Field's settings, not only in the system log.
+    private func couldntLoad(_ identifier: String, _ why: String) {
+        NSLog("Ufolio: couldn't compile \(identifier): \(why)")
+        guard let list = lists.first(where: { $0.identifiers.contains(identifier) }) else { return }
+        status = "“\(list.name)” couldn’t be set up, so it isn’t blocking anything. Update it, or import it again."
+        statusIsError = true
+    }
+
+    // MARK: Ready at launch
+
+    /// Lists still being looked up or compiled since launch.
+    private var loading = 0
+    private var whenLoaded: [() -> Void] = []
+
+    private func loaded() {
+        loading = max(0, loading - 1)
+        guard loading == 0 else { return }
+        let run = whenLoaded
+        whenLoaded = []
+        run.forEach { $0() }
+    }
+
+    /// Runs `body` once the lists set up at launch are in place (WebKit's cached copies take a few milliseconds),
+    /// or after `limit` seconds if one has to be compiled afresh: so the pages restored as Ufolio opens are
+    /// protected from their first request, without holding the windows up for long.
+    func whenReady(limit: TimeInterval = 1, _ body: @escaping () -> Void) {
+        guard loading > 0 else { return body() }
+        var done = false
+        let once = { if !done { done = true; body() } }
+        whenLoaded.append(once)
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: once)
     }
 
     private func install(_ list: WKContentRuleList, as identifier: String) {
@@ -192,18 +243,20 @@ final class ContentBlocker: ObservableObject {
         let finish: (WKContentRuleList?) -> Void = { [weak self] list in
             guard let self else { return }
             DispatchQueue.main.async {
+                // A pack WebKit won't compile leaves the working one exactly as it was.
+                guard list != nil else { completion(false); return }
                 for old in self.compiled.keys where old.hasPrefix("ufolio-remote-") && old != identifier {
                     self.compiled[old] = nil
                 }
                 // Every older pack, including ones from earlier runs that were never loaded this
                 // time (they stayed in WebKit's store for good, one per pack version).
-                guard list != nil else { completion(false); self.refresh(); return }
                 self.store.getAvailableContentRuleListIdentifiers { ids in
                     for old in ids ?? [] where old.hasPrefix("ufolio-remote-") && old != identifier {
                         self.store.removeContentRuleList(forIdentifier: old) { _ in }
                     }
                 }
                 if let list { self.compiled[identifier] = list }
+                AllowRules.shared.prune(keeping: SiteAllowances.shared.inUse, currentPack: identifier)
                 completion(list != nil)
                 self.refresh()
             }
@@ -230,10 +283,14 @@ final class ContentBlocker: ObservableObject {
 
     // MARK: Applying to tabs
 
-    func attach(_ controller: WKUserContentController) {
+    /// `privately`: a private window's tab, which gets that window's own site choices (a normal tab never does).
+    func attach(_ controller: WKUserContentController, privately: Bool = false) {
         controllers.add(controller)
+        if privately { privateControllers.add(controller) }
         configure(controller)
     }
+    private let privateControllers = NSHashTable<WKUserContentController>.weakObjects()
+    private func isPrivate(_ controller: WKUserContentController) -> Bool { privateControllers.contains(controller) }
 
     /// Page scripts from outside Force Field that every page keeps (your location, the Mac's text
     /// smoothing). Setting a tab up starts by removing every script, so they're added again with
@@ -264,18 +321,18 @@ final class ContentBlocker: ObservableObject {
     func update(_ controller: WKUserContentController, forHost host: String?) {
         let old = hostOf.object(forKey: controller) as String?
         if let host { hostOf.setObject(host as NSString, forKey: controller) } else { hostOf.removeObject(forKey: controller) }
-        let shields = ShieldSettings.shared
+        let shields = ShieldSettings.shared, privately = isPrivate(controller)
         // Rebuilt only when this site needs different rules from the last page's. A new tab was
         // set up for "no site" when it was made, then rebuilt from scratch for its first page
         // whatever the site (every rule list and page script swapped out and in again, on the
         // main thread, before the page could start). "No site" is judged the way configure()
         // judges it: shields up, your defaults, https upgrades on, no YouTube script.
-        func down(_ h: String?) -> Bool { h.map(isShieldsDown) ?? false }
-        if down(old) != down(host) || shields.effective(for: old) != shields.effective(for: host)
+        func down(_ h: String?) -> Bool { h.map { isShieldsDown($0, privately: privately) } ?? false }
+        if down(old) != down(host) || shields.effective(for: old, privately: privately) != shields.effective(for: host, privately: privately)
             || YouTubeAds.applies(to: old) != YouTubeAds.applies(to: host)
             || PageCleanups.siteFixDiffers(old, host)
             || allowsPlainHTTP(old) != allowsPlainHTTP(host)
-            || SiteAllowances.shared.domains(for: old) != SiteAllowances.shared.domains(for: host) {
+            || SiteAllowances.shared.domains(for: old, privately: privately) != SiteAllowances.shared.domains(for: host, privately: privately) {
             configure(controller)
         }
     }
@@ -286,7 +343,12 @@ final class ContentBlocker: ObservableObject {
 
     /// Sets up again the tabs whose current page passes `test` (a page script that changed, say).
     func reconfigure(where test: (String?) -> Bool) {
-        for controller in controllers.allObjects where test(hostOf.object(forKey: controller) as String?) {
+        reconfigure { host, _ in test(host) }
+    }
+
+    /// As above, told whether each tab is in a private window.
+    func reconfigure(where test: (String?, Bool) -> Bool) {
+        for controller in controllers.allObjects where test(hostOf.object(forKey: controller) as String?, isPrivate(controller)) {
             configure(controller)
         }
     }
@@ -350,12 +412,13 @@ final class ContentBlocker: ObservableObject {
             }
         }
         let host = hostOf.object(forKey: controller) as String?
+        let privately = isPrivate(controller)
         // The site's switch in the Hush Guard panel turns everything off for it; otherwise
         // your defaults apply, with any of the site's own settings on top.
         // Lowered for this visit: off in this tab alone, until it leaves the site.
-        let shieldsOn = !(host.map(isShieldsDown) ?? false) && !lowered.contains(controller)
+        let shieldsOn = !(host.map { isShieldsDown($0, privately: privately) } ?? false) && !lowered.contains(controller)
         if shieldsOn {
-            let shields = ShieldSettings.shared.effective(for: host)
+            let shields = ShieldSettings.shared.effective(for: host, privately: privately)
             switch shields.fingerprinting {
             case .standard: controller.addUserScript(Fingerprinting.standard)
             case .strict: controller.addUserScript(Fingerprinting.strict)
@@ -364,7 +427,7 @@ final class ContentBlocker: ObservableObject {
             if Prefs.bool(Prefs.sessionTrackingGuard) { controller.addUserScript(Fingerprinting.windowNameGuard) }
             for id in identifiers(for: shields) {
                 // A site that lets some companies through gets copies of the lists that let them (AllowRules).
-                if let list = AllowRules.shared.list(replacing: id, host: host) ?? compiled[id] { controller.add(list) }
+                if let list = AllowRules.shared.list(replacing: id, host: host, privately: privately) ?? compiled[id] { controller.add(list) }
             }
             if shields.blocking != .off {
                 if Prefs.bool(Prefs.autoRejectCookies) { controller.addUserScript(UserScripts.rejectCookieBanners) }
@@ -395,7 +458,7 @@ final class ContentBlocker: ObservableObject {
         // Passwords & AutoFill: kept with Force Field off, as in Ufolio2 (it fills only what you saved for this site).
         if AutofillScript.isEnabled { controller.addUserScript(AutofillScript.script) }
         // Videos wait for a click: the site's own choice (Settings' is built into the tab when it's made).
-        if ShieldSettings.shared.effective(for: host).autoplayWaits { controller.addUserScript(SiteAutoplay.script) }
+        if ShieldSettings.shared.effective(for: host, privately: privately).autoplayWaits { controller.addUserScript(SiteAutoplay.script) }
         if RemoteRules.shared.isOn("videoCodecs"), let codecs = VideoCodecs.script { controller.addUserScript(codecs) }   // hardware-decoded YouTube
         Self.keptScripts.forEach(controller.addUserScript)
         // Settings › Advanced › Style sheet. Added here, as the scripts above are set again for
@@ -424,11 +487,13 @@ final class ContentBlocker: ObservableObject {
         configure(controller)
     }
 
-    func isShieldsDown(_ host: String) -> Bool {
+    /// `privately`: for a private window, where Force Field switched off from a private window counts too. A normal
+    /// window only goes by the saved list.
+    func isShieldsDown(_ host: String, privately: Bool = false) -> Bool {
         let h = Self.normalize(host)
         if !Live.isOn("forceField", host: h) { return true }   // PushQuick site fix: Force Field off here
         return shieldsDown.contains { h == $0 || h.hasSuffix("." + $0) }
-            || sessionShieldsDown.contains { h == $0 || h.hasSuffix("." + $0) }
+            || (privately && sessionShieldsDown.contains { h == $0 || h.hasSuffix("." + $0) })
     }
 
     /// Sites Force Field was switched off for from a Stealth window: until Ufolio quits only,
@@ -447,18 +512,22 @@ final class ContentBlocker: ObservableObject {
         let h = Self.normalize(host)
         // Only tabs whose site this switches on or off are set up again, not every tab in every
         // window: noted before the change, compared after.
-        let wasDown = Set(controllers.allObjects.compactMap { hostOf.object(forKey: $0) as String? }.filter(isShieldsDown))
+        let wasDown = Set(controllers.allObjects.filter { c in (hostOf.object(forKey: c) as String?).map { isShieldsDown($0, privately: isPrivate(c)) } ?? false }
+            .map(ObjectIdentifier.init))
         if up {
             shieldsDown.removeAll { h == $0 || h.hasSuffix("." + $0) }
             sessionShieldsDown = sessionShieldsDown.filter { !(h == $0 || h.hasSuffix("." + $0)) }
-        } else if !isShieldsDown(h) {
+        } else if !isShieldsDown(h, privately: privately) {
             if privately { sessionShieldsDown.insert(h) } else {
                 shieldsDown.append(h)
                 shieldsDown.sort()
             }
         }
         UserDefaults.standard.set(shieldsDown, forKey: "shieldsDown")
-        reconfigure { host in host.map { wasDown.contains($0) != isShieldsDown($0) } ?? false }
+        for c in controllers.allObjects {
+            let now = (hostOf.object(forKey: c) as String?).map { isShieldsDown($0, privately: isPrivate(c)) } ?? false
+            if wasDown.contains(ObjectIdentifier(c)) != now { configure(c) }
+        }
     }
 
     // MARK: Filter lists
@@ -547,6 +616,7 @@ final class ContentBlocker: ObservableObject {
         // A HaGeZi level you no longer want isn't fetched again (it would only be removed).
         let stale = lists.filter {
             $0.enabled && $0.sourceURL != nil && Date().timeIntervalSince($0.updatedAt) > 7 * 86_400
+                && Date().timeIntervalSince($0.triedAt ?? .distantPast) > 86_400
                 && !(HaGeZi.isManaged($0) && !HaGeZi.isWanted($0.sourceURL))
         }
         for (i, list) in stale.prefix(10).enumerated() {
@@ -571,6 +641,10 @@ final class ContentBlocker: ObservableObject {
 
     func update(_ list: FilterList) {
         guard let source = list.sourceURL else { return }
+        if let i = lists.firstIndex(where: { $0.id == list.id }) {
+            lists[i].triedAt = Date()
+            saveLists()
+        }
         importFromWeb(source, name: list.name)
     }
 
@@ -596,7 +670,14 @@ final class ContentBlocker: ObservableObject {
             // An update that suddenly shrinks a big list by more than half is almost certainly a
             // wrong download (a hotel or café wifi login page, say), not the real list: keep the
             // current one rather than silently losing most of its blocking.
-            if let existing, existing.ruleCount > 1_000, output.ruleCount < existing.ruleCount / 2 {
+            let sameAsRefused = existing?.refusedCount.map { abs(output.ruleCount - $0) <= max($0 / 10, 1) } ?? false
+            if let existing, existing.ruleCount > 1_000, output.ruleCount < existing.ruleCount / 2, !sameAsRefused {
+                await MainActor.run {
+                    if let i = self.lists.firstIndex(where: { $0.id == existing.id }) {
+                        self.lists[i].refusedCount = output.ruleCount
+                        self.saveLists()
+                    }
+                }
                 await report("“\(existing.name)” didn’t update: the download didn’t look right, so the current list was kept.", error: true)
                 return
             }
@@ -608,6 +689,7 @@ final class ContentBlocker: ObservableObject {
             list.format = output.format
             list.updatedAt = Date()
             list.converterVersion = FilterConverter.version
+            list.refusedCount = nil
             let oldIdentifiers = existing?.identifiers ?? []
             list.extraParts = output.extraParts.isEmpty ? nil : output.extraParts.count
 
@@ -1043,13 +1125,20 @@ enum UserScripts {
         if (hasControls(el) || hasPicture(el)) return false;
         return !hasRealContent(el);
       }
-      function sweepDeadSlots() {
+      // In slices of a few milliseconds of idle time, not one pass over every box: a page with
+      // thousands of them took a whole frame or more, mid-load, when you're likely scrolling.
+      function sweepDeadSlots(deadline) {
         if (!window.__hushAdsBlocked) return;
-        var boxes = document.querySelectorAll('div, section, aside');
-        for (var i = 0; i < boxes.length; i++) {
-          var el = boxes[i];
-          if (!el.dataset.hushCollapsed && el.offsetParent !== null && isDeadSlot(el)) hide(el);
-        }
+        var boxes = document.querySelectorAll('div, section, aside'), i = 0;
+        (function slice(d) {
+          var until = Date.now() + 6;
+          var left = function () { return d && d.timeRemaining ? d.timeRemaining() > 1 : Date.now() < until; };
+          for (; i < boxes.length && left(); i++) {
+            var el = boxes[i];
+            if (!el.dataset.hushCollapsed && el.offsetParent !== null && isDeadSlot(el)) hide(el);
+          }
+          if (i < boxes.length) idle(slice);
+        })(deadline);
       }
       // Nothing happens until Hush reports a blocked ad on this page (pages without ads pay nothing).
       var active = false, sweeps = 0;
@@ -1059,7 +1148,10 @@ enum UserScripts {
           active = true;
           if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
         }
-        idle(function () { sweep(); sweepDeadSlots(); });
+        // Through the same pacing as every other scan (once every 0.8 s at most, never while you
+        // scroll, 15 a page), not straight away: it ran at the 1st, 5th and 20th blocked request.
+        deadToo = true;
+        schedule();
       };
       // The page has finished loading on a site the Force Field protects: if it has ad slots (a
       // quick look for the markers ad code leaves), the empty ones close up even though nothing
@@ -1072,7 +1164,8 @@ enum UserScripts {
       };
       function start() {
         if (!document.body) return;
-        new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+        observer = new MutationObserver(schedule);
+        observer.observe(document.body, { childList: true, subtree: true });
         window.addEventListener('load', function () { setTimeout(window.__hushSweep, 1500); });
         schedule();
       }
@@ -1109,13 +1202,16 @@ enum UserScripts {
       // At most one scan every 0.8 s, in idle time, never in a background tab, never while you're
       // scrolling (it waits for a pause, so it can't cost a frame), and at most 15 per page
       // (endless feeds stop costing anything after that).
-      var timer = null, lastScroll = 0;
+      var timer = null, lastScroll = 0, observer = null, deadToo = false;
       window.addEventListener('scroll', function () { lastScroll = Date.now(); }, { passive: true, capture: true });
       function schedule() {
-        if (!active || timer || document.hidden || sweeps >= 15) return;
+        if (sweeps >= 15) { if (observer) { observer.disconnect(); observer = null; } return; }   // done with this page
+        if (!active || timer || document.hidden) return;
         timer = setTimeout(function run() {
           if (Date.now() - lastScroll < 400) { timer = setTimeout(run, 400); return; }
-          timer = null; sweeps++; idle(sweep);
+          timer = null; sweeps++;
+          var dead = deadToo; deadToo = false;
+          idle(function (d) { sweep(); if (dead) sweepDeadSlots(d); });
         }, 800);
       }
       document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(); });
