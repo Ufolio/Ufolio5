@@ -1,7 +1,9 @@
 import AppKit
+import Combine
 import SwiftUI
 
-/// Your Favourites under the address field as you click in, as Safari shows them: the same tiles as the start page's,
+/// Your Favourites and Frequently Visited under the address field as you click in, as Safari shows them (either alone
+/// when the other is empty: with no Favourites it used to show nothing at all): the same tiles as the start page's,
 /// on Liquid Glass (frosted glass before macOS 26). Pick one to go there (⌘-click: a new tab). It goes once you type,
 /// press Escape or leave the field, and isn't shown over the start page, which has them already.
 @MainActor
@@ -11,6 +13,10 @@ final class FavouritesDropdown {
     private weak var field: AddressField?
     private(set) var isShown = false
     private var closing = 0
+    /// Asked for (the field is being edited): shown once there's something to show. Frequently Visited is worked
+    /// out in the background, so with no Favourites the panel waits for it rather than not coming at all.
+    private var wanted = false
+    private var watch: AnyCancellable?
 
     init(field: AddressField, space: ProfileSpace, open: @escaping (URL, _ newTab: Bool) -> Void) {
         self.field = field
@@ -27,16 +33,29 @@ final class FavouritesDropdown {
             self?.hide()
             open(url, newTab)
         }
+        watch = model.$favourites.combineLatest(model.$frequent)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { if self?.wanted == true { self?.place() } } }
     }
 
     /// Under the field, about as wide as the window's middle (Safari's is), and as tall as the tiles need.
     func show() {
         guard let field, let window = field.window, window.isKeyWindow else { return }
+        wanted = true
         model.reload()
-        guard !model.favourites.isEmpty, let host = panel.contentView as? FirstClickHostingView<FavouritesDropdownView> else { return }
+        place()
+    }
+
+    /// Sized and placed for what it holds now; put away if that's nothing.
+    private func place() {
+        guard wanted, let field, let window = field.window, window.isKeyWindow else { return }
+        guard !model.favourites.isEmpty || !model.frequent.isEmpty else { fadeAway(); return }
+        guard let host = panel.contentView as? FirstClickHostingView<FavouritesDropdownView> else { return }
         let fieldRect = window.convertToScreen(field.convert(field.bounds, to: nil))
         let screen = window.screen?.visibleFrame ?? window.frame
-        let width = min(screen.width - 32, max(fieldRect.width + 40, FavouritesDropdownView.width(for: model.favourites.count)))
+        let width = min(screen.width - 32, max(fieldRect.width + 40,
+                                               FavouritesDropdownView.width(for: max(model.favourites.count, model.frequent.count))))
         host.rootView = FavouritesDropdownView(model: model)
         let height = min(screen.height * 0.7, ceil(host.fittingSize.height))
         var x = fieldRect.midX - width / 2
@@ -52,6 +71,11 @@ final class FavouritesDropdown {
     }
 
     func hide() {
+        wanted = false
+        fadeAway()
+    }
+
+    private func fadeAway() {
         guard isShown else { return }
         isShown = false
         closing += 1
@@ -80,17 +104,24 @@ struct FavouritesDropdownView: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        let across = min(Self.across, max(1, model.favourites.count))
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Favourites").font(.title2.bold())
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.gap, alignment: .top), count: across),
-                      alignment: .leading, spacing: 16) {
-                ForEach(model.favourites.prefix(Self.across * Self.rows)) { site in SiteTile(site: site, model: model) }
-            }
+        VStack(alignment: .leading, spacing: 26) {
+            if !model.favourites.isEmpty { section("Favourites", Array(model.favourites.prefix(Self.across * Self.rows))) }
+            if !model.frequent.isEmpty { section("Frequently Visited", Array(model.frequent.prefix(Self.across))) }
         }
         .padding(Self.padding)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(DropdownGlass(shape: shape))
+    }
+
+    private func section(_ title: String, _ sites: [StartPageModel.Site]) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(title).font(.title2.bold())
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.gap, alignment: .top),
+                                     count: min(Self.across, max(1, sites.count))),
+                      alignment: .leading, spacing: 16) {
+                ForEach(sites) { site in SiteTile(site: site, model: model) }
+            }
+        }
     }
 }
 

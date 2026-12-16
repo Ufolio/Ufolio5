@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// What the shield button shows, as a Mac dashboard: the site and its switch, what's being blocked on this page as it
-/// happens (the count, ads against trackers, the companies stopped most), today, this week and all time, the last 24
-/// hours, then this site's own settings. Nothing in it moves but the numbers.
+/// What the shield button shows: the site and its switch; a radar of what's being blocked on this page as it happens,
+/// with its ads, trackers and companies; a switcher for the latest stopped, the last 24 hours or the totals; this site's
+/// four main settings as round buttons; then the rest of this site's settings, and Lower for This Visit.
 struct ForceFieldPanel: View {
     let host: String?
     var icon: NSImage? = nil
@@ -22,6 +22,10 @@ struct ForceFieldPanel: View {
     /// Lowered or raised here, ahead of the window's next look at the tab.
     @State private var loweredChoice: Bool?
     @State private var showSite = false
+    /// What the switcher under the radar shows: this page's latest, the last 24 hours, or the totals.
+    enum Scope: Hashable { case page, today, allTime }
+    @State private var scope: Scope = .page
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject private var stats = BlockStats.shared
     @ObservedObject private var siteShields = ShieldSettings.shared
 
@@ -40,15 +44,19 @@ struct ForceFieldPanel: View {
 
     private var everywhereOff: Bool { !Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled) }
     private var lowered: Bool { loweredChoice ?? visit.lowered }
-    /// Force Field is working on this page: on for the site, and not lowered for this visit.
-    private var guarding: Bool { shieldsUp && !lowered }
 
     var body: some View {
         VStack(spacing: 10) {
-            siteRow
-            LiveCard(page: page, blocked: page.blocked, state: liveState)
-            if guarding { tiles }
-            dayChart
+            header
+            if liveState == .on {
+                RadarCard(page: page, blocked: page.blocked)
+                PageCounts(page: page, blocked: page.blocked)
+            } else {
+                LiveCard(page: page, blocked: page.blocked, state: liveState)
+            }
+            scopePicker
+            scopeContent
+            if let host, liveState == .on { QuickSwitches(host: host, isPrivate: isPrivate, onChange: onSiteChange) }
             if let host { BlockedHereDisclosure(host: host, page: page.blocked, isPrivate: isPrivate, onChange: onSiteChange) }
             if host != nil { siteDisclosure }
             footer
@@ -58,55 +66,79 @@ struct ForceFieldPanel: View {
         .animation(Motion.smooth, value: shieldsUp)
         .animation(Motion.smooth, value: showSite)
         .animation(Motion.smooth, value: lowered)
+        .animation(Motion.smooth, value: scope)
         .onAppear { stats.rollHours() }
     }
 
     // MARK: The site and its switch
 
-    private var siteRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Group {
-                    if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 22, height: 22) }
-                    else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 17)).foregroundStyle(.secondary) }
-                }
-                .frame(width: 36, height: 36)
-                .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 10, style: .continuous), lit: true))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(host.map(Domains.site) ?? "Start Page").font(.headline).lineLimit(1)
-                    HStack(spacing: 5) {
-                        Circle().fill(statusColor).frame(width: 6, height: 6)
-                        Text(status).font(.subheadline).foregroundStyle(.secondary).contentTransition(.opacity)
-                    }
-                }
-                Spacer()
-                if host != nil {
-                    Toggle("", isOn: $shieldsUp)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .onChange(of: shieldsUp) { _, up in onToggle(up) }
-                        .accessibilityLabel("Force Field on this site")
-                        .help("Turn Force Field off if this site doesn’t work properly")
-                }
+    /// "FORCE FIELD · ON" over the site's name, and its switch, glowing while it's on.
+    private var header: some View {
+        HStack(spacing: 10) {
+            Group {
+                if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 20, height: 20) }
+                else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 15)).foregroundStyle(.secondary) }
             }
-            if host != nil, shieldsUp, !everywhereOff {
-                LowerForVisitButton(lowered: lowered) {
-                    let lower = !lowered
-                    withAnimation(Motion.smooth) { loweredChoice = lower }
-                    visit.setLowered(lower)
-                }
-                .padding(.leading, 46)   // under the site's name
-                .transition(.opacity)
+            .frame(width: 32, height: 32)
+            .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 9, style: .continuous), lit: true))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(caption)
+                    .font(.system(size: 10.5, weight: .semibold)).tracking(0.9)
+                    .foregroundStyle(statusColor)
+                    .contentTransition(.opacity)
+                Text(host.map(Domains.site) ?? "Start Page").font(.headline).lineLimit(1).truncationMode(.middle)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(host.map(Domains.site) ?? "Start Page"): \(status)")
+            Spacer()
+            if host != nil {
+                Toggle("", isOn: $shieldsUp)
+                    .toggleStyle(.switch)
+                    .tint(.green)
+                    .labelsHidden()
+                    .shadow(color: Color.green.opacity(liveState == .on ? (scheme == .dark ? 0.6 : 0.35) : 0), radius: 7)
+                    .onChange(of: shieldsUp) { _, up in onToggle(up) }
+                    .accessibilityLabel("Force Field on this site")
+                    .help("Turn Force Field off if this site doesn’t work properly")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .guardCard(radius: 16)
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
     }
 
+    private var caption: String {
+        if everywhereOff { return "FORCE FIELD · OFF" }
+        if !shieldsUp { return "FORCE FIELD · OFF HERE" }
+        return lowered ? "FORCE FIELD · LOWERED" : "FORCE FIELD · ON"
+    }
+
+    /// Dark enough to read on the light pop-up too (system green and orange are too pale for small text there).
     private var statusColor: Color {
-        if everywhereOff || !shieldsUp { return Color.secondary.opacity(0.6) }
-        return lowered ? .orange : .green
+        if everywhereOff || !shieldsUp { return .secondary }
+        if scheme == .dark { return lowered ? .orange : .green }
+        return lowered ? Color(red: 0.72, green: 0.38, blue: 0) : Color(red: 0.1, green: 0.52, blue: 0.22)
+    }
+
+    // MARK: The switcher
+
+    private var shownScope: Scope { scope == .page && liveState != .on ? .today : scope }
+
+    private var scopePicker: some View {
+        Picker("Show", selection: Binding(get: { shownScope }, set: { scope = $0 })) {
+            if liveState == .on { Text("This page").tag(Scope.page) }
+            Text("Today").tag(Scope.today)
+            Text("All time").tag(Scope.allTime)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    @ViewBuilder private var scopeContent: some View {
+        switch shownScope {
+        case .page: JustNowList(blocked: page.blocked)
+        case .today: dayChart
+        case .allTime: tiles
+        }
     }
 
     private var liveState: LiveCard.State {
@@ -225,16 +257,23 @@ struct ForceFieldPanel: View {
 
     private var footer: some View {
         HStack(alignment: .center, spacing: 8) {
-            if host != nil, let page = visit.pageURL {
-                Button {
-                    if BrokenSiteReport.open(page) { BrokenSiteReport.announceOpened() } else { NSSound.beep() }
-                } label: {
-                    Label("Report a Broken Site", systemImage: "exclamationmark.bubble")
+            if host != nil, shieldsUp, !everywhereOff {
+                LowerForVisitButton(lowered: lowered) {
+                    let lower = !lowered
+                    withAnimation(Motion.smooth) { loweredChoice = lower }
+                    visit.setLowered(lower)
                 }
-                .buttonStyle(PanelButtonStyle(height: 28))
-                .help("Tell us this site doesn’t work with Force Field")
+                .transition(.opacity)
             }
             Spacer()
+            if host != nil {
+                PanelIconButton(symbol: "eye.slash", help: "Hide an Element…", action: tools.hideElement)
+            }
+            if host != nil, let page = visit.pageURL {
+                PanelIconButton(symbol: "exclamationmark.bubble", help: "Report a Broken Site") {
+                    if BrokenSiteReport.open(page) { BrokenSiteReport.announceOpened() } else { NSSound.beep() }
+                }
+            }
             PanelIconButton(symbol: "gearshape.fill", help: "Force Field Settings", action: onSettings)
         }
         .padding(.horizontal, 2)

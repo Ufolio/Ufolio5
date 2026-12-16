@@ -164,7 +164,7 @@ struct LiveCard: View {
 }
 
 /// "Live", in green on a soft green capsule: the count above it is this page's, as it happens.
-private struct LiveBadge: View {
+struct LiveBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             Circle().fill(Color.green).frame(width: 6, height: 6)

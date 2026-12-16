@@ -21,6 +21,13 @@ final class PageBlockedDomains: ObservableObject {
     nonisolated static let limit = 100
 
     @Published private(set) var entries: [Entry] = []
+    /// The last few addresses stopped, newest first, for the pop-up's Just Now list.
+    struct Recent: Equatable, Identifiable {
+        let host: String
+        let ad: Bool
+        var id: String { host }
+    }
+    @Published private(set) var recent: [Recent] = []
     private var table: [String: Entry] = [:]
     private var pending: [(host: String, identifier: String)] = []
     private var flushScheduled = false
@@ -29,6 +36,7 @@ final class PageBlockedDomains: ObservableObject {
         pending.removeAll()
         table.removeAll()
         if !entries.isEmpty { entries = [] }
+        if !recent.isEmpty { recent = [] }
     }
 
     /// A request to `host` was blocked by the rule list `identifier`.
@@ -40,9 +48,14 @@ final class PageBlockedDomains: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self else { return }
             self.flushScheduled = false
+            var latest = self.recent
             for (host, identifier) in self.pending {
                 self.table = Self.adding(host, by: identifier, to: self.table)
+                latest.removeAll { $0.host == host }
+                latest.insert(Recent(host: host, ad: BuiltInRules.category(of: identifier) == .ads), at: 0)
             }
+            if latest.count > 4 { latest.removeLast(latest.count - 4) }
+            if latest != self.recent { self.recent = latest }
             self.pending.removeAll()
             self.entries = Self.sorted(self.table)
         }
