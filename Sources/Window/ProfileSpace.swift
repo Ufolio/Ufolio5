@@ -23,6 +23,16 @@ final class ProfileSpace {
 
     static var personal: ProfileSpace { space(for: Profiles.personalID) }
 
+    /// Quitting: every open profile's history, Favourites and closed tabs written now, and waited for. Only
+    /// Personal's were, so a Work window's last few seconds of history, or a bookmark just added, were lost.
+    static func saveAll() {
+        for space in spaces.values {
+            space.history.save(waiting: true)
+            space.bookmarks.saveNow(waiting: true)
+            space.recentlyClosed.flush()
+        }
+    }
+
     static func space(for id: UUID) -> ProfileSpace {
         if let space = spaces[id] { return space }
         let space = ProfileSpace(id: id)

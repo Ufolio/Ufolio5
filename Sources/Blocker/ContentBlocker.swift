@@ -614,10 +614,23 @@ final class ContentBlocker: ObservableObject {
             do {
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 60
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard data.count < 60_000_000 else {
-                    throw NSError(domain: "Ufolio", code: 413, userInfo: [NSLocalizedDescriptionKey: "That list is too large."])
+                // Read as it arrives and stopped past 60 MB: the whole answer used to be held in memory before it was
+                // measured, so a server that never stopped sending kept filling it.
+                let limit = 60_000_000
+                let tooLarge = NSError(domain: "Ufolio", code: 413, userInfo: [NSLocalizedDescriptionKey: "That list is too large."])
+                let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                if response.expectedContentLength > Int64(limit) { throw tooLarge }
+                var data = Data()
+                var chunk = [UInt8](); chunk.reserveCapacity(65_536)
+                for try await byte in bytes {
+                    chunk.append(byte)
+                    if chunk.count == 65_536 {
+                        data.append(contentsOf: chunk); chunk.removeAll(keepingCapacity: true)
+                        if data.count > limit { throw tooLarge }
+                    }
                 }
+                data.append(contentsOf: chunk)
+                if data.count > limit { throw tooLarge }
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     throw NSError(domain: "Ufolio", code: http.statusCode, userInfo: [
                         NSLocalizedDescriptionKey: "The server answered with error \(http.statusCode).",

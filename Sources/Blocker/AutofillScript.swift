@@ -152,6 +152,7 @@ enum AutofillScript {
       }
       document.addEventListener('submit', function (e) { capture(e.target); }, true);
       document.addEventListener('click', function (e) {
+        if (!e.isTrusted) return;   // a script's own button.click() isn't you sending the form
         var b = e.target && e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
         if (b) { var f = b.form || b.closest('form') || document; setTimeout(function () { capture(f); }, 0); }
       }, true);
@@ -174,7 +175,11 @@ enum AutofillScript {
         return users.length ? users[users.length - 1].value : '';
       }
       var watch = null;
+      // Only your own typing (or Ufolio's own fill, `putting`): a script setting a password box and firing
+      // "input" itself made Ufolio offer to replace your saved password with the script's.
+      var putting = false;
       function remember(e) {
+        if (!e.isTrusted && !putting) return;
         var t = e.target;
         if (!(t instanceof HTMLInputElement) || t.type !== 'password' || !t.value) return;
         typed.pw = t.value; typed.user = userNear(t); typed.href = location.href;
@@ -270,8 +275,11 @@ enum AutofillScript {
           lastOffered = el;
         }
         setter.call(el, String(values[0]));
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
+        putting = true;
+        try {
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        } finally { putting = false; }
         return true;
       }
       // `strict`: only fields you can really see (onScreen), so a 1x1, see-through or off-screen

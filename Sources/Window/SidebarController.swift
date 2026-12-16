@@ -226,7 +226,9 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     // Drag to reorder.
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         let item = NSPasteboardItem()
-        item.setString(String(row), forType: Self.dragType)
+        // The tab itself, not its row: a tab above it closing mid-drag moved a different tab.
+        guard tabs.indices.contains(row) else { return nil }
+        item.setString(tabs[row].id.raw.uuidString, forType: Self.dragType)
         return item
     }
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
@@ -237,7 +239,8 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
         guard let s = info.draggingPasteboard.pasteboardItems?.first?.string(forType: Self.dragType),
-              info.draggingSource as? NSTableView === tableView, let from = Int(s), tabs.indices.contains(from) else { return false }
+              info.draggingSource as? NSTableView === tableView,
+              let from = tabs.firstIndex(where: { $0.id.raw.uuidString == s }) else { return false }
         onMove(tabs[from].id, from < row ? row - 1 : row)
         return true
     }

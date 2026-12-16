@@ -30,7 +30,7 @@ extension UserAuth {
                 if let last = [lastFill, lastSuccess].compactMap({ $0 }).max(), Date().timeIntervalSince(last) < 15 * 60 {
                     lastFill = Date(); completion(true); return
                 }
-            case .always: if let last = lastSuccess, Date().timeIntervalSince(last) < 60 { completion(true); return }
+            case .always: if let last = [lastFill, lastSuccess].compactMap({ $0 }).max(), Date().timeIntervalSince(last) < 60 { completion(true); return }
             }
         } else if let last = lastSuccess, Date().timeIntervalSince(last) < 60 {
             completion(true)
@@ -47,8 +47,10 @@ extension UserAuth {
             // Cancelling is an answer, not an error: nothing to log.
             DispatchQueue.main.async {
                 if ok {
-                    lastSuccess = Date(); unlockedThisSession = true
-                    if purpose == .fill { lastFill = lastSuccess }
+                    unlockedThisSession = true
+                    // Touch ID to fill a password on a site doesn't also open every password in Settings for a
+                    // minute: only asking to see or copy one does.
+                    if purpose == .fill { lastFill = Date() } else { lastSuccess = Date() }
                 }
                 completion(ok)
             }

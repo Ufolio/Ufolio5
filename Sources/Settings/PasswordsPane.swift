@@ -255,7 +255,12 @@ struct PasswordsPane: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     if copiedID == login.id { withAnimation(Motion.hover) { copiedID = nil } }
                 }
+                // Cleared as Ufolio quits too, if that's sooner: the 90 s never came, and it stayed.
+                let quitting = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+                    if board.changeCount == change { board.clearContents() }
+                }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+                    NotificationCenter.default.removeObserver(quitting)
                     if board.changeCount == change { board.clearContents() }
                 }
             }
@@ -400,6 +405,8 @@ private struct LoginSheet: View {
     @State private var username = ""
     @State private var password = ""
     @State private var showPassword = false
+    /// The saved password as read (only that one asks before it shows).
+    @State private var saved: String?
     @State private var loading = false
     @State private var saving = false
     @State private var error: String?
@@ -433,7 +440,7 @@ private struct LoginSheet: View {
                         }
                         .labelsHidden()
                         .disabled(loading)
-                        Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
+                        Button { toggleShown() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
                             .buttonStyle(.borderless)
                             .help(showPassword ? "Hide Password" : "Show Password")
                             .accessibilityLabel(showPassword ? "Hide password" : "Show password")
@@ -470,6 +477,16 @@ private struct LoginSheet: View {
         .onAppear(perform: fillIn)
     }
 
+    /// Showing a saved password asks first, as everywhere else in the pane: the list stays unlocked while
+    /// you're in it, and the eye here showed it to whoever was at the Mac. One you're typing, or one just
+    /// made, shows straight away.
+    private func toggleShown() {
+        guard !showPassword, let original, password == saved else { showPassword.toggle(); return }
+        UserAuth.confirm("show your password for \(original.host)") { ok in
+            if ok { showPassword = true }
+        }
+    }
+
     /// Editing: the saved values, with the password read in the background (the list was
     /// unlocked with Touch ID or your Mac password to get here).
     private func fillIn() {
@@ -479,7 +496,7 @@ private struct LoginSheet: View {
         loading = true
         AutofillWork.run({ PasswordVault.password(for: original) }) { saved in
             loading = false
-            if let saved { password = saved } else { error = "The saved password couldn’t be read." }
+            if let saved { password = saved; self.saved = saved } else { error = "The saved password couldn’t be read." }
         }
     }
 

@@ -27,14 +27,20 @@ enum DownloadsFolder {
 
     /// Where a download named `name` (already made safe) goes, or nil if you cancelled the save
     /// panel (the download then stops).
-    static func destination(for name: String, window: NSWindow?) async -> URL? {
+    /// `shown`: whether the tab the download came from is the one on screen.
+    static func destination(for name: String, window: NSWindow?, shown: Bool = true) async -> URL? {
         DownloadAutoRemover.start()
         // Nor a name a download under way has taken: two of "report.pdf" started together both picked "report.pdf"
         // (the file isn't there until it starts writing), and the second failed.
-        let taken = Set(DownloadCenter.shared.items.filter { $0.state == .running }.compactMap { $0.file?.standardizedFileURL.path })
+        // Nor a stopped or failed one's, which still owns its name: Clear bins its part-file by that name, and
+        // binned a new, whole "report.pdf" that had taken it once the part-file had gone.
+        let taken = Set(DownloadCenter.shared.items.filter { $0.state != .done }.compactMap { $0.file?.standardizedFileURL.path })
         guard location == .ask else {
             return DownloadNames.free(name, in: folder) { FileManager.default.fileExists(atPath: $0.path) || taken.contains($0.standardizedFileURL.path) }
         }
+        // A tab in the background doesn't put a save box over the page you're on (it read as that site asking:
+        // "Statement.pdf.command" over your bank). It stops instead, and Resume in Downloads asks again.
+        guard shown else { return nil }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
         panel.directoryURL = systemDownloads
@@ -47,6 +53,13 @@ enum DownloadsFolder {
             answer = panel.runModal()
         }
         guard answer == .OK, let url = panel.url else { return nil }
+        // A name another download in the list holds (one still writing, or stopped): never replaced, a
+        // number added instead. Replacing binned a file WebKit was still writing.
+        if taken.contains(url.standardizedFileURL.path) {
+            return DownloadNames.free(url.lastPathComponent, in: url.deletingLastPathComponent()) {
+                FileManager.default.fileExists(atPath: $0.path) || taken.contains($0.standardizedFileURL.path)
+            }
+        }
         // The panel asked whether to replace a file already there: it goes to the Bin (never
         // deleted outright), as WebKit won't write over it.
         if FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.trashItem(at: url, resultingItemURL: nil) }

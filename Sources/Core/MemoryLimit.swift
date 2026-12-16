@@ -8,7 +8,8 @@ enum MemoryLimit {
 
     /// Your limit, or this Mac's memory divided by the Performance mode's share (at least 1 GB).
     static func bytes(chosenGB: Double, installed: UInt64, share: UInt64 = 4) -> UInt64 {
-        if chosenGB > 0 { return UInt64(chosenGB * Double(gigabyte)) }
+        // Kept to what's installed: a stored value too big for a whole number (1e300) crashed Memory Saver.
+        if chosenGB > 0, chosenGB.isFinite { return UInt64(min(chosenGB, Double(max(installed, gigabyte) / gigabyte)) * Double(gigabyte)) }
         return max(gigabyte, installed / max(1, share))
     }
 

@@ -50,7 +50,9 @@ struct ArcSidebar: Equatable {
         func children(_ id: String) -> [String] {
             let ordered = (items[id]?["childrenIds"] as? [String]) ?? []
             let known = childrenOf[id] ?? []
-            return ordered.filter { known.contains($0) } + known.filter { !ordered.contains($0) }
+            // Sets: Array.contains on both made a big container's import slow (each item checked against every other).
+            let knownSet = Set(known), orderedSet = Set(ordered)
+            return ordered.filter { knownSet.contains($0) } + known.filter { !orderedSet.contains($0) }
         }
         func page(_ id: String) -> Page? {
             guard let tab = (items[id]?["data"] as? [String: Any])?["tab"] as? [String: Any],
@@ -60,14 +62,19 @@ struct ArcSidebar: Equatable {
                 ?? (tab["savedTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? url.host ?? link
             return Page(title: title, url: url)
         }
-        func isFolder(_ id: String) -> Bool { (items[id]?["data"] as? [String: Any])?["tab"] == nil }
+        /// A folder is Arc's "list". Anything else that isn't a tab (a split view, a note, an easel) used to become a
+        /// folder too: a split view's tabs ended up in a folder named after it instead of among the pinned tabs.
+        func isFolder(_ id: String) -> Bool { (items[id]?["data"] as? [String: Any])?["list"] != nil }
         /// Every page in a folder and the folders inside it. Each folder is visited once, so a
         /// damaged file with a folder inside itself (or two inside each other) can't loop forever.
         func everything(in id: String) -> [Page] {
             var seen = Set<String>()
             func walk(_ id: String) -> [Page] {
                 guard seen.insert(id).inserted else { return [] }
-                return children(id).flatMap { isFolder($0) ? walk($0) : page($0).map { [$0] } ?? [] }
+                return children(id).flatMap { child -> [Page] in
+                    if let page = page(child) { return [page] }
+                    return walk(child)   // a folder, or a split view's tabs
+                }
             }
             return walk(id)
         }
@@ -89,6 +96,8 @@ struct ArcSidebar: Equatable {
                     folders.append(Folder(name: name, pages: everything(in: id)))
                 } else if let page = page(id) {
                     pinned.append(page)
+                } else {
+                    pinned += everything(in: id)   // a split view: its tabs pinned; a note or easel: nothing
                 }
             }
             result.append(Space(title: title, emoji: emoji(space), pinned: pinned, folders: folders))
