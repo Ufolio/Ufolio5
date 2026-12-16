@@ -113,7 +113,7 @@ struct ForceFieldPanel: View {
     /// The saucer straight on the pop-up's frosted glass (no sky of its own), with how things
     /// stand on a frosted pill.
     private var hero: some View {
-        GuardIllustration(on: guarding, reportsSent: reportsSent, still: true)
+        GuardIllustration(on: guarding, still: true, reportsSent: reportsSent)
             .frame(height: 176)
             .padding(.top, 4)
             .padding(.bottom, 30)
