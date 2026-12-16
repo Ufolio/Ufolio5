@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.0.0-beta.9
+
+- FORCE FIELD: a redesigned pop-up shows what's being blocked on the page you're on, live
+- FORCE FIELD: cookie pop-ups are now refused, not just hidden, and filter lists block more precisely
+- PRIVATE WINDOWS: choices made there no longer leak into normal windows, and Shred reaches them too
+- TABS: tabs come back after relaunch or an update as you left them, scroll position included
+- TABS: middle-click opens a link in a new tab, and Duplicate Tab keeps Back and Forward
+- DOWNLOADS: correct sizes and speeds, no leftover broken files, and updates wait until downloads finish
+- SYNC: safer with damaged files and other profiles, so your bookmarks and history stay put
+- AUTOFILL: addresses fill the right fields, and international sites' passwords fill in
+- 100 bug fixes in all
+
 ## 5.0.0-beta.8
 
 - HEAD START: a page loaded ahead now appears the instant you press Return, in any tab, with Back still working
