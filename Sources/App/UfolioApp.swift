@@ -93,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ExtensionEvents.launch()
         ArrivalSoundPlayer.playAtLaunch()   // the arrival sound (Settings › Appearance)
         AutofillCenter.launch()   // Passwords & AutoFill: the vault read ahead, in the background
+        Lookalike.prepare()   // look-alike warnings: the sites you use, worked out before the first page
         // The windows open once Force Field's lists are in place (a few milliseconds; at most a second), so the
         // pages they restore are protected from their very first request.
         // Launch counts as finished only then: until the windows are back, the session isn't saved (switching to
@@ -350,7 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let finish: @MainActor @Sendable () -> Void = { if !once.sent { once.sent = true; NSApp.reply(toApplicationShouldTerminate: true) } }
         // Never held up for long: quitting goes ahead after 4 seconds whatever is left.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: finish)
-        // The page cache only once it's over 300 MB, and only the cache (never sign-ins, cookies,
+        // The page cache only once it's over 1 GB, and only the cache (never sign-ins, cookies,
         // passwords or AutoFill), from every profile. Measured off the main thread.
         let clearCacheThenFinish = {
             guard clearCache else { finish(); return }

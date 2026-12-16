@@ -2,31 +2,28 @@ import Foundation
 import WebKit
 
 /// The saved copies of pages, pictures and scripts that make sites open faster. Kept between
-/// sessions for speed, and cleared as Ufolio quits only once it has grown past 300 MB
+/// sessions for speed, and cleared as Ufolio quits only once it has grown past 1 GB
 /// (Settings › Performance). Clearing it never touches sign-ins, cookies, passwords, AutoFill
 /// or sites' own storage.
 enum PageCache {
-    static let limit: Int64 = 300_000_000
+    /// 1 GB: 300 MB is soon passed, and every launch after a clear
+    /// started cold, every picture and script fetched again (Safari never clears its cache).
+    static let limit: Int64 = 1_000_000_000
 
-    /// What's cleared: the caches, nothing else.
-    static let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
+    /// What's cleared: the network cache, nothing else. Web apps' own offline copies (the fetch
+    /// cache, CacheStorage, and their service workers) stay: they're what make Gmail, YouTube and
+    /// the like open at once, and clearing them made those apps load from scratch after a quit.
+    static let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
 
     static func needsClearing(bytes: Int64) -> Bool { bytes > limit }
 
-    /// Where WebKit keeps every profile's cache: the network cache under Caches, and each site's
-    /// fetch cache (CacheStorage) among its website data.
+    /// Where WebKit keeps the network cache. Only what clearing removes is measured: counting
+    /// the web apps' CacheStorage too (which is kept) would clear the network cache at every quit
+    /// once those alone passed the limit.
     static var folders: [URL] {
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
         let id = Bundle.main.bundleIdentifier ?? "com.danxharvard.hushbrowser"
-        var folders = [library.appendingPathComponent("Caches/\(id)/WebKit")]
-        let websiteData = library.appendingPathComponent("WebKit/\(id)")
-        if let walk = FileManager.default.enumerator(at: websiteData, includingPropertiesForKeys: [.isDirectoryKey]) {
-            for case let url as URL in walk where url.lastPathComponent == "CacheStorage" {
-                folders.append(url)
-                walk.skipDescendants()
-            }
-        }
-        return folders
+        return [library.appendingPathComponent("Caches/\(id)/WebKit")]
     }
 
     /// The space the files in `folders` take on disk (a missing folder counts as nothing).
