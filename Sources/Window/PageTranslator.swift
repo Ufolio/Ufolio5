@@ -76,7 +76,12 @@ enum PageTranslator {
 
     /// Translates `page` into your language, telling `notify` how it went.
     static func translate(_ page: WKWebView, notify: @escaping (Notice) -> Void) {
-        guard let window = page.window, working[ObjectIdentifier(window)] == nil else { return }
+        guard let window = page.window else { return }
+        guard working[ObjectIdentifier(window)] == nil else {
+            notify(.feature("translate", symbol: "translate", title: "Already translating",
+                            detail: "Ufolio is translating a page in this window. Try again once it’s done."))
+            return
+        }
         page.callAsyncJavaScript(collect, arguments: [:], in: nil, in: .defaultClient) { result in
             guard case .success(let value) = result, let found = value as? [String: Any],
                   let texts = found["texts"] as? [String], !texts.isEmpty else {
@@ -113,9 +118,11 @@ enum PageTranslator {
                             page: WKWebView, window: NSWindow, notify: @escaping (Notice) -> Void) {
         let key = ObjectIdentifier(window)
         weak var weakPage = page
+        let started = page.url
         let host = NSHostingView(rootView: TranslatorHost(configuration: .init(source: source, target: target), texts: texts, title: title,
             batch: { pairs, title in
-                guard let page = weakPage else { return }
+                // Gone to another page meanwhile: the rest isn't for it (it was marked translated, and offered Show Original).
+                guard let page = weakPage, page.url == started else { return }
                 page.callAsyncJavaScript(apply, arguments: ["pairs": pairs, "title": title ?? ""], in: nil, in: .defaultClient) { _ in }
                 translated.insert(ObjectIdentifier(page))
             },

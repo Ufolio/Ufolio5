@@ -1302,7 +1302,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if !WebKitExtras.isPictureInPictureActive(webView) { otherwise() }
             return
         }
-        let playing = "return Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && v.readyState > 2 && v.offsetWidth > 150);"
+        // A video you're watching: with its sound on, and more than a moment long. A muted, looping background video
+        // (the moving banners many sites have) floated out as you switched tabs.
+        let playing = "return Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && v.readyState > 2 && v.offsetWidth > 150 && !v.muted && v.volume > 0 && !(v.loop && !v.controls) && (!(v.duration < 15)));"
         webView.callAsyncJavaScript(playing, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
             MainActor.assumeIsolated {
                 guard let self, let webView else { return }
