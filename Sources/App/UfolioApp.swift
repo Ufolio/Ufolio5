@@ -348,6 +348,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Rollback.launchSucceeded()   // quitting normally isn't a failed launch
         BookmarkStore.shared.saveNow(waiting: true)
         HistoryStore.shared.save(waiting: true)
+        ProfileSpace.saveAll()
+        RecentlyClosed.shared.flush()
         saveSession(waiting: true)
         PrivacyLog.shared.saveNow(waiting: true)
         BlockStats.shared.save()   // its counts save every 30 s; quitting would lose the rest

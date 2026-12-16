@@ -56,8 +56,13 @@ final class RecentlyClosed: ObservableObject {
     func clear() { tabs = []; save() }
     /// Clear History: tabs closed since then go too (they'd still show the pages on the start page).
     func clear(since start: Date) { tabs.removeAll { $0.closed >= start }; save() }
+    /// Undo of Clear History: the list as it was before.
+    func restore(_ list: [Tab]) { tabs = list; save() }
 
     private let saveQueue = DispatchQueue(label: "Ufolio.recentlyClosed.save", qos: .utility)
+
+    /// Quitting: waits for the last save to land (a tab closed just before ⌘Q was missing after).
+    func flush() { saveQueue.sync {} }
 
     private func save() {
         guard let file, !unreadable else { return }

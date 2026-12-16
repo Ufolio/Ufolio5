@@ -108,7 +108,9 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
         guard let item = byDownload[ObjectIdentifier(download)] else { return nil }
         // Settings › General › Save downloads to (DownloadsFolder.swift): a folder, or a save panel (nil: cancelled).
-        guard let destination = await DownloadsFolder.destination(for: DownloadNames.safe(suggestedFilename), window: download.webView?.window) else { return nil }
+        let page = download.webView
+        let shown = page.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.width > 0 } ?? false
+        guard let destination = await DownloadsFolder.destination(for: DownloadNames.safe(suggestedFilename), window: page?.window, shown: shown) else { return nil }
         item.started(file: destination, expected: response.expectedContentLength)
         return destination
     }
@@ -175,7 +177,9 @@ final class DownloadItem: ObservableObject, Identifiable {
         store = download.webView?.configuration.websiteDataStore
         self.center = center
         source = download.originalRequest?.url
-        name = source?.lastPathComponent.removingPercentEncoding.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 } ?? "Download"
+        // Made safe as a saved name is: an address can carry a right-to-left mark ("invoice\u{202E}fdp.command"
+        // read "invoicedmmoc.pdf" in the list until the file had its real name).
+        name = source?.lastPathComponent.removingPercentEncoding.flatMap { $0.isEmpty || $0 == "/" ? nil : DownloadNames.safe($0) } ?? "Download"
         watch(download)
     }
 
@@ -229,7 +233,8 @@ final class DownloadItem: ObservableObject, Identifiable {
 
     func finished() {
         state = .done
-        if let file { Self.quarantine(file, from: source) }
+        // A private window's address isn't given: the Mac keeps it in its record of downloads, long after the window.
+        if let file { Self.quarantine(file, from: store?.isPersistent == false ? nil : source) }
         // The last count WebKit gave, and the file itself: the shown size was only sampled every 0.1 s, so a quick
         // download showed "Zero KB" and a bigger one its size a moment before it ended.
         let counts = latest.withLock { $0 }

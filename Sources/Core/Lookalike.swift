@@ -175,7 +175,7 @@ enum Lookalike {
     }
 
     /// Hosts where anyone gets a name of their own (as in Domains).
-    private static let sharedHosts: Set<String> = ["github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "herokuapp.com", "blogspot.com", "web.app"]
+    private static var sharedHosts: Set<String> { Domains.sharedHosts }
     /// Endings only governments, universities and the like can have.
     private static let restricted: Set<String> = ["gov", "edu", "mil", "int"]
     /// Popular sites' names that are everyday words, used by many unrelated sites.

@@ -232,7 +232,8 @@ final class HistoryStore: ObservableObject {
         guard !restored.isEmpty else { return }
         let now = Date()
         var gone = removals, back = restorations, kept = entries
-        for entry in restored { kept[entry.id] = entry; gone[entry.id] = nil; back[entry.id] = now; removedBeforeLoad.remove(entry.id) }
+        // Merged with a visit since (the page opened again before ⌘Z): that visit's count and time stay.
+        for entry in restored { kept[entry.id] = kept[entry.id].map { HistoryEntry.merged(file: entry, recent: $0) } ?? entry; gone[entry.id] = nil; back[entry.id] = now; removedBeforeLoad.remove(entry.id) }
         removals = gone
         restorations = back
         entries = kept

@@ -16,7 +16,7 @@ enum AddressInput {
         if host.hasPrefix("["), host.contains("]") { return URL(string: "http://" + s) ?? search(s) }
         var name = host.split(separator: ":", maxSplits: 1).first.map(String.init) ?? host
         if name.hasSuffix(".") { name.removeLast() }   // "example.com." is example.com, as typed in Safari
-        if isLocal(name) || isIPv4(name) { return URL(string: "http://" + s) }   // a bare IP address rarely has https
+        if isLocal(name) || isIPv4(name) { return URL(string: "http://" + s) ?? search(s) }   // "localhost:abc": Enter did nothing   // a bare IP address rarely has https
         if looksLikeDomain(name) { return URL(string: "https://" + s) ?? search(s) }
         return search(s)
     }
@@ -30,7 +30,12 @@ enum AddressInput {
     /// This Mac or the local network (opened over http, never warned about).
     static func isLocal(_ host: String) -> Bool {
         let name = host.lowercased()
-        return name == "localhost" || name.hasSuffix(".localhost") || name.hasSuffix(".local") || isPrivateIPv4(name)
+        // IPv6 loopback and local-network ones too, and home-network names ("router.lan"): they were upgraded
+        // to https, and the router or dev server didn't answer.
+        let bare = name.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if bare == "::1" || bare.hasPrefix("fe80:") || bare.hasPrefix("fc") && bare.contains(":") || bare.hasPrefix("fd") && bare.contains(":") { return true }
+        return name == "localhost" || name.hasSuffix(".localhost") || name.hasSuffix(".local") || name.hasSuffix(".lan")
+            || name.hasSuffix(".home.arpa") || name.hasSuffix(".internal") || name.hasSuffix(".home") || isPrivateIPv4(name)
     }
 
     /// 10.x, 127.x, 169.254.x, 172.16–31.x and 192.168.x: this Mac and the network you're on. Any IPv4 address
@@ -65,6 +70,7 @@ enum AddressInput {
         // Letters, or an international ending written in ASCII ("xn--p1ai", .рф), which has digits and hyphens.
         guard labels.count >= 2, let tld = labels.last, tld.count >= 2,
               tld.allSatisfy({ $0.isLetter }) || isPunycodeLabel(tld) else { return false }
-        return labels.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } }
+        // "_" too, below the ending ("dev_box.corp.example.com"): such names were sent to the search engine.
+        return labels.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } }
     }
 }

@@ -159,15 +159,30 @@ extension BrowserWindowController {
 @MainActor
 enum DownloadGate {
     private static var started: [ObjectIdentifier: Int] = [:]
+    /// When each tab last downloaded something.
+    private static var last: [ObjectIdentifier: Date] = [:]
+    /// A new page's first download is free only if the tab hasn't downloaded within this long.
+    static let cooling: TimeInterval = 60
 
     /// One more from this page: true if it isn't its first.
     static func counts(_ webView: WKWebView) -> Bool {
         let id = ObjectIdentifier(webView)
         started[id, default: 0] += 1
+        last[id] = Date()
         return started[id, default: 0] > 1
     }
-    static func arrived(_ webView: WKWebView) { started[ObjectIdentifier(webView)] = nil }
-    static func forget(_ webView: WKWebView) { started[ObjectIdentifier(webView)] = nil }
+    /// A new page in the tab starts its count afresh, unless the tab downloaded only a moment ago: a page that
+    /// downloads as it loads and then sends itself on (a redirect, `location = …`, a meta refresh) got a fresh
+    /// free download each time round, and filled the Downloads folder without a single question.
+    static func arrived(_ webView: WKWebView) {
+        let id = ObjectIdentifier(webView)
+        if let when = last[id], Date().timeIntervalSince(when) < cooling { return }
+        started[id] = nil
+    }
+    static func forget(_ webView: WKWebView) {
+        started[ObjectIdentifier(webView)] = nil
+        last[ObjectIdentifier(webView)] = nil
+    }
 }
 
 /// A page that keeps putting up boxes (an alert in a loop, to hold the window): from the third

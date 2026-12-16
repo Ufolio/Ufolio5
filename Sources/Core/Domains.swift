@@ -2,16 +2,29 @@ import Foundation
 
 /// A host's site ("news.bbc.co.uk" → "bbc.co.uk"), as Ufolio2 groups them.
 enum Domains {
-    private static let twoPartSuffixes: Set<String> = [
+    private static let twoPartSuffixes: Set<String> = Set([
         "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "sch.uk",
         "com.au", "net.au", "org.au", "edu.au", "gov.au", "co.nz", "org.nz", "co.jp", "ne.jp", "or.jp",
         "co.in", "co.za", "com.br", "com.mx", "com.ar", "com.tr", "com.cn", "com.hk", "com.sg", "com.tw",
         "co.kr", "co.id", "com.my", "com.ph", "co.il", "com.ua", "com.pl", "co.at", "com.es", "com.co",
         "com.vn", "co.th", "com.pk", "com.ng", "ac.jp", "org.in",
-        // Hosts where everyone gets a subdomain: each one is its own site.
+    ]).union(sharedHosts)
+    /// Hosts where everyone gets a subdomain: each one is its own site (Lookalike uses this list too).
+    static let sharedHosts: Set<String> = [
         "github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "herokuapp.com", "blogspot.com", "web.app",
         "appspot.com", "azurewebsites.net", "cloudfront.net", "firebaseapp.com", "workers.dev", "myshopify.com",
         "onrender.com", "fly.dev", "glitch.me", "wordpress.com", "tumblr.com", "substack.com",
+        // Missing, everyone on them was one "site": kept, lowered or shredded together, and a fake
+        // "paypa1.wixsite.com" never stood out from wixsite.com.
+        "sharepoint.com", "wixsite.com", "ngrok-free.app", "ngrok.io", "ngrok.app", "neocities.org", "r2.dev",
+        "nip.io", "sslip.io", "repl.co", "replit.app", "github.dev", "surge.sh", "carrd.co", "webflow.io",
+        "framer.app", "framer.website", "weebly.com", "square.site", "godaddysites.com", "translate.goog",
+        "googleusercontent.com", "azurestaticapps.net", "amplifyapp.com", "deno.dev", "railway.app", "up.railway.app",
+    ]
+    /// Shared hosts three labels long ("x.s3.amazonaws.com", "x.blogspot.co.uk").
+    private static let threePartSuffixes: Set<String> = [
+        "s3.amazonaws.com", "blogspot.co.uk", "blogspot.com.au", "elasticbeanstalk.com", "up.railway.app",
+        "web.core.windows.net", "blob.core.windows.net",
     ]
     /// Second-level names countries use as suffixes ("souq.com.sa" is souq's, not com.sa's): a country's
     /// missing from the list above made every site under it one "site", shredded and protected together.
@@ -23,6 +36,7 @@ enum Domains {
         if lower.contains(":") || (!lower.isEmpty && lower.allSatisfy { $0.isNumber || $0 == "." }) { return lower }
         let parts = lower.strippingWWW.split(separator: ".").map(String.init)
         guard parts.count > 2 else { return parts.joined(separator: ".") }
+        if parts.count > 3, threePartSuffixes.contains(parts.suffix(3).joined(separator: ".")) { return parts.suffix(4).joined(separator: ".") }
         let lastTwo = parts.suffix(2).joined(separator: ".")
         if twoPartSuffixes.contains(lastTwo) { return parts.suffix(3).joined(separator: ".") }
         if parts[parts.count - 1].count == 2, genericSecondLevel.contains(parts[parts.count - 2]) { return parts.suffix(3).joined(separator: ".") }

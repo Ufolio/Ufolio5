@@ -259,9 +259,14 @@ final class LibraryModel: ObservableObject {
     }
 
     private func registerBookmarks(_ state: BookmarkStore.Snapshot, name: String, undo: UndoManager?) {
+        let after = Set(bookmarkStore.snapshot.items.map(\.id))
         undo?.registerUndo(withTarget: self) { model in
             let current = model.bookmarkStore.snapshot
-            model.bookmarkStore.restore(state)
+            // Bookmarks added since (⌘D in a browser window, or from your other Macs) are kept: Undo put the whole
+            // list back as it was, and they went.
+            let before = Set(state.items.map(\.id))
+            let since = current.items.filter { !after.contains($0.id) && !before.contains($0.id) }
+            model.bookmarkStore.restore(BookmarkStore.Snapshot(items: state.items + since, emptyFolders: state.emptyFolders))
             model.registerBookmarks(current, name: name, undo: undo)   // Redo
         }
         undo?.setActionName(name)
@@ -299,7 +304,13 @@ final class LibraryModel: ObservableObject {
     /// History for a time span, and the tabs closed in it (the start page would still show them).
     func clearHistory(since start: Date, undo: UndoManager?) {
         removeHistory(Set(historyStore.entries.values.filter { $0.lastVisit >= start }.map(\.id)), name: "Clear History", undo: undo)
+        // Undo brings the closed tabs back too (only the history came back, and they'd gone for good).
+        let closed = closedStore.tabs
         closedStore.clear(since: start)
+        undo?.registerUndo(withTarget: self) { model in
+            let cleared = model.closedStore.tabs
+            model.closedStore.restore(closed + cleared.filter { !closed.contains($0) })
+        }
     }
 }
 
@@ -1057,6 +1068,9 @@ private struct HistoryList: View {
                 model.clearHistory(since: Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!, undo: undo)
             }
             Button("All History", role: .destructive) {
+                // Nothing before it can be undone either: ⌘Z after it brought back a page deleted earlier, and Sync
+                // put it back on your other Macs.
+                undo?.removeAllActions(withTarget: model)
                 model.historyStore.clear(); model.closedStore.clear()
                 if model.historyStore === HistoryStore.shared { PrivacyLog.shared.clear() }   // the Privacy Report is Personal's
             }
