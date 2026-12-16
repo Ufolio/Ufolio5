@@ -9,41 +9,60 @@ struct SidebarLibraryView: View {
     /// Puts the card away.
     let close: () -> Void
     @FocusState private var searchFocused: Bool
+    @ObservedObject private var later = Save4Later.shared
+    /// Bookmarks, Save4Later or History (kept, so Bookmarks › Show Save4Later can open the card there).
+    @AppStorage(SidebarPlace.key) private var placeRaw = SidebarPlace.bookmarks.rawValue
 
-    private var showingHistory: Binding<Bool> {
-        Binding(get: { model.place == .history }, set: { model.place = $0 ? .history : .favourites })
+    private var place: Binding<SidebarPlace> {
+        Binding(get: { SidebarPlace(rawValue: placeRaw) ?? .bookmarks },
+                set: { placeRaw = $0.rawValue; model.place = $0 == .history ? .history : .favourites })
     }
+    private var showingLater: Bool { place.wrappedValue == .save4Later }
 
     var body: some View {
         VStack(spacing: 0) {
             // The switch on its own at the top, the search under it: one quiet column of controls.
             VStack(spacing: 10) {
-                LibrarySwitch(showingHistory: showingHistory)
-                LibrarySearchField(text: $model.search, prompt: model.place == .history ? "Search History" : "Search Bookmarks",
+                LibrarySwitch(place: place)
+                LibrarySearchField(text: $model.search, prompt: showingLater ? "Search Save4Later"
+                                   : model.place == .history ? "Search History" : "Search Bookmarks",
                                    focused: $searchFocused)
             }
             .padding(.horizontal, 12)
             .padding(.top, 12)
             .padding(.bottom, 6)
             List {
-                if model.place == .history { history } else { bookmarks }
+                if showingLater { saved } else if model.place == .history { history } else { bookmarks }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             Divider().opacity(0.5)
-            Button {
-                close()
-                LibraryWindow.show(model.place == .history ? .history : .favourites)
-            } label: {
-                Label(model.place == .history ? "Show All History" : "Show All Bookmarks",
-                      systemImage: model.place == .history ? "clock" : "book")
-                    .frame(maxWidth: .infinity)
+            if showingLater {
+                Button { withAnimation(Motion.smooth) { later.clearRead() } } label: {
+                    Label("Clear Read Pages", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .buttonStyle(.bordered)
+                .disabled(!later.items.contains { $0.read })
+                .padding(12)
+            } else {
+                Button {
+                    close()
+                    LibraryWindow.show(model.place == .history ? .history : .favourites)
+                } label: {
+                    Label(model.place == .history ? "Show All History" : "Show All Bookmarks",
+                          systemImage: model.place == .history ? "clock" : "book")
+                        .frame(maxWidth: .infinity)
+                }
+                .controlSize(.large)
+                .buttonStyle(.bordered)
+                .padding(12)
             }
-            .controlSize(.large)
-            .buttonStyle(.bordered)
-            .padding(12)
         }
-        .onAppear { model.refresh() }
+        .onAppear {
+            if (SidebarPlace(rawValue: placeRaw) ?? .bookmarks) == .history, model.place != .history { model.place = .history }
+            model.refresh()
+        }
     }
 
     @ViewBuilder private var bookmarks: some View {
@@ -60,6 +79,29 @@ struct SidebarLibraryView: View {
                     ForEach(store.items.filter { $0.folder == folder }) { row($0.title, $0.url) }
                 }
             }
+        }
+    }
+
+    /// Save4Later: unread first, then read, newest first in each.
+    @ViewBuilder private var saved: some View {
+        let q = model.search.trimmingCharacters(in: .whitespaces).lowercased()
+        let items = later.items.filter { q.isEmpty || $0.title.lowercased().contains(q) || $0.url.absoluteString.lowercased().contains(q) }
+        if items.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "tray.and.arrow.down").font(.system(size: 26, weight: .light)).foregroundStyle(.tertiary)
+                Text(q.isEmpty ? "Nothing saved yet" : "No Results").font(.headline)
+                if q.isEmpty {
+                    Text("Press ⇧⌘D on any page to keep it here for later.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 40)
+            .listRowSeparator(.hidden)
+        } else {
+            let unread = items.filter { !$0.read }, read = items.filter(\.read)
+            if !unread.isEmpty { Section("Unread") { ForEach(unread) { Save4LaterRow(item: $0, open: open) } } }
+            if !read.isEmpty { Section("Read") { ForEach(read) { Save4LaterRow(item: $0, open: open) } } }
         }
     }
 
@@ -110,13 +152,14 @@ private struct SidebarLibraryRow: View {
 /// choice for this control; flat frosted glass before macOS 26). The one showing sits on a soft
 /// highlight that glides across.
 private struct LibrarySwitch: View {
-    @Binding var showingHistory: Bool
+    @Binding var place: SidebarPlace
     @Namespace private var highlight
 
     var body: some View {
         HStack(spacing: 2) {
-            choice("Bookmarks", symbol: "book", history: false)
-            choice("History", symbol: "clock", history: true)
+            choice(.bookmarks, "Bookmarks", symbol: "book")
+            choice(.save4Later, "Save4Later", symbol: "tray.and.arrow.down")
+            choice(.history, "History", symbol: "clock")
         }
         .padding(3)
         .modifier(SwitchGlass())
@@ -125,10 +168,10 @@ private struct LibrarySwitch: View {
         .accessibilityLabel("Show")
     }
 
-    private func choice(_ title: String, symbol: String, history: Bool) -> some View {
-        let showing = showingHistory == history
+    private func choice(_ value: SidebarPlace, _ title: String, symbol: String) -> some View {
+        let showing = place == value
         return Button {
-            withAnimation(Motion.spring) { showingHistory = history }
+            withAnimation(Motion.spring) { place = value }
         } label: {
             Image(systemName: symbol)
                 .symbolVariant(showing ? .fill : .none)
@@ -146,6 +189,64 @@ private struct LibrarySwitch: View {
         .help(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(showing ? .isSelected : [])
+    }
+}
+
+/// Where the sidebar card is.
+enum SidebarPlace: Int {
+    case bookmarks, save4Later, history
+    static let key = "sidebarLibraryPlace"
+}
+
+/// A page in Save4Later: its title (bold until read), its site and what it's about, and when you saved it.
+private struct Save4LaterRow: View {
+    let item: Save4Later.Item
+    let open: (URL, Bool) -> Void
+
+    var body: some View {
+        Button { go(newTab: NSEvent.modifierFlags.contains(.command)) } label: {
+            HStack(alignment: .top, spacing: 9) {
+                Image(nsImage: Favicons.shared.icon(for: item.url) ?? TileIcons.shared.icon(for: item.url) ?? Favicons.placeholder)
+                    .resizable().interpolation(.high).frame(width: 16, height: 16)
+                    .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                    .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).fontWeight(item.read ? .regular : .semibold).lineLimit(2)
+                    Text(item.summary ?? (item.url.host ?? "").replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(item.added.formatted(.relative(presentation: .named)))
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 0)
+                if !item.read { Circle().fill(Color.accentColor).frame(width: 7, height: 7).padding(.top, 6).accessibilityLabel("Unread") }
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(item.url.absoluteString)
+        .contextMenu {
+            Button("Open in New Tab") { go(newTab: true) }
+            Button(item.read ? "Mark as Unread" : "Mark as Read") { Save4Later.shared.setRead(item.id, !item.read) }
+            Button("Copy Address") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(item.url.absoluteString, forType: .string)
+            }
+            Divider()
+            Button("Remove") { withAnimation(Motion.smooth) { Save4Later.shared.remove(item.id) } }
+        }
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { withAnimation(Motion.smooth) { Save4Later.shared.remove(item.id) } } label: { Label("Remove", systemImage: "trash") }
+            Button { Save4Later.shared.setRead(item.id, !item.read) } label: {
+                Label(item.read ? "Unread" : "Read", systemImage: item.read ? "circle.fill" : "checkmark")
+            }
+            .tint(.blue)
+        }
+    }
+
+    private func go(newTab: Bool) {
+        Save4Later.shared.setRead(item.id)
+        open(item.url, newTab)
     }
 }
 

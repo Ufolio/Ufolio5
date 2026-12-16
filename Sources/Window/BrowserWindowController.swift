@@ -68,6 +68,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var startPage: (model: StartPageModel, view: NSView)?
     /// The start page is what the selected tab shows.
     var startPageShown: Bool { startPage?.model.isShown == true }
+    /// Each tab's Reader, while it's open (see Reader.swift).
+    var readers: [TabID: ReaderView] = [:]
     /// A private window's start page (it shows nothing of your history or Favourites).
     private lazy var privateStartPage: NSView = NSHostingView(rootView: PrivateStartPage())
     /// Split View's other side, when its tab is a new one too: a start page of its own (one view
@@ -394,7 +396,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func webView(for id: TabID) -> WKWebView? { container.webView(for: id) }
     /// A tab's page closes (or sleeps): nothing about it is kept.
     private func removeWebView(_ id: TabID) {
-        if let webView = container.webView(for: id) { PageError.forget(webView); DialogGuard.forget(webView); DownloadGate.forget(webView); WebsiteColorPainter.forget(webView) }
+        if let webView = container.webView(for: id) {
+            PageError.forget(webView); DialogGuard.forget(webView); DownloadGate.forget(webView); WebsiteColorPainter.forget(webView)
+            PageTranslator.forget(webView)
+        }
+        readers[id] = nil
         container.remove(id)
     }
     var selectedWebView: WKWebView? { tabs.selectedID.flatMap(webView(for:)) }
@@ -818,7 +824,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Testing only: see showForceFieldForReview.
     private var reviewPanel: NSWindow?
     /// Every notice this window shows: the update, Head Start, milestones.
-    private lazy var notices = WindowNotices(in: container)
+    private(set) lazy var notices = WindowNotices(in: container)
     private var updateWatch: AnyCancellable?
     private var updateGate: UpdateGatePresenter?
     /// Tabs you muted (Window › Mute Tab, or the speaker on the tab).
@@ -839,6 +845,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if item.action == #selector(toggleSidebarLibrary(_:)) {   // Show or Hide, as Safari's
             item.title = container.libraryCard?.isOpen == true ? "Hide Bookmarks" : "Show Bookmarks"
         }
+        let onWebPage = selectedWebView?.url?.scheme.map { $0 == "http" || $0 == "https" } ?? false
+        if item.action == #selector(toggleReader(_:)) {
+            let open = tabs.selectedID.map { readers[$0] != nil } ?? false
+            item.title = open ? "Hide Reader" : "Show Reader"
+            return open || onWebPage
+        }
+        if item.action == #selector(translatePage(_:)) {
+            let done = selectedWebView.map(PageTranslator.isTranslated) ?? false
+            item.title = done ? "Show Original Page" : "Translate Page"
+            return onWebPage
+        }
+        if item.action == #selector(addToSave4Later(_:)) { return onWebPage && !isPrivate }
         return validatePageCommand(item) ?? true
     }
 
@@ -1071,7 +1089,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             // Only the start page's kind: a hover's short one is left alone.
             if startPage?.model.isShown == true, headStart.isLongLived { headStart.discard() }
             startPage?.model.isShown = false
-            container.setOverlay(nil)
+            container.setOverlay(reader(for: tabs.selectedID, at: selectedWebView?.url))
         }
         updateOtherStartPage()
     }
@@ -1767,6 +1785,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     private func pageArrived(_ webView: WKWebView) {
         raiseVisitIfLeaving(webView, for: webView.url?.host)   // in case a page arrived from another site unasked
         if let id = tabID(of: webView) { pendingRaise[id] = nil }   // it left: raised for good
+        PageTranslator.forget(webView)   // a new page comes untranslated
+        if let id = tabID(of: webView), let reader = readers[id], reader.pageURL != webView.url { closeReader(id) }
         applySiteZoom(webView)
         let failed = PageError.committed(webView)   // "can't open this page": not a visit
         DownloadGate.arrived(webView)

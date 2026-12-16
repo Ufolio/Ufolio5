@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.0.0-beta.10 (in progress)
+
+- NEW · READER: View › Show Reader (⇧⌘R) shows just the article, with your choice of text size, typeface and Light, Sepia or Dark
+- NEW · TRANSLATE PAGE: View › Translate Page translates the page into your language, privately, on your Mac
+- NEW · SAVE4LATER: Bookmarks › Add to Save4Later (⇧⌘D) keeps pages to read later, in the Library card beside Bookmarks and History
+- FORCE FIELD: a new pop-up with a live radar of who's being stopped, Just Now, and round switches for this site
+- FAVOURITES: clicking into the address bar shows Frequently Visited too, so it's never empty
+- SPLIT VIEW: the divider drags smoothly, and opening, closing and swapping sides fade gently
+- SETTINGS, HISTORY & BOOKMARKS: scrolling is smooth (no more stutter)
+- LINKS TO OTHER APPS: mail, FaceTime, Zoom and the like open after you say so
+- SECURITY: downloaded web pages can no longer read the other files in their folder; saved pages are marked as from the web; addresses can't hide the real site behind an @
+
 ## 5.0.0-beta.9
 
 - FORCE FIELD: a redesigned pop-up shows what's being blocked on the page you're on, live

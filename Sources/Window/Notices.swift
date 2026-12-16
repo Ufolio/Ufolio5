@@ -434,6 +434,13 @@ private struct NoticeArt: View {
                 }
             case .siteForgotten:
                 SpaceTile(side: side) { CrumbVacuum(side: side) }
+            case .feature(let symbol):
+                SpaceTile(side: side) {
+                    Image(systemName: symbol)
+                        .font(.system(size: side * 0.4, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .offset(y: arrived ? 0 : side * 0.06)
+                }
             case .milestone, .extensionStore, .busyPage:
                 SpaceTile(side: side) {
                     Alien()

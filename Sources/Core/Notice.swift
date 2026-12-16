@@ -18,6 +18,8 @@ struct Notice: Identifiable, Equatable {
         case busyPage(String)
         /// Closed sites' cookies and website data cleared (see ForgetOnClose), counted.
         case siteForgotten(count: Int)
+        /// One of Ufolio's own features telling you how it went (Reader, Translate, Save4Later): its symbol.
+        case feature(symbol: String)
     }
     let id: String
     let kind: Kind
@@ -29,6 +31,11 @@ struct Notice: Identifiable, Equatable {
     /// button. Never under 5 seconds or over 15.
     /// Every notice stays 10 seconds (the owner's choice), however long its words.
     func readingTime(buttons: Int) -> TimeInterval { 10 }
+
+    /// A feature's short word: what happened, or why it couldn't.
+    static func feature(_ id: String, symbol: String, title: String, detail: String) -> Notice {
+        Notice(id: "feature:\(id)", kind: .feature(symbol: symbol), title: title, detail: detail)
+    }
 
     /// `installsOn`: when it installs by itself, if it will.
     static func update(version: String, installsOn: Date?) -> Notice {

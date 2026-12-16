@@ -1,0 +1,186 @@
+import AppKit
+import NaturalLanguage
+import SwiftUI
+import Translation
+import WebKit
+
+/// Translate Page (View › Translate Page): the page's words in your Mac's language, translated on this Mac by Apple's
+/// own translation (nothing is sent to a website or to Ufolio). The words change in place, a batch at a time from the
+/// top, so the page stays as it was laid out; Show Original puts every word back. The first time for a language, macOS
+/// asks to download it.
+@MainActor
+enum PageTranslator {
+    /// Pages translated now (until they go to another page).
+    private static var translated = Set<ObjectIdentifier>()
+    /// The translator at work in each window, kept until it's done.
+    private static var working: [ObjectIdentifier: NSView] = [:]
+
+    static func isTranslated(_ page: WKWebView) -> Bool { translated.contains(ObjectIdentifier(page)) }
+    static func forget(_ page: WKWebView) { translated.remove(ObjectIdentifier(page)) }
+
+    /// Your Mac's own language: the one pages are translated into.
+    static var target: Locale.Language { Locale.preferredLanguages.first.map { Locale.Language(identifier: $0) } ?? Locale.current.language }
+
+    static func languageName(_ language: Locale.Language) -> String {
+        language.languageCode.flatMap { Locale.current.localizedString(forLanguageCode: $0.identifier) } ?? "your language"
+    }
+
+    /// Collects the page's words (in Ufolio's own script world, so the page can't see or change the list).
+    private static let collect = #"""
+    return (function () {
+      var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, CODE: 1, PRE: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, SVG: 1, MATH: 1, KBD: 1, SAMP: 1, TEMPLATE: 1 };
+      var nodes = [], texts = [], total = 0;
+      var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
+        acceptNode: function (n) {
+          var t = n.nodeValue;
+          if (!t || t.trim().length < 2 || !/\p{L}/u.test(t)) return NodeFilter.FILTER_REJECT;
+          for (var e = n.parentElement; e; e = e.parentElement) {
+            if (SKIP[e.tagName] || e.isContentEditable || e.getAttribute('translate') === 'no' || e.classList.contains('notranslate')) return NodeFilter.FILTER_REJECT;
+          }
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      for (var n = walker.nextNode(); n && nodes.length < 3000 && total < 120000; n = walker.nextNode()) {
+        nodes.push(n); texts.push(n.nodeValue.trim()); total += n.nodeValue.length;
+      }
+      window.__ufolioTranslate = { nodes: nodes, originals: nodes.map(function (x) { return x.nodeValue; }), title: document.title };
+      return { texts: texts, lang: document.documentElement.lang || '' };
+    })();
+    """#
+
+    /// Puts translations in, keeping each text's own leading and trailing spaces.
+    private static let apply = #"""
+    var s = window.__ufolioTranslate; if (!s) return 0;
+    var done = 0;
+    for (var k in pairs) {
+      var n = s.nodes[+k]; if (!n || !n.isConnected) continue;
+      var o = s.originals[+k], lead = o.match(/^\s*/)[0], trail = o.match(/\s*$/)[0];
+      n.nodeValue = lead + pairs[k] + trail; done++;
+    }
+    if (title) document.title = title;
+    return done;
+    """#
+
+    private static let restore = #"""
+    var s = window.__ufolioTranslate; if (!s) return 0;
+    s.nodes.forEach(function (n, i) { if (n.isConnected) n.nodeValue = s.originals[i]; });
+    document.title = s.title;
+    return 1;
+    """#
+
+    /// View › Show Original Page.
+    static func showOriginal(_ page: WKWebView) {
+        page.callAsyncJavaScript(restore, arguments: [:], in: nil, in: .defaultClient) { _ in }
+        forget(page)
+    }
+
+    /// Translates `page` into your language, telling `notify` how it went.
+    static func translate(_ page: WKWebView, notify: @escaping (Notice) -> Void) {
+        guard let window = page.window, working[ObjectIdentifier(window)] == nil else { return }
+        page.callAsyncJavaScript(collect, arguments: [:], in: nil, in: .defaultClient) { result in
+            guard case .success(let value) = result, let found = value as? [String: Any],
+                  let texts = found["texts"] as? [String], !texts.isEmpty else {
+                notify(.feature("translate", symbol: "translate", title: "Nothing to translate", detail: "This page has no words Ufolio can translate."))
+                return
+            }
+            let sample = texts.prefix(400).joined(separator: " ")
+            let recogniser = NLLanguageRecognizer()
+            recogniser.processString(String(sample.prefix(6000)))
+            let declared = (found["lang"] as? String).flatMap { $0.isEmpty ? nil : Locale.Language(identifier: $0) }
+            guard let source = recogniser.dominantLanguage.map({ Locale.Language(identifier: $0.rawValue) }) ?? declared else {
+                notify(.feature("translate", symbol: "translate", title: "Couldn’t tell the page’s language", detail: "Ufolio can’t translate this page."))
+                return
+            }
+            let target = Self.target
+            if source.languageCode == target.languageCode {
+                notify(.feature("translate", symbol: "translate", title: "Already in \(languageName(target))",
+                                detail: "This page is in your language, so there’s nothing to translate."))
+                return
+            }
+            Task { @MainActor in
+                let status = await LanguageAvailability().status(from: source, to: target)
+                guard status != .unsupported else {
+                    notify(.feature("translate", symbol: "translate", title: "Can’t translate \(languageName(source))",
+                                    detail: "macOS can’t translate \(languageName(source)) into \(languageName(target)) yet."))
+                    return
+                }
+                run(texts, title: page.title, from: source, to: target, page: page, window: window, notify: notify)
+            }
+        }
+    }
+
+    private static func run(_ texts: [String], title: String?, from source: Locale.Language, to target: Locale.Language,
+                            page: WKWebView, window: NSWindow, notify: @escaping (Notice) -> Void) {
+        let key = ObjectIdentifier(window)
+        weak var weakPage = page
+        let host = NSHostingView(rootView: TranslatorHost(configuration: .init(source: source, target: target), texts: texts, title: title,
+            batch: { pairs, title in
+                guard let page = weakPage else { return }
+                page.callAsyncJavaScript(apply, arguments: ["pairs": pairs, "title": title ?? ""], in: nil, in: .defaultClient) { _ in }
+                translated.insert(ObjectIdentifier(page))
+            },
+            finished: { error in
+                working[key]?.removeFromSuperview()
+                working[key] = nil
+                if let error {
+                    notify(.feature("translate", symbol: "translate", title: "Translation stopped",
+                                    detail: (error as? LocalizedError)?.errorDescription ?? "macOS couldn’t translate this page."))
+                } else {
+                    notify(.feature("translate", symbol: "translate", title: "Translated into \(languageName(target))",
+                                    detail: "From \(languageName(source)), on this Mac. View › Show Original Page puts it back."))
+                }
+            }))
+        // On screen but out of sight: the translation needs a place in the window (it asks there to download a language).
+        host.frame = NSRect(x: 0, y: 0, width: 1, height: 1)
+        host.alphaValue = 0.01
+        window.contentView?.addSubview(host)
+        working[key] = host
+    }
+}
+
+/// Holds Apple's translation session while a page is translated, top first, in batches.
+private struct TranslatorHost: View {
+    let configuration: TranslationSession.Configuration
+    let texts: [String]
+    let title: String?
+    let batch: @MainActor ([String: String], String?) -> Void
+    let finished: @MainActor ((any Error)?) -> Void
+
+    var body: some View {
+        Color.clear.translationTask(configuration) { session in
+            do {
+                try await session.prepareTranslation()
+                var titleDone = false
+                for start in stride(from: 0, to: texts.count, by: 60) {
+                    let slice = texts[start..<min(start + 60, texts.count)]
+                    var requests = slice.enumerated().map { i, text in
+                        TranslationSession.Request(sourceText: text, clientIdentifier: String(start + i))
+                    }
+                    if !titleDone, let title, !title.isEmpty { requests.append(.init(sourceText: title, clientIdentifier: "title")) }
+                    let responses = try await session.translations(from: requests)
+                    var pairs: [String: String] = [:]
+                    var newTitle: String?
+                    for r in responses {
+                        guard let id = r.clientIdentifier else { continue }
+                        if id == "title" { newTitle = r.targetText } else { pairs[id] = r.targetText }
+                    }
+                    titleDone = true
+                    let sendPairs = pairs, sendTitle = newTitle
+                    await MainActor.run { batch(sendPairs, sendTitle) }
+                }
+                await MainActor.run { finished(nil) }
+            } catch {
+                await MainActor.run { finished(error) }
+            }
+        }
+    }
+}
+
+extension BrowserWindowController {
+    /// View › Translate Page, or Show Original Page once it's translated.
+    @objc func translatePage(_ sender: Any?) {
+        guard let page = selectedWebView, page.url?.scheme?.hasPrefix("http") == true else { return }
+        if PageTranslator.isTranslated(page) { PageTranslator.showOriginal(page); return }
+        PageTranslator.translate(page) { [weak self] notice in self?.notices.show(notice) }
+    }
+}
