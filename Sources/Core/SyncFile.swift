@@ -76,6 +76,12 @@ struct SyncFile: Codable {
         var folder: String?
         var modified: Date
         var deleted: Bool?
+
+        /// Every field, for breaking a tie: by title alone, two Macs with the same title in different folders
+        /// (or one deleted) each kept their own, and never agreed.
+        var tieBreak: String {
+            [title, url.absoluteString, folder ?? "", deleted == true ? "1" : "0"].joined(separator: "\u{0}")
+        }
     }
 
     struct HistoryRecord: Codable, Equatable {
@@ -277,7 +283,7 @@ enum SyncEngine {
                 for (key, theirs) in theirs where isWeb(theirs.url) {
                     var r = theirs
                     r.modified = fix(r.modified)
-                    if records[key].map({ SyncFile.newer(r.modified, r.title, than: $0.modified, $0.title) }) ?? true { records[key] = r }
+                    if records[key].map({ SyncFile.newer(r.modified, r.tieBreak, than: $0.modified, $0.tieBreak) }) ?? true { records[key] = r }
                 }
                 mine.bookmarks = records
                 if let order = file.bookmarkOrder, let when = file.bookmarkOrderModified.map(fix),
@@ -287,7 +293,10 @@ enum SyncEngine {
                 }
             }
             if kinds.contains(.history) {
-                if let cleared = file.historyCleared.map(fix), cleared > (mine.historyCleared ?? .distantPast) { mine.historyCleared = cleared }
+                // Not one from more than a few minutes ahead of this Mac's clock: a Mac whose clock ran fast wiped the
+                // history visited since, on every Mac, round after round until its time came.
+                if let cleared = file.historyCleared.map(fix), cleared <= now.addingTimeInterval(5 * 60),
+                   cleared > (mine.historyCleared ?? .distantPast) { mine.historyCleared = cleared }
                 if let theirs = file.history {
                     var records = mine.history ?? [:]
                     for (id, theirs) in theirs where isWeb(theirs.url) {

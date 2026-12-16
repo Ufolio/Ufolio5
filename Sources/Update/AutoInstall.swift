@@ -68,7 +68,16 @@ final class AutoInstall {
         guard !installing else { return }
         installing = true
         NoticeBoard.shared.installingIn = 10
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { Updater.shared.restartToUpdate() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            // A download started during the countdown: restarting stopped it. Put off, looked at again in a minute.
+            if DownloadCenter.shared.items.contains(where: { $0.state == .running }) {
+                self?.installing = false
+                NoticeBoard.shared.installingIn = nil
+                self?.review()
+                return
+            }
+            Updater.shared.restartToUpdate()
+        }
         // Still open well after that: the quit was cancelled, or the update had gone from the
         // temporary folder and is being fetched again. Let go, so it can install once it's ready
         // again (the state changing looks again; looking now would restart again and again).

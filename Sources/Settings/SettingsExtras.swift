@@ -47,7 +47,10 @@ struct DownloadsSettingsSection: View {
             Picker("Save downloads to", selection: selection) {
                 FolderLabel(title: "Downloads", path: DownloadsFolder.systemDownloads.path).tag("")
                 if case .folder(let path) = location {
-                    FolderLabel(title: FileManager.default.displayName(atPath: path), path: path).tag(path)
+                    // Said when it's gone (an ejected disk): downloads quietly went to Downloads while this
+                    // still named the folder.
+                    FolderLabel(title: FileManager.default.displayName(atPath: path)
+                                    + (DownloadsFolder.isFolder(path) ? "" : " (unavailable — using Downloads)"), path: path).tag(path)
                 }
                 Label("Ask each time", systemImage: "questionmark.folder").tag("ask")
                 Divider()

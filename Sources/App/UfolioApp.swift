@@ -88,7 +88,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .utility).async { _ = PrivacyLog.shared }
         ForgetOnClose.start()   // sites left open at the last quit are cleared first
         BusyPageWatch.start()
-        finishShredFromLastQuit()
+        // The windows wait for it too: opened first, their pages loaded with the cookies it was clearing.
+        var shredding = true, whenShredded: (() -> Void)?
+        finishShredFromLastQuit { shredding = false; whenShredded?(); whenShredded = nil }
         UfolioSync.shared.start()
         Updater.shared.start()
         UpdateGate.shared.start()
@@ -101,10 +103,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Launch counts as finished only then: until the windows are back, the session isn't saved (switching to
         // another app meanwhile would save an empty one over yours) and links opened meanwhile wait their turn.
         ContentBlocker.shared.whenReady { [self] in
-            launched = true
-            let restored = restoreLastSession()
-            if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
-            SetupGuide.showIfNeeded()   // over the first window, the first time Ufolio opens
+            let open = { [self] in
+                launched = true
+                let restored = restoreLastSession()
+                if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
+                SetupGuide.showIfNeeded()   // over the first window, the first time Ufolio opens
+            }
+            if shredding { whenShredded = open } else { open() }
         }
         keepSessionSaved()
         CacheWarmer.warmAtLaunch()   // Head Start: Favourites and most-visited sites into the cache
@@ -403,9 +408,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// At launch, before any window opens: what Shred on Quit didn't get to (as at quit, the
     /// sites you keep stay).
-    private func finishShredFromLastQuit() {
-        guard UserDefaults.standard.bool(forKey: Self.shredPendingKey) else { return }
-        Self.shredAllButKept { UserDefaults.standard.removeObject(forKey: Self.shredPendingKey) }
+    /// `done` runs once it has finished (at once if there's nothing to do; after ten seconds at most, so
+    /// the windows always open).
+    private func finishShredFromLastQuit(then done: @escaping () -> Void) {
+        guard UserDefaults.standard.bool(forKey: Self.shredPendingKey) else { done(); return }
+        var finished = false
+        let finish = { if !finished { finished = true; done() } }
+        Self.shredAllButKept { UserDefaults.standard.removeObject(forKey: Self.shredPendingKey); finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { finish() }
     }
 
     /// Short of memory: every window keeps only its last few tabs awake.
@@ -416,7 +426,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let critical = source.data.contains(.critical)
                 self?.windows.forEach { $0.memoryPressure(critical: critical) }
                 // Critical: WebKit's in-memory cache of images and files goes too (pages reload them from disk).
-                if critical { WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) {} }
+                // Every open window's store, not only Personal's: other profiles' and private windows' caches stayed put.
+                if critical {
+                    var stores: [WKWebsiteDataStore] = [.default()]
+                    for window in self?.allWindows ?? [] where !stores.contains(where: { $0 === window.websiteData }) { stores.append(window.websiteData) }
+                    for store in stores { store.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) {} }
+                }
             }
         }
         source.resume()

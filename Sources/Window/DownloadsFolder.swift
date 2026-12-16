@@ -104,7 +104,8 @@ enum DownloadAutoRemover {
         quitWatch = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 guard DownloadAutoRemove.current() == .quit else { return }
-                DownloadCenter.shared.items.filter { $0.state != .running }.forEach(DownloadCenter.shared.remove)
+                // Finished ones only: removing a stopped or failed one binned the part-file it could resume from.
+                DownloadCenter.shared.items.filter { $0.state == .done }.forEach(DownloadCenter.shared.remove)
             }
         }
     }
@@ -117,8 +118,10 @@ enum DownloadAutoRemover {
         for item in center.items where item.state != .running && endedAt[item.id] == nil { endedAt[item.id] = now }
         for item in center.items where item.state == .running { endedAt[item.id] = nil }   // resumed
         let policy = DownloadAutoRemove.current()
+        // Finished ones only, as Settings says: a stopped or failed one left the list with its part-file
+        // binned, and couldn't be resumed.
         let due = center.items.filter { item in
-            item.state != .running && endedAt[item.id].map { policy.isDue(endedAt: $0, now: now) } == true
+            item.state == .done && endedAt[item.id].map { policy.isDue(endedAt: $0, now: now) } == true
         }
         // remove() only cancels a download that's running, so these just leave the list.
         due.forEach(center.remove)

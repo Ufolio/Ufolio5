@@ -52,9 +52,18 @@ final class UfolioSync: ObservableObject {
         set { UserDefaults.standard.set(String(newValue.prefix(60)), forKey: Key.name); localChanged = true; syncSoon(after: 1) }
     }
     private var deviceID: String {
-        if let id = UserDefaults.standard.string(forKey: Key.device) { return id }
+        // Tied to this Mac's hardware: copied to a new Mac by Migration Assistant, the ID came too, and the
+        // two Macs wrote the same file over each other. A copy gets an ID of its own; the pairing stays.
+        var bytes = [UInt8](repeating: 0, count: 16), wait = timespec(tv_sec: 1, tv_nsec: 0)
+        let hardware = gethostuuid(&bytes, &wait) == 0 ? bytes.map { String(format: "%02x", $0) }.joined() : nil
+        let macKey = Key.device + ".mac", seen = UserDefaults.standard.string(forKey: macKey)
+        if let id = UserDefaults.standard.string(forKey: Key.device), hardware == nil || seen == nil || seen == hardware {
+            if seen == nil, let hardware { UserDefaults.standard.set(hardware, forKey: macKey) }   // set before this check came
+            return id
+        }
         let id = UUID().uuidString
         UserDefaults.standard.set(id, forKey: Key.device)
+        UserDefaults.standard.set(hardware, forKey: macKey)
         return id
     }
     private static let computerName: String = {
@@ -385,12 +394,15 @@ final class UfolioSync: ObservableObject {
                 mine.bookmarkOrderModified = merged.ownMarks.bookmarkOrderModified
                 here.bookmarks = nil
             }
-            mine = await Task.detached(priority: .utility) { [mine] in
+            // Kept only if this round still counts: set before the check, a round in flight put back the
+            // records "Turn Off and Remove This Mac" had just cleared.
+            let collected = await Task.detached(priority: .utility) { [mine] in
                 var file = mine
                 Self.collect(here, into: &file, joining: false)
                 return file
             }.value
             guard round == generation, isOn else { return }
+            mine = collected
             try await writeMine(to: folder, key: key)
             HistoryStore.shared.forgetSent(removals: taken.removals, restorations: taken.restorations)
             guard round == generation, isOn else { return }
