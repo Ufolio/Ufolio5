@@ -36,49 +36,25 @@ enum SiteForgottenNotice {
     }
 }
 
-/// The forgotten-site notice's picture: cookie crumbs drawn up the saucer's beam and swallowed,
-/// twice over, then the beam dims and it rests. It only runs while the notice is on screen (the
-/// view goes with the card), and stops itself after that, so nothing ticks on. With Reduce Motion,
-/// a still: the saucer, its beam and a few crumbs on their way up.
+/// The forgotten-site notice's picture, still: the saucer, its beam and a few cookie crumbs on
+/// their way up. (The crumbs' trip up the beam is kept in drawCrumbs, should it ever move again.)
 struct CrumbVacuum: View {
     let side: CGFloat
-    @State private var start = Date()
-    @State private var resting = false
-
-    /// One trip up the beam for every crumb; it plays twice.
-    private static let cycle: TimeInterval = 1.7
-    /// A beat for the card to slide in before the first crumb lifts.
-    private static let lead: TimeInterval = 0.35
-    private static let loops = 2.0
-    /// The beam's dimming once the crumbs are gone.
-    private static let dim: TimeInterval = 0.5
-    private static var playTime: TimeInterval { lead + cycle * loops + dim }
-
     var body: some View {
-        let still = Motion.reduced
-        TimelineView(.animation(paused: still || resting)) { context in
-            let elapsed = still ? 0 : context.date.timeIntervalSince(start)
-            let size = CGSize(width: side * 0.84, height: side * 0.84 * DownloadSaucerArt.canvas.height / DownloadSaucerArt.canvas.width)
+        // Still (Ufolio's art doesn't move): the saucer, its beam and a few crumbs on their way up, drawn once and kept.
+        let size = CGSize(width: side * 0.84, height: side * 0.84 * DownloadSaucerArt.canvas.height / DownloadSaucerArt.canvas.width)
+        StillArt("siteForgotten.crumbs") {
             ZStack {
                 DownloadSaucerArt(parts: .beam)
-                    .opacity(still ? 1 : Self.beam(elapsed))
                 Canvas { ctx, size in
                     ctx.scaleBy(x: size.width / DownloadSaucerArt.canvas.width, y: size.height / DownloadSaucerArt.canvas.height)
-                    Self.drawCrumbs(ctx, elapsed: elapsed, still: still)
+                    Self.drawCrumbs(ctx, elapsed: 0, still: true)
                 }
                 DownloadSaucerArt(parts: .saucer)
             }
-            .frame(width: size.width, height: size.height)
-            .offset(y: side * 0.04)
         }
-        .onAppear { start = Date() }
-        // The play's end: the timeline stops for good. A task, so it goes with the card if that
-        // leaves first.
-        .task {
-            guard !Motion.reduced else { return }
-            try? await Task.sleep(for: .seconds(Self.playTime))
-            resting = true
-        }
+        .frame(width: size.width, height: size.height)
+        .offset(y: side * 0.04)
     }
 
     /// The beam full on while it hoovers, easing down to a soft glow at rest.

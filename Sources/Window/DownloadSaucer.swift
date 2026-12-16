@@ -86,16 +86,13 @@ struct DownloadSaucerArt: View {
 struct BeamingHeader: View {
     @ObservedObject var center = DownloadCenter.shared
     let name: String
-    @State private var bob = false
 
     var body: some View {
         VStack(spacing: 8) {
             DownloadSaucerArt(progress: CGFloat(center.progress ?? 0))
                 .frame(width: 80, height: 68)
-                .offset(y: bob ? -2 : 1)
-                .animation(Motion.reduced ? nil : .easeInOut(duration: 1.6).repeatForever(autoreverses: true), value: bob)
+                // Still (Ufolio's art doesn't move): only the file comes down, as it downloads.
                 .animation(Motion.smooth, value: center.progress)
-                .onAppear { bob = true }
             Text("Beaming down \(name)")
                 .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1).truncationMode(.middle)
