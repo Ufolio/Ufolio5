@@ -37,6 +37,10 @@ Read through everything that changed, plus anything it touches, looking for:
 1. Put the new version in `VERSION` and note the changes in `CHANGELOG.md`.
 2. Commit, then `git tag vX.Y.Z && git push origin main vX.Y.Z`.
 3. GitHub Actions builds and publishes the DMG and update zip; installed copies update themselves.
+   If the Release run sits "queued" and is dropped (no Mac runner picked it up), cancel it and release
+   from this Mac instead: `bash scripts/release-local.sh` on a clean checkout of the tag. It runs the
+   same steps (build, sign with `~/.hush-update-signing-key`, check the signature, publish); try
+   `--dry-run` first. See the comment at the top of the script.
 4. Update the website (github.com/Ufolio/ufoliowebsite2): version numbers, the
    "New in" line and anything that changed.
 
