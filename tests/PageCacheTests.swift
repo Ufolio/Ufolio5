@@ -2,19 +2,25 @@ import Foundation
 import WebKit
 
 func registerPageCacheTests() {
-    test("Page cache: cleared on quit only once it's over 300 MB") {
+    test("Page cache: cleared on quit only once it's over 1 GB") {
         expect(!PageCache.needsClearing(bytes: 0), "empty: kept")
-        expect(!PageCache.needsClearing(bytes: 300_000_000), "exactly 300 MB: kept")
-        expect(PageCache.needsClearing(bytes: 300_000_001), "just over: cleared")
+        expect(!PageCache.needsClearing(bytes: 300_000_001), "300 MB (the old limit): kept")
+        expect(!PageCache.needsClearing(bytes: 1_000_000_000), "exactly 1 GB: kept")
+        expect(PageCache.needsClearing(bytes: 1_000_000_001), "just over: cleared")
     }
 
     test("Page cache: clearing it never touches sign-ins, passwords or AutoFill") {
-        expect(PageCache.types == [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache],
-               "only the three caches")
-        for kept in [WKWebsiteDataTypeCookies, WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeIndexedDBDatabases,
+        expect(PageCache.types == [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
+               "only the network cache")
+        for kept in [WKWebsiteDataTypeFetchCache, WKWebsiteDataTypeCookies, WKWebsiteDataTypeLocalStorage, WKWebsiteDataTypeIndexedDBDatabases,
                      WKWebsiteDataTypeSessionStorage, WKWebsiteDataTypeServiceWorkerRegistrations] {
             expect(!PageCache.types.contains(kept), "\(kept) kept")
         }
+    }
+
+    test("Page cache: only the network cache's folder is measured (web apps' CacheStorage is kept, so not counted)") {
+        expect(PageCache.folders.count == 1, "one folder")
+        expect(PageCache.folders.allSatisfy { $0.path.contains("/Caches/") && $0.path.hasSuffix("/WebKit") }, "the network cache")
     }
 
     test("Page cache: its size adds up every file in its folders, missing folders count as nothing") {

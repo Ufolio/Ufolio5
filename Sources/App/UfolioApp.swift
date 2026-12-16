@@ -350,7 +350,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let finish: @MainActor @Sendable () -> Void = { if !once.sent { once.sent = true; NSApp.reply(toApplicationShouldTerminate: true) } }
         // Never held up for long: quitting goes ahead after 4 seconds whatever is left.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: finish)
-        // The page cache only once it's over 300 MB, and only the cache (never sign-ins, cookies,
+        // The page cache only once it's over 1 GB, and only the cache (never sign-ins, cookies,
         // passwords or AutoFill), from every profile. Measured off the main thread.
         let clearCacheThenFinish = {
             guard clearCache else { finish(); return }

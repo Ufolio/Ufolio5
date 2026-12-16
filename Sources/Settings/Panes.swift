@@ -538,8 +538,8 @@ struct PerformancePane: View {
                     .disabled(!headStart || gliding)
             }
             Section {
-                SettingToggle(title: "Clear page cache when it’s over 300 MB",
-                              detail: "Sites open faster with their saved copies kept. When those pass 300 MB, they’re cleared as Ufolio quits. Sign-ins, cookies, passwords and AutoFill are never touched.",
+                SettingToggle(title: "Clear page cache when it’s over 1 GB",
+                              detail: "Sites open faster with their saved copies kept. When those pass 1 GB, they’re cleared as Ufolio quits. Web apps’ offline copies, sign-ins, cookies, passwords and AutoFill are never touched.",
                               symbol: "internaldrive.fill", color: .blue, isOn: $clearCache)
             } header: { Text("Disk") }
         }
