@@ -9,9 +9,11 @@ final class AddressField: NSTextField {
     /// Whether you've clicked in since the field took focus or its page changed: the first
     /// click selects everything, so the address (or what's there) goes with one keystroke.
     private var clickedIn = false
-    private(set) var isEditing = false { didSet { if isEditing != oldValue { onEditingChange(isEditing) } } }
+    private(set) var isEditing = false { didSet { if isEditing != oldValue { onEditingChange(isEditing); onFocusChange(isEditing) } } }
     /// Typing starts or ends.
     var onEditingChange: (Bool) -> Void = { _ in }
+    /// The same, for the window (the Favourites under the field): kept apart, as the toolbar sets onEditingChange.
+    var onFocusChange: (Bool) -> Void = { _ in }
 
     /// In the toolbar's glass, which shows no focus outline at all. The system's box round the
     /// text was still drawn inside it at times (an empty field on the start page), whatever

@@ -1,0 +1,109 @@
+import AppKit
+import SwiftUI
+
+/// Your Favourites under the address field as you click in, as Safari shows them: the same tiles as the start page's,
+/// on Liquid Glass (frosted glass before macOS 26). Pick one to go there (⌘-click: a new tab). It goes once you type,
+/// press Escape or leave the field, and isn't shown over the start page, which has them already.
+@MainActor
+final class FavouritesDropdown {
+    private let panel: NSPanel
+    private let model: StartPageModel
+    private weak var field: AddressField?
+    private(set) var isShown = false
+    private var closing = 0
+
+    init(field: AddressField, space: ProfileSpace, open: @escaping (URL, _ newTab: Bool) -> Void) {
+        self.field = field
+        model = StartPageModel(space: space)
+        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false   // the glass draws its own
+        panel.isReleasedWhenClosed = false
+        let host = FirstClickHostingView(rootView: FavouritesDropdownView(model: model))
+        host.sizingOptions = []
+        panel.contentView = host
+        model.onOpen = { [weak self] url, newTab in
+            self?.hide()
+            open(url, newTab)
+        }
+    }
+
+    /// Under the field, about as wide as the window's middle (Safari's is), and as tall as the tiles need.
+    func show() {
+        guard let field, let window = field.window, window.isKeyWindow else { return }
+        model.reload()
+        guard !model.favourites.isEmpty, let host = panel.contentView as? FirstClickHostingView<FavouritesDropdownView> else { return }
+        let fieldRect = window.convertToScreen(field.convert(field.bounds, to: nil))
+        let screen = window.screen?.visibleFrame ?? window.frame
+        let width = min(screen.width - 32, max(fieldRect.width + 40, FavouritesDropdownView.width(for: model.favourites.count)))
+        host.rootView = FavouritesDropdownView(model: model)
+        let height = min(screen.height * 0.7, ceil(host.fittingSize.height))
+        var x = fieldRect.midX - width / 2
+        x = min(max(x, screen.minX + 16), screen.maxX - 16 - width)
+        let frame = NSRect(x: x, y: fieldRect.minY - height - 8, width: width, height: height)
+        if panel.frame != frame { panel.setFrame(frame, display: false) }
+        if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+        let appearing = !isShown
+        isShown = true
+        closing += 1
+        panel.orderFront(nil)
+        if appearing { Motion.popIn(panel) } else { panel.alphaValue = 1 }
+    }
+
+    func hide() {
+        guard isShown else { return }
+        isShown = false
+        closing += 1
+        let this = closing
+        Motion.fadeOut(panel) { [weak self] in
+            guard let self, self.closing == this else { return }
+            self.panel.parent?.removeChildWindow(self.panel)
+            self.panel.orderOut(nil)
+        }
+    }
+}
+
+/// Buttons in a panel that never becomes key: the first click presses them (rather than only waking the panel).
+private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+struct FavouritesDropdownView: View {
+    @ObservedObject var model: StartPageModel
+    static let tile: CGFloat = 92, gap: CGFloat = 14, padding: CGFloat = 34, across = 8, rows = 3
+
+    static func width(for count: Int) -> CGFloat {
+        let n = CGFloat(min(across, max(1, count)))
+        return n * tile + (n - 1) * gap + padding * 2
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let across = min(Self.across, max(1, model.favourites.count))
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Favourites").font(.title2.bold())
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.gap, alignment: .top), count: across),
+                      alignment: .leading, spacing: 16) {
+                ForEach(model.favourites.prefix(Self.across * Self.rows)) { site in SiteTile(site: site, model: model) }
+            }
+        }
+        .padding(Self.padding)
+        .frame(maxWidth: .infinity)
+        .modifier(DropdownGlass(shape: shape))
+    }
+}
+
+/// Liquid Glass on macOS 26, as the owner asked for this panel; frosted glass before it.
+private struct DropdownGlass: ViewModifier {
+    let shape: RoundedRectangle
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content
+                .background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
+        }
+    }
+}

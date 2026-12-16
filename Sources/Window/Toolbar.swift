@@ -392,16 +392,42 @@ extension BrowserWindowController {
 }
 
 extension BrowserWindowController: NSTextFieldDelegate {
-    func controlTextDidChange(_ obj: Notification) { suggestions.update(addressField.stringValue) }
-    func controlTextDidEndEditing(_ obj: Notification) { suggestions.hide() }
+    func controlTextDidChange(_ obj: Notification) {
+        suggestions.update(addressField.stringValue)
+        // Typing takes the Favourites' place; emptying the field brings them back, as in Safari.
+        if addressField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { showFavouritesDropdown() } else { favouritesDropdown.hide() }
+    }
+    func controlTextDidEndEditing(_ obj: Notification) { suggestions.hide(); favouritesDropdown.hide() }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if suggestions.handle(commandSelector) { return true }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)), favouritesDropdown.isShown {
+            favouritesDropdown.hide()
+            return true
+        }
         // Escape with no list open puts the page's address back, selected, as Safari does.
         guard commandSelector == #selector(NSResponder.cancelOperation(_:)),
               textView.string != addressField.fullAddress else { return false }
         textView.string = addressField.fullAddress
         textView.selectAll(nil)
         return true
+    }
+}
+
+extension BrowserWindowController {
+    /// Clicking in (or ⌘L) shows your Favourites under the field; leaving it puts them away.
+    func addressFocusChanged(_ editing: Bool) {
+        guard editing else { favouritesDropdown.hide(); return }
+        // After the click that focused it has selected the address, so the panel opens on a settled field.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.addressField.isEditing else { return }
+            self.showFavouritesDropdown()
+        }
+    }
+
+    /// Not over the start page, which shows them already.
+    func showFavouritesDropdown() {
+        guard !startPageShown else { favouritesDropdown.hide(); return }
+        favouritesDropdown.show()
     }
 }
 

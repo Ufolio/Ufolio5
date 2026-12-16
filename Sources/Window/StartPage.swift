@@ -313,7 +313,7 @@ private struct ClosedTabPill: View {
 }
 
 /// A favourite: an app-icon-style tile with its name underneath (a letter tile when it has no icon).
-private struct SiteTile: View {
+struct SiteTile: View {
     let site: StartPageModel.Site
     @ObservedObject var model: StartPageModel
     @State private var hovering = false

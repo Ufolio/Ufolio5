@@ -66,6 +66,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// A site switch was changed in the Force Field pop-up: the page reloads once it closes.
     var shieldSiteChanged = false
     private var startPage: (model: StartPageModel, view: NSView)?
+    /// The start page is what the selected tab shows.
+    var startPageShown: Bool { startPage?.model.isShown == true }
     /// A private window's start page (it shows nothing of your history or Favourites).
     private lazy var privateStartPage: NSView = NSHostingView(rootView: PrivateStartPage())
     /// Split View's other side, when its tab is a new one too: a start page of its own (one view
@@ -140,6 +142,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     let addressField = AddressField()
     lazy var suggestions = SuggestionsController(field: addressField)
+    /// Your Favourites under the address field as you click in, as Safari's.
+    lazy var favouritesDropdown = FavouritesDropdown(field: addressField, space: space) { [weak self] url, newTab in
+        guard let self else { return }
+        if newTab { self.openTab(url, select: true) } else { self.go(to: url.absoluteString) }
+    }
     let headStart = HeadStart()
     /// The tab whose video floated into Picture in Picture when you left it.
     private var floatingTab: TabID?
@@ -336,6 +343,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         sleepTimer?.tolerance = 10
         ExtensionEvents.windowOpened(self)
+        addressField.onFocusChange = { [weak self] editing in self?.addressFocusChanged(editing) }
         if !isPrivate { PageBench.startIfAsked(in: self) }   // testing only
     }
 
