@@ -6,6 +6,16 @@ import WebKit
 /// can make, as it's the one that answers Undo and Esc: ⌘Z reopens the last closed tab when
 /// there's nothing to undo, and Esc can leave full screen alone.
 final class BrowserWindow: NSWindow {
+    /// When you last clicked or typed in this window: a frame inside a page may only start a download soon after.
+    private(set) var lastInput = Date.distantPast
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown: lastInput = Date()
+        default: break
+        }
+        super.sendEvent(event)
+    }
+
     private static let undoSelector = Selector(("undo:"))
     private var browser: BrowserWindowController? { windowController as? BrowserWindowController }
 

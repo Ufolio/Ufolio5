@@ -68,6 +68,39 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var startPage: (model: StartPageModel, view: NSView)?
     /// The start page is what the selected tab shows.
     var startPageShown: Bool { startPage?.model.isShown == true }
+    /// The address each page is really showing (set as it commits), and an address you asked for that's still loading.
+    /// The address field shows a loading address only when you asked for it or it's on the same site: a page could
+    /// send itself to "https://bank.com:81/" (a port that never answers), and while that hung the field read bank.com
+    /// with a padlock over the page still on screen.
+    private var committedURLs: [ObjectIdentifier: URL] = [:]
+    private var askedURLs: [ObjectIdentifier: URL] = [:]
+    private var provisional = Set<ObjectIdentifier>()
+
+    /// A load you started (typed, picked or opened): its address shows at once.
+    func userLoad(_ webView: WKWebView, _ url: URL) {
+        askedURLs[ObjectIdentifier(webView)] = url
+        webView.load(URLRequest(url: url))
+    }
+
+    /// A page going away: nothing about its addresses is kept (a later view could be given the same identity).
+    private func forgetAddresses(_ webView: WKWebView) {
+        let key = ObjectIdentifier(webView)
+        committedURLs[key] = nil; askedURLs[key] = nil; provisional.remove(key)
+    }
+
+    /// The address to show for a page: see `committedURLs`.
+    func shownURL(_ webView: WKWebView?) -> URL? {
+        guard let webView, let pending = webView.url else { return nil }
+        let key = ObjectIdentifier(webView)
+        // No load under way: a change of address is the page's own (pushState, #), on the page you see.
+        guard provisional.contains(key) else { committedURLs[key] = pending; return pending }
+        guard let committed = committedURLs[key] else { return askedURLs[key] == pending ? pending : nil }
+        if pending == committed || askedURLs[key] == pending { return pending }
+        if let a = pending.host?.lowercased(), let b = committed.host?.lowercased(),
+           Domains.site(a) == Domains.site(b), pending.scheme == committed.scheme, pending.port == committed.port { return pending }
+        return committed
+    }
+
     /// Each tab's Reader, while it's open (see Reader.swift).
     var readers: [TabID: ReaderView] = [:]
     /// A private window's start page (it shows nothing of your history or Favourites).
@@ -381,7 +414,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             // otherwise be asked of the new page (forgetWebView also starts it with Force Field up).
             forgetWebView(id)
             let fresh = makeWebView(for: id, configuration: nil)
-            if let history { fresh.interactionState = history } else if let url { fresh.load(URLRequest(url: url)) }
+            if let history { fresh.interactionState = history } else if let url { userLoad(fresh, url) }
             showPages()
             if hadKeyboard { window?.makeFirstResponder(fresh) }   // typing carries on in the page
         }
@@ -399,6 +432,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let webView = container.webView(for: id) {
             PageError.forget(webView); DialogGuard.forget(webView); DownloadGate.forget(webView); WebsiteColorPainter.forget(webView)
             PageTranslator.forget(webView)
+            forgetAddresses(webView)
         }
         readers[id] = nil
         container.remove(id)
@@ -421,7 +455,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         let webView = makeWebView(for: id, configuration: configuration)
         ExtensionEvents.tabOpened(id, in: self)
-        if let url { webView.load(URLRequest(url: url)) }
+        if let url { userLoad(webView, url) }
         if select { self.select(id) } else { reloadTabBar() }
         if url == nil && select { focusAddressField() }
         return id
@@ -474,7 +508,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if let history = sleptHistory.removeValue(forKey: id) {
                 webView.interactionState = history
             } else {
-                webView.load(URLRequest(url: url))
+                userLoad(webView, url)
             }
         }
         tabs.update(id) { $0.isSuspended = false }
@@ -584,7 +618,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if titleChanged, !isPrivate, !PageError.isShowing(webView), let url = webView.url, let title = webView.title { space.history.updateTitle(url, title: title) }
         let before = tabs.tabs.first { $0.id == id }
         tabs.update(id) {
-            if let url = webView.url { $0.url = url }
+            if let url = self.shownURL(webView) { $0.url = url }
             $0.title = webView.title ?? ""
         }
         let after = tabs.tabs.first { $0.id == id }
@@ -755,7 +789,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func refreshChrome() {
         let webView = selectedWebView
-        addressField.fullAddress = webView?.url.map(displayAddress) ?? ""
+        addressField.fullAddress = shownURL(webView).map(displayAddress) ?? ""
         backForward?.subitems.first?.isEnabled = webView?.canGoBack ?? false
         backForward?.subitems.last?.isEnabled = webView?.canGoForward ?? false
         // Set only when it changes: each set has AppKit redo the title bar and tell everyone.
@@ -790,16 +824,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func updateReloadButton() {
         let webView = selectedWebView
         let loading = webView?.isLoading ?? false
+        let shown = shownURL(webView)
+        // The padlock speaks for the page on screen: "loading" only counts for an address that's the one shown.
+        let loadingShown = loading && shown != nil && shown == webView?.url
         reloadButton.setSymbol(loading ? "xmark" : "arrow.clockwise", label: loading ? "Stop Loading" : "Reload Page")
         reloadButton.isHidden = webView?.url == nil || addressField.isEditing
         let symbol: String, help: String?
-        if addressField.isEditing || webView?.url == nil || webView?.url?.scheme == "about" {
+        if addressField.isEditing || shown == nil || shown?.scheme == "about" {
             (symbol, help) = ("magnifyingglass", nil)
         } else if let webView, PageError.isShowing(webView) {
             (symbol, help) = ("exclamationmark.triangle", "This page couldn’t be opened")   // nothing secure about it
-        } else if webView?.url?.scheme != "https" {
+        } else if shown?.scheme != "https" {
             (symbol, help) = ("globe", nil)
-        } else if loading || webView?.hasOnlySecureContent == true {
+        } else if loadingShown || (shown == webView?.url && webView?.hasOnlySecureContent == true) {
             (symbol, help) = ("lock.fill", "Secure connection")
         } else {
             (symbol, help) = ("lock.open", "Parts of this page aren’t sent securely")
@@ -1159,7 +1196,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             window?.makeFirstResponder(ready)
             if finished { announceHeadStart(url) }
         } else if let webView = selectedWebView {
-            webView.load(URLRequest(url: url))
+            userLoad(webView, url)
             window?.makeFirstResponder(webView)
         } else {
             openTab(url, select: true)
@@ -1180,6 +1217,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let old = container.webView(for: id) {
             lastCleaned[ObjectIdentifier(old)] = nil; upgrading[ObjectIdentifier(old)] = nil
             historyMoves.remove(ObjectIdentifier(old))
+            forgetAddresses(old)
             PageError.forget(old); DialogGuard.forget(old); DownloadGate.forget(old); WebsiteColorPainter.forget(old)
         }
         // Nothing of the old page's carries over: its camera question, Force Field lowered for its visit, its count.
@@ -1572,12 +1610,19 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // link's site as the link was followed).
         if download, response.isForMainFrame { restoreShields(webView) }
         guard download else { return decisionHandler(.allow) }
+        // A frame inside the page (an ad, say) downloading by itself, with no click or key from you just before: refused.
+        // Hidden frames were a way to drop files into Downloads unasked.
+        if !response.isForMainFrame, Date().timeIntervalSince((window as? BrowserWindow)?.lastInput ?? .distantPast) > 5 {
+            return decisionHandler(.cancel)
+        }
         mayDownload(from: webView) { decisionHandler($0 ? .download : .cancel) }
     }
 
     /// A link followed that never became a page (it failed, or was stopped): the page still
     /// showing gets its own site's Force Field rules back.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        provisional.remove(ObjectIdentifier(webView))
+        askedURLs[ObjectIdentifier(webView)] = nil
         restoreShields(webView)
         let wasHistoryMove = historyMoves.remove(ObjectIdentifier(webView)) != nil
         if fallBackToHTTP(webView, after: error) { return }
@@ -1657,6 +1702,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let mainFrame = action.targetFrame?.isMainFrame ?? true
         if mainFrame {
+            if action.navigationType == .backForward || action.navigationType == .reload, let url = action.request.url {
+                askedURLs[ObjectIdentifier(webView)] = url
+            }
             if action.navigationType == .backForward { historyMoves.insert(ObjectIdentifier(webView)) }
             else { historyMoves.remove(ObjectIdentifier(webView)) }
         }
@@ -1778,6 +1826,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// here is still the last page's).
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         upgrading[ObjectIdentifier(webView)] = nil   // the secure page opened
+        provisional.remove(ObjectIdentifier(webView))
+        committedURLs[ObjectIdentifier(webView)] = webView.url
+        askedURLs[ObjectIdentifier(webView)] = nil
         pageArrived(webView)
     }
 
@@ -1825,6 +1876,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        provisional.insert(ObjectIdentifier(webView))
         CacheWarmer.pause()   // the network is yours until this page has loaded
         if let id = tabID(of: webView) { blockCounts[id]?.reset() }
         denyPendingPermissions(in: webView)   // the page that asked is going

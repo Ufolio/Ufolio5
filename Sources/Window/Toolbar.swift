@@ -452,7 +452,7 @@ extension BrowserWindowController {
     @objc func reloadPage(_ sender: Any?) { selectedWebView?.reload() }
     /// Bookmarks › Add Bookmark (⌘D): the page goes in Favourites (move it from History & Bookmarks).
     @objc func addBookmark(_ sender: Any?) {
-        guard let webView = selectedWebView, let url = webView.url, ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }
+        guard let webView = selectedWebView, let url = shownURL(webView), ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }
         // Already a bookmark: a beep, rather than nothing happening at all.
         if !space.bookmarks.add(url: url, title: webView.title?.isEmpty == false ? webView.title! : (url.host ?? url.absoluteString)) {
             NSSound.beep()

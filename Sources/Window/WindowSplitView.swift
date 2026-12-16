@@ -21,7 +21,7 @@ extension BrowserWindowController {
         container.onDropLink = { [weak self] url, id, newTab in
             guard let self else { return }
             if newTab { self.openTab(url, select: false); return }
-            self.webView(for: id)?.load(URLRequest(url: url))
+            if let page = self.webView(for: id) { self.userLoad(page, url) }
             self.select(id)
         }
     }

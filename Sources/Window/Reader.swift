@@ -314,7 +314,7 @@ extension BrowserWindowController {
             guard let self else { return }
             if newTab { self.openTab(link, select: false); return }
             self.closeReader(id)
-            self.webView(for: id)?.load(URLRequest(url: link))
+            if let page = self.webView(for: id) { self.userLoad(page, link) }
         }
         readers[id] = reader
         reader.alphaValue = 0
@@ -350,7 +350,7 @@ extension BrowserWindowController {
 extension BrowserWindowController {
     /// Bookmarks › Add to Save4Later (⇧⌘D): this page, with a line of what it's about. Not from a private window.
     @objc func addToSave4Later(_ sender: Any?) {
-        guard !isPrivate, let page = selectedWebView, let url = page.url, let scheme = url.scheme, scheme == "http" || scheme == "https" else { return }
+        guard !isPrivate, let page = selectedWebView, let url = shownURL(page), let scheme = url.scheme, scheme == "http" || scheme == "https" else { return }
         let title = page.title ?? ""
         let about = "(document.querySelector('meta[name=description]')||document.querySelector('meta[property=\"og:description\"]')||{}).content||''"
         page.evaluateJavaScript(about, in: nil, in: .defaultClient) { [weak self] result in

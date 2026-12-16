@@ -240,7 +240,7 @@ extension BrowserWindowController {
     /// Back to Pinned Page: the pinned tab returns to its home page.
     func backToPinnedPage(_ id: TabID) {
         guard let pageID = tab(id)?.pinnedPage, let page = orbitStore.pinnedPage(pageID) else { return }
-        if let webView = webView(for: id) { webView.load(URLRequest(url: page.url)) }
+        if let webView = webView(for: id) { userLoad(webView, page.url) }
         else {
             tabs.update(id) { $0.url = page.url; $0.title = page.title; $0.scrollY = 0 }
             refreshTabUI(id)   // asleep: its tile showed the old page's title and icon
