@@ -291,6 +291,7 @@ final class LibraryModel: ObservableObject {
         let site = Domains.site(host)
         removeHistory(historyStore.ids(forSite: host), name: "Forget \(site)", undo: undo)
         forgetPermissions(site: site, undo: undo)
+        TileIcons.shared.remove(site: site)   // its kept icons told where you'd been
     }
 
     private func forgetPermissions(site: String, undo: UndoManager?) {
@@ -303,7 +304,13 @@ final class LibraryModel: ObservableObject {
 
     /// History for a time span, and the tabs closed in it (the start page would still show them).
     func clearHistory(since start: Date, undo: UndoManager?) {
-        removeHistory(Set(historyStore.entries.values.filter { $0.lastVisit >= start }.map(\.id)), name: "Clear History", undo: undo)
+        let cleared = historyStore.entries.values.filter { $0.lastVisit >= start }
+        removeHistory(Set(cleared.map(\.id)), name: "Clear History", undo: undo)
+        // The icons kept for sites no longer in History go too: the folder listed where you'd been.
+        let left = Set(historyStore.entries.values.map { TileIcons.host($0.url) })
+        for host in Set(cleared.map { TileIcons.host($0.url) }) where !host.isEmpty && !left.contains(host) {
+            TileIcons.shared.remove(site: host)
+        }
         // Undo brings the closed tabs back too (only the history came back, and they'd gone for good).
         let closed = closedStore.tabs
         closedStore.clear(since: start)
@@ -1072,6 +1079,7 @@ private struct HistoryList: View {
                 // put it back on your other Macs.
                 undo?.removeAllActions(withTarget: model)
                 model.historyStore.clear(); model.closedStore.clear()
+                TileIcons.shared.removeAll()   // the icons kept for sites listed where you'd been
                 if model.historyStore === HistoryStore.shared { PrivacyLog.shared.clear() }   // the Privacy Report is Personal's
             }
             Button("Cancel", role: .cancel) {}

@@ -52,8 +52,12 @@ final class ContentBlocker: ObservableObject {
     private init() {
         folder = AppPaths.support.appendingPathComponent("Filters", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let saved = AppPaths.load([FilterList].self, from: folder.appendingPathComponent("lists.json")) {
-            lists = saved
+        switch AppPaths.read([FilterList].self, from: folder.appendingPathComponent("lists.json")) {
+        case .found(let saved): lists = saved; listsRead = true
+        case .none: listsRead = true
+        // Not read (locked, or damaged and kept as a copy): the lists' rules stay where they are.
+        case .damaged: break
+        case .unreadable: listsUnreadable = true
         }
         shieldsDown = UserDefaults.standard.stringArray(forKey: "shieldsDown") ?? []
 
@@ -91,6 +95,11 @@ final class ContentBlocker: ObservableObject {
         }
     }
     private var livePackObserver: NSObjectProtocol?
+    /// lists.json was read, or isn't there at all: only then are rules no list names cleared away.
+    /// A file that couldn't be opened gave no lists, and every list's rules were deleted.
+    private var listsRead = false
+    /// lists.json is there but couldn't be opened: never saved over, so your lists aren't lost.
+    private var listsUnreadable = false
 
     private var lastSignature = ""
     /// The per-site settings when the signature was last taken, to tell which sites changed.
@@ -128,24 +137,9 @@ final class ContentBlocker: ObservableObject {
 
     func prepare() {
         store.removeContentRuleList(forIdentifier: "hush-adblock-v1") { _ in } // from version 0.1.0
-        // Compiled copies of older built-in rules (each update's rules have their own name) are
-        // removed, so they don't pile up on disk.
-        // Filter lists that no longer exist go too: a compiled big list (Hushlist) is tens of
-        // megabytes, and every re-import or removal used to leave its old copy behind for good.
-        let current = Set(BuiltInRules.allCases.map(\.identifier)).union(lists.flatMap(\.identifiers))
-        // The same for the lists' rule files in the Filters folder.
-        let known = Set(lists.map(\.id.uuidString))
-        for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        where file.pathExtension == "json" && !file.lastPathComponent.hasPrefix("lists.")   // lists.json and its damaged-file copies stay
-            && !known.contains(String(file.deletingPathExtension().lastPathComponent.prefix(36))) {
-            try? FileManager.default.removeItem(at: file)
-        }
-        store.getAvailableContentRuleListIdentifiers { [weak self] ids in
-            for id in ids ?? [] where id.hasPrefix("hush-")
-                && id != "hush-zapper" && !current.contains(id) {
-                self?.store.removeContentRuleList(forIdentifier: id) { _ in }
-            }
-        }
+        // Only with lists.json read (or truly not there): a file that couldn't be opened gave no
+        // lists, and every list's rules were then deleted as no longer used.
+        if listsRead { removeUnusedRules() }
         for builtIn in BuiltInRules.allCases {
             loadCompiled(builtIn.identifier) { builtIn.json }
         }
@@ -166,6 +160,28 @@ final class ContentBlocker: ObservableObject {
             for (part, id) in list.identifiers.enumerated() {
                 let file = jsonFile(for: list, part: part)
                 loadCompiled(id) { try? String(contentsOf: file, encoding: .utf8) }
+            }
+        }
+    }
+
+    /// Compiled copies and rule files that no list (nor the built-in rules) names any more.
+    private func removeUnusedRules() {
+        // Compiled copies of older built-in rules (each update's rules have their own name) are
+        // removed, so they don't pile up on disk.
+        // Filter lists that no longer exist go too: a compiled big list (Hushlist) is tens of
+        // megabytes, and every re-import or removal used to leave its old copy behind for good.
+        let current = Set(BuiltInRules.allCases.map(\.identifier)).union(lists.flatMap(\.identifiers))
+        // The same for the lists' rule files in the Filters folder.
+        let known = Set(lists.map(\.id.uuidString))
+        for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        where file.pathExtension == "json" && !file.lastPathComponent.hasPrefix("lists.")   // lists.json and its damaged-file copies stay
+            && !known.contains(String(file.deletingPathExtension().lastPathComponent.prefix(36))) {
+            try? FileManager.default.removeItem(at: file)
+        }
+        store.getAvailableContentRuleListIdentifiers { [weak self] ids in
+            for id in ids ?? [] where id.hasPrefix("hush-")
+                && id != "hush-zapper" && !current.contains(id) {
+                self?.store.removeContentRuleList(forIdentifier: id) { _ in }
             }
         }
     }
@@ -200,7 +216,14 @@ final class ContentBlocker: ObservableObject {
     /// A list that couldn't be set up protects nothing: said in Force Field's settings, not only in the system log.
     private func couldntLoad(_ identifier: String, _ why: String) {
         NSLog("Ufolio: couldn't compile \(identifier): \(why)")
-        guard let list = lists.first(where: { $0.identifiers.contains(identifier) }) else { return }
+        guard let list = lists.first(where: { $0.identifiers.contains(identifier) }) else {
+            // Built-in rules too: said only in the log, part of the protection was off without a word.
+            if BuiltInRules.allCases.contains(where: { $0.identifier == identifier }) {
+                status = "Some of Force Field’s built-in blocking couldn’t be set up, so it isn’t on. Quitting and reopening Ufolio may fix it."
+                statusIsError = true
+            }
+            return
+        }
         status = "“\(list.name)” couldn’t be set up, so it isn’t blocking anything. Update it, or import it again."
         statusIsError = true
     }
@@ -230,11 +253,11 @@ final class ContentBlocker: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + limit, execute: once)
     }
 
+    /// In place at once (WebKit answers on the main thread), not on a later turn: loaded() runs
+    /// straight after, and the windows waiting in whenReady opened without the last list.
     private func install(_ list: WKContentRuleList, as identifier: String) {
-        DispatchQueue.main.async {
-            self.compiled[identifier] = list
-            self.scheduleRefresh()
-        }
+        compiled[identifier] = list
+        scheduleRefresh()
     }
 
     /// Force Field's rules pack from GitHub (RemoteRules): compiled under its version's name, older
@@ -297,10 +320,20 @@ final class ContentBlocker: ObservableObject {
     /// the rest: added once when the tab was made, they were gone after its first site.
     private nonisolated(unsafe) static var keptScripts: [WKUserScript] = []
 
-    /// Adds `script` to this tab now, and to every tab each time it's set up again.
-    static func keep(_ script: WKUserScript, in controller: WKUserContentController) {
+    /// Kept scripts left out while a setting is on (named by its Prefs key).
+    private nonisolated(unsafe) static var keptUnless: [ObjectIdentifier: String] = [:]
+
+    /// Adds `script` to this tab now, and to every tab each time it's set up again. `unless`: a
+    /// setting that, while on, leaves it out (the Mac's text smoothing gives way to Smooth Text).
+    static func keep(_ script: WKUserScript, in controller: WKUserContentController, unless setting: String? = nil) {
         if !keptScripts.contains(where: { $0 === script }) { keptScripts.append(script) }
+        if let setting { keptUnless[ObjectIdentifier(script)] = setting }
+        if isKeptOut(script) { return }
         if !controller.userScripts.contains(where: { $0 === script }) { controller.addUserScript(script) }
+    }
+
+    private static func isKeptOut(_ script: WKUserScript) -> Bool {
+        keptUnless[ObjectIdentifier(script)].map(Prefs.bool) ?? false
     }
 
     /// Sites you chose to open over plain http, this run only: they have no secure version (an
@@ -466,7 +499,7 @@ final class ContentBlocker: ObservableObject {
         // Videos wait for a click: the site's own choice (Settings' is built into the tab when it's made).
         if ShieldSettings.shared.effective(for: host, privately: privately).autoplayWaits { controller.addUserScript(SiteAutoplay.script) }
         if RemoteRules.shared.isOn("videoCodecs"), let codecs = VideoCodecs.script { controller.addUserScript(codecs) }   // hardware-decoded YouTube
-        Self.keptScripts.forEach(controller.addUserScript)
+        for script in Self.keptScripts where !Self.isKeptOut(script) { controller.addUserScript(script) }
         // Settings › Advanced › Style sheet. Added here, as the scripts above are set again for
         // every site a page moves to: added once when the tab was made, it was lost on the next site.
         MainActor.assumeIsolated {
@@ -557,6 +590,7 @@ final class ContentBlocker: ObservableObject {
     }
 
     private func saveLists() {
+        guard !listsUnreadable else { return }
         if let data = try? JSONEncoder().encode(lists) {
             try? data.write(to: folder.appendingPathComponent("lists.json"), options: .atomic)
         }
@@ -1492,6 +1526,9 @@ final class BlockStats: ObservableObject {
     func reset() {
         pending = (0, 0, 0)
         ads = 0; trackers = 0; fromLists = 0; since = Date()
+        // The chart and Today / This Week too: after a reset they still showed the old counts.
+        hourly = Array(repeating: 0, count: 24)
+        daily = [:]
         save()
     }
 

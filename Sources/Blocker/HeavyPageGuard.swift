@@ -29,8 +29,10 @@ enum HeavyPageGuard {
     static var minerRules: [[String: Any]] {
         // A miner is always someone else's, loaded into the page you're on: blocked as a third
         // party, like the ad and tracker lists (you can still open one of the sites itself).
+        // Files only as a page loads them: with no type, a page whose own address had the name in
+        // it (an article about coinhive.js) was blocked outright.
         minerDomains.map(BuiltInRules.blockThirdParty) + minerFiles.map { file in
-            ["trigger": ["url-filter": file] as [String: Any], "action": ["type": "block"]]
+            ["trigger": ["url-filter": file, "resource-type": ["script", "raw"]] as [String: Any], "action": ["type": "block"]]
         }
     }
 

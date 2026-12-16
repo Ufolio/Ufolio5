@@ -23,7 +23,7 @@ enum Fingerprinting {
           var ancestors = location.ancestorOrigins;
           var topSite = (ancestors && ancestors.length) ? ancestors[ancestors.length - 1] : location.origin;
           var seed = hash(KEY + '|' + topSite);
-          function rand(n) { var x = (seed ^ Math.imul((n | 0) + 1, 0x9E3779B1)) >>> 0; x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) / 4294967296; }
+          function rand(n, s) { var x = ((s === undefined ? seed : s) ^ Math.imul((n | 0) + 1, 0x9E3779B1)) >>> 0; x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) / 4294967296; }
           var rate = STRICT ? 0.08 : 0.015;
           // Fingerprinting uses small canvases; big ones (maps, editors, games, video) are left
           // alone so those pages stay fast. Tiny reads are left alone too: canvas apps find what
@@ -32,7 +32,12 @@ enum Fingerprinting {
           // drawing, never a few pixels.
           function noise(data) {
             if (!data || data.length > 4 * 160000 || data.length <= 4 * 256) return;
-            for (var i = 0; i < data.length; i += 4) { if (rand(i) < rate) { data[i] = data[i] ^ 1; data[i + 1] = data[i + 1] ^ (rand(i + 1) < 0.5 ? 1 : 0); } }
+            // Seeded by what's drawn too: the same noise on every drawing let a page draw something
+            // it knew, read the noise off it, and take it back out of its real fingerprint.
+            var s = seed;
+            for (var j = 0; j < data.length; j++) { s ^= data[j]; s = Math.imul(s, 16777619); }
+            s = s >>> 0;
+            for (var i = 0; i < data.length; i += 4) { if (rand(i, s) < rate) { data[i] = data[i] ^ 1; data[i + 1] = data[i + 1] ^ (rand(i + 1, s) < 0.5 ? 1 : 0); } }
           }
           // Changed functions still describe themselves as the originals, so pages can't tell.
           var natives = new WeakMap();
@@ -174,10 +179,18 @@ enum Fingerprinting {
     static let windowNameGuard = WKUserScript(source: """
         (function () {
           if (window.top !== window) return;
+          // The same sites as Ufolio's own (Domains.site): with a simpler rule, alice.github.io and
+          // bob.github.io were one site, and the name passed between them.
+          var TWO = \(jsSet(Domains.twoPartSuffixes)), THREE = \(jsSet(Domains.threePartSuffixes)), GENERIC = \(jsSet(Domains.genericSecondLevel));
           function site(host) {
+            host = String(host).toLowerCase();
+            if (host.indexOf(':') >= 0 || /^[0-9.]+$/.test(host)) return host;
+            if (host.indexOf('www.') === 0) host = host.slice(4);
             var p = host.split('.');
-            if (p.length > 2 && p[p.length - 1].length === 2 && /^(co|com|org|net|ac|gov|edu|ne|or)$/.test(p[p.length - 2]))
-              return p.slice(-3).join('.');
+            if (p.length <= 2) return p.join('.');
+            if (p.length > 3 && THREE.hasOwnProperty(p.slice(-3).join('.'))) return p.slice(-4).join('.');
+            if (TWO.hasOwnProperty(p.slice(-2).join('.'))) return p.slice(-3).join('.');
+            if (p[p.length - 1].length === 2 && GENERIC.hasOwnProperty(p[p.length - 2])) return p.slice(-3).join('.');
             return p.slice(-2).join('.');
           }
           var here = site(location.hostname), mark = '\\u2063ufolio:';
@@ -207,4 +220,9 @@ enum Fingerprinting {
           }, true);
         })();
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
+
+    /// A set of names as a JavaScript object to look them up in.
+    private static func jsSet(_ names: Set<String>) -> String {
+        "{" + names.sorted().map { "\(String(reflecting: $0)): 1" }.joined(separator: ", ") + "}"
+    }
 }

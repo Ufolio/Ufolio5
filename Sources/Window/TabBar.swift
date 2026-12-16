@@ -773,7 +773,18 @@ final class TabButton: NSView {
         }
         pressAt = nil
     }
-    override func otherMouseUp(with event: NSEvent) { if event.buttonNumber == 2, !isPinned { onClose(id) } }
+    /// The middle button closes the tab only when it was pressed and let go on it: a press that
+    /// started elsewhere (on the page, another tab) and ended here closed this one.
+    private var middlePressed = false
+    override func otherMouseDown(with event: NSEvent) {
+        if event.buttonNumber == 2 { middlePressed = true } else { super.otherMouseDown(with: event) }
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+        let pressed = middlePressed
+        middlePressed = false
+        if pressed, !isPinned, bounds.contains(convert(event.locationInWindow, from: nil)) { onClose(id) }
+    }
 
     override func accessibilityPerformPress() -> Bool { onSelect(id); return true }
 }

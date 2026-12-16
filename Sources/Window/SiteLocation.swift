@@ -52,7 +52,9 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard let webView = message.webView,
                   let browser = BrowserWindowController.owning(webView),
                   let frame = Self.url(of: origin),
-                  let requester = PermissionRequester.make(frame: frame, top: webView.url), requester.isSecure else {
+                  let requester = PermissionRequester.make(frame: frame, top: webView.url), requester.isSecure,
+                  // A secure frame inside a plain http page doesn't count: what it learned could be read by the page.
+                  requester.topSite.map({ PermissionRequester(origin: $0, topSite: nil).isSecure }) ?? true else {
                 return replyHandler(body["op"] as? String == "state" ? "denied" : ["error": 1], nil)
             }
             if body["op"] as? String == "state" {
@@ -146,7 +148,10 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
       replace(Geolocation.prototype, "watchPosition", function (ok, fail, options) {
         if (typeof ok !== "function") throw new TypeError("watchPosition needs a callback");
         const id = nextWatch++;
-        const tick = () => watches.has(id) && locate((p) => watches.has(id) && ok(p), (e) => watches.has(id) && fail && fail(e), options);
+        // Don't Allow ends the watch, as the standard does: it asked you again every 15 seconds.
+        const stop = () => { clearInterval(watches.get(id)); watches.delete(id); };
+        const tick = () => watches.has(id) && locate((p) => watches.has(id) && ok(p),
+          (e) => { if (!watches.has(id)) return; if (e.code === 1) stop(); if (fail) fail(e); }, options);
         watches.set(id, setInterval(tick, 15000));
         tick();
         return id;

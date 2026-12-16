@@ -52,13 +52,15 @@ enum Shredder {
 
     /// The same, saying whether there was anything to remove (a site forgotten with nothing
     /// stored needn't be announced).
-    static func remove(where matches: @escaping (String) -> Bool, reporting done: @escaping (Bool) -> Void) {
+    /// `includingPrivate` false: Private windows' data is left alone (Forget on Close, for a site
+    /// whose tab closed elsewhere, signed you out of it in a Private window still open).
+    static func remove(where matches: @escaping (String) -> Bool, includingPrivate: Bool = true, reporting done: @escaping (Bool) -> Void) {
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         let group = DispatchGroup()
         var found = false   // the stores answer on the main thread
         // Private windows' own data too: shredding a site there left you signed in to it.
         var stores = ProfileSpace.allDataStores()
-        for window in AppDelegate.shared?.allWindows ?? [] where window.isPrivate
+        for window in AppDelegate.shared?.allWindows ?? [] where includingPrivate && window.isPrivate
             && !stores.contains(where: { $0 === window.websiteData }) { stores.append(window.websiteData) }
         for store in stores {
             group.enter()

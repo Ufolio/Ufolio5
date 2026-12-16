@@ -2,7 +2,7 @@ import Foundation
 
 /// A host's site ("news.bbc.co.uk" → "bbc.co.uk"), as Ufolio2 groups them.
 enum Domains {
-    private static let twoPartSuffixes: Set<String> = Set([
+    static let twoPartSuffixes: Set<String> = Set([
         "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "ltd.uk", "plc.uk", "net.uk", "sch.uk",
         "com.au", "net.au", "org.au", "edu.au", "gov.au", "co.nz", "org.nz", "co.jp", "ne.jp", "or.jp",
         "co.in", "co.za", "com.br", "com.mx", "com.ar", "com.tr", "com.cn", "com.hk", "com.sg", "com.tw",
@@ -22,13 +22,13 @@ enum Domains {
         "googleusercontent.com", "azurestaticapps.net", "amplifyapp.com", "deno.dev", "railway.app", "up.railway.app",
     ]
     /// Shared hosts three labels long ("x.s3.amazonaws.com", "x.blogspot.co.uk").
-    private static let threePartSuffixes: Set<String> = [
+    static let threePartSuffixes: Set<String> = [
         "s3.amazonaws.com", "blogspot.co.uk", "blogspot.com.au", "elasticbeanstalk.com", "up.railway.app",
         "web.core.windows.net", "blob.core.windows.net",
     ]
     /// Second-level names countries use as suffixes ("souq.com.sa" is souq's, not com.sa's): a country's
     /// missing from the list above made every site under it one "site", shredded and protected together.
-    private static let genericSecondLevel: Set<String> = ["com", "co", "org", "net", "gov", "edu", "ac", "or", "ne", "go", "gob", "nic", "mil"]
+    static let genericSecondLevel: Set<String> = ["com", "co", "org", "net", "gov", "edu", "ac", "or", "ne", "go", "gob", "nic", "mil"]
 
     static func site(_ host: String) -> String {
         // IP addresses are whole sites, so local devices ending in .1.1 aren't lumped together.

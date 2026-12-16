@@ -37,6 +37,7 @@ final class GlideMenu: NSObject {
     private var highlighted: GlideRow? { didSet { oldValue?.highlighted = false; highlighted?.highlighted = true } }
     private var monitor: Any?
     private var resign: NSObjectProtocol?
+    private var ownerClosing: NSObjectProtocol?
     private var submenuTimer: Timer?
     private var typed = ""
     private var typedAt = Date.distantPast
@@ -141,7 +142,8 @@ final class GlideMenu: NSObject {
         guard let root = Self.root else { return }
         if let monitor = root.monitor { NSEvent.removeMonitor(monitor) }
         if let resign = root.resign { NotificationCenter.default.removeObserver(resign) }
-        root.monitor = nil; root.resign = nil
+        if let closing = root.ownerClosing { NotificationCenter.default.removeObserver(closing) }
+        root.monitor = nil; root.resign = nil; root.ownerClosing = nil
         Self.root = nil
         Self.lastClosed = (WeakView(view: root.anchor), Date())
         root.close()
@@ -168,6 +170,13 @@ final class GlideMenu: NSObject {
         }
         resign = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.closeAll() }
+        }
+        // Its window closing (⌘W from the keyboard, say) closes it too: it stayed open, and kept
+        // the menu, the window's items and the click watcher alive, with nothing left to close it.
+        if let owner {
+            ownerClosing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: owner, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.closeAll() }
+            }
         }
     }
 

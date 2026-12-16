@@ -32,8 +32,10 @@ final class PermissionBarHost {
 
     func show(_ requester: PermissionRequester, kinds: Set<PermissionKind>) {
         // The same request again (the tab came back to the front): keep the bar, and its click guard.
-        if let shown = model.shown, shown.requester == requester, shown.kinds == kinds { return }
-        let request = Request(requester: requester, kinds: kinds, systemDenied: Self.macDenied(kinds))
+        // Unless macOS's answer changed meanwhile: the bar would still say (or not say) it's blocked.
+        let systemDenied = Self.macDenied(kinds)
+        if let shown = model.shown, shown.requester == requester, shown.kinds == kinds, shown.systemDenied == systemDenied { return }
+        let request = Request(requester: requester, kinds: kinds, systemDenied: systemDenied)
         attach()
         model.shown = request
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,

@@ -11,7 +11,9 @@ enum TextSmoothing {
     static func attach(_ controller: WKUserContentController) {
         guard !attached.contains(controller) else { return }
         attached.add(controller)
-        ContentBlocker.keep(userScript, in: controller)   // kept as Force Field sets the tab up again
+        // Kept as Force Field sets the tab up again. Left out while Smooth Text is on: its
+        // `!important` rule overrode that setting on every page.
+        ContentBlocker.keep(userScript, in: controller, unless: Prefs.smoothText)
     }
     private static let userScript = WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient)
 

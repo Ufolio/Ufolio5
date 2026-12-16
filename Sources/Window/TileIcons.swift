@@ -60,7 +60,9 @@ final class TileIcons {
     }
 
     /// Fetches the site's icon if it isn't known (at most once a week for a site without one).
-    func load(_ url: URL, done: @escaping @MainActor () -> Void) {
+    /// `keep` false (a Private window): held in memory only, so the sites you visit there leave
+    /// no icon, nor a mark, in the Tile Icons folder.
+    func load(_ url: URL, keep: Bool = true, done: @escaping @MainActor () -> Void) {
         let host = Self.host(url)
         guard !host.isEmpty, icon(for: url) == nil, loading.insert(host).inserted else { return }
         let none = folder.appendingPathComponent("\(host).noicon")
@@ -72,12 +74,12 @@ final class TileIcons {
             guard let image = found else {
                 // Only a site that answered and has no icon is left alone for a week: offline,
                 // or a site that's down, it's tried again next time.
-                if answered { FileManager.default.createFile(atPath: none.path, contents: nil) }
+                if answered, keep { FileManager.default.createFile(atPath: none.path, contents: nil) }
                 return
             }
             cache.setObject(image, forKey: host as NSString, cost: Self.cost)
             notOnDisk.remove(host)
-            if let drawn = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {   // kept for next launch, written off the main thread
+            if keep, let drawn = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {   // kept for next launch, written off the main thread
                 let file = folder.appendingPathComponent("\(host).png")
                 Task.detached(priority: .utility) {
                     guard let png = NSBitmapImageRep(cgImage: drawn).representation(using: .png, properties: [:]) else { return }
@@ -86,6 +88,34 @@ final class TileIcons {
                 }
             }
             done()
+        }
+    }
+
+    /// Clear History: the icons kept for sites go too, so the folder doesn't list where you've been.
+    func removeAll() {
+        cache.removeAllObjects()
+        notOnDisk = []
+        let folder = self.folder
+        Task.detached(priority: .utility) {
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            for file in files { try? FileManager.default.removeItem(at: file) }
+        }
+    }
+
+    /// Forget a site: its icons (and its subdomains') go from memory and disk.
+    func remove(site: String) {
+        let site = site.lowercased()
+        guard !site.isEmpty else { return }
+        notOnDisk = notOnDisk.filter { $0 != site && !$0.hasSuffix("." + site) }
+        // The cache can't be listed for the site's subdomains: it's emptied (the rest come back from disk).
+        cache.removeAllObjects()
+        let folder = self.folder
+        Task.detached(priority: .utility) {
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            for file in files {
+                let host = file.deletingPathExtension().lastPathComponent
+                if host == site || host.hasSuffix("." + site) { try? FileManager.default.removeItem(at: file) }
+            }
         }
     }
 
@@ -206,7 +236,9 @@ final class TileIcons {
     /// small one (a favicon) sits in the middle of a tile in a soft wash of its own colour, as
     /// iPhone home-screen icons do, rather than being blown up blurry.
     nonisolated private static func redraw(_ data: Data) -> CGImage? {
-        guard let source = NSImage(data: data), source.isValid,
+        // Decoded no larger than the tile, and not at all if it claims a vast size (a picture
+        // built to use up memory).
+        guard let source = Favicons.safeImage(data, side: 128),
               let rep = source.representations.max(by: { $0.pixelsWide < $1.pixelsWide }), rep.pixelsWide >= 32,
               abs(rep.pixelsWide - rep.pixelsHigh) <= rep.pixelsWide / 10 else { return nil }
         if rep.pixelsWide >= 96 { return Favicons.draw(source, side: 128) }

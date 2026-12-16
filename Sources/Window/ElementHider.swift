@@ -112,7 +112,8 @@ enum ElementHider {
         tip.textContent = part(el);
         tip.style.left = Math.max(4, r.left) + 'px'; tip.style.top = Math.max(4, r.top - 24) + 'px';
       }
-      function move(e) { stack = []; show(target(e)); }
+      // Only your own pointer and keys: a page's made-up events (isTrusted false) could pick for you.
+      function move(e) { if (!e.isTrusted) return; stack = []; show(target(e)); }
       function swallow(e) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); }
       function done(value) {
         removeEventListener('mousemove', move, true); removeEventListener('click', click, true);
@@ -122,8 +123,9 @@ enum ElementHider {
         window.__ufolioPicking = false;
         resolve(value);
       }
-      function click(e) { swallow(e); var el = current || target(e); done(el ? selector(el) : ''); }
+      function click(e) { if (!e.isTrusted) return; swallow(e); var el = current || target(e); done(el ? selector(el) : ''); }
       function key(e) {
+        if (!e.isTrusted) return;
         if (e.key === 'Escape') { swallow(e); done(''); }
         else if (e.key === 'ArrowUp' && current && usable(current.parentElement)) { swallow(e); stack.push(current); show(current.parentElement); }
         else if (e.key === 'ArrowDown' && stack.length) { swallow(e); show(stack.pop()); }

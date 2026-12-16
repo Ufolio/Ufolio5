@@ -19,8 +19,12 @@ enum PageRules {
     /// Links that do something rather than show something are never loaded early.
     static func hasSideEffects(_ url: URL) -> Bool {
         let text = (url.path + "?" + (url.query ?? "")).lowercased()
-        return ["logout", "log-out", "signout", "sign-out", "logoff", "unsubscribe", "delete", "remove",
-                "cancel", "confirm", "action=", "token=", "/api/"].contains { text.contains($0) }
+        if ["action=", "token=", "/api/"].contains(where: text.contains) { return true }
+        // Words read without - _ or . between them: "sign_out", "log.out" and "Sign-Off" were missed,
+        // and loading one ahead signed you out.
+        let words = text.filter { $0 != "-" && $0 != "_" && $0 != "." }
+        return ["logout", "signout", "logoff", "signoff", "unsubscribe", "delete", "remove",
+                "cancel", "confirm"].contains { words.contains($0) }
     }
 
 }

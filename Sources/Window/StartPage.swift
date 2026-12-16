@@ -47,7 +47,8 @@ final class StartPageModel: ObservableObject {
     func reload() {
         let marks = space.bookmarks.favourites
         favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: $0.title, url: $0.url, bookmark: $0) }
-        report = PrivacyLog.shared.report()
+        // The Privacy Report is Personal's: other profiles' start pages showed its numbers as their own.
+        report = space.profile.isPersonal ? PrivacyLog.shared.report() : PrivacyLog.Report()
         for site in favourites { TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() } }
         // Suggestions are learnt from you: the sites you've visited most over the last 30 days.
         // (None while History is still loading at launch, rather than from a half-read list.)
