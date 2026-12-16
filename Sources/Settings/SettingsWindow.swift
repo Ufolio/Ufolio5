@@ -194,11 +194,16 @@ struct SettingsRoot: View {
                 .scrollContentBackground(.hidden)
             }
             .frame(width: 235)
+            .background { Frost(material: .sidebar).ignoresSafeArea() }
+            // The pane is solid, as System Settings' are. Frosted edge to edge, every frame of a scroll
+            // had the window server blur what's behind the whole window again: on a Mac whose graphics
+            // can't keep up (an older GPU, or macOS on a patched driver) scrolling stuttered. The sidebar
+            // keeps its frost; it doesn't move when the pane scrolls.
             pane(model.pane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .scrollContentBackground(.hidden)
+                .background { Color(nsColor: .windowBackgroundColor).ignoresSafeArea() }
         }
-        .background { Frost(material: .sidebar).ignoresSafeArea() }
         .brandTint()
         .onChange(of: model.search) { _, query in
             if !model.pane.matches(query), let first = SettingsPane.allCases.first(where: { $0.matches(query) }) {
