@@ -78,6 +78,19 @@ final class ProfileSpace {
         }
     }
 
+    /// Website data of profiles deleted earlier, left when it couldn't be removed then (a page still had it open):
+    /// removed now, before any page could. It stayed on disk for good, cookies and all.
+    static func removeOrphanedStores() {
+        let known = Set(Profiles.all().map(\.id))
+        WKWebsiteDataStore.fetchAllDataStoreIdentifiers { ids in
+            MainActor.assumeIsolated {
+                for id in ids where !known.contains(id) && spaces[id] == nil {
+                    WKWebsiteDataStore.remove(forIdentifier: id) { _ in }
+                }
+            }
+        }
+    }
+
     /// A deleted profile: its files and its cookies and website data go (its windows are closed first).
     static func erase(_ id: UUID) {
         guard id != Profiles.personalID else { return }

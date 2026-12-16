@@ -59,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func finishLaunch() {
         AppAppearance.start()   // Settings › Appearance: System, Light or Dark
+        ProfileSpace.removeOrphanedStores()
+        BrowserWindow.opened = Date()
         HaGeZi.retireHushlist()
         ContentBlocker.shared.startListUpdates()
         YouTubeAds.startUpdates()
@@ -542,6 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ContentBlocker.shared.stealthEnded()
                 ShieldSettings.shared.stealthEnded()
                 Lookalike.stealthEnded()
+                BrowserWindowController.privateZooms = [:]
             }
         }
         windows.append(controller)

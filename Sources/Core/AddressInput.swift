@@ -16,7 +16,7 @@ enum AddressInput {
         if host.hasPrefix("["), host.contains("]") { return URL(string: "http://" + s) ?? search(s) }
         var name = host.split(separator: ":", maxSplits: 1).first.map(String.init) ?? host
         if name.hasSuffix(".") { name.removeLast() }   // "example.com." is example.com, as typed in Safari
-        if isLocal(name) { return URL(string: "http://" + s) }
+        if isLocal(name) || isIPv4(name) { return URL(string: "http://" + s) }   // a bare IP address rarely has https
         if looksLikeDomain(name) { return URL(string: "https://" + s) ?? search(s) }
         return search(s)
     }
@@ -30,7 +30,16 @@ enum AddressInput {
     /// This Mac or the local network (opened over http, never warned about).
     static func isLocal(_ host: String) -> Bool {
         let name = host.lowercased()
-        return name == "localhost" || name.hasSuffix(".localhost") || name.hasSuffix(".local") || isIPv4(name)
+        return name == "localhost" || name.hasSuffix(".localhost") || name.hasSuffix(".local") || isPrivateIPv4(name)
+    }
+
+    /// 10.x, 127.x, 169.254.x, 172.16–31.x and 192.168.x: this Mac and the network you're on. Any IPv4 address
+    /// counted, so a server out on the internet (203.0.113.9) was never warned about over plain http.
+    private static func isPrivateIPv4(_ s: String) -> Bool {
+        guard isIPv4(s) else { return false }
+        let p = s.split(separator: ".").compactMap { Int($0) }
+        return p[0] == 10 || p[0] == 127 || (p[0] == 169 && p[1] == 254) || (p[0] == 172 && (16...31).contains(p[1]))
+            || (p[0] == 192 && p[1] == 168)
     }
 
     private static func hasScheme(_ s: String) -> Bool {

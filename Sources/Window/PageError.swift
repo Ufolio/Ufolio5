@@ -21,6 +21,16 @@ enum PageError {
         webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: page(title: title, detail: detail))
     }
 
+    /// The page's process ended again soon after it was reloaded for the same reason: a page that keeps crashing
+    /// (it was reloaded for ever, the tab flickering and the fans running). Shown once, rather than reloading again.
+    static func showCrashed(in webView: WKWebView) {
+        guard let url = webView.url else { return }
+        arriving[ObjectIdentifier(webView)] = url
+        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: page(
+            title: "This page keeps having a problem",
+            detail: "Ufolio reloaded it, and the problem came back. Reload to try again."))
+    }
+
     /// Web views whose next page is one of these, and those showing one now: neither goes in
     /// History (nor its title over the address's real one).
     /// Kept with the address it's for: an error page you left before it arrived (typing another address at once)

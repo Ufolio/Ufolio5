@@ -139,6 +139,8 @@ final class HistoryStore: ObservableObject {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         components.fragment = nil
+        // Never a password in the address (https://user:secret@host/): it was kept in History, and synced.
+        components.user = nil; components.password = nil
         return components.url
     }
 

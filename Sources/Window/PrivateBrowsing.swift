@@ -10,7 +10,9 @@ enum PrivateChrome {
     /// The toolbar's mark in a private window: the Ufolio saucer, greyed out.
     @MainActor static let cloakedMark: NSImage? = {
         let renderer = ImageRenderer(content: SaucerArt(beam: 0).saturation(0).opacity(0.75).frame(width: 18, height: 18))
-        renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
+        // Drawn once, so for a Retina screen whichever screen the first window was on: made on a non-Retina one,
+        // it stayed blurry on Retina screens from then on.
+        renderer.scale = max(NSScreen.screens.map(\.backingScaleFactor).max() ?? 2, 2)
         let image = renderer.nsImage
         image?.accessibilityDescription = "Cloaked"
         return image

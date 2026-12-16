@@ -162,6 +162,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var blockCounts: [TabID: PageBlockCount] = [:]
     /// Tabs with Force Field lowered for this visit, and the site each was lowered on (ForceFieldVisit).
     var loweredVisits = VisitLowering<TabID>()
+    /// Tabs raised as they set off for another site, with the site they were lowered on, until the page arrives.
+    var pendingRaise: [TabID: String] = [:]
+    /// When each page last crashed and was reloaded (see webViewWebContentProcessDidTerminate).
+    var crashedAt: [ObjectIdentifier: Date] = [:]
     lazy var shieldPopover = ToolbarPopover()
     lazy var downloadsPopover = ToolbarPopover()
     lazy var syncPopover = ToolbarPopover()
@@ -1425,8 +1429,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         loweredVisits.raise(id)   // a new web view for the tab starts with Force Field up
         if let webView = container.webView(for: id) {
             lastCleaned[ObjectIdentifier(webView)] = nil; upgrading[ObjectIdentifier(webView)] = nil
-            historyMoves.remove(ObjectIdentifier(webView))
+            historyMoves.remove(ObjectIdentifier(webView)); crashedAt[ObjectIdentifier(webView)] = nil
         }
+        pendingRaise[id] = nil
         removeWebView(id)
         updateCapture(id)   // the page is gone, so is its camera: no red mark left behind
     }
@@ -1522,7 +1527,13 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// A page's process ended (often macOS reclaiming memory): the tab in front reloads; a background
     /// tab goes to sleep instead, so memory pressure doesn't bring every page straight back.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard let id = tabID(of: webView), !tabs.isOnScreen(id) else { webView.reload(); return }
+        guard let id = tabID(of: webView), !tabs.isOnScreen(id) else {
+            let key = ObjectIdentifier(webView), now = Date()
+            if let last = crashedAt[key], now.timeIntervalSince(last) < 20 { crashedAt[key] = nil; PageError.showCrashed(in: webView); return }
+            crashedAt[key] = now
+            webView.reload()
+            return
+        }
         // One that can't sleep (its video floating, a call on) reloads, or it would stay blank.
         if !putToSleep(id, scrollY: tabs.tabs.first { $0.id == id }?.scrollY ?? 0) { webView.reload() }
     }
@@ -1584,10 +1595,12 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     private func restoreShields(_ webView: WKWebView) {
         ContentBlocker.shared.update(webView.configuration.userContentController, forHost: webView.url?.host)
+        lowerAgainIfStayed(webView)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         DownloadCenter.shared.adopt(download)
+        closeIfOnlyADownload(webView)   // a new tab opened only for it (target=_blank download) was left blank
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
@@ -1718,6 +1731,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// A page is in the tab: as it commits, or as Head Start hands over one it loaded ahead.
     private func pageArrived(_ webView: WKWebView) {
         raiseVisitIfLeaving(webView, for: webView.url?.host)   // in case a page arrived from another site unasked
+        if let id = tabID(of: webView) { pendingRaise[id] = nil }   // it left: raised for good
         applySiteZoom(webView)
         let failed = PageError.committed(webView)   // "can't open this page": not a visit
         DownloadGate.arrived(webView)
@@ -1750,7 +1764,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // Only on the page it was saved for: a load that failed or went elsewhere first left it
         // waiting, and some later page jumped to the old place.
         if let id = tabID(of: webView), let saved = pendingScroll.removeValue(forKey: id),
-           webView.url?.host == saved.url.host {
+           webView.url?.host == saved.url.host, webView.url?.path == saved.url.path {   // the page, not just its site (a sign-in page jumped down)
             webView.evaluateJavaScript("window.scrollTo(0, \(saved.y))") { _, _ in }
         }
     }

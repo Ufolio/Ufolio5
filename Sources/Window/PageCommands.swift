@@ -48,16 +48,26 @@ extension BrowserWindowController {
         guard let webView = selectedWebView else { return }
         let zoom = direction == 0 ? normalZoom : SiteZoom.step(webView.pageZoom, by: direction)
         webView.pageZoom = zoom
-        // Not written down from a private window: the site would be on disk after it closed.
-        if !isPrivate, let host = webView.url?.host { SiteZoom.set(zoom, for: host, normal: normalZoom) }
+        guard let host = webView.url?.host else { return }
+        // Not written down from a private window: the site would be on disk after it closed. Kept in memory while
+        // private windows are open instead (it went back to normal at the next link).
+        if isPrivate { Self.privateZooms[Domains.site(host)] = zoom } else { SiteZoom.set(zoom, for: host, normal: normalZoom) }
+        // The site's other open pages too, as Safari has it (they kept the old size until reloaded).
+        let site = Domains.site(host)
+        for window in AppDelegate.shared?.allWindows ?? [] where window.isPrivate == isPrivate {
+            for other in window.container.webViews.values where other !== webView
+                && other.url?.host.map(Domains.site) == site && abs(other.pageZoom - zoom) > 0.001 { other.pageZoom = zoom }
+        }
     }
+    /// Zoom chosen in private windows, by site, until Ufolio quits (never on disk).
+    static var privateZooms: [String: Double] = [:]
 
     private var normalZoom: Double { Prefs.double(Prefs.defaultZoom) > 0 ? Prefs.double(Prefs.defaultZoom) : 1 }
 
     /// A page arrived: the zoom you chose for its site (or Settings' default).
     func applySiteZoom(_ webView: WKWebView) {
         guard let host = webView.url?.host else { return }
-        let zoom = SiteZoom.zoom(for: host) ?? normalZoom
+        let zoom = (isPrivate ? Self.privateZooms[Domains.site(host)] : nil) ?? SiteZoom.zoom(for: host) ?? normalZoom
         if abs(webView.pageZoom - zoom) > 0.001 { webView.pageZoom = zoom }
     }
 
@@ -99,7 +109,9 @@ extension BrowserWindowController {
     private func suggestedName(for webView: WKWebView) -> String {
         let title = (webView.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let name = title.isEmpty ? (webView.url?.host ?? "Page") : title
-        return String(name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").prefix(120))
+        // As a download's name is made safe: a title starting with "." saved a hidden file, and one with text-reversing
+        // marks showed a false extension.
+        return DownloadNames.safe(String(name.prefix(120)))
     }
 
     private func save(_ data: Data, name: String, type: UTType) {

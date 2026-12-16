@@ -47,8 +47,11 @@ final class BrowserWindow: NSWindow {
         return TabHabits.commandZ(enabled: Prefs.bool(Prefs.commandZReopensTab),
                                   editingText: responder is NSText,
                                   canUndo: (responder?.undoManager ?? undoManager)?.canUndo == true,
-                                  hasClosedTab: browser?.recentlyClosedTabs.isEmpty == false)
+                                  // A tab closed since Ufolio opened: ⌘Z with nothing to undo reopened one from days ago.
+                                  hasClosedTab: (browser?.recentlyClosedTabs.first?.closed ?? .distantPast) > Self.opened)
     }
+    /// When Ufolio opened (set at launch).
+    static var opened = Date.distantPast
 
     /// NSWindow's own undo: (it isn't in AppKit's headers, so it's called by its selector).
     private func systemUndo(_ sender: Any?) {

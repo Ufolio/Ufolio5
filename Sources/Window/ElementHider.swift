@@ -34,6 +34,11 @@ enum ElementHider {
             guard case .success(let value) = result, let selector = value as? String, !selector.isEmpty else { return }
             store.add(selector, site: site)
             apply(in: webView, from: store)
+            // The site's other open pages too (they kept showing it until reloaded): every window using this store.
+            for window in AppDelegate.shared?.allWindows ?? [] where window.hiddenElements === store {
+                for other in window.container.webViews.values where other !== webView
+                    && other.url?.host.map(Domains.site) == site { apply(in: other, from: store) }
+            }
         }
     }
 

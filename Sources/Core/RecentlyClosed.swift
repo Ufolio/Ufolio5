@@ -32,6 +32,12 @@ final class RecentlyClosed: ObservableObject {
 
     func add(_ url: URL, title: String, closed: Date = Date(), orbit: UUID? = nil) {
         guard url.scheme == "http" || url.scheme == "https" else { return }   // not start pages or blank tabs
+        // Written to disk: never with a password in the address, as History (user:secret@host).
+        var url = url
+        if var c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.user != nil || c.password != nil {
+            c.user = nil; c.password = nil
+            url = c.url ?? url
+        }
         var list = tabs.filter { $0.url != url }
         list.insert(Tab(url: url, title: title.isEmpty ? (url.host ?? url.absoluteString) : title, closed: closed, orbit: orbit), at: 0)
         tabs = Array(list.prefix(Self.limit))

@@ -19,8 +19,18 @@ extension BrowserWindowController {
     /// A tab's main frame is going to `host`: leaving the site it was lowered on brings Force
     /// Field back, before the new site's first request (so nothing from it gets through).
     func raiseVisitIfLeaving(_ webView: WKWebView, for host: String?) {
-        guard let id = tabID(of: webView), loweredVisits.navigated(id, to: host) else { return }
+        guard let id = tabID(of: webView), let site = loweredVisits.sites[id], loweredVisits.navigated(id, to: host) else { return }
         ContentBlocker.shared.setLowered(false, for: webView.configuration.userContentController)
+        pendingRaise[id] = site   // until the new page arrives: if it never does, the visit is lowered again
+    }
+
+    /// The page that was to take the tab off its lowered site never came (a download, an error, stopped): it's
+    /// still on that site, so Force Field goes back down. It used to stay up, the pop-up saying it was raised.
+    func lowerAgainIfStayed(_ webView: WKWebView) {
+        guard let id = tabID(of: webView), let site = pendingRaise.removeValue(forKey: id) else { return }
+        guard let host = webView.url?.host, Domains.site(host) == site else { return }
+        loweredVisits.lower(id, on: host)
+        ContentBlocker.shared.setLowered(true, for: webView.configuration.userContentController)
     }
 
     /// The pop-up's controls for the visit in front.

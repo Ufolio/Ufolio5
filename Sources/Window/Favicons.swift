@@ -68,7 +68,11 @@ final class Favicons {
                 Task { @MainActor in
                     let image = await self.fetch(target)
                     self.loading.remove(key)
-                    if let image { self.cache.setObject(image, forKey: key as NSString); done() } else { self.missing[key] = Date() }
+                    if let image { self.cache.setObject(image, forKey: key as NSString); done() } else {
+                        // Old misses go (they're retried after 5 minutes anyway): the list grew by every site without an icon.
+                        if self.missing.count > 500 { self.missing = self.missing.filter { Date().timeIntervalSince($0.value) < 300 } }
+                        self.missing[key] = Date()
+                    }
                 }
             }
         }
