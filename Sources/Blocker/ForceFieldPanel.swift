@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// What the shield button shows, laid out like a dashboard: the site and its switch, the Force
-/// Field scene, three readings, the last 24 hours, this site's own settings, then the totals.
+/// What the shield button shows, as a Mac dashboard: the site and its switch, what's being blocked on this page as it
+/// happens (the count, ads against trackers, the companies stopped most), today, this week and all time, the last 24
+/// hours, then this site's own settings. Nothing in it moves but the numbers.
 struct ForceFieldPanel: View {
     let host: String?
     var icon: NSImage? = nil
@@ -21,8 +22,6 @@ struct ForceFieldPanel: View {
     /// Lowered or raised here, ahead of the window's next look at the tab.
     @State private var loweredChoice: Bool?
     @State private var showSite = false
-    /// Broken-site reports sent from here: each one sends the saucer off with it.
-    @State private var reportsSent = 0
     @ObservedObject private var stats = BlockStats.shared
     @ObservedObject private var siteShields = ShieldSettings.shared
 
@@ -47,7 +46,7 @@ struct ForceFieldPanel: View {
     var body: some View {
         VStack(spacing: 10) {
             siteRow
-            hero
+            LiveCard(page: page, blocked: page.blocked, state: liveState)
             if guarding { tiles }
             dayChart
             if let host { BlockedHereDisclosure(host: host, page: page.blocked, isPrivate: isPrivate, onChange: onSiteChange) }
@@ -75,7 +74,10 @@ struct ForceFieldPanel: View {
                 .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 10, style: .continuous), lit: true))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(host.map(Domains.site) ?? "Start Page").font(.headline).lineLimit(1)
-                    Text(status).font(.subheadline).foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Circle().fill(statusColor).frame(width: 6, height: 6)
+                        Text(status).font(.subheadline).foregroundStyle(.secondary).contentTransition(.opacity)
+                    }
                 }
                 Spacer()
                 if host != nil {
@@ -102,39 +104,21 @@ struct ForceFieldPanel: View {
         .guardCard(radius: 16)
     }
 
+    private var statusColor: Color {
+        if everywhereOff || !shieldsUp { return Color.secondary.opacity(0.6) }
+        return lowered ? .orange : .green
+    }
+
+    private var liveState: LiveCard.State {
+        if everywhereOff { return .offEverywhere }
+        if !shieldsUp { return .offHere }
+        return lowered ? .lowered : .on
+    }
+
     private var status: String {
         if everywhereOff { return "Blocking is off everywhere" }
         if shieldsUp && lowered { return "Lowered until you leave" }
         return shieldsUp ? "Protected" : "Off for this site"
-    }
-
-    // MARK: The scene
-
-    /// The saucer straight on the pop-up's frosted glass (no sky of its own), with how things
-    /// stand on a frosted pill.
-    private var hero: some View {
-        GuardIllustration(on: guarding, still: true, reportsSent: reportsSent)
-            .frame(height: 176)
-            .padding(.top, 4)
-            .padding(.bottom, 30)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .bottom) { statusPill.padding(.bottom, 10) }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(guarding ? "Force Field on" : lowered && shieldsUp ? "Force Field lowered for this visit" : "Force Field off")
-    }
-
-    private var statusPill: some View {
-        HStack(spacing: 6) {
-            Circle().fill(guarding ? Color(red: 0.42, green: 0.86, blue: 0.36) : Color.orange)
-                .frame(width: 7, height: 7)
-                .shadow(color: guarding ? .green.opacity(0.8) : .clear, radius: 3)
-            Text(guarding ? "Force Field Active" : shieldsUp ? "Force Field Lowered for This Visit" : "Force Field Off for This Site")
-                .font(.subheadline.weight(.medium))
-        }
-        .padding(.horizontal, 13)
-        .frame(height: 26)
-        .modifier(PanelGlass(shape: Capsule(), lit: true))
-        .contentTransition(.opacity)
     }
 
     // MARK: Readings
@@ -156,14 +140,12 @@ struct ForceFieldPanel: View {
     }
 
     private var tiles: some View {
-        // About 20 KB per blocked ad or tracker, over today (one page's alone was usually nothing).
-        let saved = Double(stats.today) * 20_000
-        return HStack(spacing: 8) {
-            StatTile(title: "This page", badge: "Live", value: page.count.formatted(),
-                     detail: "\(counted(page.ads, "ad")) · \(counted(page.trackers, "tracker"))")
-            StatTile(title: "Today", symbol: "calendar", value: stats.today.formatted(), sparkline: Array(stats.hourly.suffix(12)))
-            StatTile(title: "Saved", symbol: "arrow.down.circle.fill", value: Self.bytes.string(fromByteCount: Int64(saved)),
-                     meter: min(1, saved / 20_000_000))
+        HStack(spacing: 8) {
+            StatTile(title: "Today", symbol: "sun.max.fill", tint: .orange, value: stats.today.formatted(),
+                     sparkline: Array(stats.hourly.suffix(12)))
+            StatTile(title: "This week", symbol: "calendar", tint: .blue, value: stats.week.formatted())
+            StatTile(title: "All time", symbol: "shield.lefthalf.filled", tint: .green, value: stats.total.formatted(),
+                     detail: "since \(stats.since.formatted(.dateTime.month(.abbreviated).day()))")
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
@@ -182,7 +164,8 @@ struct ForceFieldPanel: View {
             HStack(alignment: .bottom, spacing: 3) {
                 ForEach(hours.indices, id: \.self) { i in
                     UnevenRoundedRectangle(topLeadingRadius: 2.5, topTrailingRadius: 2.5, style: .continuous)
-                        .fill(i >= 21 ? AnyShapeStyle(Color.green.gradient) : AnyShapeStyle(Color.primary.opacity(0.18)))
+                        .fill(i == hours.count - 1 ? AnyShapeStyle(Color.green.gradient)
+                              : hours[i] > 0 ? AnyShapeStyle(Color.green.opacity(0.45)) : AnyShapeStyle(Color.primary.opacity(0.12)))
                         .frame(height: max(3, 54 * CGFloat(hours[i]) / CGFloat(peak)))
                         .frame(maxWidth: .infinity)
                         .help("\(hours[i]) blocked")
@@ -242,27 +225,19 @@ struct ForceFieldPanel: View {
 
     private var footer: some View {
         HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(stats.total.formatted()) blocked in total").font(.subheadline.weight(.semibold)).monospacedDigit()
-                Text("\(stats.week.formatted()) this week").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+            if host != nil, let page = visit.pageURL {
+                Button {
+                    if BrokenSiteReport.open(page) { BrokenSiteReport.announceOpened() } else { NSSound.beep() }
+                } label: {
+                    Label("Report a Broken Site", systemImage: "exclamationmark.bubble")
+                }
+                .buttonStyle(PanelButtonStyle(height: 28))
+                .help("Tell us this site doesn’t work with Force Field")
             }
             Spacer()
-            if host != nil, let page = visit.pageURL {
-                PanelIconButton(symbol: "exclamationmark.bubble", help: "Report a Broken Site") {
-                    // The saucer carries it off first, and the browser opens as it gets home: opened
-                    // straight away, the browser comes to the front, this pop-up closes and the
-                    // flight is never seen.
-                    guard BrokenSiteReport.url(for: page, version: BrokenSiteReport.appVersion) != nil else { NSSound.beep(); return }
-                    reportsSent += 1
-                    let landing = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.9 : 1.35
-                    DispatchQueue.main.asyncAfter(deadline: .now() + landing) {
-                        if BrokenSiteReport.open(page) { BrokenSiteReport.announceOpened() } else { NSSound.beep() }
-                    }
-                }
-            }
             PanelIconButton(symbol: "gearshape.fill", help: "Force Field Settings", action: onSettings)
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 2)
     }
 
     private func counted(_ n: Int, _ word: String) -> String { "\(n.formatted()) \(word)\(n == 1 ? "" : "s")" }
@@ -271,8 +246,8 @@ struct ForceFieldPanel: View {
 /// A reading: a title, a big number, and a detail, sparkline or meter.
 private struct StatTile: View {
     let title: String
-    var badge: String? = nil
     var symbol: String? = nil
+    var tint: Color = .green
     let value: String
     var detail: String? = nil
     var sparkline: [Int]? = nil
@@ -281,20 +256,19 @@ private struct StatTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
-                if let badge { LiveDot(label: badge) }
-                if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(.green) }
+                if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(tint) }
                 Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }
             Text(value)
-                .font(.system(size: 24, weight: .semibold, design: .rounded))
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
             if let sparkline {
                 let peak = max(1, sparkline.max() ?? 1)
                 HStack(alignment: .bottom, spacing: 1.5) {
                     ForEach(sparkline.indices, id: \.self) { i in
-                        Capsule().fill(i == sparkline.count - 1 ? AnyShapeStyle(Color.green.gradient) : AnyShapeStyle(Color.primary.opacity(0.2)))
+                        Capsule().fill(i == sparkline.count - 1 ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Color.primary.opacity(0.2)))
                             .frame(width: 2.5, height: max(2, 12 * CGFloat(sparkline[i]) / CGFloat(peak)))
                     }
                 }
@@ -310,22 +284,9 @@ private struct StatTile: View {
             }
         }
         .padding(10)
-        .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
         .guardCard()
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// A green dot that breathes while a count is live (steady with Reduce Motion).
-/// A steady green dot: the pop-up has nothing moving in it.
-private struct LiveDot: View {
-    let label: String
-
-    var body: some View {
-        Circle().fill(Color.green)
-            .frame(width: 7, height: 7)
-            .help(label)
-            .accessibilityLabel(label)
     }
 }
 
