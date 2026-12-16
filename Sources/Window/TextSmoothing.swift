@@ -15,10 +15,14 @@ enum TextSmoothing {
     }
     private static let userScript = WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient)
 
+    /// Every element, but no `::before`/`::after` rule: a universal pseudo-element rule made the
+    /// first style pass work out a ::before and ::after style for every element on the page
+    /// (and in every frame) as it loaded. Pseudo-elements inherit their element's smoothing, so
+    /// the text looks the same; only a site rule aimed at a pseudo-element itself keeps its own.
     private static let script = """
     (() => {
       const style = document.createElement("style");
-      style.textContent = "*, *::before, *::after { -webkit-font-smoothing: auto !important; }";
+      style.textContent = "* { -webkit-font-smoothing: auto !important; }";
       (document.head || document.documentElement).appendChild(style);
     })();
     """
