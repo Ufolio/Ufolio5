@@ -905,13 +905,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         return tab.url == nil && selectedWebView?.url == nil
     }
 
-    /// The page you opened was Head Start's: a word about it over the page, once per site per launch.
-    /// The page in front had ads or trackers blocked: the saucer's beam pulls them up into the
-    /// Force Field button, and the milestone notice shows when Force Field passes 1,000, 10,000…
-    /// (once each, in the window you're using).
+    /// The page in front had ads or trackers blocked: the milestone notice shows when Force Field passes
+    /// 1,000, 10,000… (once each, in the window you're using).
     private func celebrateBlocking() {
         guard let window, window.isMainWindow else { return }
-        if let item = window.toolbar?.items.first(where: { $0.itemIdentifier == .shield }) { ForceFieldBeam.play(in: window, under: item) }
         guard let milestone = AbductionMilestones.check(total: BlockStats.shared.total),
               AbductionMilestones.noticesAllowed() else { return }
         showMilestone(milestone)
