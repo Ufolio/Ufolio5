@@ -13,6 +13,8 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
     private let registered = NSHashTable<WKUserContentController>.weakObjects()
     /// One request at a time per tab: a page asking over and over gets "not allowed", not a pile of boxes.
     private let busy = NSHashTable<WKWebView>.weakObjects()
+    /// The Save or Sign In box up for each tab, so the page cancelling its request can take it down.
+    private let boxes = NSMapTable<WKWebView, UfolioAlert>.weakToStrongObjects()
 
     func register(_ webView: WKWebView) {
         let controller = webView.configuration.userContentController
@@ -27,6 +29,12 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let fallback: [String: Any] = ["fallback": true]
         guard PasskeyScript.isEnabled, message.frameInfo.isMainFrame, let webView = message.webView,
               let body = message.body as? [String: Any], let type = body["type"] as? String else { replyHandler(fallback, nil); return }
+        // The page gave up waiting (its AbortController): its box goes, answering Cancel, so the tab can ask again.
+        if type == "abort" {
+            boxes.object(forKey: webView)?.cancel()
+            replyHandler(fallback, nil)
+            return
+        }
         let origin = message.frameInfo.securityOrigin
         var parts = URLComponents()
         parts.scheme = origin.protocol
@@ -113,8 +121,10 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
                 + " will be kept in The Vault. You’ll sign in with it instead of a password."
             alert.addButton(withTitle: replacing == nil ? "Save Passkey" : "Replace")
             alert.addButton(withTitle: "Cancel")
-            alert.beginSheetModal(for: window) { response in
+            self.boxes.setObject(alert, forKey: webView)
+            alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                 MainActor.assumeIsolated {
+                    if let webView { self?.boxes.removeObject(forKey: webView) }
                     guard response == .alertFirstButtonReturn else { reply(["error": "NotAllowedError"]); return }
                     let (passkey, registration) = made
                     AutofillWork.run({ () -> Bool in
@@ -167,8 +177,10 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             }
             alert.addButton(withTitle: "Sign In")
             alert.addButton(withTitle: "Cancel")
-            alert.beginSheetModal(for: window) { response in
+            self.boxes.setObject(alert, forKey: webView)
+            alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                 MainActor.assumeIsolated {
+                    if let webView { self?.boxes.removeObject(forKey: webView) }
                     guard response == .alertFirstButtonReturn else { reply(["error": "NotAllowedError"]); return }
                     var passkey = found[max(0, min(picker?.selectedTag() ?? 0, found.count - 1))]
                     guard let assertion = try? PasskeyAuthenticator.assert(with: passkey, origin: request.origin, rpID: request.rpID,

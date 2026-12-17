@@ -91,12 +91,21 @@ enum PasskeyScript {
       function run(message, signal, registering, wantCredProps, fallback) {
         if (signal && signal.aborted) return Promise.reject(fail('AbortError'));
         return new Promise(function (resolve, reject) {
-          if (signal) signal.addEventListener('abort', function () { reject(fail('AbortError')); });
+          var settled = false;
+          // Ufolio is told too (only while it's still asking), so its box goes and the tab can ask again.
+          if (signal) signal.addEventListener('abort', function () {
+            if (settled) return;
+            settled = true;
+            reject(fail('AbortError'));
+            ask({ type: 'abort' }).then(function () {}, function () {});
+          });
           ask(message).then(function (answer) {
+            if (settled) return;
+            settled = true;
             if (!answer || answer.fallback) { fallback().then(resolve, reject); return; }
             if (answer.error) { reject(fail(answer.error)); return; }
             resolve(credential(answer, registering, wantCredProps));
-          }, function () { reject(fail('NotAllowedError')); });
+          }, function () { if (!settled) { settled = true; reject(fail('NotAllowedError')); } });
         });
       }
 

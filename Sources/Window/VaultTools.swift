@@ -707,6 +707,8 @@ private struct VaultEmailView: View {
     @State private var messages: [AliasMessage] = []
     @State private var opened: AliasMessage?
     @State private var body_: String = ""
+    /// The code and confirmation link found in the open email: looked for once when it arrives, not on every redraw.
+    @State private var found: (code: String?, link: URL?) = (nil, nil)
     @State private var loadingInbox = false
     @State private var making = false
     @State private var problem: String?
@@ -801,8 +803,7 @@ private struct VaultEmailView: View {
     }
 
     private func message(_ m: AliasMessage) -> some View {
-        let code = EmailAliases.confirmationCode(in: body_)
-        let link = EmailAliases.confirmLink(in: body_)
+        let (code, link) = found
         return VStack(alignment: .leading, spacing: 10) {
             Button { opened = nil } label: { Label("Inbox", systemImage: "chevron.left") }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.7))
             Text(m.subject).font(.system(size: 15, weight: .semibold))
@@ -851,10 +852,11 @@ private struct VaultEmailView: View {
     private func open(_ m: AliasMessage, in alias: EmailAlias) {
         opened = m
         body_ = ""
+        found = (nil, nil)
         Task { @MainActor in
             do {
                 let text = try await Task.detached { try await EmailAliases.body(of: m, in: alias) }.value
-                if opened?.id == m.id { body_ = text }
+                if opened?.id == m.id { body_ = text; found = (EmailAliases.confirmationCode(in: text), EmailAliases.confirmLink(in: text)) }
             } catch {
                 problem = AutofillCenter.aliasProblem(error)
             }

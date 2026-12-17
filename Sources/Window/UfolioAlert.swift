@@ -69,6 +69,9 @@ final class UfolioAlert: NSObject {
     // MARK: Showing it
 
     /// Whether a box is up over `window` (or waiting its turn there).
+    /// Taken down as if its way out were pressed (the last button): for a box whose question no longer stands.
+    func cancel() { finish(Self.response(max(0, buttons.count - 1))) }
+
     static func isShowing(over window: NSWindow) -> Bool {
         showing.contains { $0.parent === window } || waiting.contains { $0.parent === window }
     }
