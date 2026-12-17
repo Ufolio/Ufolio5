@@ -14,6 +14,14 @@
 - PUSHQUICK FROM THIS MAC: scripts/push-quick-local.sh checks, signs and publishes the PushQuick pack when GitHub's run can't get a Mac (it checks exactly as the GitHub run does)
 - QUICKER QUESTIONS: Ufolio's boxes (save this password, downloads and the rest) appear instantly and close the moment you answer
 - SETTINGS: frosted glass edge to edge again
+- SYNC MOVES TO SETTINGS: the toolbar's Sync button and pop-up are gone. Settings › Sync has everything they did: turn it on, Sync Now, the pairing code, what syncs and your Macs
+- SMOOTHER: clicking the tab you're already on no longer rebuilds the tab bar. Force Field's ad-space tidying works in short slices, so long pages don't stall
+- FREQUENTLY VISITED: one tile per site, and none for a site that's already a favourite (accounts.google.com showed up as another Google beside your Google favourite)
+- FILTER LISTS: a list that fails to load leaves the one you had working; $badfilter turns its rule off; exceptions no longer undo a list's element hiding on the page; rules WebKit can't run are counted as skipped. A list download that fails is noticed rather than read as the list
+- FORCE FIELD: cookie banners no longer leave the page stuck so it won't scroll. Allowing a site keeps its "recommended for you" widgets hidden. Strict fingerprinting protection reports the screen's real size. YouTube reloads to fix its video only for the main player, before it plays
+- PASSKEYS: a sandboxed page asking for a passkey no longer quits Ufolio
+- LIBRARY, SETTINGS, SYNC, UPDATES & EXTENSIONS: 40 fixes. Undo works for History, Recently Closed and site permissions; History search finds pages by their readable address. An update downloaded for the Beta channel isn't installed after you switch to Stable. Sync no longer re-reads Macs it can't open, and "Set Up New Sync…" asks first. Extension downloads have a size limit and a time limit, and a folder you install from is checked first. Spinners and colours have VoiceOver labels
+- QUICKER EXTENSIONS: removing an extension no longer stalls the window while its files are deleted
 - SYNC IN SETTINGS: Sync has its own tab in Settings, with all it did; its toolbar button is gone
 - ONE SIZE: Force Field, Bookmarks and History slide out at the same width
 - FAVOURITES SHEET: the glow reaches the corners and follows the field when the sidebar moves it; a tile loads ahead when you rest on it, a tile with no title shows its site, and Frequently Visited shows one tile a site and none for a favourite
