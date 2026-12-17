@@ -181,8 +181,8 @@ struct VaultFieldRow: View {
     private func copy() {
         withValue { value in
             VaultClipboard.copy(copyValue ?? value)
-            withAnimation(.easeOut(duration: 0.15)) { copied = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(.easeOut(duration: 0.2)) { copied = false } }
+            withAnimation(nil) { copied = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(nil) { copied = false } }
         }
     }
 }

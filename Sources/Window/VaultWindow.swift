@@ -67,7 +67,7 @@ struct VaultRoot: View {
     @State private var swing: Double = 0
     @State private var doorFade: Double = 1
 
-    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var reduceMotion: Bool { Motion.reduced }
 
     var body: some View {
         ZStack {
@@ -95,21 +95,21 @@ struct VaultRoot: View {
         .onChange(of: vault.busy) { _, busy in
             // The wheel turns while the key is worked out: something's happening, and it isn't stuck.
             guard busy, !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.2)) { wheel -= 50 }
+            withAnimation(nil) { wheel -= 50 }
         }
     }
 
     private func openDoor() {
         guard !doorAway else { return }
         if reduceMotion {
-            withAnimation(.easeOut(duration: 0.25)) { doorAway = true }
+            withAnimation(nil) { doorAway = true }
             finishOpening()
             return
         }
         // The wheel spins the bolts back, then the door swings open on its hinge.
-        withAnimation(.easeInOut(duration: 0.55)) { wheel += 270 }
+        withAnimation(nil) { wheel += 270 }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            withAnimation(.easeIn(duration: 0.6)) { swing = -88; doorFade = 0 }
+            withAnimation(nil) { swing = -88; doorFade = 0 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 doorAway = true
                 swing = 0; doorFade = 1
@@ -128,7 +128,7 @@ struct VaultRoot: View {
     private func closeDoor() {
         guard doorAway else { return }
         wheel = 0; swing = 0; doorFade = 1
-        withAnimation(.easeOut(duration: reduceMotion ? 0.15 : 0.3)) { doorAway = false }
+        withAnimation(nil) { doorAway = false }
     }
 }
 
@@ -189,7 +189,7 @@ private struct UnlockPanel: View {
     var body: some View {
         Group {
             if recovering {
-                RecoverPanel(back: { withAnimation(.easeOut(duration: 0.2)) { recovering = false } })
+                RecoverPanel(back: { withAnimation(nil) { recovering = false } })
                     .transition(.opacity)
             } else {
                 VaultPanel {
@@ -209,7 +209,7 @@ private struct UnlockPanel: View {
                     .keyboardShortcut(.defaultAction)
                     Button("Forgot your code or password?") {
                         vault.problem = nil
-                        withAnimation(.easeOut(duration: 0.2)) { recovering = true }
+                        withAnimation(nil) { recovering = true }
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5))
@@ -252,10 +252,10 @@ private struct UnlockPanel: View {
             } else {
                 password = ""
                 focus = .password
-                guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-                withAnimation(.interpolatingSpring(stiffness: 900, damping: 12)) { shake = 9 }
+                guard !Motion.reduced else { return }
+                withAnimation(nil) { shake = 9 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    withAnimation(.interpolatingSpring(stiffness: 900, damping: 12)) { shake = 0 }
+                    withAnimation(nil) { shake = 0 }
                 }
             }
         }
@@ -357,7 +357,7 @@ private struct SetUpPanel: View {
             }
         }
         .transition(.opacity)
-        .animation(.easeOut(duration: 0.2), value: step)
+        .animation(nil, value: step)
     }
 
     private var welcome: some View {

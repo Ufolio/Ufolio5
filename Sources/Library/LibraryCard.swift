@@ -111,10 +111,7 @@ final class LibraryCard: NSView {
             self.model.search = ""
         }
         if Motion.reduced {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = Motion.quick
-                card.animator().alphaValue = 0
-            }, completionHandler: { MainActor.assumeIsolated { done() } })
+            done()
         } else {
             sliding = true
             NSAnimationContext.runAnimationGroup({ context in

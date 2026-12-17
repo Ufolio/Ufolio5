@@ -647,7 +647,7 @@ private struct UFODaySky: View {
         guard !still, forced || UserDefaults.standard.string(forKey: Self.flightKey) != today else { return }
         UserDefaults.standard.set(today, forKey: Self.flightKey)
         flying = true
-        withAnimation(.easeInOut(duration: 9)) { flown = true }
+        withAnimation(nil) { flown = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 9.1) { flying = false }
     }
 }

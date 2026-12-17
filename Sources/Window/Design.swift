@@ -88,9 +88,9 @@ extension Motion {
 
     /// Runs AppKit changes animated, or straight away when motion is reduced.
     @MainActor
-    static func animate(_ duration: TimeInterval = standard, timing: CAMediaTimingFunction? = nil,
+    static func animate(_ duration: TimeInterval = standard, timing: CAMediaTimingFunction? = nil, guide: Bool = false,
                         _ changes: @escaping () -> Void) {
-        let still = reduced   // an animator() outside a group still eases, so "still" is a group of no length
+        let still = guide ? guideStill : reduced   // an animator() outside a group still eases, so "still" is a group of no length
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = still ? 0 : duration
             context.timingFunction = timing ?? CAMediaTimingFunction(name: .easeInEaseOut)
@@ -104,6 +104,7 @@ extension Motion {
     /// Only the fade with Reduce Motion.
     @MainActor
     static func popIn(_ panel: NSWindow) {
+        guard !reduced else { panel.alphaValue = 1; return }
         panel.alphaValue = 0
         NSAnimationContext.runAnimationGroup { context in
             context.duration = quick
@@ -127,7 +128,8 @@ extension Motion {
     /// A floating panel closing: a quick fade (kept with Reduce Motion: a fade isn't movement),
     /// then `done` puts it away.
     @MainActor
-    static func fadeOut(_ panel: NSWindow, then done: @escaping @MainActor @Sendable () -> Void) {
+    static func fadeOut(_ panel: NSWindow, guide: Bool = false, then done: @escaping @MainActor @Sendable () -> Void) {
+        if !guide || guideStill { panel.alphaValue = 0; done(); return }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.12
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)

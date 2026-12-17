@@ -193,10 +193,7 @@ final class WindowNotices {
         leaving = false
         container?.layoutSubtreeIfNeeded()   // laid out first, so its first frame is already the card
         layer.removeAllAnimations()
-        if Motion.reduced {
-            layer.add(Self.fade(from: 0, to: 1, duration: 0.2), forKey: "noticeFade")
-            return
-        }
+        guard !Motion.reduced else { return }   // Ufolio is still: the card is simply there
         let slide = CASpringAnimation(keyPath: "transform.translation.x")
         slide.mass = 1
         slide.stiffness = 240
@@ -216,9 +213,7 @@ final class WindowNotices {
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.finishLeaving() } }
         layer.removeAllAnimations()
-        if Motion.reduced {
-            layer.add(Self.fade(from: 1, to: 0, duration: 0.2), forKey: "noticeFade")
-        } else {
+        if !Motion.reduced {
             let slide = CABasicAnimation(keyPath: "transform.translation.x")
             slide.fromValue = 0
             slide.toValue = travel
@@ -482,7 +477,7 @@ private struct NoticeArt: View {
         .accessibilityHidden(true)
         .onAppear {
             guard !Motion.reduced else { arrived = true; return }
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.55).delay(0.15)) { arrived = true }
+            withAnimation(nil) { arrived = true }
         }
     }
 

@@ -108,12 +108,13 @@ final class GlideMenu: NSObject {
 
     /// Grows out of the button (or the row a submenu comes from) with a soft spring, fading in.
     private func glideIn(from point: NSPoint) {
+        guard !Motion.reduced else { panel.alphaValue = 1; return }
         panel.alphaValue = 0
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Motion.quick
             panel.animator().alphaValue = 1
         }
-        guard !Motion.reduced, let layer = panel.contentView?.layer else { return }
+        guard let layer = panel.contentView?.layer else { return }
         let start = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-point.x, -point.y, 0),
                                                             CATransform3DMakeScale(0.9, 0.9, 1)),
                                         CATransform3DMakeTranslation(point.x, point.y, 0))

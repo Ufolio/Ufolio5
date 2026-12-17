@@ -142,7 +142,7 @@ private struct BureauSeal: View {
             .shadow(color: light.color.opacity(0.9), radius: size * 0.08)
         }
         .frame(width: size, height: size)
-        .animation(.easeInOut(duration: 0.25), value: light)
+        .animation(nil, value: light)
     }
 
     private struct AlienHead: Shape {

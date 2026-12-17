@@ -1,18 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// Motion every part of Ufolio shares: short, on Apple's curves, and still when Reduce Motion is
-/// on (the Mac's, or Ufolio's own in Settings › Accessibility). The AppKit side is in Design.swift.
+/// Ufolio is still: nothing in the app animates (the owner's call), apart from the setup guide, which
+/// moves unless the Mac's Reduce Motion or Ufolio's own (Settings › Accessibility) is on. Everything
+/// that animates asks `reduced` (always true) or uses `smooth`/`hover`/`spring` (always nil); the
+/// guide asks `guideStill` and uses the `guide…` curves. The AppKit side is in Design.swift.
 enum Motion {
-    /// Whether to keep things still: the Mac's Reduce Motion, or Ufolio's own (Settings › Accessibility).
-    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+    /// Whether to keep things still: always, outside the setup guide.
+    static var reduced: Bool { true }
+    /// The setup guide's own: the Mac's Reduce Motion, or Ufolio's own (Settings › Accessibility).
+    static var guideStill: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
 
-    /// SwiftUI: a state change easing into place (a switch, a status, a list changing).
-    static var smooth: Animation? { reduced ? nil : .smooth(duration: 0.26) }
-    /// SwiftUI: hover and press feedback.
-    static var hover: Animation? { reduced ? nil : .snappy(duration: 0.16) }
-    /// SwiftUI: something arriving, or lifting under the pointer.
-    static var spring: Animation? { reduced ? nil : .spring(response: 0.3, dampingFraction: 0.8) }
+    /// SwiftUI: a state change easing into place. Nil: Ufolio is still.
+    static var smooth: Animation? { nil }
+    /// SwiftUI: hover and press feedback. Nil: Ufolio is still.
+    static var hover: Animation? { nil }
+    /// SwiftUI: something arriving. Nil: Ufolio is still.
+    static var spring: Animation? { nil }
+
+    /// The setup guide's curves (nil with Reduce Motion).
+    static var guideHover: Animation? { guideStill ? nil : .snappy(duration: 0.16) }
+    static var guideSpring: Animation? { guideStill ? nil : .spring(response: 0.3, dampingFraction: 0.8) }
 }
 
 /// A button that dips a little as it's pressed and springs back, so a click feels physical

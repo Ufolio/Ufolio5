@@ -147,7 +147,7 @@ struct AppearancePane: View {
                     .disabled(!pip)
             }
             Section("Motion and zoom") {
-                SettingToggle(title: "Reduce motion", detail: "Fewer animations, and Force Field’s saucer stays still.", isOn: $reduceMotion)
+                SettingToggle(title: "Reduce motion", detail: "Keeps the setup guide still too. Everything else in Ufolio already is.", isOn: $reduceMotion)
                 Picker("Page zoom", selection: $zoom) {
                     ForEach([0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
                 }

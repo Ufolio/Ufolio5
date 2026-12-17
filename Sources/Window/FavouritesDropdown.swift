@@ -57,7 +57,12 @@ final class FavouritesDropdown {
         let width = min(screen.width - 32, max(fieldRect.width + 40,
                                                FavouritesDropdownView.width(for: max(model.favourites.count, model.frequent.count))))
         host.rootView = FavouritesDropdownView(model: model)
-        let height = min(screen.height * 0.7, ceil(host.fittingSize.height))
+        // Measured at its width: the panel's own view has no size of its own to give (sizingOptions are off, so it
+        // never resizes the panel by itself), and asking it opened the panel 0 points tall: there, but invisible.
+        let fits = NSHostingController(rootView: FavouritesDropdownView(model: model))
+            .sizeThatFits(in: NSSize(width: width, height: screen.height))
+        let height = min(screen.height * 0.7, ceil(fits.height))
+        guard height > 1 else { fadeAway(); return }
         var x = fieldRect.midX - width / 2
         x = min(max(x, screen.minX + 16), screen.maxX - 16 - width)
         let frame = NSRect(x: x, y: fieldRect.minY - height - 8, width: width, height: height)

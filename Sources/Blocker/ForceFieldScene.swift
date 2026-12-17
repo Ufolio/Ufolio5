@@ -21,7 +21,7 @@ struct GuardIllustration: View {
     var reportsSent = 0
     @AppStorage(Prefs.reduceMotion) private var ufolioStill = false
     @Environment(\.accessibilityReduceMotion) private var macStill
-    private var reduceMotion: Bool { still || ufolioStill || macStill }
+    private var reduceMotion: Bool { still || ufolioStill || macStill || Motion.reduced }
     /// Still once the panel's window is behind another, rather than drawing on unseen.
     @Environment(\.controlActiveState) private var activeState
     @Environment(\.colorScheme) private var scheme

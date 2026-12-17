@@ -132,13 +132,9 @@ final class UfolioAlert {
         } else {
             window.center()
         }
-        window.alphaValue = 0
+        window.alphaValue = 1
         window.makeKeyAndOrderFront(nil)
         if let first = window.initialFirstResponder { window.makeFirstResponder(first) }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Motion.quick
-            window.animator().alphaValue = 1
-        }
         watchKeys()
     }
 

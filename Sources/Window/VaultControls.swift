@@ -39,7 +39,7 @@ struct PINBoxes: View {
                         .overlay(Circle().fill(Color.white).frame(width: 10, height: 10).opacity(filled ? 1 : 0).scaleEffect(filled ? 1 : 0.3))
                         .frame(width: 44, height: 50)
                         .shadow(color: current ? accent.opacity(0.45) : .clear, radius: 6)
-                        .animation(.easeOut(duration: 0.12), value: filled)
+                        .animation(nil, value: filled)
                 }
             }
             .contentShape(Rectangle())
@@ -116,7 +116,7 @@ struct PasswordChecklist: View {
                 .accessibilityLabel("\(rule.0): \(rule.1 ? "done" : "not yet")")
             }
         }
-        .animation(.easeOut(duration: 0.15), value: password)
+        .animation(nil, value: password)
     }
 }
 
@@ -136,7 +136,7 @@ struct VaultButtonStyle: ButtonStyle {
                 .fill(prominent ? AnyShapeStyle(VaultLight.open.color) : AnyShapeStyle(Color.white.opacity(0.1))))
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.35)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .animation(nil, value: configuration.isPressed)
     }
 }
 

@@ -86,6 +86,7 @@ final class AddressField: NSTextField {
 
     /// The site's name gives way to the whole address (and back) with a quick fade, not a jump.
     private func crossFade() {
+        guard !Motion.reduced else { return }
         wantsLayer = true
         let fade = CATransition()
         fade.type = .fade

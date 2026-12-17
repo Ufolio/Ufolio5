@@ -106,7 +106,7 @@ enum SetupGuide {
         frost.alphaValue = 0
         frame.addSubview(frost, positioned: .above, relativeTo: nil)
         covers.append(frost)
-        Motion.animate(Motion.standard) { frost.animator().alphaValue = 1 }
+        Motion.animate(Motion.standard, guide: true) { frost.animator().alphaValue = 1 }
     }
 
     /// The guide is done: the frost fades and Ufolio is yours.
@@ -114,7 +114,7 @@ enum SetupGuide {
         let leaving = covers
         covers = []
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = Motion.reduced ? 0 : Motion.standard
+            context.duration = Motion.guideStill ? 0 : Motion.standard
             leaving.forEach { $0.animator().alphaValue = 0 }
         }, completionHandler: {
             MainActor.assumeIsolated { leaving.forEach { $0.removeFromSuperview() } }
@@ -124,7 +124,7 @@ enum SetupGuide {
     fileprivate static func close() {
         UserDefaults.standard.set(true, forKey: Prefs.hasOnboarded)
         guard let window else { return }
-        Motion.fadeOut(window) { window.close() }
+        Motion.fadeOut(window, guide: true) { window.close() }
     }
 }
 
@@ -170,7 +170,7 @@ private struct SetupGuideView: View {
     @State private var imported: [String: Int] = [:]
     @State private var importMessage: String?
 
-    private var still: Bool { Motion.reduced }
+    private var still: Bool { Motion.guideStill }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -300,7 +300,7 @@ private struct SetupGuideView: View {
         }
         // Into the profile you're using (it always went to Personal's).
         let added = (MenuFiller.front?.space.bookmarks ?? .shared).importing(BookmarkImport.chrome(data))
-        withAnimation(Motion.spring) { imported[source.browser] = added }
+        withAnimation(Motion.guideSpring) { imported[source.browser] = added }
     }
 
     // MARK: Back, the dots and Continue
@@ -322,7 +322,7 @@ private struct SetupGuideView: View {
                         .frame(width: s == step ? 18 : 7, height: 7)
                 }
             }
-            .animation(Motion.spring, value: step)
+            .animation(Motion.guideSpring, value: step)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
             Spacer()
@@ -384,7 +384,7 @@ private struct Choices: View {
     var body: some View {
         VStack(spacing: 6) {
             ForEach(options, id: \.id) { option in
-                Button { withAnimation(Motion.spring) { selection = option.id } } label: {
+                Button { withAnimation(Motion.guideSpring) { selection = option.id } } label: {
                     HStack(spacing: Design.Space.m) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(option.title).font(.body.weight(.medium))
@@ -480,7 +480,7 @@ private struct LayoutPicture: View {
             }
         }
         .buttonStyle(.pop)
-        .animation(Motion.hover, value: chosen)
+        .animation(Motion.guideHover, value: chosen)
         .accessibilityLabel(side ? "Tabs down the side" : "Tabs along the top")
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
@@ -502,9 +502,9 @@ private struct GuideButtonStyle: ButtonStyle {
         label
             .modifier(GuideGlass(shape: ControlShape(height: 36), lit: prominent || hovering))
             .contentShape(ControlShape(height: 36))
-            .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.96 : 1)
-            .animation(Motion.hover, value: configuration.isPressed)
-            .animation(Motion.hover, value: hovering)
+            .scaleEffect(configuration.isPressed && !Motion.guideStill ? 0.96 : 1)
+            .animation(Motion.guideHover, value: configuration.isPressed)
+            .animation(Motion.guideHover, value: hovering)
             .onHover { hovering = $0 }
     }
 }
@@ -519,7 +519,7 @@ private struct GuideGlass<S: InsettableShape>: ViewModifier {
         content
             .background(shape.fill(.white.opacity(lit ? 0.18 : 0.08)))
             .overlay(shape.strokeBorder(.white.opacity(lit ? 0.22 : 0.12), lineWidth: 0.5))
-            .animation(Motion.hover, value: lit)
+            .animation(Motion.guideHover, value: lit)
     }
 }
 

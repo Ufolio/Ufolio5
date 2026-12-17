@@ -704,7 +704,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // itself is hidden once it has slid away (a hidden accessory's buttons were still there
         // for VoiceOver), not before, or it vanished rather than sliding.
         if shown { tabBar.isHidden = false } else { tabBar.letGo() }
-        guard window?.isVisible == true else {
+        guard window?.isVisible == true, !Motion.reduced else {
             tabBarAccessory.isHidden = !shown
             tabBar.isHidden = !shown
             return
