@@ -22,16 +22,14 @@
 - PASSKEYS: a sandboxed page asking for a passkey no longer quits Ufolio
 - LIBRARY, SETTINGS, SYNC, UPDATES & EXTENSIONS: 40 fixes. Undo works for History, Recently Closed and site permissions; History search finds pages by their readable address. An update downloaded for the Beta channel isn't installed after you switch to Stable. Sync no longer re-reads Macs it can't open, and "Set Up New Sync…" asks first. Extension downloads have a size limit and a time limit, and a folder you install from is checked first. Spinners and colours have VoiceOver labels
 - QUICKER EXTENSIONS: removing an extension no longer stalls the window while its files are deleted
-- SYNC IN SETTINGS: Sync has its own tab in Settings, with all it did; its toolbar button is gone
 - ONE SIZE: Force Field, Bookmarks and History slide out at the same width
-- FAVOURITES SHEET: the glow reaches the corners and follows the field when the sidebar moves it; a tile loads ahead when you rest on it, a tile with no title shows its site, and Frequently Visited shows one tile a site and none for a favourite
+- FAVOURITES SHEET: the glow reaches the corners and follows the field when the sidebar moves it; a tile loads ahead when you rest on it, and a tile with no title shows its site
 - WEBSITE COLOUR: no longer lays a film over the page that took every click; modern CSS colours, scrolled pages and dark pages tint the window properly
 - HEAD START: its notice comes every time you visit a site it has learned you use often, however you get there
 - WINDOWS: come back in the order you left them, and a link opened into a new window shows its address while it loads
 - ADDRESS SUGGESTIONS: a long title stays on one line, cut off with "…"
-- FORCE FIELD'S FILTERS: a list that fails to compile leaves the old one working, cookie banners no longer leave the page locked, and $badfilter, exceptions and element hiding behave as in other blockers
-- SAFER: a sandboxed page can no longer close Ufolio by asking for your location or a passkey; frames no longer borrow the camera or location you allowed their page; the padlock no longer says "Secure connection" while a certificate warning loads; look-alike warnings catch any accented letter (pāypal); a password in a tab's address isn't saved with your session
-- 40 FIXES across Library, Settings, Sync, Updates and Extensions, and about 50 more small ones: removing an extension no longer stalls the window, Sync asks for this Mac's ID once, clicking the tab you're on no longer rebuilds the tab bar
+- SAFER: a sandboxed page can no longer close Ufolio by asking for your location; frames no longer borrow the camera or location you allowed their page; the padlock no longer says "Secure connection" while a certificate warning loads; look-alike warnings catch any accented letter (pāypal); a password in a tab's address isn't saved with your session
+- AND ABOUT 50 SMALLER FIXES: Sync asks for this Mac's ID only once, a restarted install countdown keeps its notice, and more
 
 ## 5.0.0-beta.10
 
