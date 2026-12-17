@@ -110,7 +110,7 @@ extension PasswordGenerator {
         // Characters easily mistaken for each other are left out, unless the site allows few enough to need them.
         let lookalikes = Set<Character>("lIO0")
         let alphabet = Array(pool.isEmpty ? PasswordRules.upper.union(PasswordRules.lower).union(PasswordRules.digit) : pool)
-            .filter { pool.count < 20 || !lookalikes.contains($0) }
+            .filter { (!pool.isEmpty && pool.count < 20) || !lookalikes.contains($0) }
             .sorted()
         let length = max(rules.minLength, min(rules.maxLength, 24), rules.required.count)
         var candidate = ""

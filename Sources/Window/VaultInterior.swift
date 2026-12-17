@@ -11,6 +11,7 @@ struct VaultInterior: View {
     @State private var editing: VaultEditTarget?
     @State private var changingCodes = false
     @State private var newRecoveryKey: String?
+    @State private var confirmingNewKey = false
     /// A tool picked under the kinds (Password Health, Two-Factor Codes…): it takes the list and detail space.
     @State private var tool: VaultTool?
     @State private var importing = false
@@ -55,6 +56,17 @@ struct VaultInterior: View {
         // Something that couldn't be deleted says so (it was set, but never shown: nothing seemed to happen).
         .alert(model.problem ?? "", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
+        }
+        // Your old key stops working the moment a new one is made: asked first, as it was gone with one click.
+        .confirmationDialog("Make a New Recovery Key?", isPresented: $confirmingNewKey) {
+            Button("Make New Key") {
+                AutofillWork.run({ Vault.newRecoveryKey() }) { key in
+                    if let key { newRecoveryKey = key } else { model.problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?" }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Your current recovery key will stop working. Keep the new one somewhere safe.")
         }
         .sheet(item: Binding(get: { newRecoveryKey.map(IdentifiedString.init) }, set: { newRecoveryKey = $0?.value })) { key in
             NewRecoveryKeySheet(key: key.value) { newRecoveryKey = nil }
@@ -159,9 +171,7 @@ struct VaultInterior: View {
                     }
                     Divider()
                     Button("Change Code and Password…") { changingCodes = true }
-                    Button("Make a New Recovery Key…") {
-                        AutofillWork.run({ Vault.newRecoveryKey() }) { key in newRecoveryKey = key }
-                    }
+                    Button("Make a New Recovery Key…") { confirmingNewKey = true }
                 } label: {
                     Image(systemName: "gearshape")
                 }

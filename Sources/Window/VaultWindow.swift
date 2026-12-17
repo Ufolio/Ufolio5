@@ -51,6 +51,8 @@ final class VaultWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
             VaultWindow.closesWhenUnlocked = false
+            // The next time it opens, its door asks for Touch ID again.
+            TheVault.shared.quickAskedThisShowing = false
             // Closed without unlocking: a fill waiting for it is dropped, not done some time later.
             TheVault.shared.forgetWaiting()
         }
@@ -228,7 +230,12 @@ private struct UnlockPanel: View {
             }
         }
         // Touch ID asks as the door opens, as 1Password and Safari do: the codes stay there to type instead.
-        .onAppear { focus = .pin; if Vault.touchIDIsOn { vault.quickUnlock() } }
+        .onAppear {
+            focus = .pin
+            guard !vault.quickAskedThisShowing else { return }
+            vault.quickAskedThisShowing = true
+            if Vault.touchIDIsOn { vault.quickUnlock() }
+        }
         .modifier(WaitEnds(tick: $waitTick))
     }
 

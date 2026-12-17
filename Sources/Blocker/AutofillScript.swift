@@ -69,7 +69,7 @@ enum AutofillScript {
         if (a.indexOf('cc-') === 0 || /card.?num|cc.?num|cardnumber|ccnumber|credit.?card/.test(w)) return 'card';
         // The box for the six-digit code a site asks for after your password (never a card's security code).
         if ((isTextInput(el) || t === 'number') && !/cvv|cvc|card|postal|zip|phone/.test(w) &&
-            (a === 'one-time-code' || /\b(otp|totp|mfa|2fa)\b|one.?time|two.?factor|verification.?code|auth(entication|enticator)?.?code|security.?code/.test(w))) return 'onetimecode';
+            (a === 'one-time-code' || /(^|[^a-z])(otp|totp|mfa|2fa)([^a-z]|$)|otp.?code|one.?time|two.?factor|verification.?code|auth(entication|enticator)?.?code|security.?code/.test(w))) return 'onetimecode';
         if (!isTextInput(el)) return null;
         // The email box on a sign-up form: a throwaway address can go there instead of yours.
         if ((a === 'email' || t === 'email' || /e.?mail/.test(w)) && isSignUp(scopeOf(el))) return 'signupemail';
@@ -395,7 +395,7 @@ enum AutofillScript {
           if (!box || !data.code) return false;
           // One box per digit (a row of six): each digit into its own box, in order.
           if (box.maxLength === 1) {
-            var row = Array.prototype.filter.call((box.form || box.parentElement.parentElement || document).querySelectorAll('input'), function (el) {
+            var row = Array.prototype.filter.call((box.form || (box.parentElement && box.parentElement.parentElement) || document).querySelectorAll('input'), function (el) {
               return el.maxLength === 1 && !el.disabled && !el.readOnly && onScreen(el);
             });
             var start = row.indexOf(box);

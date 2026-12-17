@@ -67,7 +67,7 @@ enum VaultDocuments {
     }
 
     /// Removes it from the list first, then destroys its contents: a crash between the two leaves an
-    /// unlisted sealed file (cleaned up by `tidy`), never a listed document that won't open.
+    /// unlisted sealed file (removed by Vault.tidyDocuments the next time The Vault opens), never a listed document that won't open.
     @discardableResult
     static func delete(_ id: UUID) -> Bool {
         guard Vault.update({ $0.documents?.removeAll { $0.id == id } }) else { return false }

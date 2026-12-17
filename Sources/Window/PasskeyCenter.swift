@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import LocalAuthentication
 
 /// Answers sites' passkey requests (from PasskeyScript) with passkeys kept in The Vault.
 ///
@@ -42,20 +43,28 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         }
         busy.add(webView)
 
-        // Passkeys live in The Vault: not set up yet, you're told why and can set it up.
-        guard Vault.isSetUp else {
-            askToSetUp(in: webView.window)
-            reply(["error": "NotAllowedError"])
-            return
-        }
+        // Passkeys live in The Vault: not set up yet (pages loaded before it was), the page carries on without Ufolio.
+        // Nor is one made in a private window, whose passkey would outlive it.
+        guard Vault.isSetUp, type != "create" || webView.configuration.websiteDataStore.isPersistent else { reply(fallback); return }
         let request = Request(body: body, origin: originURL, rpID: rpID)
+        // Unlocking The Vault for this request proves it's you; an open Vault doesn't, so a site that requires it gets
+        // Touch ID or your Mac's password first.
+        let unlocksNow = TheVault.shared.state != .open
+        let requiresCheck = (body["userVerification"] as? String) == "required"
+        let reason = type == "create" ? "save a passkey for \(rpID)" : "sign in to \(rpID) with your passkey"
         // Cancelled (the prompt, or The Vault's window closed): the page is told, and the tab can ask again.
-        TheVault.shared.whenOpenForFill(reason: "use a passkey for \(rpID)", onCancel: { reply(["error": "NotAllowedError"]) }) { [weak self, weak webView] in
+        TheVault.shared.whenOpenForFill(reason: reason, onCancel: { reply(["error": "NotAllowedError"]) }) { [weak self, weak webView] in
             guard let self, let webView, self.stillOn(originURL, webView) else { reply(["error": "NotAllowedError"]); return }
-            switch type {
-            case "create": self.create(request, in: webView, reply: reply)
-            case "get": self.signIn(request, in: webView, reply: reply)
-            default: reply(fallback)
+            let go = { (verified: Bool) in
+                switch type {
+                case "create": self.create(request, verified: verified, in: webView, reply: reply)
+                case "get": self.signIn(request, verified: verified, in: webView, reply: reply)
+                default: reply(fallback)
+                }
+            }
+            if unlocksNow || !requiresCheck { go(unlocksNow); return }
+            LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { ok ? go(true) : reply(["error": "NotAllowedError"]) } }
             }
         }
     }
@@ -71,10 +80,12 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
 
     // MARK: Making a passkey
 
-    private func create(_ request: Request, in webView: WKWebView, reply: @escaping @MainActor ([String: Any]) -> Void) {
+    private func create(_ request: Request, verified: Bool, in webView: WKWebView, reply: @escaping @MainActor ([String: Any]) -> Void) {
         guard let challenge = request.data("challenge"), !challenge.isEmpty, let userHandle = request.data("userId"),
               (1...64).contains(userHandle.count) else { reply(["error": "NotAllowedError"]); return }
         let userName = request.string("userName"), displayName = request.string("displayName")
+        // As the box shows them: no line breaks, direction overrides or invisible characters to dress one name as another.
+        let shownUser = PasswordVault.shownName(userName), shownDisplay = PasswordVault.shownName(displayName)
         let algorithms = (request.body["algorithms"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
         AutofillWork.run({ PasskeyAuthenticator.all() }) { [weak webView] saved in
             guard let webView, let window = webView.window else { reply(["error": "NotAllowedError"]); return }
@@ -82,7 +93,8 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             do {
                 made = try PasskeyAuthenticator.register(origin: request.origin, rpID: request.rpID, rpName: request.string("rpName"),
                                                          userName: userName, userDisplayName: displayName, userHandle: userHandle,
-                                                         challenge: challenge, algorithms: algorithms, excluding: request.ids("exclude"), existing: saved)
+                                                         challenge: challenge, algorithms: algorithms, excluding: request.ids("exclude"), existing: saved,
+                                                         verified: verified)
             } catch PasskeyAuthenticator.Problem.alreadySaved {
                 reply(["error": "InvalidStateError"]); return
             } catch PasskeyAuthenticator.Problem.unsupportedAlgorithm {
@@ -96,7 +108,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             alert.symbol = "person.badge.key.fill"
             alert.subtitle = request.rpID
             alert.messageText = replacing == nil ? "Save a Passkey?" : "Replace Your Passkey?"
-            let who = displayName.isEmpty ? userName : displayName
+            let who = shownDisplay.isEmpty ? shownUser : shownDisplay
             alert.informativeText = (who.isEmpty ? "A passkey for \(request.rpID)" : "A passkey for \(who) on \(request.rpID)")
                 + " will be kept in The Vault. You’ll sign in with it instead of a password."
             alert.addButton(withTitle: replacing == nil ? "Save Passkey" : "Replace")
@@ -123,7 +135,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
 
     // MARK: Signing in with one
 
-    private func signIn(_ request: Request, in webView: WKWebView, reply: @escaping @MainActor ([String: Any]) -> Void) {
+    private func signIn(_ request: Request, verified: Bool, in webView: WKWebView, reply: @escaping @MainActor ([String: Any]) -> Void) {
         guard let challenge = request.data("challenge"), !challenge.isEmpty else { reply(["error": "NotAllowedError"]); return }
         let allowed = request.ids("allow")
         AutofillWork.run({ PasskeyAuthenticator.candidates(rpID: request.rpID, origin: request.origin, allowed: allowed, in: PasskeyAuthenticator.all()) }) {
@@ -137,12 +149,19 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             alert.messageText = "Sign In with Your Passkey?"
             var picker: NSPopUpButton?
             if found.count == 1 {
-                let who = found[0].userDisplayName.isEmpty ? found[0].userName : found[0].userDisplayName
+                let who = Self.shown(found[0], displayFirst: true)
                 alert.informativeText = who.isEmpty ? "Use your passkey to sign in to \(request.rpID)." : "Sign in to \(request.rpID) as \(who)."
             } else {
                 alert.informativeText = "Choose the account to sign in to \(request.rpID) with."
                 let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26), pullsDown: false)
-                popup.addItems(withTitles: found.map { $0.userName.isEmpty ? $0.userDisplayName : $0.userName })
+                // One item per passkey, tagged with its place: titles alike (or blank) were merged into one, and Sign In
+                // could use the wrong account.
+                for (index, passkey) in found.enumerated() {
+                    let name = Self.shown(passkey, displayFirst: false)
+                    let item = NSMenuItem(title: name.isEmpty ? "Account \(index + 1)" : name, action: nil, keyEquivalent: "")
+                    item.tag = index
+                    popup.menu?.addItem(item)
+                }
                 alert.accessoryView = popup
                 picker = popup
             }
@@ -151,8 +170,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             alert.beginSheetModal(for: window) { response in
                 MainActor.assumeIsolated {
                     guard response == .alertFirstButtonReturn else { reply(["error": "NotAllowedError"]); return }
-                    var passkey = found[max(0, min(picker?.indexOfSelectedItem ?? 0, found.count - 1))]
-                    guard let assertion = try? PasskeyAuthenticator.assert(with: passkey, origin: request.origin, rpID: request.rpID, challenge: challenge) else {
+                    var passkey = found[max(0, min(picker?.selectedTag() ?? 0, found.count - 1))]
+                    guard let assertion = try? PasskeyAuthenticator.assert(with: passkey, origin: request.origin, rpID: request.rpID,
+                                                                          challenge: challenge, verified: verified) else {
                         reply(["error": "NotAllowedError"]); return
                     }
                     passkey.lastUsed = Date()
@@ -174,16 +194,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         return url.scheme == origin.scheme && url.host?.lowercased() == origin.host?.lowercased() && url.port == origin.port
     }
 
-    private func askToSetUp(in window: NSWindow?) {
-        guard let window else { return }
-        let alert = UfolioAlert()
-        alert.symbol = "person.badge.key.fill"
-        alert.messageText = "Set Up The Vault for Passkeys"
-        alert.informativeText = "Ufolio keeps passkeys in The Vault, locked with your code and password. Set it up, then try again."
-        alert.addButton(withTitle: "Set Up The Vault")
-        alert.addButton(withTitle: "Not Now")
-        alert.beginSheetModal(for: window) { response in
-            MainActor.assumeIsolated { if response == .alertFirstButtonReturn { VaultWindow.show() } }
-        }
+    /// A passkey's account as a box shows it (see PasswordVault.shownName).
+    private static func shown(_ passkey: Passkey, displayFirst: Bool) -> String {
+        let user = PasswordVault.shownName(passkey.userName), display = PasswordVault.shownName(passkey.userDisplayName)
+        return displayFirst ? (display.isEmpty ? user : display) : (user.isEmpty ? display : user)
     }
 }

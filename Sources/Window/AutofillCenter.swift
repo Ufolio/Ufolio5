@@ -449,9 +449,10 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                     return AutofillMenu.Row(id: option.id, symbol: "wand.and.stars", title: "Use Strong Password",
                                             subtitle: password)
                 case .oneTimeCode(let code):
-                    let left = code.secondsLeft()
-                    return AutofillMenu.Row(id: option.id, symbol: "number.square.fill", title: "Fill Code \(code.code())",
-                                            subtitle: (code.issuer.isEmpty ? code.account : code.issuer) + " · changes in \(left)s")
+                    // No code or countdown in the row: drawn once, both went stale while it stayed open (and the
+                    // code filled is always the current one).
+                    return AutofillMenu.Row(id: option.id, symbol: "number.square.fill", title: "Fill Two-Factor Code",
+                                            subtitle: code.issuer.isEmpty ? code.account : code.issuer)
                 case .throwawayEmail:
                     return AutofillMenu.Row(id: option.id, symbol: "envelope.badge.shield.half.filled.fill", title: "Use a Throwaway Email",
                                             subtitle: "A new address; its inbox is in The Vault")
@@ -576,7 +577,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         switch error as? EmailAliases.Problem {
         case .busy?: return "The throwaway email service is busy. Try again in a few seconds."
         case .unavailable(let why)?: return why
-        case .gone?: return "The throwaway email service turned the request down. Try again."
+        case .gone?: return "This address no longer exists at mail.tm. It may have been removed after a long time unused."
         case nil: return "Couldn’t reach the throwaway email service. Check your connection and try again."
         }
     }

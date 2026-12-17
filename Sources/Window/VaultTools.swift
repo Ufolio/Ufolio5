@@ -239,7 +239,7 @@ private struct VaultHealthView: View {
                             ToolButton(title: "Change Password", symbol: "arrow.up.forward") {
                                 LibraryWindow.open(url, newTab: true)
                             }
-                            .help("Opens \(report.host)'s change-password page")
+                            .help("Opens \(report.host)’s change-password page")
                         }
                     }
                 }
@@ -260,7 +260,7 @@ private struct VaultHealthView: View {
             guard !Vault.isLocked else { return ([], 0, nil) }
             let contents = Vault.read()
             let checks = contents.breachChecks ?? []
-            return (PasswordHealth.reports(for: contents.logins, breaches: checks), contents.logins.filter { !$0.password.isEmpty }.count,
+            return (PasswordHealth.reports(for: contents.logins, breaches: checks, breachKey: Vault.derivedKey(for: "breach fingerprints")), contents.logins.filter { !$0.password.isEmpty }.count,
                     checks.map(\.checked).max())
         }) { found in
             reports = found.0
@@ -348,6 +348,9 @@ private struct VaultCodesView: View {
                 Button {
                     VaultClipboard.copy(code.code())
                     copied = code.id
+                    // Back to the copy icon, as a copied field does (the tick stayed for good).
+                    let id = code.id
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { if copied == id { copied = nil } }
                 } label: {
                     Image(systemName: copied == code.id ? "checkmark" : "doc.on.doc")
                 }
@@ -420,7 +423,13 @@ private struct AddCodeSheet: View {
         do {
             var code = try OneTimeCodes.parse(text, host: host, account: account.trimmingCharacters(in: .whitespaces))
             // A setup link names the site only as its issuer: kept, and the website matched from it if none was typed.
-            if code.host.isEmpty, !code.issuer.isEmpty { code.host = code.issuer.lowercased().replacingOccurrences(of: " ", with: "") + ".com" }
+            // Only when the issuer is itself an address ("gitlab.com"): a name like "Amazon Web Services" can't be
+            // guessed into one, so the website is asked for instead.
+            if code.host.isEmpty, code.issuer.contains("."), let fromIssuer = VaultImport.host(from: code.issuer) { code.host = fromIssuer }
+            guard !code.host.isEmpty else {
+                problem = "Type the website these codes are for, so AutoFill knows where to offer them."
+                return
+            }
             AutofillWork.run({ OneTimeCodes.save(code) }) { ok in
                 if ok { done(true) } else { problem = "The Vault couldn’t save it. Is it still unlocked?" }
             }
@@ -556,6 +565,10 @@ private struct VaultDocumentsView: View {
                                     }
                                 }
                                 .onTapGesture { open(doc) }
+                                // One button to VoiceOver, saying when it's the one shown (a tap alone gave it nothing to press).
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(doc.id == selected ? [.isButton, .isSelected] : .isButton)
+                                .accessibilityAction { open(doc) }
                                 .contextMenu {
                                     Button("Save a Copy…") { saveCopy(doc) }
                                     Divider()
@@ -719,6 +732,9 @@ private struct VaultEmailView: View {
                                     }
                                 }
                                 .onTapGesture { select(alias) }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(alias.id == selected ? [.isButton, .isSelected] : .isButton)
+                                .accessibilityAction { select(alias) }
                                 .contextMenu {
                                     Button("Copy Address") { VaultClipboard.copy(alias.address) }
                                     Divider()
@@ -911,12 +927,14 @@ struct VaultImportSheet: View {
                 Text("From \(plan.source.title): \(file?.lastPathComponent ?? "")").font(.system(size: 12)).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(plan.summary).font(.system(size: 14, weight: .semibold))
-                    if plan.alreadySaved > 0 { Text("\(plan.alreadySaved) already in The Vault, left as they are.").font(.system(size: 12)).foregroundStyle(.secondary) }
+                    if plan.alreadySaved > 0 { Text("\(plan.alreadySaved) already in The Vault, kept as saved.").font(.system(size: 12)).foregroundStyle(.secondary) }
                     if !plan.conflicts.isEmpty {
                         Text("\(plan.conflicts.count) differ from what’s saved: the newer password of each is kept.").font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     if plan.skipped > 0 { Text("\(plan.skipped) skipped (app sign-ins or empty rows).").font(.system(size: 12)).foregroundStyle(.secondary) }
                 }
+                // A save that failed said nothing here, so Import seemed to do nothing.
+                if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(VaultLight.wrong.color).fixedSize(horizontal: false, vertical: true) }
                 HStack {
                     Button("Choose Another…") { choose() }
                     Spacer()

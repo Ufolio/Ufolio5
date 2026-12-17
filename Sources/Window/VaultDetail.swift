@@ -519,6 +519,8 @@ struct NewRecoveryKeySheet: View {
                 .padding(10)
                 .frame(maxWidth: .infinity)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.07)))
+                // Read a character at a time, as at setup (VoiceOver read it as one long word).
+                .accessibilityLabel("Recovery key: \(key.map { String($0) }.joined(separator: " "))")
             HStack {
                 Button("Copy") { VaultClipboard.copy(key) }.buttonStyle(VaultButtonStyle(prominent: false))
                 Button("Print…") { RecoveryPrint.print(key) }.buttonStyle(VaultButtonStyle(prominent: false))

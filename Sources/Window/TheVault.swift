@@ -153,6 +153,7 @@ final class TheVault {
         let waiting = afterUnlock
         afterUnlock = []
         waiting.forEach { $0.go() }
+        AutofillWork.run({ Vault.tidyDocuments() }) { _ in }
     }
 
     private func wrong() {
@@ -224,7 +225,7 @@ final class TheVault {
     /// - open already: straight away;
     /// - Touch ID turned on: one touch;
     /// - locked only for being left alone: Touch ID or the Mac's password;
-    /// - otherwise (just started, or after sleep): your codes, once, in The Vault's window.
+    /// - otherwise (Ufolio just started, Touch ID off and not remembered on this Mac): your codes, once, in The Vault's window.
     /// `onCancel` runs instead when it isn't opened (a prompt cancelled, the window closed): a passkey's page was
     /// left waiting for ever, and every later passkey on that tab was refused.
     func whenOpenForFill(reason: String, onCancel: @escaping @MainActor () -> Void = {}, _ action: @escaping @MainActor () -> Void) {
@@ -248,6 +249,7 @@ final class TheVault {
                 if self.state != .open { self.opened() }
                 waiters.forEach { $0.go() }
             } else if toCodes {
+                if !VaultWindow.isVisible { self.quickAskedThisShowing = true }
                 waiters.forEach { self.whenOpen(reason: reason, onCancel: $0.cancel, $0.go) }
             } else {
                 waiters.forEach { $0.cancel() }
@@ -280,12 +282,22 @@ final class TheVault {
         }
     }
 
+    /// The browser window the page you're filling is in. Not the key window: that's The Vault's own just after you
+    /// unlock, and a box on it kept it from closing, leaving The Vault open on screen.
+    private static var pageWindow: NSWindow? {
+        NSApp.orderedWindows.first { $0.isVisible && $0.windowController is BrowserWindowController && $0.attachedSheet == nil }
+    }
+
+    /// Set while The Vault's window is up for typing your codes (you chose to, or Touch ID handed over): its door
+    /// asks for Touch ID only once a showing, not again straight after you said no or came back from recovery.
+    var quickAskedThisShowing = false
+
     /// Offered once, after you've had to type your codes to fill something: Touch ID where the Mac
     /// has it, otherwise remembering The Vault on this Mac (your Mac's password instead of codes).
     private func offerTouchID() {
         guard !Vault.touchIDPossible else { offerTouchIDItself(); return }
         guard !Vault.isRememberedOnThisMac, !UserDefaults.standard.bool(forKey: Self.touchIDAskedKey),
-              let window = NSApp.keyWindow else { return }
+              let window = Self.pageWindow else { return }
         UserDefaults.standard.set(true, forKey: Self.touchIDAskedKey)
         let alert = UfolioAlert()
         alert.symbol = "lock.open.laptopcomputer"
@@ -309,7 +321,7 @@ final class TheVault {
 
     private func offerTouchIDItself() {
         guard !Vault.touchIDIsOn, !UserDefaults.standard.bool(forKey: Self.touchIDAskedKey),
-              let window = NSApp.keyWindow else { return }
+              let window = Self.pageWindow else { return }
         UserDefaults.standard.set(true, forKey: Self.touchIDAskedKey)
         let alert = UfolioAlert()
         alert.symbol = "touchid"

@@ -11,8 +11,9 @@ import WebKit
 enum PasskeyScript {
     static let handlerName = "ufolioPasskey"
 
-    /// With Settings › Passwords' passwords switch, as passkeys are kept with passwords.
-    static var isEnabled: Bool { Prefs.bool(Prefs.autofillPasswords) }
+    /// With Settings › Passwords' passwords switch, as passkeys are kept with passwords, and only once The Vault is
+    /// set up: before that, pages aren't told this Mac can make passkeys (they'd offer, and every try would fail).
+    static var isEnabled: Bool { Prefs.bool(Prefs.autofillPasswords) && Vault.isSetUp }
 
     static let script = WKUserScript(source: #"""
     (function () {
@@ -65,7 +66,7 @@ enum PasskeyScript {
           getAuthenticatorData: function () { return buffer(r.authenticatorData); },
           getPublicKey: function () { return buffer(r.publicKey); },
           getPublicKeyAlgorithm: function () { return -7; },
-          getTransports: function () { return ['internal', 'hybrid']; }
+          getTransports: function () { return ['internal']; }
         }) : shaped(window.AuthenticatorAssertionResponse && AuthenticatorAssertionResponse.prototype, {
           clientDataJSON: buffer(r.clientDataJSON),
           authenticatorData: buffer(r.authenticatorData),
@@ -76,7 +77,7 @@ enum PasskeyScript {
         var json = registering ? {
           id: r.id, rawId: r.id, type: 'public-key', authenticatorAttachment: 'platform', clientExtensionResults: extensions,
           response: { clientDataJSON: r.clientDataJSON, attestationObject: r.attestationObject, authenticatorData: r.authenticatorData,
-                      publicKey: r.publicKey, publicKeyAlgorithm: -7, transports: ['internal', 'hybrid'] }
+                      publicKey: r.publicKey, publicKeyAlgorithm: -7, transports: ['internal'] }
         } : {
           id: r.id, rawId: r.id, type: 'public-key', authenticatorAttachment: 'platform', clientExtensionResults: {},
           response: { clientDataJSON: r.clientDataJSON, authenticatorData: r.authenticatorData, signature: r.signature, userHandle: r.userHandle || null }
@@ -106,14 +107,16 @@ enum PasskeyScript {
           type: 'create', rpId: (pk.rp && pk.rp.id) || '', rpName: (pk.rp && pk.rp.name) || '',
           userId: b64u(pk.user && pk.user.id), userName: (pk.user && pk.user.name) || '', displayName: (pk.user && pk.user.displayName) || '',
           challenge: b64u(pk.challenge), algorithms: (pk.pubKeyCredParams || []).map(function (p) { return p.alg; }),
-          exclude: ids(pk.excludeCredentials)
+          exclude: ids(pk.excludeCredentials),
+          userVerification: (pk.authenticatorSelection && pk.authenticatorSelection.userVerification) || 'preferred'
         }, options.signal, true, !!(pk.extensions && pk.extensions.credProps), function () { return nativeCreate(options); });
       };
       creds.get = function (options) {
         var pk = options && options.publicKey;
         // Passkeys in the address-style list as you type (conditional mediation) aren't offered yet.
         if (!pk || options.mediation === 'conditional') return nativeGet(options);
-        return run({ type: 'get', rpId: pk.rpId || '', challenge: b64u(pk.challenge), allow: ids(pk.allowCredentials) },
+        return run({ type: 'get', rpId: pk.rpId || '', challenge: b64u(pk.challenge), allow: ids(pk.allowCredentials),
+                     userVerification: pk.userVerification || 'preferred' },
                    options.signal, false, false, function () { return nativeGet(options); });
       };
 

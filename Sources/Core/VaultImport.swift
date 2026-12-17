@@ -96,16 +96,30 @@ enum VaultImport {
             // The same login twice in one file (Chrome exports www and non-www separately): once.
             guard seen.insert(key).inserted else { plan.alreadySaved += 1; continue }
             if let saved = existing.logins.first(where: { $0.host == login.host && $0.account == login.account }) {
-                if saved.password == login.password { plan.alreadySaved += 1 } else { plan.conflicts.append((saved, login)) }
+                // Changed only when the export says its password is newer: Chrome, Safari and 1Password exports carry
+                // no dates, and counting those as "updated" promised changes that were never made.
+                if saved.password != login.password, login.modified != .distantPast, login.modified > saved.modified {
+                    plan.conflicts.append((saved, login))
+                } else {
+                    plan.alreadySaved += 1
+                }
             } else {
                 plan.logins.append(login)
             }
         }
+        // Notes and details already here (the same export brought in again) aren't added twice.
+        let savedItems = (existing.items ?? []).map { Self.sameness($0) }
+        plan.items = read.items.filter { !savedItems.contains(Self.sameness($0)) }
         let savedCards = Set(existing.cards.map(\.digits))
         plan.cards = read.cards.filter { !savedCards.contains($0.digits) }
         let savedSecrets = Set((existing.oneTimeCodes ?? []).map(\.secret))
         plan.codes = read.codes.filter { !savedSecrets.contains($0.secret) }
         return plan
+    }
+
+    /// What makes two notes or details the same one: kind, title, notes and fields, not when they were made.
+    private static func sameness(_ item: VaultItem) -> String {
+        ([item.kind.rawValue, item.title, item.notes] + item.fields.map { "\($0.label)=\($0.value)" }).joined(separator: "\u{0}")
     }
 
     /// Saves everything in the plan to The Vault in one go. For conflicts, the newer password wins.
@@ -283,10 +297,10 @@ enum VaultImport {
         guard !t.isEmpty else { return nil }
         let lower = t.lowercased()
         if lower.hasPrefix("android://") || lower.hasPrefix("androidapp://") || lower.hasPrefix("ios://") { return nil }
-        let withScheme = lower.contains("://") ? t : "https://" + t
-        guard let url = URL(string: withScheme), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              let host = url.host?.lowercased(), host.contains(".") || host == "localhost", !host.contains(" ") else { return nil }
-        return host
+        if lower.contains("://"), !(lower.hasPrefix("http://") || lower.hasPrefix("https://")) { return nil }
+        // As every other saved login is kept (no "www.", a port kept), so imported ones fill and don't sit beside
+        // the same login saved here.
+        return PasswordVault.host(from: t)
     }
 
     /// The dates exports use: Firefox's milliseconds since 1970, or ISO 8601.

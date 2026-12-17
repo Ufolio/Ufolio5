@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Password Health: which saved passwords are weak, used on more than one site, old, or found in a
 /// breach, each with what to do about it and a button that opens the site's change-password page.
@@ -60,14 +61,19 @@ enum PasswordHealth {
 
     /// Every saved login's report, the ones needing attention first. Logins with no issues are left
     /// out unless `includeHealthy`.
-    static func reports(for logins: [Vault.Login], breaches: [BreachCheck.Result], now: Date = Date(), includeHealthy: Bool = false) -> [Report] {
+    /// `breachKey`: The Vault's key for breach fingerprints. With it, a breach found for a login counts only while
+    /// its password is still the one that was checked (changing it cleared nothing until the next check).
+    static func reports(for logins: [Vault.Login], breaches: [BreachCheck.Result], breachKey: SymmetricKey? = nil,
+                        now: Date = Date(), includeHealthy: Bool = false) -> [Report] {
         var byPassword: [String: [Vault.Login]] = [:]
         for login in logins where !login.password.isEmpty { byPassword[login.password, default: []].append(login) }
         let yearAgo = now.addingTimeInterval(-365 * 24 * 3600)
         var out: [Report] = []
         for login in logins where !login.password.isEmpty {
             var issues: [Issue] = []
-            let seen = breaches.first { $0.host == login.host && $0.account == login.account }?.timesSeen ?? 0
+            let found = breaches.first { $0.host == login.host && $0.account == login.account }
+            let stillSame = breachKey.map { found?.fingerprint == BreachCheck.fingerprint(login.password, key: $0) } ?? true
+            let seen = stillSame ? (found?.timesSeen ?? 0) : 0
             if seen > 0 { issues.append(.breached) }
             // The same password on two addresses of one site (www and login, say) isn't reuse.
             let others = (byPassword[login.password] ?? []).filter { Domains.site($0.host) != Domains.site(login.host) }

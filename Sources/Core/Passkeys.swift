@@ -80,7 +80,7 @@ enum PasskeyAuthenticator {
     /// Makes a new passkey for the site (not yet saved: the caller saves it once you've agreed).
     static func register(origin: URL, rpID: String, rpName: String, userName: String, userDisplayName: String,
                          userHandle: Data, challenge: Data, algorithms: [Int], excluding: [Data],
-                         existing: [Passkey]) throws -> (Passkey, Registration) {
+                         existing: [Passkey], verified: Bool) throws -> (Passkey, Registration) {
         guard mayUse(rpID: rpID, origin: origin) else { throw Problem.notAllowedHere }
         // An empty list means "anything you like": the standard's default is ES256 and RS256.
         guard algorithms.isEmpty || algorithms.contains(es256) else { throw Problem.unsupportedAlgorithm }
@@ -97,7 +97,7 @@ enum PasskeyAuthenticator {
         attested.append(UInt8(credentialID.count & 0xff))
         attested.append(credentialID)
         attested.append(coseKey(key.publicKey))
-        let authData = authenticatorData(rpID: rpID, attested: attested)
+        let authData = authenticatorData(rpID: rpID, attested: attested, verified: verified)
         let attestation = CBOR.map([
             (.text("fmt"), .text("none")),
             (.text("attStmt"), .map([])),
@@ -118,11 +118,11 @@ enum PasskeyAuthenticator {
     }
 
     /// Signs the site's challenge with a passkey you picked.
-    static func assert(with passkey: Passkey, origin: URL, rpID: String, challenge: Data) throws -> Assertion {
+    static func assert(with passkey: Passkey, origin: URL, rpID: String, challenge: Data, verified: Bool) throws -> Assertion {
         guard passkey.rpID == rpID, mayUse(rpID: rpID, origin: origin) else { throw Problem.notAllowedHere }
         guard let key = try? P256.Signing.PrivateKey(rawRepresentation: passkey.privateKey) else { throw Problem.failed }
         let clientData = clientDataJSON(type: "webauthn.get", challenge: challenge, origin: origin)
-        let authData = authenticatorData(rpID: rpID, attested: nil)
+        let authData = authenticatorData(rpID: rpID, attested: nil, verified: verified)
         var signed = authData
         signed.append(Data(SHA256.hash(data: clientData)))
         guard let signature = try? key.signature(for: signed) else { throw Problem.failed }
@@ -133,19 +133,25 @@ enum PasskeyAuthenticator {
     /// The client data the browser vouches for: built from WebKit's origin, never the page's say-so.
     static func clientDataJSON(type: String, challenge: Data, origin: URL) -> Data {
         // Written by hand, in the standard's order, so it's exactly what sites expect to parse.
+        // An IPv6 address is written in brackets, as browsers write the origin ("https://[::1]:8443").
+        let host = origin.host.map { $0.contains(":") && !$0.hasPrefix("[") ? "[\($0)]" : $0 } ?? ""
         let originText = origin.scheme.map { scheme in
-            "\(scheme)://\(origin.host ?? "")" + (origin.port.map { ":\($0)" } ?? "")
+            "\(scheme)://\(host)" + (origin.port.map { ":\($0)" } ?? "")
         } ?? ""
         let json = "{\"type\":\"\(type)\",\"challenge\":\"\(base64url(challenge))\",\"origin\":\"\(originText)\",\"crossOrigin\":false}"
         return Data(json.utf8)
     }
 
     /// rpIdHash · flags · signCount · (the new key, when one's made).
-    static func authenticatorData(rpID: String, attested: Data?) -> Data {
+    /// `verified`: you proved it's you for this very request (unlocked The Vault for it, or Touch ID or your Mac's
+    /// password just now), not merely that The Vault was open.
+    static func authenticatorData(rpID: String, attested: Data?, verified: Bool) -> Data {
         var data = Data(SHA256.hash(data: Data(rpID.utf8)))
-        // User present, user verified (The Vault was unlocked to get here), backup eligible and
-        // backed up (it syncs with Ufolio Sync), and "attested data included" when registering.
-        var flags: UInt8 = 0x01 | 0x04 | 0x08 | 0x10
+        // User present; user verified only when it was checked for this request; never "backed up" or eligible for
+        // it, as The Vault stays on this Mac (a site may drop your password once it thinks a passkey can't be lost);
+        // and "attested data included" when registering.
+        var flags: UInt8 = 0x01
+        if verified { flags |= 0x04 }
         if attested != nil { flags |= 0x40 }
         data.append(flags)
         // Always zero: a passkey that syncs can't keep a count that every copy agrees on, and the

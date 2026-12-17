@@ -44,7 +44,8 @@ enum Vault {
     private static let lock = NSLock()
     private static var cache: Contents?
     /// Set by tests only: the vault's files go in this folder instead, and the keychain is left alone.
-    private static var testFolder: URL?
+    private static var testFolder: URL? { didSet { inTests.withLock { $0 = testFolder != nil } } }
+    private static let inTests = OSAllocatedUnfairLock(initialState: false)
     private static var folder: URL { testFolder ?? AppPaths.support }
     private static var keyFile: URL { folder.appendingPathComponent("Vault.key") }
     private static var dataFile: URL { folder.appendingPathComponent("Passwords.vault") }
@@ -58,16 +59,16 @@ enum Vault {
     private static var lockFile: URL { folder.appendingPathComponent("TheVault.lock") }
     private static var sealedFile: URL { folder.appendingPathComponent("TheVault.sealed") }
     /// The Vault's key while it's unlocked (in memory only; gone when it locks or Ufolio quits).
-    private static var openKey: SymmetricKey?
+    private static var openKey: SymmetricKey? { didSet { isOpen.withLock { $0 = openKey != nil } } }
+    /// Whether `openKey` is there, readable without waiting for `lock`: a save holds that lock while it encrypts and
+    /// writes the file, and asking "is it locked?" from the main thread (AutoFill, menus, views) stalled behind it.
+    private static let isOpen = OSAllocatedUnfairLock(initialState: false)
 
     /// The Vault has been set up (it has codes).
     static var isSetUp: Bool { FileManager.default.fileExists(atPath: lockFile.path) }
 
     /// Set up and not unlocked: nothing in it can be read or changed.
-    static var isLocked: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return isSetUp && openKey == nil
-    }
+    static var isLocked: Bool { isSetUp && !isOpen.withLock { $0 } }
 
     /// The lock on disk (nil if it isn't there or can't be read).
     static func readLock() -> VaultCrypto.Lock? {
@@ -164,12 +165,13 @@ enum Vault {
     //   only your fingerprint (on this Mac, with these fingers enrolled) releases it.
 
     /// The key kept aside when The Vault locked for being left alone (memory only).
-    private static var fillKey: SymmetricKey?
+    private static var fillKey: SymmetricKey? { didSet { hasFillKey.withLock { $0 = fillKey != nil } } }
+    private static let hasFillKey = OSAllocatedUnfairLock(initialState: false)
     /// The sites and usernames saved, kept with it (never passwords), so AutoFill can list them.
     nonisolated(unsafe) private static var fillLogins: [SavedLogin] = []
 
     /// Whether The Vault can be reopened for filling without your codes, and how.
-    static var canReopenFromMemory: Bool { lock.lock(); defer { lock.unlock() }; return fillKey != nil }
+    static var canReopenFromMemory: Bool { hasFillKey.withLock { $0 } }
 
     /// Your saved sites and usernames while The Vault is locked for being left alone (empty otherwise).
     static func loginsKeptForFilling(for host: String) -> [SavedLogin] {
@@ -439,7 +441,7 @@ enum Vault {
         return decoded
     }
     /// The keychain's older Ufolio items are only ever looked at by the real app, never by tests.
-    private static var usesKeychain: Bool { lock.lock(); defer { lock.unlock() }; return testFolder == nil }
+    private static var usesKeychain: Bool { !inTests.withLock { $0 } }
 
     /// For tests: keeps the vault in `folder` (nil: back to Ufolio's own folder), forgets what was
     /// read, and leaves the keychain alone. The app never calls it.
@@ -762,6 +764,20 @@ enum Vault {
     static func destroyDocument(_ id: UUID) {
         lock.lock(); defer { lock.unlock() }
         destroy(documentsFolder.appendingPathComponent(id.uuidString))
+    }
+
+    /// Sealed files no document in The Vault lists (left by a crash mid-delete) are removed. Only ones over an hour
+    /// old: a document being added has its file written just before it's listed.
+    static func tidyDocuments() {
+        guard !isLocked else { return }
+        let listed = Set(read().documents?.map(\.id.uuidString) ?? [])
+        let fm = FileManager.default
+        lock.lock(); defer { lock.unlock() }
+        for name in (try? fm.contentsOfDirectory(atPath: documentsFolder.path)) ?? [] where !listed.contains(name) && UUID(uuidString: name) != nil {
+            let url = documentsFolder.appendingPathComponent(name)
+            let modified = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? Date()
+            if Date().timeIntervalSince(modified) > 3600 { destroy(url) }
+        }
     }
 
     /// Every document's file overwritten and removed (Erase Everything).

@@ -41,11 +41,12 @@ enum EmailAliases {
     }
 
     static let server = URL(string: "https://api.mail.tm")!
+    /// No cookies, no cache: mail.tm learns only what each request says. One for every request (a new one each time
+    /// was never let go).
+    private static let session = URLSession(configuration: .ephemeral)
 
     /// Sends a request and gives back the status and body. Real requests by default; tests replace it.
     nonisolated(unsafe) static var send: (URLRequest) async throws -> (Int, Data) = { request in
-        // No cookies, no cache: mail.tm learns only what each request says.
-        let session = URLSession(configuration: .ephemeral)
         let (data, response) = try await session.data(for: request)
         return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
     }
@@ -66,7 +67,8 @@ enum EmailAliases {
                 let account = try await call("POST", "accounts", body: ["address": address, "password": password])
                 guard let remoteID = account["id"] as? String else { throw Problem.unavailable("mail.tm didn’t make the address.") }
                 return EmailAlias(address: (account["address"] as? String) ?? address, password: password, remoteID: remoteID, host: Domains.site(host))
-            } catch Problem.unavailable(let why) where attempt < 3 {
+            } catch Problem.unavailable(let why) {
+                // Even the last try ends in Ufolio's own words below, not mail.tm's.
                 NSLog("Ufolio: mail.tm turned an address down (\(why)); trying another")
             }
         }
@@ -201,10 +203,15 @@ enum EmailAliases {
     /// Makes an address for the site and keeps it in The Vault, ready to fill the sign-up form.
     static func makeAlias(for host: String) async throws -> EmailAlias {
         let alias = try await create(for: host)
-        Vault.update { contents in
+        let kept = Vault.update { contents in
             var list = contents.aliases ?? []
             list.append(alias)
             contents.aliases = list
+        }
+        // Locked meanwhile: the inbox would be filled in with its password lost, so it's deleted instead.
+        guard kept else {
+            try? await deleteRemote(alias)
+            throw Problem.unavailable("The Vault locked before the address could be kept. Unlock it and try again.")
         }
         return alias
     }
@@ -212,6 +219,8 @@ enum EmailAliases {
     /// Deletes the inbox at mail.tm and forgets it. If mail.tm already removed it, it's forgotten anyway.
     static func remove(_ alias: EmailAlias) async throws {
         do { try await deleteRemote(alias) } catch Problem.gone {}
-        Vault.update { $0.aliases?.removeAll { $0.id == alias.id } }
+        guard Vault.update({ $0.aliases?.removeAll { $0.id == alias.id } }) else {
+            throw Problem.unavailable("The address was deleted, but The Vault locked before it could forget it. Unlock it and remove it again.")
+        }
     }
 }

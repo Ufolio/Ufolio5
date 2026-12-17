@@ -74,7 +74,7 @@ func registerVaultFeaturesTests() {
         let challenge = Data((0..<32).map { UInt8($0) })
         let (passkey, reg) = try PasskeyAuthenticator.register(origin: origin, rpID: "example.com", rpName: "Example", userName: "dan",
                                                                userDisplayName: "Dan", userHandle: Data([9, 9]), challenge: challenge,
-                                                               algorithms: [-8, -7, -257], excluding: [], existing: [])
+                                                               algorithms: [-8, -7, -257], excluding: [], existing: [], verified: true)
         // The client data names the real origin and the challenge.
         let client = try JSONSerialization.jsonObject(with: reg.clientDataJSON) as! [String: Any]
         expect(client["type"] as? String == "webauthn.create" && client["origin"] as? String == "https://example.com", "client data")
@@ -83,6 +83,8 @@ func registerVaultFeaturesTests() {
         let auth = reg.authenticatorData
         expect(auth.prefix(32) == Data(SHA256.hash(data: Data("example.com".utf8))), "rpIdHash")
         expect(auth[32] & 0x41 == 0x41, "user present + attested data")
+        expect(auth[32] & 0x04 == 0x04, "user verified when it was checked")
+        expect(auth[32] & 0x18 == 0, "never backup eligible or backed up: The Vault stays on this Mac")
         expect(auth.subdata(in: 37..<53) == PasskeyAuthenticator.aaguid && auth.subdata(in: 53..<55) == Data([0, 16]) && auth.subdata(in: 55..<71) == reg.credentialID, "credential id")
         expect(reg.attestationObject.prefix(1) == Data([0xa3]), "attestation is a three-entry map")
         expect(PasskeyAuthenticator.coseKey(try P256.Signing.PrivateKey(rawRepresentation: passkey.privateKey).publicKey).prefix(3) == Data([0xa5, 0x01, 0x02]), "COSE EC2 key")
@@ -92,18 +94,19 @@ func registerVaultFeaturesTests() {
         let found = PasskeyAuthenticator.candidates(rpID: "example.com", origin: origin, allowed: [], in: [passkey])
         expect(found.count == 1, "found for its site")
         expect(PasskeyAuthenticator.candidates(rpID: "example.com", origin: URL(string: "https://evil.com")!, allowed: [], in: [passkey]).isEmpty, "not for another")
-        let assertion = try PasskeyAuthenticator.assert(with: passkey, origin: origin, rpID: "example.com", challenge: signIn)
+        let assertion = try PasskeyAuthenticator.assert(with: passkey, origin: origin, rpID: "example.com", challenge: signIn, verified: false)
+        expect(assertion.authenticatorData[32] & 0x04 == 0, "not verified when it wasn't checked")
         let publicKey = try P256.Signing.PublicKey(derRepresentation: reg.publicKeyDER)
         let signature = try P256.Signing.ECDSASignature(derRepresentation: assertion.signature)
         expect(publicKey.isValidSignature(signature, for: assertion.authenticatorData + Data(SHA256.hash(data: assertion.clientDataJSON))), "signature verifies")
         expect(assertion.userHandle == Data([9, 9]), "user handle")
 
         expect((try? PasskeyAuthenticator.register(origin: origin, rpID: "example.com", rpName: "", userName: "", userDisplayName: "",
-                                                   userHandle: Data(), challenge: challenge, algorithms: [-257], excluding: [], existing: [])) == nil,
+                                                   userHandle: Data(), challenge: challenge, algorithms: [-257], excluding: [], existing: [], verified: true)) == nil,
                "RSA-only sites are told no")
         expect((try? PasskeyAuthenticator.register(origin: origin, rpID: "example.com", rpName: "", userName: "", userDisplayName: "",
                                                    userHandle: Data(), challenge: challenge, algorithms: [], excluding: [passkey.credentialID],
-                                                   existing: [passkey])) == nil, "not made twice")
+                                                   existing: [passkey], verified: true)) == nil, "not made twice")
     }
 
     test("Passkeys: CBOR encodes the canonical way") {
@@ -219,7 +222,7 @@ func registerVaultFeaturesTests() {
             "Example,https://www.example.com/,dan@x.com,\"pa,ss\"\"word\",\n"
         let plan = try VaultImport.plan(data: Data(csv.utf8), existing: Vault.Contents())
         expect(plan.source == .chrome, "recognised")
-        expect(plan.logins.count == 1 && plan.logins[0].host == "www.example.com" && plan.logins[0].password == "pa,ss\"word", "quoted fields")
+        expect(plan.logins.count == 1 && plan.logins[0].host == "example.com" && plan.logins[0].password == "pa,ss\"word", "quoted fields")
         expect(plan.skipped == 1 && plan.alreadySaved == 1, "app logins skipped, the repeat counted once")
     }
 
@@ -242,7 +245,7 @@ func registerVaultFeaturesTests() {
             "\"https://a.com\",\"me\",\"new\",,\"\",\"{1}\",\"1\",\"1\",\"\(newer)\"\n" +
             "\"https://b.com\",\"me\",\"stale\",,\"\",\"{2}\",\"1\",\"1\",\"\(older)\"\n"
         let plan = try VaultImport.plan(data: Data(csv.utf8), existing: existing)
-        expect(plan.source == .firefox && plan.conflicts.count == 2, "two conflicts")
+        expect(plan.source == .firefox && plan.conflicts.count == 1 && plan.alreadySaved == 1, "only the newer one counts as an update")
         try withVault { _ in
             Vault.update { $0 = existing }
             VaultImport.apply(plan)
@@ -271,7 +274,8 @@ func registerVaultFeaturesTests() {
 
     test("Import: hosts from whatever the export wrote") {
         expect(VaultImport.host(from: "example.com") == "example.com", "bare host")
-        expect(VaultImport.host(from: "HTTPS://Example.com:8443/a?b") == "example.com", "full address")
+        expect(VaultImport.host(from: "HTTPS://www.Example.com/a?b") == "example.com", "full address, as AutoFill keeps it")
+        expect(VaultImport.host(from: "https://example.com:8443/") == "example.com:8443", "a port kept")
         expect(VaultImport.host(from: "android://x@com.app") == nil, "app")
         expect(VaultImport.host(from: "My Bank") == nil, "a title isn't a host")
         expect(VaultImport.date("1700000000000") == Date(timeIntervalSince1970: 1_700_000_000), "Firefox milliseconds")
