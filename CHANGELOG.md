@@ -6,6 +6,9 @@
 - FAVOURITES: the sheet under the address bar has a soft glowing edge, like ufoliobrowser.com's
 - FORCE FIELD: the radar is gone; the pop-up opens straight to the page's counts, and this site's switches line up neatly
 - BOOKMARKS & HISTORY: the card slides out again
+- SAVE4LATER: drag a link or a photo off any page into Save4Later, or right-click it and choose Add Link (or Image) to Save4Later
+- QUICKER QUESTIONS: Ufolio's boxes (save this password, downloads and the rest) appear instantly and close the moment you answer
+- SETTINGS: frosted glass edge to edge again
 
 ## 5.0.0-beta.10
 

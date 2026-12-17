@@ -824,7 +824,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// History and Bookmarks: a card that slides out over the page's left edge (built the first
     /// time it's asked for). The book button, or a page opened from it, puts it away.
     private lazy var libraryCard: LibraryCard = {
-        let card = LibraryCard(model: LibraryModel(space: space)) { [weak self] url, newTab in
+        let card = LibraryCard(model: LibraryModel(space: space), canSave: !isPrivate) { [weak self] url, newTab in
             if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
         }
         card.onClose = { [weak self] in self?.showLibraryButton(open: false) }

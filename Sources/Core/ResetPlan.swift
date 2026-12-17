@@ -29,7 +29,7 @@ enum ResetPlan {
             case .settings: ["Filters", "Profiles", "sync-state.json", "sync-pairing-code"]
             case .session: ["Session.json"]
             // Save4Later's pages too: they outlived a reset, every page you'd kept to read still listed.
-            case .bookmarks: ["bookmarks.json", "Save4Later.json"]
+            case .bookmarks: ["bookmarks.json", "Save4Later.json", "Save4Later Photos"]
             case .orbits: ["Orbits.json"]
             case .extensions: ["Extensions"]
             case .passwords: []

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// History and Bookmarks in the card that slides out over the page (LibraryCard): scroll through
 /// them, click to open, and the button at the bottom opens the full History & Bookmarks window.
@@ -8,7 +9,10 @@ struct SidebarLibraryView: View {
     let open: (URL, Bool) -> Void
     /// Puts the card away.
     let close: () -> Void
+    /// Save4Later takes links and photos dragged in (never in a private window).
+    var canSave = true
     @FocusState private var searchFocused: Bool
+    @State private var dropTargeted = false
     @ObservedObject private var later = Save4Later.shared
     /// Bookmarks, Save4Later or History (kept, so Bookmarks › Show Save4Later can open the card there).
     @AppStorage(SidebarPlace.key) private var placeRaw = SidebarPlace.bookmarks.rawValue
@@ -23,7 +27,7 @@ struct SidebarLibraryView: View {
         VStack(spacing: 0) {
             // The switch on its own at the top, the search under it: one quiet column of controls.
             VStack(spacing: 10) {
-                LibrarySwitch(place: place)
+                LibrarySwitch(place: place, canSave: canSave)
                 LibrarySearchField(text: $model.search, prompt: showingLater ? "Search Save4Later"
                                    : model.place == .history ? "Search History" : "Search Bookmarks",
                                    focused: $searchFocused)
@@ -36,6 +40,20 @@ struct SidebarLibraryView: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            // Save4Later: a link or a photo dragged off a page is kept here.
+            .onDrop(of: Save4LaterDrop.types, isTargeted: $dropTargeted) { providers in
+                guard showingLater, canSave else { return false }
+                return Save4LaterDrop.take(providers)
+            }
+            .overlay {
+                if dropTargeted && showingLater && canSave {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.08))
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .padding(6)
+                        .allowsHitTesting(false)
+                }
+            }
             Divider().opacity(0.5)
             if showingLater {
                 Button { withAnimation(Motion.smooth) { later.clearRead() } } label: {
@@ -99,7 +117,8 @@ struct SidebarLibraryView: View {
                 Image(systemName: "tray.and.arrow.down").font(.system(size: 26, weight: .light)).foregroundStyle(.tertiary)
                 Text(q.isEmpty ? "Nothing saved yet" : "No Results").font(.headline)
                 if q.isEmpty {
-                    Text("Press ⇧⌘D on any page to keep it here for later.")
+                    Text(canSave ? "Press ⇧⌘D on any page, or drag a link or photo here, to keep it for later."
+                                 : "Press ⇧⌘D on any page to keep it here for later.")
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
             }
@@ -163,7 +182,9 @@ private struct SidebarLibraryRow: View {
 /// highlight that glides across.
 private struct LibrarySwitch: View {
     @Binding var place: SidebarPlace
+    var canSave = true
     @Namespace private var highlight
+    @State private var laterTargeted = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -196,9 +217,54 @@ private struct LibrarySwitch: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.pop)
+        // A link or photo dropped on Save4Later's button is kept there, and Save4Later shows.
+        .onDrop(of: value == .save4Later && canSave ? Save4LaterDrop.types : [], isTargeted: value == .save4Later ? $laterTargeted : .constant(false)) { providers in
+            guard Save4LaterDrop.take(providers) else { return false }
+            place = .save4Later
+            return true
+        }
+        .overlay { if value == .save4Later && laterTargeted { Capsule().strokeBorder(Color.accentColor, lineWidth: 2) } }
         .help(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(showing ? .isSelected : [])
+    }
+}
+
+/// Links and photos dragged off a page into Save4Later. A link keeps its text as its title; a photo keeps the
+/// picture that came with the drag, so it isn't fetched again.
+@MainActor
+enum Save4LaterDrop {
+    static let types: [UTType] = [.url, .image]
+
+    /// Takes what was dropped, if it's a web link or a photo; false if there's nothing to keep.
+    static func take(_ providers: [NSItemProvider]) -> Bool {
+        let wanted = providers.filter { $0.canLoadObject(ofClass: URL.self) || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+        guard !wanted.isEmpty else { return false }
+        for provider in wanted {
+            Task { @MainActor in
+                let url = await load(URL.self, from: provider)
+                let isPhoto = provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
+                let picture = isPhoto ? await data(UTType.image.identifier, from: provider) : nil
+                let name = await data("public.url-name", from: provider).flatMap { String(data: $0, encoding: .utf8) }
+                guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+                Save4Later.shared.add(url, title: name ?? "", photo: isPhoto, picture: picture)
+            }
+        }
+        return true
+    }
+
+    private static func load<T: _ObjectiveCBridgeable>(_: T.Type, from provider: NSItemProvider) async -> T?
+    where T._ObjectiveCType: NSItemProviderReading {
+        await withCheckedContinuation { done in
+            _ = provider.loadObject(ofClass: T.self) { value, _ in done.resume(returning: value) }
+        }
+    }
+
+    private static func data(_ type: String, from provider: NSItemProvider) async -> Data? {
+        guard provider.hasItemConformingToTypeIdentifier(type) else { return nil }
+        return await withCheckedContinuation { done in
+            _ = provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in done.resume(returning: data) }
+        }
     }
 }
 
@@ -216,11 +282,27 @@ private struct Save4LaterRow: View {
     var body: some View {
         Button { go(newTab: NSEvent.modifierFlags.contains(.command)) } label: {
             HStack(alignment: .top, spacing: 9) {
-                Image(nsImage: Favicons.shared.icon(for: item.url) ?? TileIcons.shared.icon(for: item.url) ?? Favicons.placeholder)
-                    .resizable().interpolation(.high).frame(width: 16, height: 16)
-                    .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-                    .padding(.top, 2)
+                if item.isPhoto {
+                    // The photo itself, small; a placeholder until its copy has arrived.
+                    Group {
+                        if let picture = Save4LaterPhotos.image(item.id) {
+                            Image(nsImage: picture).resizable().interpolation(.high).scaledToFill()
+                        } else {
+                            Image(systemName: "photo").font(.system(size: 15)).foregroundStyle(.tertiary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color.primary.opacity(0.06))
+                        }
+                    }
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .accessibilityHidden(true)
+                } else {
+                    Image(nsImage: Favicons.shared.icon(for: item.url) ?? TileIcons.shared.icon(for: item.url) ?? Favicons.placeholder)
+                        .resizable().interpolation(.high).frame(width: 16, height: 16)
+                        .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).fontWeight(item.read ? .regular : .semibold).lineLimit(2)
                     Text(item.summary ?? (item.url.host ?? "").replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression))
@@ -236,6 +318,7 @@ private struct Save4LaterRow: View {
         }
         .buttonStyle(.plain)
         .help(item.url.absoluteString)
+        .accessibilityLabel(item.isPhoto ? "Photo: \(item.title)" : item.title)
         .contextMenu {
             Button("Open in New Tab") { go(newTab: true) }
             Button(item.read ? "Mark as Unread" : "Mark as Read") { Save4Later.shared.setRead(item.id, !item.read) }

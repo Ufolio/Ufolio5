@@ -367,9 +367,61 @@ extension BrowserWindowController {
         }
     }
 
+    /// The page's right-click menu, from WebKit with what's under the pointer: Add Link to Save4Later and Add Image to
+    /// Save4Later, just after Copy Link and Copy Image (not in a private window). WebKit says what was clicked, so no
+    /// script runs in the page.
+    @objc(_webView:contextMenu:forElement:)
+    func _webView(_ webView: WKWebView, contextMenu menu: NSMenu, forElement element: NSObject) -> NSMenu {
+        guard !isPrivate, element.responds(to: NSSelectorFromString("hitTestResult")),
+              let hit = element.value(forKey: "hitTestResult") as? NSObject else { return menu }
+        func read(_ key: String) -> Any? { hit.responds(to: NSSelectorFromString(key)) ? hit.value(forKey: key) : nil }
+        let web = ["http", "https"]
+        if let link = read("absoluteLinkURL") as? URL, web.contains(link.scheme?.lowercased() ?? "") {
+            let label = (read("linkLabel") as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            insert(Save4LaterMenuItem("Add Link to Save4Later", link, title: label, photo: false),
+                   after: "WKMenuItemIdentifierCopyLink", in: menu)
+        }
+        if let image = read("absoluteImageURL") as? URL, web.contains(image.scheme?.lowercased() ?? "") {
+            insert(Save4LaterMenuItem("Add Image to Save4Later", image, title: "", photo: true),
+                   after: "WKMenuItemIdentifierCopyImage", in: menu)
+        }
+        return menu
+    }
+
+    private func insert(_ item: NSMenuItem, after identifier: String, in menu: NSMenu) {
+        let at = menu.items.firstIndex { $0.identifier?.rawValue == identifier }.map { $0 + 1 } ?? menu.items.count
+        menu.insertItem(item, at: at)
+    }
+
     /// Bookmarks › Show Save4Later (⌃⌘2): the Library card, open at Save4Later.
     @objc func showSave4Later(_ sender: Any?) {
         UserDefaults.standard.set(SidebarPlace.save4Later.rawValue, forKey: SidebarPlace.key)
         if container.libraryCard?.isOpen != true { toggleSidebarLibrary(sender) }
     }
 }
+
+/// A right-click menu item that keeps a link or an image in Save4Later, with a word to say it's done.
+@MainActor
+private final class Save4LaterMenuItem: NSMenuItem {
+    private let url: URL, pageTitle: String, photo: Bool
+
+    init(_ title: String, _ url: URL, title pageTitle: String, photo: Bool) {
+        self.url = url
+        self.pageTitle = pageTitle
+        self.photo = photo
+        super.init(title: title, action: #selector(keep), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func keep() {
+        let again = Save4Later.shared.contains(url)
+        Save4Later.shared.add(url, title: pageTitle, photo: photo)
+        let window = NSApp.keyWindow?.windowController as? BrowserWindowController
+        window?.notices.show(.feature("save4later", symbol: "tray.and.arrow.down.fill",
+                                      title: again ? "Already in Save4Later" : "Saved to Save4Later",
+                                      detail: again ? "Moved back to the top, unread." :
+                                        "Find it in Bookmarks › Show Save4Later (⌃⌘2) whenever you’re ready."))
+    }
+}
+

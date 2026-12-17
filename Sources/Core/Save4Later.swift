@@ -1,9 +1,11 @@
-import Foundation
+import AppKit
 import Combine
+import ImageIO
 
-/// Save4Later: pages kept to read later (Safari's Reading List, by Ufolio's name). Each keeps its address, title, site,
-/// a line of what it's about, when it was saved, and whether you've read it. Kept in one small file of your own
-/// (Save4Later.json), written whole and atomically each time; never in a private window.
+/// Save4Later: pages and photos kept for later (Safari's Reading List, by Ufolio's name). Each keeps its address,
+/// title, site, a line of what it's about, when it was saved, and whether you've read it; a photo also keeps a small
+/// copy to show in the list (Save4Later Photos). Kept in one small file of your own (Save4Later.json), written whole
+/// and atomically each time; never in a private window.
 @MainActor
 final class Save4Later: ObservableObject {
     struct Item: Codable, Identifiable, Equatable {
@@ -13,6 +15,9 @@ final class Save4Later: ObservableObject {
         var summary: String?
         var added: Date
         var read: Bool = false
+        /// A photo (its address is the picture's own), not a page.
+        var photo: Bool? = nil
+        var isPhoto: Bool { photo == true }
     }
 
     static let shared = Save4Later(file: AppPaths.support.appendingPathComponent("Save4Later.json"))
@@ -36,20 +41,26 @@ final class Save4Later: ObservableObject {
 
     func contains(_ url: URL) -> Bool { items.contains { Self.same($0.url, url) } }
 
-    /// Saves a page (or, if it's there already, moves it back to the top as unread with its newer title).
-    func add(_ url: URL, title: String, summary: String? = nil) {
+    /// Saves a page or a photo (or, if it's there already, moves it back to the top as unread with its newer title).
+    /// `picture`: the photo itself, when it came with it (dragged off a page), so it isn't fetched again.
+    func add(_ url: URL, title: String, summary: String? = nil, photo: Bool = false, picture: Data? = nil) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         guard let clean = HistoryStore.key(url) else { return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let about = summary?.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)
+        let fallback = photo ? (clean.lastPathComponent.isEmpty ? "Photo" : clean.lastPathComponent) : (clean.host ?? clean.absoluteString)
+        for old in items where Self.same(old.url, clean) { Save4LaterPhotos.forget(old.id) }
         items.removeAll { Self.same($0.url, clean) }
-        items.insert(Item(url: clean, title: name.isEmpty ? (clean.host ?? clean.absoluteString) : name,
-                          summary: about.flatMap { $0.isEmpty ? nil : String($0) }, added: Date()), at: 0)
+        let item = Item(url: clean, title: name.isEmpty ? fallback : name,
+                        summary: about.flatMap { $0.isEmpty ? nil : String($0) }, added: Date(), photo: photo ? true : nil)
+        items.insert(item, at: 0)
         save()
+        if photo { Save4LaterPhotos.keep(picture.map { .data($0) } ?? .url(url), for: item.id) }
     }
 
     func remove(_ id: Item.ID) {
         items.removeAll { $0.id == id }
+        Save4LaterPhotos.forget(id)
         save()
     }
 
@@ -67,6 +78,7 @@ final class Save4Later: ObservableObject {
     }
 
     func clearRead() {
+        for item in items where item.read { Save4LaterPhotos.forget(item.id) }
         items.removeAll { $0.read }
         save()
     }
@@ -89,6 +101,57 @@ final class Save4Later: ObservableObject {
             return s.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression)
         }
         return key(a) == key(b)
+    }
+}
+
+/// The small copies of the photos in Save4Later, one JPEG each (by the item's id), so the list shows them at once and
+/// without going back to the site. Made once, as the photo is saved.
+@MainActor
+enum Save4LaterPhotos {
+    static let folder = AppPaths.support.appendingPathComponent("Save4Later Photos", isDirectory: true)
+    private static let cache = NSCache<NSUUID, NSImage>()
+
+    static func file(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString + ".jpg") }
+
+    /// The small copy, once it's been made.
+    static func image(_ id: UUID) -> NSImage? {
+        if let kept = cache.object(forKey: id as NSUUID) { return kept }
+        guard let image = NSImage(contentsOf: file(id)) else { return nil }
+        cache.setObject(image, forKey: id as NSUUID)
+        return image
+    }
+
+    enum Source: Sendable { case url(URL), data(Data) }
+
+    /// Keeps a copy of the photo 240 pixels on its longer side (fetching it first if need be); the list redraws as
+    /// it arrives.
+    static func keep(_ source: Source, for id: UUID) {
+        Task.detached(priority: .utility) {
+            let data: Data
+            switch source {
+            case .data(let given): data = given
+            case .url(let url): guard let (fetched, _) = try? await URLSession.shared.data(from: url) else { return }; data = fetched
+            }
+            guard let image = CGImageSourceCreateWithData(data as CFData, nil),
+                  let thumb = CGImageSourceCreateThumbnailAtIndex(image, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                             kCGImageSourceThumbnailMaxPixelSize: 240,
+                                                                             kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary),
+                  let jpeg = NSBitmapImageRep(cgImage: thumb).representation(using: .jpeg, properties: [.compressionFactor: 0.8])
+            else { return }
+            await MainActor.run {
+                // Removed while it was on its way: nothing to keep.
+                guard Save4Later.shared.items.contains(where: { $0.id == id }) else { return }
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? jpeg.write(to: file(id), options: .atomic)
+                cache.removeObject(forKey: id as NSUUID)
+                Save4Later.shared.objectWillChange.send()
+            }
+        }
+    }
+
+    static func forget(_ id: UUID) {
+        cache.removeObject(forKey: id as NSUUID)
+        try? FileManager.default.removeItem(at: file(id))
     }
 }
 

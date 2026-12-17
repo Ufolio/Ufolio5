@@ -18,7 +18,7 @@ final class LibraryCard: NSView {
     private var clickMonitor: Any?
     private var keyMonitor: Any?
 
-    init(model: LibraryModel, open: @escaping (URL, _ newTab: Bool) -> Void) {
+    init(model: LibraryModel, canSave: Bool = true, open: @escaping (URL, _ newTab: Bool) -> Void) {
         self.model = model
         super.init(frame: .zero)
         // This view covers the page exactly (WebContainer keeps it there): it clips the card as it
@@ -36,7 +36,7 @@ final class LibraryCard: NSView {
             open(url, newTab)
             // A page opened here: put the card away to show it. One opened behind (⌘) keeps it out.
             if !newTab { self?.close() }
-        }, close: { [weak self] in self?.close() }).brandTint())
+        }, close: { [weak self] in self?.close() }, canSave: canSave).brandTint())
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -131,12 +131,20 @@ final class LibraryCard: NSView {
     /// While it's out: a click on the page puts it away (the click still reaches the page), as
     /// does Esc. Clicks in the toolbar are left alone, so the book button can do it itself.
     private func watchClicksAndKeys() {
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            let window = event.window, point = event.locationInWindow
+        // A left click puts it away as the button comes up, not down: pressing on a link to drag it into Save4Later
+        // keeps the card out (a drag never sends this window the button coming up). Right and middle clicks, at once.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            let window = event.window, point = event.locationInWindow, type = event.type
             MainActor.assumeIsolated {
                 guard let self, self.isOpen, let window, window === self.window else { return }
-                let inToolbar = point.y > window.contentLayoutRect.maxY
-                if !inToolbar, !self.card.frame.contains(self.convert(point, from: nil)) { self.close() }
+                let outside = point.y <= window.contentLayoutRect.maxY && !self.card.frame.contains(self.convert(point, from: nil))
+                switch type {
+                case .leftMouseDown: self.pressedOutside = outside ? point : nil
+                case .leftMouseUp:
+                    if let down = self.pressedOutside, outside, hypot(point.x - down.x, point.y - down.y) < 6 { self.close() }
+                    self.pressedOutside = nil
+                default: if outside { self.close() }
+                }
             }
             return event
         }
@@ -152,6 +160,9 @@ final class LibraryCard: NSView {
             return used ? nil : event
         }
     }
+
+    /// Where a left click outside the card began (it closes the card if it's let go there).
+    private var pressedOutside: NSPoint?
 
     private func stopWatching() {
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
