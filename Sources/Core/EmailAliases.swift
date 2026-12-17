@@ -61,7 +61,7 @@ enum EmailAliases {
               let domain = list["domain"] as? String else { throw Problem.unavailable("mail.tm has no addresses to give out just now.") }
         let password = PasswordGenerator.make()
         // mail.tm turns some names down (taken, or on its own block list): a few tries, each a new name.
-        for attempt in 0..<4 {
+        for _ in 0..<4 {
             let address = "\(randomName())@\(domain)"
             do {
                 let account = try await call("POST", "accounts", body: ["address": address, "password": password])
