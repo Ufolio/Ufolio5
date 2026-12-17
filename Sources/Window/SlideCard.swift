@@ -1,0 +1,170 @@
+import AppKit
+import SwiftUI
+
+/// A card that slides out over the page's right edge, as History and Bookmarks' does over its left (the same frosted
+/// card, the same glide): Force Field's, from the shield button. The page underneath never changes size. A click on
+/// the page, Esc, or the button again puts it away.
+@MainActor
+final class SlideCard: NSView {
+    /// The gap between the card and the page's edges.
+    private static let inset: CGFloat = 8
+
+    private let card = CardBody()
+    private let width: CGFloat
+    private var host: NSHostingView<AnyView>?
+    private(set) var isOpen = false
+    /// The card went away (a click on the page, Esc, the button): for the toolbar button and anything waiting on it.
+    var onClose: () -> Void = {}
+    private var clickMonitor: Any?
+    private var keyMonitor: Any?
+
+    init(width: CGFloat, label: String) {
+        self.width = width
+        super.init(frame: .zero)
+        // Covers the page exactly (WebContainer keeps it there): it clips the card as it slides in from the page's
+        // edge, and lets every click outside the card through to the page.
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.cornerCurve = .continuous
+        isHidden = true
+        setAccessibilityHidden(true)
+        card.setAccessibilityLabel(label)
+        addSubview(card)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// What the card shows: scrolls when it's taller than the page, and sits at the top when it's shorter.
+    func setContent<V: View>(_ view: V) {
+        let root = AnyView(ScrollView { view.frame(maxWidth: .infinity, alignment: .top) }.scrollIndicators(.automatic).brandTint())
+        if let host { host.rootView = root; return }
+        host = card.setContent(root)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isOpen else { return nil }
+        return card.frame.contains(convert(point, from: superview)) ? super.hitTest(point) : nil
+    }
+
+    // MARK: Showing it
+
+    /// The page's corner radius: the card's corners are concentric with it.
+    var pageRadius: CGFloat = 12 {
+        didSet {
+            guard pageRadius != oldValue else { return }
+            layer?.cornerRadius = pageRadius
+            card.radius = max(pageRadius - Self.inset, 10)
+        }
+    }
+    private var sliding = false
+
+    /// Where the card sits while it's out: down the page's right edge, the page's height.
+    private var shownFrame: NSRect {
+        let w = min(width, bounds.width - Self.inset * 2)
+        return backingAlignedRect(NSRect(x: bounds.width - Self.inset - w, y: Self.inset, width: w,
+                                         height: max(0, bounds.height - Self.inset * 2)), options: .alignAllEdgesNearest)
+    }
+    /// Just past the page's right edge, shadow and all.
+    private var hiddenFrame: NSRect { shownFrame.offsetBy(dx: bounds.width - shownFrame.minX + 32, dy: 0) }
+
+    override func layout() {
+        super.layout()
+        if isOpen, !sliding { card.frame = shownFrame }
+    }
+
+    /// Slides out over the page's right edge: quick off the mark, gliding gently into place.
+    func open() {
+        guard !isOpen else { return }
+        isOpen = true
+        isHidden = false
+        setAccessibilityHidden(false)
+        watchClicksAndKeys()
+        if Motion.guideStill {   // slides, as History and Bookmarks' does, unless Reduce Motion is on
+            card.frame = shownFrame
+            card.alphaValue = 0
+            Motion.animate(Motion.quick) { [card] in card.animator().alphaValue = 1 }
+            return
+        }
+        card.alphaValue = 1
+        card.frame = hiddenFrame
+        sliding = true
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.34
+            context.timingFunction = Motion.glide
+            card.animator().frame = shownFrame
+        }, completionHandler: { MainActor.assumeIsolated { [weak self] in
+            guard let self else { return }
+            self.sliding = false
+            self.needsLayout = true
+        } })
+    }
+
+    func close() {
+        guard isOpen else { return }
+        isOpen = false
+        stopWatching()
+        if card.hasFocus { window?.makeFirstResponder(nil) }
+        setAccessibilityHidden(true)
+        let done = { [weak self] in
+            guard let self, !self.isOpen else { return }
+            self.isHidden = true
+            self.card.alphaValue = 1
+        }
+        if Motion.guideStill {
+            done()
+        } else {
+            sliding = true
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.22
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.9, 0.6)
+                card.animator().frame = hiddenFrame
+            }, completionHandler: { MainActor.assumeIsolated { [weak self] in
+                self?.sliding = false
+                done()
+            } })
+        }
+        onClose()
+    }
+
+    /// While it's out: a click on the page puts it away (the click still reaches the page), as does Esc. Clicks in the
+    /// toolbar are left alone, so the button can do it itself.
+    private func watchClicksAndKeys() {
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            let window = event.window, point = event.locationInWindow, type = event.type
+            MainActor.assumeIsolated {
+                guard let self, self.isOpen, let window, window === self.window else { return }
+                let outside = point.y <= window.contentLayoutRect.maxY && !self.card.frame.contains(self.convert(point, from: nil))
+                switch type {
+                case .leftMouseDown: self.pressedOutside = outside ? point : nil
+                case .leftMouseUp:
+                    if let down = self.pressedOutside, outside, hypot(point.x - down.x, point.y - down.y) < 6 { self.close() }
+                    self.pressedOutside = nil
+                default: if outside { self.close() }
+                }
+            }
+            return event
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let isEsc = event.keyCode == 53, window = event.window
+            let used = MainActor.assumeIsolated { () -> Bool in
+                guard let self, self.isOpen, isEsc, window === self.window else { return false }
+                self.close()
+                return true
+            }
+            return used ? nil : event
+        }
+    }
+
+    private var pressedOutside: NSPoint?
+
+    private func stopWatching() {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        clickMonitor = nil
+        keyMonitor = nil
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { stopWatching() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+}

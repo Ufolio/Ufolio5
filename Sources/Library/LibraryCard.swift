@@ -178,9 +178,9 @@ final class LibraryCard: NSView {
 }
 
 /// The card itself: flat frosted glass with a pale wash, a fine edge and a soft shadow, so it
-/// floats a little above the page.
+/// floats a little above the page. Force Field's slide-out (SlideCard) is the same card.
 @MainActor
-private final class CardBody: NSView {
+final class CardBody: NSView {
     private let clip = NSView()
     private let frost = NSVisualEffectView()
     private var host: NSView?
@@ -209,12 +209,14 @@ private final class CardBody: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func setContent<V: View>(_ view: V) {
+    @discardableResult
+    func setContent<V: View>(_ view: V) -> NSHostingView<V> {
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         clip.addSubview(host)
         self.host = host
         needsLayout = true
+        return host
     }
 
     /// Whether something in the card (its search field) has the keyboard.

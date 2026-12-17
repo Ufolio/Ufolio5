@@ -32,6 +32,14 @@ final class WebContainer: NSView {
             needsLayout = true
         }
     }
+    /// Force Field's card, over the page's right edge as History and Bookmarks' is over its left.
+    var forceFieldCard: SlideCard? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let forceFieldCard { addSubview(forceFieldCard, positioned: .above, relativeTo: nil) }
+            needsLayout = true
+        }
+    }
     /// The window's content area (below the toolbar, tab bar and Favourites bar): the card's top
     /// follows it. Showing or hiding a bar changes it without changing this view's size, which
     /// left the card a bar's height too high (over the Favourites bar) or too low.
@@ -136,13 +144,22 @@ final class WebContainer: NSView {
                      width: bounds.width - Self.margin - leftMargin,
                      height: bounds.height - safeAreaInsets.top - Self.margin)
             : bounds, options: .alignAllEdgesNearest)
+        // The cards above anything added since (a permission bar, say), Force Field's on top.
+        let cards: [NSView] = [libraryCard, forceFieldCard].compactMap { $0 }
+        if !subviews.suffix(cards.count).elementsEqual(cards, by: ===) {
+            cards.forEach { addSubview($0, positioned: .above, relativeTo: nil) }
+        }
         if let libraryCard {
-            // Above anything added since (a permission bar, say).
-            if subviews.last !== libraryCard { addSubview(libraryCard, positioned: .above, relativeTo: nil) }
             var page = frameView.frame
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }   // the page runs under the toolbar
             libraryCard.frame = page
             libraryCard.pageRadius = isCard || split != nil ? cardRadius : 0
+        }
+        if let forceFieldCard {
+            var page = frameView.frame
+            if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }
+            forceFieldCard.frame = page
+            forceFieldCard.pageRadius = isCard || split != nil ? cardRadius : 0
         }
         let area = frameView.bounds
         guard split != nil else {
