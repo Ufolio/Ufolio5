@@ -56,6 +56,31 @@ func registerBlockerTests() {
         expect(triggers.contains { ($0["resource-type"] as? [String]) == ["script"] && $0["load-context"] == nil }, "scripts anywhere")
         expect(triggers.contains { ($0["resource-type"] as? [String]) == ["document"] && ($0["load-context"] as? [String]) == ["child-frame"] }, "frames")
     }
+    test("converter: an exception with no types covers what pages load, never the page itself") {
+        let out = try FilterConverter.convert("##.ad\n@@||cdn.example^")
+        let rules = json(Substring(out.json)) as? [[String: Any]] ?? []
+        let exception = rules.first { ($0["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules" }
+        let types = (exception?["trigger"] as? [String: Any])?["resource-type"] as? [String] ?? []
+        expect(!types.isEmpty && !types.contains("document"), "typed, so element hiding stays on the page (got \(out.json))")
+    }
+    test("converter: $badfilter turns off the rule it names, wherever it is in the list") {
+        let out = try FilterConverter.convert("||ads.example^$third-party,script\n||other.example^\n||ads.example^$script,third-party,badfilter")
+        expect(out.ruleCount == 1 && out.skipped == 2 && !out.json.contains("ads\\\\.example"), "only other.example (got \(out.ruleCount), \(out.skipped)): \(out.json)")
+    }
+    test("converter skips options holding a slash rather than matching them as an address") {
+        let out = try FilterConverter.convert("||a.example^$removeparam=/^utm_/\n||b.example^$domain=/news/\n||c.example^")
+        expect(out.ruleCount == 1 && out.skipped == 2, "only c.example (got \(out.ruleCount), \(out.skipped)): \(out.json)")
+    }
+    test("converter: a generic #@# shows the selector everywhere; a site's exception to a site-only selector is counted") {
+        let out = try FilterConverter.convert("##.ad\n#@#.ad\n##.banner\nnews.example##.promo\nother.example#@#.promo")
+        expect(!out.json.contains("\".ad\"") && !out.json.contains(".ad,") && out.json.contains(".banner"), out.json)
+        expect(out.skipped == 1, "the .promo exception counted as skipped (got \(out.skipped))")
+    }
+    test("converter skips extended selectors WebKit can't run") {
+        for selector in [".a:matches-media(print)", ".a:matches-prop(x)", ":spath(/a)"] {
+            expect((try? FilterConverter.convert("##" + selector)) == nil, selector)
+        }
+    }
     test("YouTube scripts' signatures accepted, tampered rejected") {
         for (name, script) in [("youtube-ads", YouTubeAds.shared), ("youtube-shield", YouTubeAds.shield)] {
             let data = try file("rules/\(name).js"), sig = try text("rules/\(name).js.sig")

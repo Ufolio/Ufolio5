@@ -79,8 +79,22 @@ enum FilterConverter {
         var title: String?
         var hostLines = 0
         var abpLines = 0
+        /// "#@#.ad" with no sites: shown everywhere after all (it was skipped, and the selector stayed hidden).
+        var genericExceptions: Set<String> = []
+        /// How many "site#@#selector" lines there were for each selector (counted as skipped where nothing
+        /// generic hides the selector: they used to vanish without a word).
+        var selectorExceptionLines: [String: Int] = [:]
 
-        for raw in trimmed.split(whereSeparator: \.isNewline) {
+        let lines = trimmed.split(whereSeparator: \.isNewline)
+        // "$badfilter" turns off the rule it names: found first, so a rule listed before its badfilter is left out too
+        // (only the badfilter line was dropped, and the rule it cancels kept blocking).
+        var cancelled: Set<String> = []
+        for raw in lines where raw.contains("badfilter") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if let canonical = badfilterKey(line, removing: true) { cancelled.insert(canonical) }
+        }
+
+        for raw in lines {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty { continue }
 
@@ -108,9 +122,15 @@ enum FilterConverter {
 
             if let range = line.range(of: "#@#"), !line.contains("#@#+js") {
                 let selector = String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if let scope = parseDomains(String(line[..<range.lowerBound]), separator: ","), !scope.include.isEmpty,
+                let sites = String(line[..<range.lowerBound])
+                if sites.isEmpty, !selector.isEmpty, isSupportedSelector(selector) {
+                    genericExceptions.insert(selector)
+                    continue
+                }
+                if let scope = parseDomains(sites, separator: ","), !scope.include.isEmpty,
                    scope.exclude.isEmpty, isSupportedSelector(selector) {
                     selectorExceptions[selector, default: []] += scope.include
+                    selectorExceptionLines[selector, default: 0] += 1
                     continue
                 }
             }
@@ -134,6 +154,10 @@ enum FilterConverter {
                 continue
             }
 
+            if !cancelled.isEmpty, let key = badfilterKey(line, removing: false), cancelled.contains(key) {
+                skipped += 1
+                continue
+            }
             if let (rules, isException, important) = networkRule(line) {
                 if isException { exceptions += rules } else if important { importantBlocks += rules } else { blocks += rules }
             } else {
@@ -142,10 +166,14 @@ enum FilterConverter {
         }
 
         var cosmetic: [[String: Any]] = []
+        if !genericExceptions.isEmpty { genericSelectors.removeAll { genericExceptions.contains($0) } }
         // A selector with exceptions goes on its own, hidden everywhere but there. Looked up in a
         // set and taken out in one pass: searching the list for each one took minutes on EasyList.
         let generic = Set(genericSelectors)
         let excepted = Set(selectorExceptions.keys.filter { generic.contains($0) })
+        // Exceptions to a selector only hidden on some sites can't be expressed (WebKit takes if-domain or
+        // unless-domain, not both): counted, so the list's summary says they weren't used.
+        skipped += selectorExceptionLines.filter { !excepted.contains($0.key) }.values.reduce(0, +)
         if !excepted.isEmpty { genericSelectors.removeAll { excepted.contains($0) } }
         for (selector, sites) in selectorExceptions.sorted(by: { $0.key < $1.key }) where excepted.contains(selector) {
             cosmetic.append([
@@ -320,6 +348,11 @@ enum FilterConverter {
             if !optionText.isEmpty, !optionText.contains("/") {
                 options = optionText.split(separator: ",").map { $0.lowercased() }
                 pattern = String(pattern[..<dollar])
+            } else if optionText.contains("="),
+                      let name = optionText.split(separator: "=").first, name.allSatisfy({ $0.isLetter || $0 == "-" || $0 == "~" || $0 == "," }) {
+                // Options holding a "/" ("$removeparam=/^utm_/", "$domain=/re/"): WebKit can't do them. Kept as part
+                // of the address, the rule matched nothing and was counted as working.
+                return nil
             }
         }
 
@@ -369,8 +402,9 @@ enum FilterConverter {
         }
         if !types.isEmpty { trigger["resource-type"] = types.sorted() }
         // No types named: everything a page loads, but not the page itself, as other blockers do.
-        // (Left open, a rule meant for an ad's script blocked any page whose address matched.)
-        else if !isException { trigger["resource-type"] = loadedTypes }
+        // (Left open, a rule meant for an ad's script blocked any page whose address matched; and an exception
+        // matched the page itself, where ignore-previous-rules undid every element-hiding rule before it.)
+        else { trigger["resource-type"] = loadedTypes }
         rules.append(["trigger": trigger, "action": action])
         return (rules, isException, important)
     }
@@ -430,6 +464,22 @@ enum FilterConverter {
         return out
     }
 
+    /// A network rule as "$badfilter" names it: its address and its options in any order, badfilter aside.
+    /// nil for lines that aren't network rules. `removing`: the badfilter line itself (nil if it has none).
+    private static func badfilterKey(_ line: String, removing: Bool) -> String? {
+        if line.contains("##") || line.contains("#@#") { return nil }
+        var pattern = Substring(line), options: [String] = []
+        if let dollar = line.lastIndex(of: "$") {
+            pattern = line[..<dollar]
+            options = line[line.index(after: dollar)...].split(separator: ",").map { $0.lowercased() }
+        }
+        if removing {
+            guard options.contains("badfilter") else { return nil }
+            options.removeAll { $0 == "badfilter" }
+        }
+        return pattern + (options.isEmpty ? "" : "$" + options.sorted().joined(separator: ","))
+    }
+
     private static func parseDomains(_ text: String, separator: Character) -> (include: [String], exclude: [String])? {
         var include: [String] = []
         var exclude: [String] = []
@@ -452,7 +502,7 @@ enum FilterConverter {
     private static let unsupportedSelectorMarkers = [
         ":-abp-", ":has-text", ":contains(", ":xpath", ":matches-css", ":upward", ":remove", ":style",
         ":watch-attr", ":min-text-length", ":matches-path", ":matches-attr", ":others", ":nth-ancestor",
-        ":if(", ":if-not", ":properties", ":-ext-", "+js(",
+        ":if(", ":if-not", ":properties", ":-ext-", "+js(", ":matches-media(", ":matches-prop(", ":spath(",
     ]
 
     private static func isSupportedSelector(_ selector: String) -> Bool {
