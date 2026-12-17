@@ -1,6 +1,6 @@
 # Changelog
 
-## 5.0.0-beta.11 (in progress)
+## 5.0.0-beta.11
 
 - WEBSITE COLOUR: the window's frosted glass takes on the colour of the site you're on (on by default; it did nothing before)
 - FAVOURITES: the sheet under the address bar has a soft glowing edge, like ufoliobrowser.com's
