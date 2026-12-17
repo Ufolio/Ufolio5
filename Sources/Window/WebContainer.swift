@@ -6,9 +6,9 @@ import WebKit
 /// card inset from the window, beside the sidebar (in Split View each side is a card of its own).
 @MainActor
 final class WebContainer: NSView {
-    private(set) var webViews: [TabID: WKWebView] = [:] {
-        didSet { tabIDs = Dictionary(uniqueKeysWithValues: webViews.map { (ObjectIdentifier($0.value), $0.key) }) }
-    }
+    /// (Kept in step with `tabIDs` one page at a time: rebuilding that map on every change was O(n) per tab woken, and
+    /// O(n²) for a burst of links or Merge All Windows.)
+    private(set) var webViews: [TabID: WKWebView] = [:]
     /// Which tab a page belongs to, without searching every tab (asked for each blocked request).
     private var tabIDs: [ObjectIdentifier: TabID] = [:]
     func tabID(of webView: WKWebView) -> TabID? { tabIDs[ObjectIdentifier(webView)] }
@@ -252,13 +252,19 @@ final class WebContainer: NSView {
 
     func webView(for id: TabID) -> WKWebView? { webViews[id] }
 
-    func add(_ webView: WKWebView, for id: TabID) { webViews[id] = webView }
+    func add(_ webView: WKWebView, for id: TabID) { put(webView, for: id) }
+
+    private func put(_ webView: WKWebView, for id: TabID) {
+        if let old = webViews[id] { tabIDs[ObjectIdentifier(old)] = nil }
+        webViews[id] = webView
+        tabIDs[ObjectIdentifier(webView)] = id
+    }
 
     /// Puts a different web view in a tab's place (a page loaded ahead by Head Start).
     func replace(_ id: TabID, with webView: WKWebView) {
         let wasShown = sides.contains { $0.tabID == id && $0.webView != nil }
         remove(id)
-        webViews[id] = webView
+        put(webView, for: id)
         if wasShown { show(activeID, split: split) }
     }
 
@@ -366,6 +372,7 @@ final class WebContainer: NSView {
     /// Lets go of a tab's web view (closing or suspending the tab).
     func remove(_ id: TabID) {
         guard let webView = webViews.removeValue(forKey: id) else { return }
+        tabIDs[ObjectIdentifier(webView)] = nil
         for side in sides where side.webView === webView { leave(side) }
         for side in sides { side.forget(webView) }
         webView.navigationDelegate = nil
@@ -541,6 +548,10 @@ private final class SplitSideControls: NSVisualEffectView {
     private let swap = HoverIconButton(symbol: "arrow.left.arrow.right", label: "Swap Sides", pointSize: 11)
     private let close = HoverIconButton(symbol: "xmark", label: "Close This Side", pointSize: 10, weight: .semibold)
     private static let button = Design.Size.pointerTarget
+
+    /// Out of sight, it takes no clicks: with the pointer already in the band when the split opened (no "entered" came),
+    /// a click at the top of a side hit an invisible Swap Sides or Close This Side. (VoiceOver and the keyboard still reach it.)
+    override func hitTest(_ point: NSPoint) -> NSView? { alphaValue < 0.5 ? nil : super.hitTest(point) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)

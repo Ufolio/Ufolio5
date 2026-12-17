@@ -311,7 +311,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         guard !sessionUnreadable else { return }
-        let session = SavedSession(windows: windows.compactMap(\.savedWindow))
+        // Back to front: restored one after another, the last opened is in front, so the window you were using
+        // comes back in front (it was the newest one, whichever you'd used last).
+        let depth = Dictionary(NSApp.orderedWindows.enumerated().map { (ObjectIdentifier($0.element), $0.offset) }, uniquingKeysWith: { a, _ in a })
+        let ordered = windows.sorted { a, b in
+            (a.window.flatMap { depth[ObjectIdentifier($0)] } ?? Int.max) > (b.window.flatMap { depth[ObjectIdentifier($0)] } ?? Int.max)
+        }
+        let session = SavedSession(windows: ordered.compactMap(\.savedWindow))
         guard session != savedSession else { return }
         savedSession = session
         session.save(waiting: waiting)

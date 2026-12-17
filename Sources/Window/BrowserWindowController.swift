@@ -53,6 +53,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var sleptHistory: [TabID: Any] = [:]
 
     /// A tab's Back and Forward history: its page's, or the one kept while it sleeps.
+    /// A page opened from a link: its address shows while it loads.
+    func noteAsked(_ url: URL, for webView: WKWebView) {
+        askedURLs[ObjectIdentifier(webView)] = url
+        if webView === selectedWebView { refreshChrome() }
+    }
+
     func history(of id: TabID) -> Any? { webView(for: id)?.interactionState ?? sleptHistory[id] }
     /// Gives a tab moved here (Merge All Windows) the history it had: at once if its page is open, else when it wakes.
     func takeHistory(_ history: Any?, for id: TabID) {
@@ -1753,7 +1759,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // A link you clicked: its address shows while it loads (one a script opened waits for its page; see shownURL).
         if let made, let url = navigationAction.request.url, navigationAction.navigationType == .linkActivated,
            Date().timeIntervalSince((window as? BrowserWindow)?.lastInput ?? .distantPast) < 2 {
-            askedURLs[ObjectIdentifier(made)] = url
+            // Kept by the window the page went to: written here, a new window's address field stayed empty while it
+            // loaded (and the entry was never cleared here).
+            let owner = AppDelegate.shared?.allWindows.first { $0.tabID(of: made) != nil } ?? self
+            owner.noteAsked(url, for: made)
         }
         return made
     }

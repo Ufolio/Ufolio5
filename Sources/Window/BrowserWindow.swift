@@ -161,7 +161,10 @@ enum SpellingSettings {
 
     /// Settings changed: open pages follow (any page will do, the setting is shared).
     static func apply() {
-        guard let page = lastPage else { applied = false; return }
+        // Any open page will do when the last one made has closed (the change waited for the next new page).
+        let page = lastPage ?? AppDelegate.shared?.allWindows.lazy.compactMap { $0.selectedWebView }.first
+        guard let page else { applied = false; return }
+        lastPage = page
         applied = true
         set("toggleContinuousSpellChecking:", Prefs.bool(Prefs.checkSpellingWhileTyping), on: page)
         set("toggleAutomaticSpellingCorrection:", Prefs.bool(Prefs.correctSpellingAutomatically), on: page)
