@@ -509,7 +509,7 @@ final class TabButton: NSView {
     var isPinned = false {
         didSet {
             guard isPinned != oldValue else { return }
-            setAccessibilityHelp(isPinned ? "Pinned tab" : nil)
+            updateAsleep()   // VoiceOver's help says both, whichever changed last
             updateMark()
             needsLayout = true
         }
@@ -643,7 +643,8 @@ final class TabButton: NSView {
 
     private func updateAsleep() {
         toolTip = isAsleep ? "\(title.stringValue)\nAsleep to save memory" : title.stringValue
-        setAccessibilityHelp(isAsleep ? "Asleep to save memory" : isPinned ? "Pinned tab" : nil)
+        let help = [isPinned ? "Pinned tab" : nil, isAsleep ? "Asleep to save memory" : nil].compactMap { $0 }.joined(separator: ", ")
+        setAccessibilityHelp(help.isEmpty ? nil : help)
         title.alphaValue = isAsleep ? 0.55 : 1
     }
 

@@ -341,8 +341,10 @@ final class TabRow: NSTableCellView {
         toolTip = title
     }
     override func updateTrackingAreas() {
-        if let tracking { removeTrackingArea(tracking) }
-        tracking = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        super.updateTrackingAreas()   // tooltips and cursor rects are kept by the superclass
+        // `.inVisibleRect` follows the view by itself: made once, not again on every scroll.
+        guard tracking == nil else { return }
+        tracking = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(tracking!)
     }
     private var hovering = false

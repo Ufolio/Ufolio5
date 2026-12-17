@@ -14,6 +14,11 @@ enum PageTranslator {
     private static var translated = Set<ObjectIdentifier>()
     /// The translator at work in each window, kept until it's done.
     private static var working: [ObjectIdentifier: NSView] = [:]
+    /// Windows whose translation has been asked for but hasn't started yet (it reads the page and checks the
+    /// languages first): a second Translate in that time was let through, and the two fought over the page.
+    private static var starting = Set<ObjectIdentifier>()
+    /// Pages put back with Show Original while their translation was still going: its later batches are dropped.
+    private static var stopped = Set<ObjectIdentifier>()
 
     static func isTranslated(_ page: WKWebView) -> Bool { translated.contains(ObjectIdentifier(page)) }
     static func forget(_ page: WKWebView) { translated.remove(ObjectIdentifier(page)) }
@@ -70,6 +75,7 @@ enum PageTranslator {
 
     /// View › Show Original Page.
     static func showOriginal(_ page: WKWebView) {
+        if let window = page.window, working[ObjectIdentifier(window)] != nil { stopped.insert(ObjectIdentifier(page)) }
         page.callAsyncJavaScript(restore, arguments: [:], in: nil, in: .defaultClient) { _ in }
         forget(page)
     }
@@ -77,14 +83,18 @@ enum PageTranslator {
     /// Translates `page` into your language, telling `notify` how it went.
     static func translate(_ page: WKWebView, notify: @escaping (Notice) -> Void) {
         guard let window = page.window else { return }
-        guard working[ObjectIdentifier(window)] == nil else {
+        let key = ObjectIdentifier(window)
+        guard working[key] == nil, !starting.contains(key) else {
             notify(.feature("translate", symbol: "translate", title: "Already translating",
                             detail: "Ufolio is translating a page in this window. Try again once it’s done."))
             return
         }
+        starting.insert(key)
+        stopped.remove(ObjectIdentifier(page))
         page.callAsyncJavaScript(collect, arguments: [:], in: nil, in: .defaultClient) { result in
             guard case .success(let value) = result, let found = value as? [String: Any],
                   let texts = found["texts"] as? [String], !texts.isEmpty else {
+                starting.remove(key)
                 notify(.feature("translate", symbol: "translate", title: "Nothing to translate", detail: "This page has no words Ufolio can translate."))
                 return
             }
@@ -93,17 +103,20 @@ enum PageTranslator {
             recogniser.processString(String(sample.prefix(6000)))
             let declared = (found["lang"] as? String).flatMap { $0.isEmpty ? nil : Locale.Language(identifier: $0) }
             guard let source = recogniser.dominantLanguage.map({ Locale.Language(identifier: $0.rawValue) }) ?? declared else {
+                starting.remove(key)
                 notify(.feature("translate", symbol: "translate", title: "Couldn’t tell the page’s language", detail: "Ufolio can’t translate this page."))
                 return
             }
             let target = Self.target
             if source.languageCode == target.languageCode {
+                starting.remove(key)
                 notify(.feature("translate", symbol: "translate", title: "Already in \(languageName(target))",
                                 detail: "This page is in your language, so there’s nothing to translate."))
                 return
             }
             Task { @MainActor in
                 let status = await LanguageAvailability().status(from: source, to: target)
+                starting.remove(key)
                 guard status != .unsupported else {
                     notify(.feature("translate", symbol: "translate", title: "Can’t translate \(languageName(source))",
                                     detail: "macOS can’t translate \(languageName(source)) into \(languageName(target)) yet."))
@@ -122,16 +135,18 @@ enum PageTranslator {
         /// You went to another page (or closed the tab) partway: it doesn't then say the page was translated.
         final class Left { var yes = false }
         let left = Left()
+        let pageID = ObjectIdentifier(page)
         let host = NSHostingView(rootView: TranslatorHost(configuration: .init(source: source, target: target), texts: texts, title: title,
             batch: { pairs, title in
                 // Gone to another page meanwhile: the rest isn't for it (it was marked translated, and offered Show Original).
-                guard let page = weakPage, page.url == started else { left.yes = true; return }
+                guard let page = weakPage, page.url == started, !stopped.contains(pageID) else { left.yes = true; return }
                 page.callAsyncJavaScript(apply, arguments: ["pairs": pairs, "title": title ?? ""], in: nil, in: .defaultClient) { _ in }
                 translated.insert(ObjectIdentifier(page))
             },
             finished: { error in
                 working[key]?.removeFromSuperview()
                 working[key] = nil
+                if stopped.remove(pageID) != nil { return }   // put back meanwhile: nothing to report
                 if let error {
                     notify(.feature("translate", symbol: "translate", title: "Translation stopped",
                                     detail: (error as? LocalizedError)?.errorDescription ?? "macOS couldn’t translate this page."))

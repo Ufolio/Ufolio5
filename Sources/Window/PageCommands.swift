@@ -71,6 +71,9 @@ extension BrowserWindowController {
     /// Zoom chosen in private windows, by site, until Ufolio quits (never on disk).
     static var privateZooms: [String: Double] = [:]
 
+    /// The tab in front shows Reader.
+    var showsReader: Bool { readerStyleShown != nil }
+
     /// Reader's choices, while the tab in front shows Reader.
     private var readerStyleShown: ReaderStyle? {
         guard let id = tabs.selectedID, readers[id] != nil else { return nil }

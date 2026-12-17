@@ -22,6 +22,9 @@ final class StartPageModel: ObservableObject {
     @Published private(set) var icons = 0
 
     var onOpen: (URL, _ newTab: Bool) -> Void = { _, _ in }
+    /// The pointer rests on a tile (nil: it left): Head Start loads that page ahead, as it does for the
+    /// Favourites bar. Tiles never did, so a page opened from them was hardly ever ready.
+    var onRest: (URL?) -> Void = { _ in }
     /// Shown in a window: then history arriving (it loads in the background at launch) fills it in.
     var isShown = false
     private var historyWatch: AnyCancellable?
@@ -323,6 +326,7 @@ struct SiteTile: View {
     let site: StartPageModel.Site
     @ObservedObject var model: StartPageModel
     @State private var hovering = false
+    @State private var resting: Task<Void, Never>?
 
     var body: some View {
         let _ = model.icons   // redraws as icons arrive
@@ -343,12 +347,32 @@ struct SiteTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.pop)
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            hovering = inside
+            resting?.cancel()
+            if inside {
+                let url = site.url
+                resting = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(250))   // resting on it, not passing over
+                    if !Task.isCancelled { model.onRest(url) }
+                }
+            } else {
+                model.onRest(nil)
+            }
+        }
         .animation(Motion.spring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
-            Divider()
-            Button("Remove from Favourites") { model.remove(site) }
+            if site.bookmark == nil {
+                // A Frequently Visited tile (the Favourites sheet shows them too): removing it forgets the
+                // site's history, so it must say so, not "from Favourites".
+                Button("Add to Favourites") { model.space.bookmarks.addFavourite(url: site.url, title: site.title); model.reload() }
+                Divider()
+                Button("Remove from Suggestions") { model.remove(site) }
+            } else {
+                Divider()
+                Button("Remove from Favourites") { model.remove(site) }
+            }
         }
         .help(site.url.absoluteString)
         .accessibilityLabel(site.title)
@@ -364,6 +388,7 @@ private struct SuggestionCard: View {
     let site: StartPageModel.Site
     @ObservedObject var model: StartPageModel
     @State private var hovering = false
+    @State private var resting: Task<Void, Never>?
 
     var body: some View {
         let _ = model.icons
@@ -403,7 +428,19 @@ private struct SuggestionCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.pop)
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            hovering = inside
+            resting?.cancel()
+            if inside {
+                let url = site.url
+                resting = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(250))   // resting on it, not passing over
+                    if !Task.isCancelled { model.onRest(url) }
+                }
+            } else {
+                model.onRest(nil)
+            }
+        }
         .animation(Motion.spring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }

@@ -5,7 +5,13 @@ import Foundation
 /// drains its power, which comes back while it rests). The page tries the address again by itself
 /// the moment the Mac is back online. Nothing is saved: the best score lasts as long as the page.
 enum OfflinePage {
-    static let html = #"""
+    /// The page for `url`: its Try Again is a plain link there (these pages load under the site's own address, so
+    /// on a site whose scripts are blocked a script button did nothing).
+    static func html(for url: URL) -> String {
+        template.replacingOccurrences(of: "__UFOLIO_ADDRESS__", with: PageError.escaped(url.absoluteString))
+    }
+
+    private static let template = #"""
     <!doctype html><html><head><meta charset="utf-8"><title>Lost contact with Earth</title>
     <meta name="color-scheme" content="light dark"><style>
     html, body { height: 100%; margin: 0; }
@@ -17,8 +23,9 @@ enum OfflinePage {
     h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 6px; }
     p { color: #6e6e73; line-height: 1.45; margin: 0 0 18px; }
     .row { display: flex; gap: 10px; justify-content: center; }
-    button { font: inherit; font-weight: 500; padding: 7px 18px; border-radius: 999px; border: 0; cursor: default; }
-    button:active { transform: scale(0.97); }
+    button, .button { font: inherit; font-weight: 500; padding: 7px 18px; border-radius: 999px; border: 0; cursor: default;
+                      display: inline-block; text-decoration: none; }
+    button:active, .button:active { transform: scale(0.97); }
     .go { color: #fff; background: #0a84ff; }
     .play { color: inherit; background: rgba(0,0,0,0.06); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.1); }
     .game { margin-top: 22px; border-radius: 20px; padding: 10px; display: none;
@@ -56,7 +63,7 @@ enum OfflinePage {
     </svg>
     <h1>Lost contact with Earth</h1>
     <p>Your Mac isn’t connected to the internet. This page opens by itself once it’s back online.</p>
-    <div class="row"><button class="go" onclick="location.reload()">Try Again</button>
+    <div class="row"><a class="button go" href="__UFOLIO_ADDRESS__">Try Again</a>
     <button class="play" id="play">Play while you wait</button></div>
     <div class="game" id="game"><canvas id="c" tabindex="0" aria-label="Beam up the cows: arrow keys to fly, Space to beam"></canvas>
     <div class="help">← → or the pointer to fly · hold Space or click to beam up a cow</div></div>

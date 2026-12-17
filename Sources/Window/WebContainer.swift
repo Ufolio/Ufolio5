@@ -639,24 +639,29 @@ final class WindowFrost: NSVisualEffectView {
             veil.layer?.backgroundColor = tint.cgColor
             addSubview(veil)
         }
+        // Made now, hidden, so it sits under everything added later (the window's split view). Added the first time a
+        // site had a colour, it went on top of the whole window: a coloured film over the page that took every click.
+        siteVeil.wantsLayer = true
+        siteVeil.isHidden = true
+        addSubview(siteVeil)
     }
 
-    private let veil = NSView()
+    private let veil = PassThroughView()
 
     /// The site in front's colour (Show website colour), laid see-through over the frost, so the frost still shows.
     var siteColor: NSColor? {
         didSet {
             guard siteColor != oldValue else { return }
-            if siteVeil.superview == nil {
-                siteVeil.wantsLayer = true
-                addSubview(siteVeil, positioned: .above, relativeTo: veil.superview == nil ? nil : veil)
-                siteVeil.frame = bounds
-            }
             siteVeil.layer?.backgroundColor = siteColor?.withAlphaComponent(WebsiteColor.strength).cgColor
             siteVeil.isHidden = siteColor == nil
         }
     }
-    private let siteVeil = NSView()
+    private let siteVeil = PassThroughView()
+
+    /// A coloured layer that never takes the pointer.
+    private final class PassThroughView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
 
     override func layout() {
         super.layout()

@@ -395,9 +395,9 @@ extension BrowserWindowController: NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         suggestions.update(addressField.stringValue)
         // Typing takes the Favourites' place; emptying the field brings them back, as in Safari.
-        if addressField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { showFavouritesDropdown() } else { favouritesDropdown.hide() }
+        if addressField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { showFavouritesDropdown() } else { madeDropdown?.hide() }
     }
-    func controlTextDidEndEditing(_ obj: Notification) { suggestions.hide(); favouritesDropdown.hide() }
+    func controlTextDidEndEditing(_ obj: Notification) { suggestions.hide(); madeDropdown?.hide() }   // (not made just to be hidden)
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if suggestions.handle(commandSelector) { return true }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)), favouritesDropdown.isShown {
@@ -416,7 +416,7 @@ extension BrowserWindowController: NSTextFieldDelegate {
 extension BrowserWindowController {
     /// Clicking in (or ⌘L) shows your Favourites under the field; leaving it puts them away.
     func addressFocusChanged(_ editing: Bool) {
-        guard editing else { favouritesDropdown.hide(); return }
+        guard editing else { madeDropdown?.hide(); return }
         // After the click that focused it has selected the address, so the panel opens on a settled field.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.addressField.isEditing else { return }
@@ -426,7 +426,7 @@ extension BrowserWindowController {
 
     /// Not over the start page, which shows them already.
     func showFavouritesDropdown() {
-        guard !startPageShown else { favouritesDropdown.hide(); return }
+        guard !startPageShown else { madeDropdown?.hide(); return }
         favouritesDropdown.show()
     }
 }

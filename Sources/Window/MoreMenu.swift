@@ -148,10 +148,21 @@ private final class ZoomRow: NSView {
     @objc private func actualSize() { controller?.actualSize(nil); update() }
 
     private func update() {
-        let zoom = controller?.selectedWebView?.pageZoom ?? 1
-        percent.title = "\(Int((zoom * 100).rounded()))%"
+        // In Reader the buttons change its text size (as ⌘+ does), so the figure is Reader's: it stood still at
+        // the hidden page's zoom. Each button is greyed as its menu item is (at the ends, or with no page).
+        if controller?.showsReader == true {
+            percent.title = "\(Int((Double(ReaderStyle.shared.size) / 19 * 100).rounded()))%"
+        } else {
+            let zoom = controller?.selectedWebView?.pageZoom ?? 1
+            percent.title = "\(Int((zoom * 100).rounded()))%"
+        }
         percent.setAccessibilityValue(percent.title)   // its label is "Actual Size": VoiceOver reads the zoom too
-        let hasPage = controller?.selectedWebView != nil
-        subviews.first?.subviews.last?.subviews.forEach { ($0 as? NSButton)?.isEnabled = hasPage }
+        let hasPage = controller?.showsReader == true || controller?.selectedWebView?.url != nil
+        for button in subviews.first?.subviews.last?.subviews.compactMap({ $0 as? NSButton }) ?? [] {
+            // The figure stays readable (it's greyed only with no page); − and + as their menu items.
+            guard button !== percent else { button.isEnabled = hasPage; continue }
+            let action = button.action == #selector(zoomIn) ? #selector(BrowserWindowController.zoomIn(_:)) : #selector(BrowserWindowController.zoomOut(_:))
+            button.isEnabled = hasPage && controller?.validatePageCommand(NSMenuItem(title: "", action: action, keyEquivalent: "")) != false
+        }
     }
 }

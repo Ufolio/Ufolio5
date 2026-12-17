@@ -325,7 +325,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Show website colour pins the pages to the app's own look while the toolbar's differs: that follows the Mac.
         appearanceWatch = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self, self.window?.appearance != nil else { return }
+                // Not a private window: its dark look is its own (this took it away when the Mac changed). And always
+                // painted again, not only when overridden: a light site under a Mac just turned dark needs the flip now.
+                guard let self, !self.isPrivate else { return }
                 self.window?.appearance = nil
                 self.container.appearance = nil
                 self.paintWebsiteColor()
@@ -871,15 +873,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// private window, which keeps its purple.
     func paintWebsiteColor() {
         guard !isPrivate, let window, let frost = window.contentViewController?.view as? WindowFrost else { return }
-        let color = selectedWebView.flatMap(WebsiteColor.color)
+        // Not the hidden page's colour round Reader's own page.
+        let readerUp = tabs.selectedID.map { readers[$0] != nil } ?? false
+        let color = readerUp ? nil : selectedWebView.flatMap(WebsiteColor.color)
         frost.siteColor = color
         let appDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let wantDark = color.map { WebsiteColor.isDark($0, over: appDark) } ?? appDark
         let chrome: NSAppearance? = wantDark == appDark ? nil : NSAppearance(named: wantDark ? .darkAqua : .aqua)
         if window.appearance?.name != chrome?.name {
-            window.appearance = chrome
-            // The pages keep the app's own look (a site's dark mode follows Ufolio's, not the toolbar's colour).
+            // The pages keep the app's own look (a site's dark mode follows Ufolio's, not the toolbar's colour). Pinned
+            // first: set after, the pages took the flipped look for a moment and flashed their other scheme.
             container.appearance = chrome == nil ? nil : NSApp.effectiveAppearance
+            window.appearance = chrome
         }
     }
 
@@ -1006,9 +1011,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Worked out once the start page is on screen, so it never holds up a new window or tab.
     private func headStartOnStartPage() {
         guard HeadStart.enabled, Date().timeIntervalSince(Self.lastStartPageHeadStart) > 600 else { return }
-        Self.lastStartPageHeadStart = Date()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self, self.startPage?.model.isShown == true else { return }
+            // Counted only once it really starts: a new tab you typed straight into (it's gone by now) used up the
+            // ten minutes in every window, so the start page hardly ever loaded anything ahead.
+            guard let self, self.startPage?.model.isShown == true,
+                  Date().timeIntervalSince(Self.lastStartPageHeadStart) > 600 else { return }
+            Self.lastStartPageHeadStart = Date()
             self.headStartOnStartPageNow()
         }
     }
@@ -1206,6 +1214,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                     guard let self else { return }
                     if newTab { self.openTab(url, select: Prefs.bool(Prefs.newTabsActive)) } else { self.go(to: url.absoluteString) }
                 }
+                // Resting on a tile loads it ahead, as on the Favourites bar (leaving it keeps the start page's own pick).
+                model.onRest = { [weak self] url in
+                    guard let self else { return }
+                    if let url { self.preloadAhead(url) } else { self.headStart.discardShortLived() }
+                }
                 startPage = (model, NSHostingView(rootView: StartPageView(model: model, closed: closedTabs).brandTint()))
             }
             if container.overlayShown == false { startPage?.model.reload() }
@@ -1311,6 +1324,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             historyMoves.remove(ObjectIdentifier(old)); crashedAt[ObjectIdentifier(old)] = nil
             forgetAddresses(old)
             PageError.forget(old); DialogGuard.forget(old); DownloadGate.forget(old); WebsiteColor.forget(old)
+            PageTranslator.forget(old)   // its "Show Original Page" isn't the new page's
         }
         // Nothing of the old page's carries over: its camera question, Force Field lowered for its visit, its count.
         denyPendingPermissions(tab: id)
@@ -1322,6 +1336,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // It arrived while out of sight, so what a page's arrival does happens now: History, the site's zoom, things
         // you've hidden there, the Privacy Report. (It used to be skipped: such visits never reached History.)
         if !webView.isLoading || webView.backForwardList.currentItem?.url == webView.url { pageArrived(webView) }
+        // It finished under Head Start's own eye, so the window never sampled its colour (Show website colour).
+        if !webView.isLoading {
+            WebsiteColor.sample(webView) { [weak self, weak webView] in
+                if let self, let webView, self.selectedWebView === webView { self.paintWebsiteColor() }
+            }
+        }
         pageChanged(id, webView, titleChanged: true)   // loaded ahead: its title is its own
         if !isPrivate, let url = webView.url, let title = webView.title, !title.isEmpty { space.history.updateTitle(url, title: title) }
         refreshChrome()

@@ -14,26 +14,26 @@ enum PageError {
         arriving[ObjectIdentifier(webView)] = url
         // Offline: the alien who's lost contact, and a game while you wait.
         if [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed].contains(error.code) {
-            webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: OfflinePage.html)
+            webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: OfflinePage.html(for: url))
             return
         }
         let (title, detail) = words(for: error.code, host: url.host ?? url.absoluteString)
-        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: page(title: title, detail: detail))
+        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: page(title: title, detail: detail, url: url))
     }
 
     /// The page's process ended again soon after it was reloaded for the same reason: a page that keeps crashing
     /// (it was reloaded for ever, the tab flickering and the fans running). Shown once, rather than reloading again.
     static func showCrashed(in webView: WKWebView) {
-        let html = page(title: "This page keeps having a problem",
-                        detail: "Ufolio reloaded it, and the problem came back. Reload to try again.")
+        let title = "This page keeps having a problem"
+        let detail = "Ufolio reloaded it, and the problem came back. Reload to try again."
         // A page whose process ended can have lost its address: then the one in its history, else
         // the message on its own. Giving up there left the tab blank, with nothing to say why.
         guard let url = webView.url ?? webView.backForwardList.currentItem?.url else {
-            webView.loadHTMLString(html, baseURL: nil)
+            webView.loadHTMLString(page(title: title, detail: detail, url: nil), baseURL: nil)
             return
         }
         arriving[ObjectIdentifier(webView)] = url
-        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: html)
+        webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: page(title: title, detail: detail, url: url))
     }
 
     /// Web views whose next page is one of these, and those showing one now: neither goes in
@@ -71,10 +71,16 @@ enum PageError {
         }
     }
 
-    private static func page(title: String, detail: String) -> String {
-        func escaped(_ text: String) -> String {
-            text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-        }
+    /// Text made safe to put in the page (and in an attribute: quotes too).
+    nonisolated static func escaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    private static func page(title: String, detail: String, url: URL?) -> String {
+        // Try Again is a link to the address, not a script: these pages load under the site's own address, so on a
+        // site whose scripts Force Field blocks (or with JavaScript off in Settings) the button did nothing.
+        let again = url.map { "<a class=\"button\" href=\"\(escaped($0.absoluteString))\">Try Again</a>" } ?? ""
         return """
         <!doctype html><html><head><meta charset="utf-8"><title>\(escaped(title))</title>
         <meta name="color-scheme" content="light dark"><style>
@@ -85,11 +91,11 @@ enum PageError {
         main { max-width: 420px; padding: 24px; text-align: center; }
         h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 8px; }
         p { color: #6e6e73; line-height: 1.45; margin: 0 0 20px; }
-        button { font: inherit; font-weight: 500; padding: 6px 16px; border-radius: 999px; border: 0;
-                 color: #fff; background: #0a84ff; cursor: default; }
-        button:active { opacity: 0.8; }
+        .button { display: inline-block; font: inherit; font-weight: 500; padding: 6px 16px; border-radius: 999px;
+                  color: #fff; background: #0a84ff; cursor: default; text-decoration: none; }
+        .button:active { opacity: 0.8; }
         </style></head><body><main><h1>\(escaped(title))</h1><p>\(escaped(detail))</p>
-        <button onclick="location.reload()">Try Again</button></main></body></html>
+        \(again)</main></body></html>
         """
     }
 }
