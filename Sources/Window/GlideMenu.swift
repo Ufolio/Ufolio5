@@ -444,7 +444,7 @@ final class GlideRow: NSView {
         let quiet: NSColor = lit ? .alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor
         var x: CGFloat = 10
         if metrics.checks {
-            if item.state != .off, let check = NSImage(systemSymbolName: item.state == .on ? "checkmark" : "minus", accessibilityDescription: nil) {
+            if item.state != .off, let check = item.state == .on ? Self.checkmark : Self.minus {
                 draw(check, tinted: ink, centredIn: NSRect(x: x, y: 0, width: 14, height: bounds.height), pointSize: 11)
             }
             x += 18
@@ -456,7 +456,7 @@ final class GlideRow: NSView {
             x += 24
         }
         var right = bounds.width - 10
-        if item.submenu != nil, let chevron = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil) {
+        if item.submenu != nil, let chevron = Self.chevron {
             draw(chevron, tinted: quiet, centredIn: NSRect(x: right - 10, y: 0, width: 10, height: bounds.height), pointSize: 10)
             right -= 16
         }
@@ -480,17 +480,27 @@ final class GlideRow: NSView {
         title.draw(at: NSPoint(x: x, y: (bounds.height - title.size().height) / 2))
     }
 
+    /// Each icon sized and tinted once for this row, by image, colour and size: every redraw (the highlight moving
+    /// down the menu) made a new sized and tinted image for every row's icon, check and chevron.
+    private var ready: [String: NSImage] = [:]
+    private static let checkmark = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+    private static let minus = NSImage(systemSymbolName: "minus", accessibilityDescription: nil)
+    private static let chevron = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+
     private func draw(_ image: NSImage, tinted colour: NSColor?, centredIn box: NSRect, pointSize: CGFloat) {
-        let sized = image.withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular)) ?? image
-        let size = sized.size
-        let rect = NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height)
-        guard let colour else { sized.draw(in: rect); return }
-        let tinted = NSImage(size: size, flipped: false) { bounds in
-            sized.draw(in: bounds)
-            colour.set()
-            bounds.fill(using: .sourceAtop)
-            return true
-        }
-        tinted.draw(in: rect)
+        let key = "\(ObjectIdentifier(image).hashValue)|\(pointSize)|\(colour.map { "\($0)" } ?? "-")"
+        let drawn = ready[key] ?? {
+            let sized = image.withSymbolConfiguration(.init(pointSize: pointSize, weight: .regular)) ?? image
+            guard let colour else { return sized }
+            return NSImage(size: sized.size, flipped: false) { bounds in
+                sized.draw(in: bounds)
+                colour.set()
+                bounds.fill(using: .sourceAtop)
+                return true
+            }
+        }()
+        ready[key] = drawn
+        let size = drawn.size
+        drawn.draw(in: NSRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height))
     }
 }

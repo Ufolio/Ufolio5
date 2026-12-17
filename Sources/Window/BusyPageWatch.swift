@@ -37,6 +37,9 @@ enum BusyPageWatch {
         guard !measuring else { return }
         let windows = AppDelegate.shared?.allWindows ?? []
         guard Prefs.bool(Prefs.heavyPageWarning), !windows.isEmpty else { watched = [:]; return }
+        // A window of one tab has nothing in the background: its tabs aren't walked, and no page asked for its
+        // process, every 15 seconds for nothing.
+        guard windows.contains(where: { $0.tabs.tabs.count > 1 }) else { watched = [:]; return }
         // A process that also runs a tab you're using (a pop-up and its opener) isn't watched: the
         // work may well be that tab's.
         let inUse = windows.reduce(into: Set<pid_t>()) { $0.formUnion($1.busyProcessIDs()) }

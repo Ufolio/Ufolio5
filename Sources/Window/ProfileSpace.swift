@@ -25,11 +25,18 @@ final class ProfileSpace {
 
     /// Quitting: every open profile's history, Favourites and closed tabs written now, and waited for. Only
     /// Personal's were, so a Work window's last few seconds of history, or a bookmark just added, were lost.
+    /// Every profile's history, bookmarks and closed tabs, each written once (quitting wrote Personal's twice:
+    /// on their own, then again here with the other profiles').
     static func saveAll() {
         for space in spaces.values {
             space.history.save(waiting: true)
             space.bookmarks.saveNow(waiting: true)
             space.recentlyClosed.flush()
+        }
+        if spaces[Profiles.personalID] == nil {   // no Personal window this time: its stores are still saved
+            HistoryStore.shared.save(waiting: true)
+            BookmarkStore.shared.saveNow(waiting: true)
+            RecentlyClosed.shared.flush()
         }
     }
 

@@ -59,6 +59,32 @@ final class TileIcons {
         return nil
     }
 
+    /// The icon if it's in memory. Not there: if it's on disk, it's read off the main thread, and `then` runs once
+    /// it's cached (a list of sites read each row's PNG on the main thread as it scrolled). Nil until then.
+    func icon(for url: URL, then done: @escaping @MainActor () -> Void) -> NSImage? {
+        let host = Self.host(url)
+        if let image = cache.object(forKey: host as NSString) { return image }
+        guard !host.isEmpty, !notOnDisk.contains(host) else { return nil }
+        readers[host, default: []].append(done)
+        guard readers[host]?.count == 1 else { return nil }   // one read, however many rows asked
+        let file = folder.appendingPathComponent("\(host).png")
+        let asked = generation
+        Self.disk.async {
+            let data = try? Data(contentsOf: file)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let waiting = self.readers.removeValue(forKey: host) ?? []
+                guard asked == self.generation else { return }   // cleared meanwhile
+                if let data, let image = NSImage(data: data) { self.cache.setObject(image, forKey: host as NSString, cost: Self.cost) }
+                else { self.notOnDisk.insert(host) }
+                waiting.forEach { $0() }
+            }
+        }
+        return nil
+    }
+    /// Rows waiting on a disk read, by host.
+    private var readers: [String: [@MainActor () -> Void]] = [:]
+
     /// Fetches the site's icon if it isn't known (at most once a week for a site without one).
     /// `keep` false (a Private window): held in memory only, so the sites you visit there leave
     /// no icon, nor a mark, in the Tile Icons folder.

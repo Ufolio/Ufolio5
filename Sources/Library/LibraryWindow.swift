@@ -651,8 +651,10 @@ private struct PageRow: View {
 /// The small icon from this session, else the start page's saved one, else a globe.
 private struct SiteIcon: View {
     let url: URL
+    /// Bumped when a saved icon has been read from disk (off the main thread), so the row draws it.
+    @State private var arrived = 0
     var body: some View {
-        Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) ?? Favicons.placeholder)
+        Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) { arrived += 1 } ?? Favicons.placeholder)
             .resizable().interpolation(.high).frame(width: 16, height: 16)
             .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
             .foregroundStyle(.secondary)

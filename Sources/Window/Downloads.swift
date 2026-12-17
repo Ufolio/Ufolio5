@@ -599,10 +599,16 @@ struct DownloadsList: View {
 private struct DownloadRow: View {
     @ObservedObject var item: DownloadItem
     @State private var hovering = false
+    /// Worked out when the row appears and when the download's state or file changes, not on every redraw: a
+    /// running download redraws the list ten times a second, and each redraw asked Finder for every row's icon and
+    /// checked every finished file was still there.
+    @State private var icon: NSImage?
+    @State private var fileGone = false
+    private static let genericIcon = NSWorkspace.shared.icon(for: .data)
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(nsImage: icon).resizable().frame(width: 32, height: 32)
+            Image(nsImage: icon ?? Self.genericIcon).resizable().frame(width: 32, height: 32)
                 .opacity(item.state == .running ? 0.6 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
@@ -622,6 +628,9 @@ private struct DownloadRow: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .onAppear(perform: refresh)   // each time the pop-up opens, so a file moved since is noticed
+        .onChange(of: item.state) { refresh() }
+        .onChange(of: item.file) { refresh() }
         .onTapGesture(count: 2) { item.open() }
         .contextMenu {
             if item.state == .done, !fileGone { Button("Open") { item.open() } }
@@ -651,19 +660,17 @@ private struct DownloadRow: View {
         }
     }
 
-    /// A finished download that has since been moved or put in the Bin: it says so, rather than offering to show a file
-    /// that isn't there (Show in Finder did nothing).
-    private var fileGone: Bool {
-        guard item.state == .done else { return false }
-        return item.file.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
-    }
-
-    private var icon: NSImage {
-        if item.state == .done, let file = item.file, FileManager.default.fileExists(atPath: file.path) {
-            return NSWorkspace.shared.icon(forFile: file.path)
+    /// A finished download that has since been moved or put in the Bin says so, rather than offering to show a file
+    /// that isn't there (Show in Finder did nothing). The icon is the file's own once it's there, else its type's.
+    private func refresh() {
+        let gone = item.state == .done && (item.file.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true)
+        fileGone = gone
+        if item.state == .done, let file = item.file, !gone {
+            icon = NSWorkspace.shared.icon(forFile: file.path)
+        } else {
+            let ext = (item.name as NSString).pathExtension
+            icon = NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
         }
-        let ext = (item.name as NSString).pathExtension
-        return NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
     }
 
     private var detail: String {
@@ -684,11 +691,17 @@ private struct DownloadRow: View {
         }
     }
 
-    static func timeLeft(_ seconds: Double) -> String {
-        if seconds < 5 { return "almost done" }
+    /// One formatter, not one a row ten times a second (making one is slow); main thread only.
+    private static let timeLeftFormatter: DateComponentsFormatter = {
         let f = DateComponentsFormatter()
         f.unitsStyle = .full
         f.maximumUnitCount = 1
+        return f
+    }()
+
+    @MainActor static func timeLeft(_ seconds: Double) -> String {
+        if seconds < 5 { return "almost done" }
+        let f = timeLeftFormatter
         f.allowedUnits = seconds < 60 ? [.second] : seconds < 3600 ? [.minute] : [.hour, .minute]
         return (f.string(from: seconds.rounded()) ?? "") + " left"
     }
