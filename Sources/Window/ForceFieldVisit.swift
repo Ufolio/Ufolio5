@@ -14,6 +14,7 @@ extension BrowserWindowController {
         }
         ContentBlocker.shared.setLowered(lower, for: webView.configuration.userContentController)
         webView.reload()
+        if madeForceFieldCard?.isOpen == true { prepareForceField() }   // its "Lowered for this visit" is this tab's
     }
 
     /// A tab's main frame is going to `host`: leaving the site it was lowered on brings Force

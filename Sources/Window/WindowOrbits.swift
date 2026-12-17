@@ -249,6 +249,7 @@ extension BrowserWindowController {
         if let webView = webView(for: id) { userLoad(webView, page.url) }
         else {
             tabs.update(id) { $0.url = page.url; $0.title = page.title; $0.scrollY = 0 }
+            dropSleptHistory(of: id)   // or it woke on the page it had left, not its home page
             refreshTabUI(id)   // asleep: its tile showed the old page's title and icon
         }
     }

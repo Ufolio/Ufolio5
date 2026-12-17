@@ -59,6 +59,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if webView === selectedWebView { refreshChrome() }
     }
 
+    /// A sleeping tab sent somewhere else (Back to Pinned Page): its kept history would have woken it on the old page.
+    func dropSleptHistory(of id: TabID) { sleptHistory[id] = nil }
+
     func history(of id: TabID) -> Any? { webView(for: id)?.interactionState ?? sleptHistory[id] }
     /// Gives a tab moved here (Merge All Windows) the history it had: at once if its page is open, else when it wakes.
     func takeHistory(_ history: Any?, for id: TabID) {
@@ -79,7 +82,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var compactRevealed = false
     var compactWatch: Timer?
     /// A site switch was changed in the Force Field pop-up: the page reloads once it closes.
-    var shieldSiteChanged = false
+    /// Tabs whose site's Force Field switches changed while the card was out: each reloads when it goes (the tab in
+    /// front did, whichever tab the change was made on).
+    var shieldSiteChanged: Set<TabID> = []
+    /// Hide an Element asked for while that page reloads with its new switches: the picker starts once it's in.
+    var pickWhenLoaded: ObjectIdentifier?
     private var startPage: (model: StartPageModel, view: NSView)?
     /// The start page is what the selected tab shows.
     var startPageShown: Bool { startPage?.model.isShown == true }
@@ -90,6 +97,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var committedURLs: [ObjectIdentifier: URL] = [:]
     private var askedURLs: [ObjectIdentifier: URL] = [:]
     private var provisional = Set<ObjectIdentifier>()
+
+    /// A load Ufolio starts in place of the page's own (a cleaned link, a skipped redirect, past a warning): marked as
+    /// under way first. The web view takes the new address at once, before WebKit says it's loading, and with nothing
+    /// marked the address was taken as the page on screen: evil.com sending you to "bank.com:81/?utm_source=x" (a
+    /// port that never answers) showed bank.com, padlock and all, over evil.com's page.
+    func loadInstead(_ webView: WKWebView, _ url: URL) {
+        provisional.insert(ObjectIdentifier(webView))
+        webView.load(URLRequest(url: url))
+    }
 
     /// A load you started (typed, picked or opened): its address shows at once.
     func userLoad(_ webView: WKWebView, _ url: URL) {
@@ -258,9 +274,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let card = SlideCard(width: SlideCard.width, label: "Force Field")
         // The site's switches take effect on the page once the card goes (one reload, not one per switch).
         card.onClose = { [weak self] in
-            guard let self, self.shieldSiteChanged else { return }
-            self.shieldSiteChanged = false
-            self.selectedWebView?.reload()
+            guard let self, !self.shieldSiteChanged.isEmpty else { return }
+            let changed = self.shieldSiteChanged
+            self.shieldSiteChanged = []
+            for id in changed { self.webView(for: id)?.reload() }
         }
         container.forceFieldCard = card
         madeForceFieldCard = card
@@ -580,6 +597,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func select(_ id: TabID) {
         showOrbit(of: id)   // a tab in another Orbit (an extension, Recently Closed…) brings its Orbit
+        // A tab gone since it was asked for (a menu open on it while its page closed itself): nothing to select. Its
+        // tab left and a web view made for it, with nothing ever to close it.
+        guard tabs.index(of: id) != nil else { return }
         let previous = tabs.selectedID
         if previous != id { hideFindBar() }   // the matches were the other tab's
         defer { if previous != id { ExtensionEvents.tabActivated(id, previous: previous, in: self) } }
@@ -1324,7 +1344,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
               tab.url == nil, webView(for: other)?.url == nil else {
             otherStartPage?.model.isShown = false
             if let shownOver = otherStartTab, shownOver != tabs.selectedID { container.setOverlay(nil, forTab: shownOver) }
-            if let other { container.setOverlay(nil, forTab: other) }
+            // Its Reader stays over it (it went, the menu still saying Hide Reader, when you clicked into this side).
+            if let other { container.setOverlay(reader(for: other, at: webView(for: other)?.url), forTab: other) }
             otherStartTab = nil
             return
         }
@@ -1878,7 +1899,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                  remember: { [isPrivate] in ContentBlocker.shared.allowPlainHTTP(host, privately: isPrivate) })
         } else {
             ContentBlocker.shared.allowPlainHTTP(host, privately: isPrivate)   // first, or the plain load is upgraded again
-            webView.load(URLRequest(url: plain))
+            loadInstead(webView, plain)
         }
         return true
     }
@@ -1946,6 +1967,12 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         }
         // <a download> and the like.
         if action.shouldPerformDownload {
+            // As a response that becomes a download: a frame in the page (an ad) downloading with no click or key from
+            // you just before is refused. This way (a download link it clicks itself) it got through.
+            if action.targetFrame?.isMainFrame == false || action.sourceFrame.isMainFrame == false,
+               Date().timeIntervalSince((window as? BrowserWindow)?.lastInput ?? .distantPast) > 5 {
+                decisionHandler(.cancel, preferences); return
+            }
             mayDownload(from: webView) { decisionHandler($0 ? .download : .cancel, preferences) }
             return
         }
@@ -1971,7 +1998,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if mainFrame, action.targetFrame != nil, let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
             // Skip tracking redirects and AMP copies, straight to the real page.
             if action.navigationType != .backForward, let real = CleanLinks.skipRedirect(url) {
-                decisionHandler(.cancel, preferences); webView.load(URLRequest(url: real)); return
+                decisionHandler(.cancel, preferences); loadInstead(webView, real); return
             }
             // The same page without tracking tags (not twice in a row: a server sending you back would loop).
             let previous = lastCleaned[ObjectIdentifier(webView)]
@@ -1981,7 +2008,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                action.request.httpMethod ?? "GET" == "GET", let clean = CleanLinks.cleaned(url),
                !(previous?.url == clean && Date().timeIntervalSince(previous!.at) < 10) {
                 lastCleaned[ObjectIdentifier(webView)] = (clean, Date())
-                decisionHandler(.cancel, preferences); webView.load(URLRequest(url: clean)); return
+                decisionHandler(.cancel, preferences); loadInstead(webView, clean); return
             }
             let site = url.host.map(Domains.site) ?? ""
             if action.navigationType != .backForward, !allowedThisRun.contains(site), let host = url.host,
@@ -2055,7 +2082,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                 }
                 self.allowedThisRun.insert(site)
                 remember?()
-                webView.load(URLRequest(url: url))
+                self.loadInstead(webView, url)
             }
         }
     }
@@ -2068,7 +2095,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         provisional.remove(ObjectIdentifier(webView))
         committedURLs[ObjectIdentifier(webView)] = webView.url
         askedURLs[ObjectIdentifier(webView)] = nil
+        if let id = tabID(of: webView) { blockCounts[id]?.reset() }
         pageArrived(webView)
+        // The card out over a tab that's gone to another site: it shows (and its switches act on) the new one.
+        if madeForceFieldCard?.isOpen == true, webView === selectedWebView { prepareForceField() }
     }
 
     /// A page is in the tab: as it commits, or as Head Start hands over one it loaded ahead.
@@ -2096,6 +2126,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if pickWhenLoaded == ObjectIdentifier(webView) {
+            pickWhenLoaded = nil
+            if webView === selectedWebView { ElementHider.pick(in: webView, into: hiddenElements) }
+        }
         CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
         // Show website colour, for a site that names no theme colour: the colour along the top of the page. Only the
         // front tab's (a page loaded behind is read when it comes to the front): a burst of links ran a page script
@@ -2130,7 +2164,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         provisional.insert(ObjectIdentifier(webView))
         CacheWarmer.pause()   // the network is yours until this page has loaded
-        if let id = tabID(of: webView) { blockCounts[id]?.reset() }
+        // Counts start again once the new page arrives (didCommit): a download or dead link wiped the page's counts,
+        // companies and radar while the page stayed.
         // Not here: a load that never arrives (a download, a dead link) leaves the page that asked where it was.
         // Its requests are answered once the next page has really replaced it (didCommit).
     }
@@ -2164,7 +2199,8 @@ extension BrowserWindowController {
     @objc func showForceField(_ sender: Any?) {
         if forceFieldCard.isOpen { forceFieldCard.close(); return }
         guard prepareForceField() else { return }
-        shieldSiteChanged = false
+        shieldSiteChanged = []
+        BlockStats.shared.rollHours()   // the 24 hours up to now (the card is made ahead, so its own update came once)
         container.layoutSubtreeIfNeeded()   // its frame is the page's before it moves
         forceFieldCard.open()
     }
@@ -2180,18 +2216,24 @@ extension BrowserWindowController {
         let visit = visitControls()
         forceFieldCard.setContent(ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, isPrivate: isPrivate, onToggle: { [weak self] up in
             guard let host, let self else { return }
-            ContentBlocker.shared.setShields(up, for: host, privately: self.isPrivate)
-            self.selectedWebView?.reload()
-        }, onSiteChange: { [weak self] in self?.shieldSiteChanged = true }, onSettings: { [weak self] in
+            // Off for the whole site the card names ("bbc.co.uk · Off for this site"): it was kept for the subdomain
+            // only, so the site's other pages stayed blocked. On again from any of its pages clears it.
+            ContentBlocker.shared.setShields(up, for: up ? host : Domains.site(host), privately: self.isPrivate)
+            self.webView(for: id)?.reload()
+        }, onSiteChange: { [weak self] in self?.shieldSiteChanged.insert(id) }, onSettings: { [weak self] in
             self?.forceFieldCard.close()
             SettingsWindow.show(.forceField)
         }, tools: SiteTools(hidden: hiddenElements, hideElement: { [weak self] in
-            self?.forceFieldCard.close()
-            self?.hideElement(nil)
+            guard let self else { return }
+            // Its switches changed: the page reloads as the card goes, so the picker waits for the new page (started
+            // at once, it went into the page being replaced, and never appeared).
+            if self.shieldSiteChanged.contains(id), let page = self.webView(for: id) { self.pickWhenLoaded = ObjectIdentifier(page) }
+            self.forceFieldCard.close()
+            if self.pickWhenLoaded == nil { self.hideElement(nil) }
         }, shred: { done in
             guard let host else { done(); return }
             Shredder.shred(site: Domains.site(host)) { [weak self] in done(); ShredZap.play(in: self?.window) }
-        })).visiting(visit).id("\(host ?? "")|\(shieldsDown)|\(visit.lowered)"))
+        })).visiting(visit).id("\(id)|\(host ?? "")|\(shieldsDown)|\(visit.lowered)"))   // each tab its own card
         return true
     }
 

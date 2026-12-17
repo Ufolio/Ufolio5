@@ -235,7 +235,8 @@ extension BrowserWindowController {
             // A Stealth tab stays in its Stealth session (a fresh one signed it out of everything).
             let fresh = app.openWindow([url], isPrivate: isPrivate, profile: space.id, privateStore: isPrivate ? websiteData : nil)
             // With its Back and Forward, as Safari moves a tab (it arrived with no history).
-            if let history = webView(for: id)?.interactionState, let moved = fresh.selectedWebView { moved.interactionState = history }
+            // A sleeping tab's too (it kept its history while its page was closed, and lost it here).
+            if let moved = fresh.tabs.selectedID { fresh.takeHistory(history(of: id), for: moved) }
             if let moved = fresh.tabs.selectedID, fresh.orbitStore.orbit(orbit) != nil, orbit != fresh.currentOrbit {
                 fresh.tabs.update(moved) { $0.orbit = orbit }
                 fresh.switchOrbit(to: orbit, force: true)
