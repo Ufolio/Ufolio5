@@ -25,6 +25,9 @@ struct PermissionRequester: Hashable, Codable, Sendable {
     static func make(frame: URL, top: URL?) -> PermissionRequester? {
         guard let origin = Self.origin(of: frame) else { return nil }
         let topOrigin = top.flatMap(Self.origin(of:))
+        // A top page that isn't a website (about:blank, blob:, data:, a page a script wrote into a pop-up): its frame
+        // isn't the site asking on its own, and took your Allow for that site into a page someone else controls.
+        if let top, topOrigin == nil, top.absoluteString != origin { return nil }
         return PermissionRequester(origin: origin, topSite: topOrigin == origin ? nil : topOrigin)
     }
 

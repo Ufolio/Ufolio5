@@ -1985,7 +1985,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             }
             let site = url.host.map(Domains.site) ?? ""
             if action.navigationType != .backForward, !allowedThisRun.contains(site), let host = url.host,
-               let match = Lookalike.check(host: host) {
+               let match = Lookalike.check(host: host, isPrivate: isPrivate) {
                 decisionHandler(.cancel, preferences)
                 warn(webView, url: url, site: site,
                      title: Live.text("warning.lookalike.title", "This might not be \(match.real)", ["real": match.real]),

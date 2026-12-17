@@ -36,7 +36,12 @@ struct SavedSession: Codable, Equatable {
         var keptSelected = 0
         for (i, page) in tabs.enumerated() {
             if i == selected { keptSelected = max(0, page.url == nil ? kept.count - 1 : kept.count) }
-            if let url = page.url {
+            if var url = page.url {
+                // Written to disk: never with a password in the address (user:secret@host), as History and Recently Closed.
+                if var c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.user != nil || c.password != nil {
+                    c.user = nil; c.password = nil
+                    url = c.url ?? url
+                }
                 let extra = seen.indices.contains(i) ? seen[i] : nil
                 kept.append(Tab(url: url, title: page.title, orbit: page.orbit, pinnedPage: page.pinnedPage,
                                 lastSelected: extra?.lastSelected, scrollY: extra.map { $0.scrollY > 0 ? $0.scrollY : nil } ?? nil))

@@ -77,8 +77,9 @@ enum Lookalike {
     /// only once (Head Start asks at every pause in typing, and again as the page opens).
     private static var verdicts: [String: Match?] = [:]
 
-    static func allowedAnyway(_ site: String) -> Bool {
-        sessionAllowed.contains(site) || (UserDefaults.standard.stringArray(forKey: "lookalikeAllowed") ?? []).contains(site)
+    /// A Stealth window's "visit anyway" counts only in Stealth windows: it turned the warning off in your normal ones too.
+    static func allowedAnyway(_ site: String, isPrivate: Bool = false) -> Bool {
+        (isPrivate && sessionAllowed.contains(site)) || (UserDefaults.standard.stringArray(forKey: "lookalikeAllowed") ?? []).contains(site)
     }
 
     /// Allowed from Stealth windows: until Ufolio quits only, never written down.
@@ -93,7 +94,7 @@ enum Lookalike {
     }
 
     /// Checks a host before its page loads.
-    static func check(host: String) -> Match? {
+    static func check(host: String, isPrivate: Bool = false) -> Match? {
         guard Prefs.bool(Prefs.lookalikeWarning), Live.isOn("lookalike") else { return nil }
         // Rebuilt in the background, never during a check: it used to hold up the page you were
         // opening, once a minute. A check before the launch's list is ready builds it here rather
@@ -105,7 +106,7 @@ enum Lookalike {
             prepare()
         }
         let site = Domains.site(host)
-        guard !site.isEmpty, !knownSet.contains(site), !allowedAnyway(site) else { return nil }
+        guard !site.isEmpty, !knownSet.contains(site), !allowedAnyway(site, isPrivate: isPrivate) else { return nil }
         if let verdict = verdicts[site] { return verdict }
         let verdict = compare(site)
         if verdicts.count >= 2_000 { verdicts.removeAll() }   // a long session's worth, at most
@@ -211,6 +212,17 @@ enum Lookalike {
         "0": "o", "1": "l", "3": "e", "5": "s", "|": "l",
     ].merging(cherokee) { a, _ in a }
 
+    /// Letters with a stroke rather than an accent, which folding leaves as they are.
+    private static let strokes: [Character: String] = ["ł": "l", "đ": "d", "ø": "o", "ħ": "h", "ŧ": "t", "ƀ": "b", "ɨ": "i", "ß": "ss"]
+
+    /// A Latin letter without its accents ("ā" → "a"); anything else as it is.
+    private static func plain(_ ch: Character) -> String {
+        let text = String(ch)
+        guard ch.unicodeScalars.first.map({ $0.properties.isAlphabetic && $0.value >= 0xC0 && $0.value < 0x250 }) == true else { return text }
+        let folded = text.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: nil)
+        return folded.unicodeScalars.allSatisfy({ $0.isASCII }) ? folded : text
+    }
+
     /// Cherokee capitals that read as Latin ones, in both cases: an address is lower-cased before
     /// it's compared, and Cherokee has small letters of its own (Ꭺ becomes ꭺ).
     private static let cherokee: [Character: String] = {
@@ -230,7 +242,9 @@ enum Lookalike {
 
     static func skeleton(_ s: String) -> String {
         var out = ""
-        for ch in s.lowercased() { out += confusables[ch] ?? String(ch) }
+        // Any other accented Latin letter is read as its plain one (pāypal, amazoń and applė went unwarned: only a
+        // hand-picked few accents were listed).
+        for ch in s.lowercased() { out += confusables[ch] ?? strokes[ch] ?? Self.plain(ch) }
         // Letter pairs that read as one letter.
         return out.replacingOccurrences(of: "rn", with: "m").replacingOccurrences(of: "vv", with: "w")
             .replacingOccurrences(of: "i", with: "l") // i/l/1 all look alike in many fonts
