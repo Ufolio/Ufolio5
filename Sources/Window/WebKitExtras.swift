@@ -111,3 +111,19 @@ enum WebKitExtras {
         return unsafeBitCast(webView.method(for: selector), to: Getter.self)(webView, selector)
     }
 }
+
+extension WKSecurityOrigin {
+    /// The origin as an address ("https://example.com:8443"), or nil for one that has none: a sandboxed page or frame
+    /// (CSP sandbox, <iframe sandbox>) has an opaque origin with an empty scheme, and putting that in URLComponents
+    /// stopped Ufolio with a fatal error, so any page could close it by asking for your location or camera.
+    var address: URL? {
+        guard let first = self.protocol.unicodeScalars.first, CharacterSet.letters.contains(first),
+              self.protocol.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "+-.".unicodeScalars.contains($0) }),
+              !host.isEmpty else { return nil }
+        var parts = URLComponents()
+        parts.scheme = self.protocol
+        parts.host = host
+        if port != 0 { parts.port = port }
+        return parts.url
+    }
+}

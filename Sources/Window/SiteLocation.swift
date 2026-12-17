@@ -79,13 +79,7 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    private static func url(of origin: WKSecurityOrigin) -> URL? {
-        var parts = URLComponents()
-        parts.scheme = origin.protocol
-        parts.host = origin.host
-        if origin.port != 0 { parts.port = origin.port }
-        return parts.url
-    }
+    private static func url(of origin: WKSecurityOrigin) -> URL? { origin.address }
 
     /// `navigator.geolocation`, answered by Ufolio: the same calls and errors as the standard, so
     /// maps and "near me" pages work as they do in Safari. `navigator.permissions` says what you've

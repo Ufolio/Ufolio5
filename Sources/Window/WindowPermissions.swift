@@ -12,7 +12,9 @@ extension BrowserWindowController {
         // WebKit hands over the top page's origin; the frame that asked is the requester, so a
         // camera request from an embedded frame isn't shown, or remembered, as the page's own.
         guard let id = tabID(of: webView),
-              let asking = Self.url(of: frame.securityOrigin) ?? Self.url(of: origin),
+              // A sandboxed frame has no origin of its own: it's refused (it was taken for the page, and got the
+              // camera you'd allowed the page).
+              let asking = Self.url(of: frame.securityOrigin),
               let requester = PermissionRequester.make(frame: asking, top: committedURL(webView)) else {
             decisionHandler(.deny)
             return
@@ -143,11 +145,5 @@ extension BrowserWindowController {
     }
 
     /// A security origin as a URL (WebKit gives the asking frame's origin, not its address).
-    private static func url(of origin: WKSecurityOrigin) -> URL? {
-        var parts = URLComponents()
-        parts.scheme = origin.protocol
-        parts.host = origin.host
-        if origin.port != 0 { parts.port = origin.port }
-        return parts.url
-    }
+    private static func url(of origin: WKSecurityOrigin) -> URL? { origin.address }
 }

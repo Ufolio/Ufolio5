@@ -977,7 +977,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let symbol: String, help: String?
         if addressField.isEditing || shown == nil || shown?.scheme == "about" {
             (symbol, help) = ("magnifyingglass", nil)
-        } else if let webView, PageError.isShowing(webView) {
+        } else if let webView, PageError.isShowingOrArriving(webView) {
+            // Arriving too: while "This connection isn't private" loaded, the address counted as loading over https
+            // and the padlock said "Secure connection" for a site whose certificate had just failed.
             (symbol, help) = ("exclamationmark.triangle", "This page couldn’t be opened")   // nothing secure about it
         } else if shown?.scheme != "https" {
             // VoiceOver heard nothing on a plain-HTTP page; sighted users see the globe.

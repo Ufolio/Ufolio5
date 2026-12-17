@@ -50,6 +50,10 @@ enum PageError {
         return false
     }
     static func isShowing(_ webView: WKWebView) -> Bool { showing.contains(ObjectIdentifier(webView)) }
+    /// Showing one, or about to: Ufolio's page for this address is on its way in.
+    static func isShowingOrArriving(_ webView: WKWebView) -> Bool {
+        isShowing(webView) || (arriving[ObjectIdentifier(webView)].map { $0 == webView.url } ?? false)
+    }
     /// A web view closed.
     static func forget(_ webView: WKWebView) {
         arriving[ObjectIdentifier(webView)] = nil; showing.remove(ObjectIdentifier(webView))
