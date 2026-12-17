@@ -207,6 +207,13 @@ private struct UnlockPanel: View {
                     .buttonStyle(VaultButtonStyle())
                     .disabled(!ready)
                     .keyboardShortcut(.defaultAction)
+                    if let quick = vault.quickUnlockTitle {
+                        Button { vault.quickUnlock() } label: {
+                            Label(quick, systemImage: Vault.touchIDIsOn ? "touchid" : "lock.open.laptopcomputer")
+                        }
+                        .buttonStyle(VaultButtonStyle(prominent: false))
+                        .disabled(vault.busy)
+                    }
                     Button("Forgot your code or password?") {
                         vault.problem = nil
                         withAnimation(nil) { recovering = true }
@@ -219,7 +226,8 @@ private struct UnlockPanel: View {
                 .transition(.opacity)
             }
         }
-        .onAppear { focus = .pin }
+        // Touch ID asks as the door opens, as 1Password and Safari do: the codes stay there to type instead.
+        .onAppear { focus = .pin; if Vault.touchIDIsOn { vault.quickUnlock() } }
         .modifier(WaitEnds(tick: $waitTick))
     }
 

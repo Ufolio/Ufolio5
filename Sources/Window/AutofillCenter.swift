@@ -209,6 +209,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             registered.add(controller)
             controller.add(self, contentWorld: .defaultClient, name: AutofillScript.handlerName)
         }
+        PasskeyCenter.shared.register(webView)
     }
 
     /// UFOLIO_AUTOFILL_TRACE: notes each step of offering to save (test builds only).
@@ -232,7 +233,10 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             // Picking a suggestion hands focus back to the page, which asks again: not offered then.
             guard Date() > quietUntil, let kind = body["kind"] as? String,
                   let rect = body["rect"] as? [Double], rect.count == 4, rect.allSatisfy(\.isFinite) else { return }
-            offer(kind: kind, rect: rect, host: host, in: webView)
+            // What a new password's box says the site accepts (only ever narrows what's made).
+            let rules = PasswordRules.forField(host: host, attribute: (body["rules"] as? String).map { String($0.prefix(500)) },
+                                               fieldMaxLength: (body["maxLength"] as? Int).flatMap { $0 > 0 ? $0 : nil })
+            offer(kind: kind, rect: rect, host: host, rules: rules, in: webView)
         case "signInCheck":
             autoFillCheck(host: host, in: webView)
         case "signInForm":
@@ -307,7 +311,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     /// before it, Touch ID as Settings › Passwords says.
     private func whenAllowed(_ reason: String, _ go: @escaping @MainActor () -> Void) {
         if Vault.isSetUp {
-            TheVault.shared.whenOpen(go)
+            TheVault.shared.whenOpenForFill(reason: reason, go)
         } else {
             UserAuth.confirm(reason, for: .fill) { ok in if ok { MainActor.assumeIsolated { go() } } }
         }
@@ -317,6 +321,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
 
     private enum Option: Identifiable {
         case generate(String)
+        case oneTimeCode(OneTimeCode)
+        case throwawayEmail
         case login(SavedLogin)
         case card(CardVault.Summary)
         case contact(String?)
@@ -327,6 +333,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         var id: String {
             switch self {
             case .generate: return "generate"
+            case .oneTimeCode(let c): return "o" + c.id.uuidString
+            case .throwawayEmail: return "throwaway"
             case .login(let l): return "l" + l.id
             case .card(let c): return "c" + c.id.uuidString
             case .contact: return "me"
@@ -336,7 +344,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func offer(kind: String, rect: [Double], host: String, in webView: WKWebView) {
+    private func offer(kind: String, rect: [Double], host: String, rules: PasswordRules = PasswordRules(), in webView: WKWebView) {
         // Saved logins and cards may come from the keychain, which can be slow: looked up in the
         // background so clicking into a form never stalls the window.
         func lookUp(_ lookup: @escaping () -> [Option]) {
@@ -346,11 +354,25 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             }
         }
         // The Vault is locked: one row, to open it; once it is, the suggestions come up here again.
-        if Vault.isLocked, ["login", "card", "contact"].contains(kind) {
-            let wanted = (kind == "login" && Prefs.bool(Prefs.autofillPasswords)) || (kind == "card" && Prefs.bool(Prefs.autofillCards))
+        if Vault.isLocked, ["login", "card", "contact", "onetimecode"].contains(kind) {
+            let wanted = ((kind == "login" || kind == "onetimecode") && Prefs.bool(Prefs.autofillPasswords)) || (kind == "card" && Prefs.bool(Prefs.autofillCards))
                 || (kind == "contact" && Prefs.bool(Prefs.autofillContact))
             guard wanted else { return }
             pendingOffer = (kind, rect, host, webView)
+            // Like Safari: your logins listed straight away when The Vault only locked itself for
+            // being left alone (site and username, never a password); picking one asks the Mac.
+            if kind == "login" {
+                let kept = Vault.loginsKeptForFilling(for: host)
+                if !kept.isEmpty { show(kept.map(Option.login), at: rect, host: host, in: webView); return }
+            }
+            // Your contact card never waits for The Vault: it's offered with the row to open it.
+            if kind == "contact" {
+                let status = MyCard.status
+                if status != .denied, status != .restricted {
+                    show([.contact(status == .authorized ? MyCard.displayName : nil), .unlock], at: rect, host: host, in: webView)
+                    return
+                }
+            }
             show([.unlock], at: rect, host: host, in: webView)
             return
         }
@@ -360,7 +382,25 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             lookUp { PasswordVault.logins(for: host).map(Option.login) }
         case "newpassword":
             guard Prefs.bool(Prefs.autofillPasswords) else { return }
-            show([.generate(PasswordGenerator.make())], at: rect, host: host, in: webView)
+            show([.generate(PasswordGenerator.make(following: rules))], at: rect, host: host, in: webView)
+        case "onetimecode":
+            // The two-factor codes kept for this site (none: nothing offered, the box is left to you).
+            guard Prefs.bool(Prefs.autofillPasswords) else { return }
+            lookUp { OneTimeCodes.codes(for: host).map(Option.oneTimeCode) }
+        case "signupemail":
+            // A throwaway address first (it needs somewhere safe to keep its inbox's password: The
+            // Vault, unlocked), then your own details, as for any email box.
+            let throwaway: [Option] = Vault.isLocked ? [] : [.throwawayEmail]
+            guard Prefs.bool(Prefs.autofillContact) else {
+                if !throwaway.isEmpty { show(throwaway, at: rect, host: host, in: webView) }
+                return
+            }
+            lookUp {
+                let kept = VaultItems.identities().prefix(5).map { item in
+                    Option.identity(item.id, item.title.isEmpty ? (item.value(for: "name") ?? "Address") : item.title)
+                }
+                return throwaway + Array(kept)
+            }
         case "card":
             guard Prefs.bool(Prefs.autofillCards) else { return }
             lookUp { CardVault.list().map(Option.card) }
@@ -408,6 +448,13 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 case .generate(let password):
                     return AutofillMenu.Row(id: option.id, symbol: "wand.and.stars", title: "Use Strong Password",
                                             subtitle: password)
+                case .oneTimeCode(let code):
+                    let left = code.secondsLeft()
+                    return AutofillMenu.Row(id: option.id, symbol: "number.square.fill", title: "Fill Code \(code.code())",
+                                            subtitle: (code.issuer.isEmpty ? code.account : code.issuer) + " · changes in \(left)s")
+                case .throwawayEmail:
+                    return AutofillMenu.Row(id: option.id, symbol: "envelope.badge.shield.half.filled.fill", title: "Use a Throwaway Email",
+                                            subtitle: "A new address; its inbox is in The Vault")
                 case .login(let login):
                     return AutofillMenu.Row(id: option.id, symbol: "key.fill", title: login.account.isEmpty ? "(no username)" : login.account,
                                             subtitle: "Password for \(login.host)")
@@ -421,7 +468,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                     return AutofillMenu.Row(id: option.id, symbol: "person.text.rectangle.fill", title: "Fill with \(name)",
                                             subtitle: "From The Vault")
                 case .unlock:
-                    return AutofillMenu.Row(id: option.id, symbol: "lock.fill", title: "Unlock The Vault…",
+                    let quick = Vault.touchIDIsOn ? ("touchid", "Unlock with Touch ID…") : (Vault.canReopenFromMemory || Vault.isRememberedOnThisMac)
+                        ? ("lock.open.fill", "Unlock to Fill…") : ("lock.fill", "Unlock The Vault…")
+                    return AutofillMenu.Row(id: option.id, symbol: quick.0, title: quick.1,
                                             subtitle: "To fill in what you keep there")
                 }
             },
@@ -448,6 +497,27 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             generatedPasswords.append(password)
             if generatedPasswords.count > 20 { generatedPasswords.removeFirst() }
             send(kind: "newpassword", data: ["password": password], host: host, to: webView)
+        case .oneTimeCode(let code):
+            whenAllowed("fill your two-factor code for \(host)") { [weak self, weak webView] in
+                guard let self, let webView else { return }
+                // Made at the moment it's filled: one made when the menu opened could have just changed.
+                self.send(kind: "onetimecode", data: ["code": code.code()], host: host, to: webView)
+            }
+        case .throwawayEmail:
+            Task { @MainActor [weak self, weak webView] in
+                do {
+                    let alias = try await Task.detached { try await EmailAliases.makeAlias(for: host) }.value
+                    guard let self, let webView else { return }
+                    self.send(kind: "email", data: ["email": alias.address], host: host, to: webView)
+                } catch {
+                    guard let window = webView?.window else { return }
+                    let alert = UfolioAlert()
+                    alert.symbol = "envelope.badge.shield.half.filled.fill"
+                    alert.messageText = "Couldn't Make a Throwaway Email"
+                    alert.informativeText = Self.aliasProblem(error)
+                    alert.beginSheetModal(for: window, completionHandler: nil)
+                }
+            }
         case .login(let login):
             whenAllowed("fill your password for \(host)") { [weak self, weak webView] in
                 AutofillWork.run({ PasswordVault.password(for: login) }) { password in
@@ -489,7 +559,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             }
         case .unlock:
             // Unlocked, the suggestions for the box you were in come up again.
-            TheVault.shared.whenOpen { [weak self] in
+            TheVault.shared.whenOpenForFill(reason: "fill in what you keep in The Vault") { [weak self] in
                 guard let self, let pending = self.pendingOffer, let webView = pending.webView else { return }
                 self.pendingOffer = nil
                 webView.window?.makeKeyAndOrderFront(nil)
@@ -497,6 +567,16 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                     self.offer(kind: pending.kind, rect: pending.rect, host: pending.host, in: webView)
                 }
             }
+        }
+    }
+
+    /// What went wrong making a throwaway address, in words.
+    static func aliasProblem(_ error: Error) -> String {
+        switch error as? EmailAliases.Problem {
+        case .busy?: return "The throwaway email service is busy. Try again in a few seconds."
+        case .unavailable(let why)?: return why
+        case .gone?: return "The throwaway email service turned the request down. Try again."
+        case nil: return "Couldn't reach the throwaway email service. Check your connection and try again."
         }
     }
 

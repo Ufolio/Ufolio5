@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import LocalAuthentication
 import Security
 
 /// Ufolio's own store for saved passwords and cards, instead of the macOS keychain (which asks
@@ -27,6 +28,16 @@ enum Vault {
         var hiddenKeychain: [String]? = nil
         /// Everything else kept in The Vault: bank accounts, addresses, PINs, notes.
         var items: [VaultItem]? = nil
+        /// Two-factor secrets, so The Vault can show and fill the six-digit codes sites ask for.
+        var oneTimeCodes: [OneTimeCode]? = nil
+        /// Passkeys made by Ufolio: the private keys that sign you in to sites without a password.
+        var passkeys: [Passkey]? = nil
+        /// What's known about documents kept in The Vault (their contents are sealed in files of their own).
+        var documents: [VaultDocument]? = nil
+        /// Throwaway email addresses made for sign-ups (mail.tm inboxes), with their passwords.
+        var aliases: [EmailAlias]? = nil
+        /// When each saved password was last checked against known breaches, and what was found.
+        var breachChecks: [BreachCheck.Result]? = nil
     }
 
     private static let lock = NSLock()
@@ -121,17 +132,172 @@ enum Vault {
         guard let saved = readLock(), let key = VaultCrypto.open(saved, pin: pin, password: password) else { return false }
         lock.lock(); defer { lock.unlock() }
         openKey = key
+        fillKey = nil
         cache = nil
         return true
     }
 
-    /// Locks The Vault: its key and everything read from it leave memory.
-    static func lockNow() {
+    /// Locks The Vault: its key and everything read from it leave memory. `keepForFilling` (15
+    /// minutes away, nothing more) keeps the key aside so AutoFill can reopen it after Touch ID or
+    /// the Mac's password, without your codes; sleep, the screen locking, quitting and Lock drop it.
+    static func lockNow(keepForFilling: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         guard isSetUp else { return }
+        fillKey = keepForFilling ? (openKey ?? fillKey) : nil
+        if !keepForFilling { fillLogins = [] } else if let cache { fillLogins = cache.logins.map { SavedLogin(host: $0.host, account: $0.account, modified: $0.modified) } }
         openKey = nil
         cache = nil
         lastHosts = []
+    }
+
+    // MARK: Opening again to fill, without your codes
+    //
+    // Two ways, both only ever after the Mac itself has checked it's you (Touch ID, or its password):
+    // - the key kept aside in memory when The Vault locked itself for being left alone, and
+    // - on Macs with Touch ID, if you turn it on, the key sealed by this Mac's Secure Enclave so
+    //   only your fingerprint (on this Mac, with these fingers enrolled) releases it.
+
+    /// The key kept aside when The Vault locked for being left alone (memory only).
+    private static var fillKey: SymmetricKey?
+    /// The sites and usernames saved, kept with it (never passwords), so AutoFill can list them.
+    nonisolated(unsafe) private static var fillLogins: [SavedLogin] = []
+
+    /// Whether The Vault can be reopened for filling without your codes, and how.
+    static var canReopenFromMemory: Bool { lock.lock(); defer { lock.unlock() }; return fillKey != nil }
+
+    /// Your saved sites and usernames while The Vault is locked for being left alone (empty otherwise).
+    static func loginsKeptForFilling(for host: String) -> [SavedLogin] {
+        lock.lock(); defer { lock.unlock() }
+        return fillLogins.filter { $0.host == host }
+    }
+
+    /// Reopens with the key kept aside. Only after the Mac has checked it's you.
+    static func reopenFromMemory() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let fillKey else { return false }
+        openKey = fillKey
+        cache = nil
+        return true
+    }
+
+    // MARK: Remembered on this Mac (Macs without Touch ID)
+    //
+    // The Vault's key kept in your login keychain, so your codes aren't asked for every time Ufolio
+    // starts; the Mac's password is asked instead (AutoFill checks that before using it). The
+    // login keychain is encrypted with your Mac password, opens only while you're logged in, and
+    // asks before any other app reads Ufolio's item. Off unless you turn it on.
+
+    private static let rememberService = "Ufolio Vault Key"
+    private static let rememberAccount = "TheVault"
+
+    /// Whether the key is in the keychain (asks nothing: only the item's name is looked at).
+    static var isRememberedOnThisMac: Bool {
+        guard usesKeychain else { return false }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
+                                    kSecAttrAccount as String: rememberAccount, kSecReturnAttributes as String: true]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// Keeps the key in the keychain (while The Vault is open).
+    static func rememberOnThisMac() -> Bool {
+        guard usesKeychain, isSetUp else { return false }
+        lock.lock()
+        let key = openKey
+        lock.unlock()
+        guard let key else { return false }
+        forgetOnThisMac()
+        let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
+                                   kSecAttrAccount as String: rememberAccount, kSecAttrLabel as String: "Ufolio – The Vault",
+                                   kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                   kSecValueData as String: key.withUnsafeBytes { Data($0) }]
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func forgetOnThisMac() {
+        guard usesKeychain else { return }
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
+                       kSecAttrAccount as String: rememberAccount] as CFDictionary)
+    }
+
+    /// Opens with the remembered key. Only after the Mac has checked it's you. Slow (the keychain
+    /// may ask once after an update): off the main thread.
+    static func unlockFromThisMac() -> Bool {
+        guard usesKeychain else { return false }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
+                                    kSecAttrAccount as String: rememberAccount, kSecReturnData as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data, data.count == 32 else { return false }
+        let key = SymmetricKey(data: data)
+        // Checked before it's used: a key that doesn't open what's sealed (The Vault erased and set up
+        // again elsewhere, say) is forgotten.
+        guard let sealed = try? Data(contentsOf: sealedFile), (try? VaultCrypto.open(sealed, with: key)) != nil else {
+            forgetOnThisMac()
+            return false
+        }
+        lock.lock(); defer { lock.unlock() }
+        openKey = key
+        cache = nil
+        return true
+    }
+
+    private static var touchIDFile: URL { folder.appendingPathComponent("TheVault.touchid") }
+
+    /// The key sealed for Touch ID: a Secure Enclave key (which never leaves the chip, and works
+    /// only with Touch ID) and The Vault's key sealed with what it agrees with a one-off key.
+    struct TouchIDSeal: Codable {
+        var enclaveKey: Data
+        var ephemeralPublicKey: Data
+        var sealedKey: Data
+    }
+
+    /// This Mac has a Secure Enclave (Apple silicon, or a T2 chip), so Touch ID unlock can be offered.
+    static var touchIDPossible: Bool { SecureEnclave.isAvailable }
+    static var touchIDIsOn: Bool { FileManager.default.fileExists(atPath: touchIDFile.path) }
+
+    /// Seals The Vault's key for Touch ID (while it's open). Nothing's asked yet: using it asks.
+    static func turnOnTouchID() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard isSetUp, let key = openKey, SecureEnclave.isAvailable else { return false }
+        var error: Unmanaged<CFError>?
+        // Only with a fingerprint enrolled now: adding a finger later (someone else's) turns it off.
+        guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                                           [.privateKeyUsage, .biometryCurrentSet], &error),
+              let enclave = try? SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access) else { return false }
+        let ephemeral = P256.KeyAgreement.PrivateKey()
+        guard let shared = try? ephemeral.sharedSecretFromKeyAgreement(with: enclave.publicKey) else { return false }
+        let wrapping = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("Ufolio Touch ID".utf8), outputByteCount: 32)
+        guard let sealed = try? VaultCrypto.seal(key.withUnsafeBytes { Data($0) }, with: wrapping),
+              let data = try? JSONEncoder().encode(TouchIDSeal(enclaveKey: enclave.dataRepresentation,
+                                                               ephemeralPublicKey: ephemeral.publicKey.rawRepresentation, sealedKey: sealed)) else { return false }
+        return writeDurably(data, to: touchIDFile)
+    }
+
+    static func turnOffTouchID() {
+        lock.lock(); defer { lock.unlock() }
+        destroy(touchIDFile)
+    }
+
+    enum TouchIDResult { case opened, refused, noLongerValid }
+
+    /// Opens The Vault with Touch ID. `context` has already been through Touch ID (so the reason
+    /// shown was Ufolio's); the Secure Enclave checks it again before it agrees to anything.
+    static func unlockWithTouchID(context: LAContext) -> TouchIDResult {
+        guard let data = try? Data(contentsOf: touchIDFile), let seal = try? JSONDecoder().decode(TouchIDSeal.self, from: data),
+              let ephemeral = try? P256.KeyAgreement.PublicKey(rawRepresentation: seal.ephemeralPublicKey) else { return .noLongerValid }
+        let enclave: SecureEnclave.P256.KeyAgreement.PrivateKey
+        do { enclave = try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: seal.enclaveKey, authenticationContext: context) } catch {
+            // Fingers enrolled or removed since: the Secure Enclave won't use it again.
+            turnOffTouchID()
+            return .noLongerValid
+        }
+        guard let shared = try? enclave.sharedSecretFromKeyAgreement(with: ephemeral) else { return .refused }
+        let wrapping = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("Ufolio Touch ID".utf8), outputByteCount: 32)
+        guard let raw = try? VaultCrypto.open(seal.sealedKey, with: wrapping), raw.count == 32 else { return .noLongerValid }
+        lock.lock(); defer { lock.unlock() }
+        openKey = SymmetricKey(data: raw)
+        cache = nil
+        return .opened
     }
 
     /// Forgotten codes: opened with the recovery key, and given new codes. Slow: off the main thread.
@@ -176,10 +342,14 @@ enum Vault {
     /// Erases The Vault and everything in it, for good (forgotten codes and no recovery key, or
     /// Reset Ufolio). Afterwards it can be set up again, empty.
     static func eraseEverything() {
+        forgetOnThisMac()
         lock.lock(); defer { lock.unlock() }
         openKey = nil
+        fillKey = nil
+        fillLogins = []
         cache = nil
         lastHosts = []
+        destroyAllDocuments()
         for file in [sealedFile, lockFile, keyFile, dataFile] { destroy(file) }
         if let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) {
             for name in names where name.hasPrefix("TheVault.") || name.hasPrefix("Passwords.damaged-") || name.hasPrefix("Vault.key.damaged-") {
@@ -258,6 +428,8 @@ enum Vault {
         testFolder = folder
         cache = nil
         openKey = nil
+        fillKey = nil
+        fillLogins = []
     }
 
     /// The vault's key: made once (32 random bytes), readable only by you.
@@ -523,6 +695,55 @@ enum Vault {
             if !hidden.contains(key) { hidden.append(key) }
             contents.hiddenKeychain = hidden
         }
+    }
+
+    /// A key for one purpose, worked out from The Vault's own (so it changes if The Vault is erased
+    /// and set up again), for fingerprints that mustn't be guessable from outside it. Nil while
+    /// The Vault is locked; before it's set up, worked out from the older Vault.key.
+    static func derivedKey(for purpose: String) -> SymmetricKey? {
+        lock.lock(); defer { lock.unlock() }
+        guard let base = isSetUp ? openKey : key() else { return nil }
+        return HKDF<SHA256>.deriveKey(inputKeyMaterial: base, info: Data("Ufolio \(purpose)".utf8), outputByteCount: 32)
+    }
+
+    // MARK: Documents, each sealed in a file of its own
+    //
+    // A passport scan can be several megabytes: kept inside TheVault.sealed it would be read and
+    // rewritten every time a password changed. Each lives in TheVault.documents instead, sealed with
+    // The Vault's key, so it opens only while The Vault does (and Erase Everything takes the folder too).
+
+    private static var documentsFolder: URL { folder.appendingPathComponent("TheVault.documents", isDirectory: true) }
+
+    /// Seals a document's contents with The Vault's key. False while it's locked or not set up.
+    static func sealDocument(_ data: Data, id: UUID) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard isSetUp, let key = openKey, let sealed = try? VaultCrypto.seal(data, with: key) else { return false }
+        do { try FileManager.default.createDirectory(at: documentsFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) } catch {
+            NSLog("Ufolio: the folder for documents in The Vault couldn't be made (\(error.localizedDescription))")
+            return false
+        }
+        return writeDurably(sealed, to: documentsFolder.appendingPathComponent(id.uuidString))
+    }
+
+    /// A document's contents, or nil while The Vault is locked (or the document is gone).
+    static func openDocument(_ id: UUID) -> Data? {
+        lock.lock(); defer { lock.unlock() }
+        guard let key = openKey, let sealed = try? Data(contentsOf: documentsFolder.appendingPathComponent(id.uuidString)) else { return nil }
+        return try? VaultCrypto.open(sealed, with: key)
+    }
+
+    /// Removes a document's sealed contents for good.
+    static func destroyDocument(_ id: UUID) {
+        lock.lock(); defer { lock.unlock() }
+        destroy(documentsFolder.appendingPathComponent(id.uuidString))
+    }
+
+    /// Every document's file overwritten and removed (Erase Everything).
+    private static func destroyAllDocuments() {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: documentsFolder.path)) ?? [] {
+            destroy(documentsFolder.appendingPathComponent(name))
+        }
+        try? FileManager.default.removeItem(at: documentsFolder)
     }
 
     // The keychain's old Ufolio items (each comes across when first used).

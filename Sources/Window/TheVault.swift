@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import LocalAuthentication
 import SwiftUI
 
 /// The Vault: where everything you keep safe lives (passwords, cards, bank accounts, addresses,
@@ -166,9 +167,14 @@ final class TheVault {
 
     // MARK: Locking
 
-    func lock() {
-        guard state == .open else { return }
-        Vault.lockNow()
+    /// Locks it. `keepForFilling`: only for being left alone, so AutoFill can reopen it with Touch ID
+    /// or the Mac's password; everything else (Lock, sleep, the screen locking) locks it fully.
+    func lock(keepForFilling: Bool = false) {
+        guard state == .open else {
+            if !keepForFilling { Vault.lockNow() }   // a key kept for filling goes too
+            return
+        }
+        Vault.lockNow(keepForFilling: keepForFilling)
         UserAuth.lock()
         VaultClipboard.clearIfOurs()
         stopAwayTimer()
@@ -195,6 +201,121 @@ final class TheVault {
         case .notSetUp:
             VaultWindow.show()
         }
+    }
+
+    /// For AutoFill (and passkeys): opens The Vault the quickest way that's still safe, then runs
+    /// `action`. Like Safari, never The Vault's window when the Mac can check it's you instead:
+    /// - open already: straight away;
+    /// - Touch ID turned on: one touch;
+    /// - locked only for being left alone: Touch ID or the Mac's password;
+    /// - otherwise (just started, or after sleep): your codes, once, in The Vault's window.
+    func whenOpenForFill(reason: String, _ action: @escaping @MainActor () -> Void) {
+        guard state == .locked else { whenOpen(reason: reason, action); return }
+        if Vault.touchIDIsOn {
+            let context = LAContext()
+            context.localizedFallbackTitle = "Use Vault Code"
+            context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, error in
+                Task { @MainActor in
+                    let fallBack = (error as? LAError)?.code == .userFallback
+                    guard ok else {
+                        if fallBack { self.whenOpen(reason: reason, action) }
+                        return
+                    }
+                    let result = await Task.detached { Vault.unlockWithTouchID(context: context) }.value
+                    switch result {
+                    case .opened: self.opened(); action()
+                    case .refused: break
+                    case .noLongerValid: self.whenOpen(reason: reason, action)   // fingers changed: codes once, then Touch ID can be turned on again
+                    }
+                }
+            }
+            return
+        }
+        if Vault.canReopenFromMemory || Vault.isRememberedOnThisMac {
+            let context = LAContext()
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+                Task { @MainActor in
+                    guard ok else { return }
+                    let reopened = await Task.detached { Vault.reopenFromMemory() || Vault.unlockFromThisMac() }.value
+                    if reopened { self.opened(); action() } else { self.whenOpen(reason: reason, action) }
+                }
+            }
+            return
+        }
+        afterUnlock.append { [weak self] in
+            action()
+            self?.offerTouchID()
+        }
+        VaultWindow.show(closingWhenUnlocked: true)
+    }
+
+    /// Offered once, after you've had to type your codes to fill something: Touch ID where the Mac
+    /// has it, otherwise remembering The Vault on this Mac (your Mac's password instead of codes).
+    private func offerTouchID() {
+        guard !Vault.touchIDPossible else { offerTouchIDItself(); return }
+        guard !Vault.isRememberedOnThisMac, !UserDefaults.standard.bool(forKey: Self.touchIDAskedKey),
+              let window = NSApp.keyWindow else { return }
+        UserDefaults.standard.set(true, forKey: Self.touchIDAskedKey)
+        let alert = UfolioAlert()
+        alert.symbol = "lock.open.laptopcomputer"
+        alert.messageText = "Skip Your Vault Code on This Mac?"
+        alert.informativeText = "AutoFill will ask for your Mac's password instead of The Vault's code and password, even after Ufolio restarts. The Vault's key is kept in your login keychain."
+        alert.addButton(withTitle: "Use Mac Password")
+        alert.addButton(withTitle: "Not Now")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in _ = await TheVault.shared.setRemembered(true) }
+        }
+    }
+
+    /// Keeps The Vault's key in the login keychain (while open), or forgets it.
+    func setRemembered(_ on: Bool) async -> Bool {
+        let ok = on ? (state == .open ? await Task.detached { Vault.rememberOnThisMac() }.value : false)
+                    : { Vault.forgetOnThisMac(); return true }()
+        revision += 1
+        return ok
+    }
+
+    private func offerTouchIDItself() {
+        guard !Vault.touchIDIsOn, !UserDefaults.standard.bool(forKey: Self.touchIDAskedKey),
+              let window = NSApp.keyWindow else { return }
+        UserDefaults.standard.set(true, forKey: Self.touchIDAskedKey)
+        let alert = UfolioAlert()
+        alert.symbol = "touchid"
+        alert.messageText = "Unlock The Vault with Touch ID?"
+        alert.informativeText = "Sign in to sites with one touch instead of your code and password. Your fingerprint never leaves this Mac, and adding a new fingerprint turns this off."
+        alert.addButton(withTitle: "Use Touch ID")
+        alert.addButton(withTitle: "Not Now")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in _ = await TheVault.shared.setTouchID(true) }
+        }
+    }
+
+    /// Turns Touch ID unlock on (while open) or off. True if it's now as asked.
+    func setTouchID(_ on: Bool) async -> Bool {
+        if !on { await Task.detached { Vault.turnOffTouchID() }.value; revision += 1; return true }
+        guard state == .open else { return false }
+        let ok = await Task.detached { Vault.turnOnTouchID() }.value
+        revision += 1
+        return ok
+    }
+
+    private static let touchIDAskedKey = "theVault.touchIDOffered"
+
+    /// The door can open without your codes: Touch ID, a key kept since it locked itself, or remembered on this Mac.
+    var quickUnlockTitle: String? {
+        _ = revision
+        guard state == .locked else { return nil }
+        if Vault.touchIDIsOn { return "Unlock with Touch ID" }
+        if Vault.canReopenFromMemory || Vault.isRememberedOnThisMac { return "Unlock with Mac Password" }
+        return nil
+    }
+
+    /// The door's quick way in (only offered when `quickUnlockTitle` says there is one).
+    func quickUnlock() {
+        guard quickUnlockTitle != nil else { return }
+        whenOpenForFill(reason: "open The Vault") {}
     }
 
     /// The Vault is erased for good (forgotten codes and no recovery key): it can be set up again, empty.
@@ -226,7 +347,9 @@ final class TheVault {
     private var awayTimer: Timer?
 
     private func watchForAway() {
-        let lockNow: @Sendable (Notification) -> Void = { _ in Task { @MainActor in TheVault.shared.lock() } }
+        // Asleep or the screen locked: The Vault locks, but AutoFill may reopen it after the Mac
+        // checks it's you (Touch ID or its password), rather than asking for your codes again.
+        let lockNow: @Sendable (Notification) -> Void = { _ in Task { @MainActor in TheVault.shared.lock(keepForFilling: true) } }
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: lockNow)
         ws.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: lockNow)
@@ -253,6 +376,6 @@ final class TheVault {
     private func checkAway() {
         guard state == .open else { return }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-        if idle >= Self.awayLimit { lock() }
+        if idle >= Self.awayLimit { lock(keepForFilling: true) }
     }
 }

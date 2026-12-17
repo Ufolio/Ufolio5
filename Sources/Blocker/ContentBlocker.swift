@@ -511,6 +511,8 @@ final class ContentBlocker: ObservableObject {
         if CleanLinks.deAMPEnabled { controller.addUserScript(CleanLinks.deAMPScript) }
         // Passwords & AutoFill: kept with Force Field off, as in Ufolio2 (it fills only what you saved for this site).
         if AutofillScript.isEnabled { controller.addUserScript(AutofillScript.script) }
+        // Passkeys kept in The Vault, offered when a site asks for one (see PasskeyCenter).
+        if PasskeyScript.isEnabled { controller.addUserScript(PasskeyScript.script) }
         // Videos wait for a click: the site's own choice (Settings' is built into the tab when it's made).
         if ShieldSettings.shared.effective(for: host, privately: privately).autoplayWaits { controller.addUserScript(SiteAutoplay.script) }
         if RemoteRules.shared.isOn("videoCodecs"), let codecs = VideoCodecs.script { controller.addUserScript(codecs) }   // hardware-decoded YouTube

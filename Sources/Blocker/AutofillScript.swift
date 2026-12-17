@@ -46,6 +46,15 @@ enum AutofillScript {
                      'street-address':1,'address-line1':1,'address-line2':1,'address-level1':1,'address-level2':1,'postal-code':1,'country':1,'country-name':1};
       function isTextInput(el) { return el instanceof HTMLInputElement && /^(text|email|tel|search|url)?$/.test((el.getAttribute('type') || '').toLowerCase()); }
       function scopeOf(el) { return el.form || document; }
+      // A form for making an account: two password boxes (one to confirm), one marked new-password,
+      // or a password box with sign-up words about it.
+      function isSignUp(scope) {
+        var pws = scope.querySelectorAll('input[type=password]');
+        if (!pws.length) return false;
+        if (pws.length >= 2 || scope.querySelector('input[autocomplete~="new-password"]')) return true;
+        var label = scope === document ? '' : [scope.id, scope.name, scope.getAttribute('action'), scope.className].join(' ').toLowerCase();
+        return /sign.?up|register|create|join/.test(label + ' ' + words(pws[0]));
+      }
 
       function kindOf(el) {
         if (el instanceof HTMLSelectElement) { var s = ac(el); return s.indexOf('cc-') === 0 ? 'card' : (CONTACT[s] ? 'contact' : null); }
@@ -58,7 +67,12 @@ enum AutofillScript {
           return 'login';
         }
         if (a.indexOf('cc-') === 0 || /card.?num|cc.?num|cardnumber|ccnumber|credit.?card/.test(w)) return 'card';
+        // The box for the six-digit code a site asks for after your password (never a card's security code).
+        if ((isTextInput(el) || t === 'number') && !/cvv|cvc|card|postal|zip|phone/.test(w) &&
+            (a === 'one-time-code' || /\b(otp|totp|mfa|2fa)\b|one.?time|two.?factor|verification.?code|auth(entication|enticator)?.?code|security.?code/.test(w))) return 'onetimecode';
         if (!isTextInput(el)) return null;
+        // The email box on a sign-up form: a throwaway address can go there instead of yours.
+        if ((a === 'email' || t === 'email' || /e.?mail/.test(w)) && isSignUp(scopeOf(el))) return 'signupemail';
         if ((a === 'username' || a === 'email' || t === 'email' || /user|login|e.?mail|account/.test(w)) &&
             scopeOf(el).querySelector('input[type=password]')) return 'login';
         if (CONTACT[a]) return 'contact';
@@ -130,7 +144,9 @@ enum AutofillScript {
         if (e.target === lastOffered && e.target.value) return;
         lastOffered = e.target;
         var r = e.target.getBoundingClientRect();
-        post({ type: 'focus', kind: k, rect: [r.left, r.top, r.width, r.height] });
+        // A new password's box says what the site accepts (Apple's passwordrules, and its own maxlength).
+        var extra = k === 'newpassword' ? { rules: e.target.getAttribute('passwordrules') || '', maxLength: e.target.maxLength > 0 ? e.target.maxLength : 0 } : {};
+        post({ type: 'focus', kind: k, rect: [r.left, r.top, r.width, r.height], rules: extra.rules, maxLength: extra.maxLength });
       }, true);
 
       // Offer to save a password when a login form is sent, by you: a click or a key press of yours
@@ -373,6 +389,27 @@ enum AutofillScript {
           });
           boxes.forEach(function (el) { put(el, data.password); });
           return boxes.length > 0;
+        }
+        if (kind === 'onetimecode') {
+          var box = active instanceof HTMLInputElement ? active : null;
+          if (!box || !data.code) return false;
+          // One box per digit (a row of six): each digit into its own box, in order.
+          if (box.maxLength === 1) {
+            var row = Array.prototype.filter.call((box.form || box.parentElement.parentElement || document).querySelectorAll('input'), function (el) {
+              return el.maxLength === 1 && !el.disabled && !el.readOnly && onScreen(el);
+            });
+            var start = row.indexOf(box);
+            if (start < 0 || row.length - start < data.code.length) start = 0;
+            for (var i = 0; i < data.code.length && start + i < row.length; i++) put(row[start + i], data.code[i]);
+            return true;
+          }
+          return put(box, data.code);
+        }
+        if (kind === 'email') {
+          // The box you're in, and a "confirm email" box beside it that's still empty.
+          var mails = list.filter(function (el) { return el === active || (!el.value && el.type !== 'password' && /e.?mail/.test(words(el) + ' ' + el.type)); });
+          mails.forEach(function (el) { put(el, data.email); });
+          return mails.length > 0;
         }
         if (kind === 'login') {
           var pw = list.filter(function (el) { return el.type === 'password'; })[0];

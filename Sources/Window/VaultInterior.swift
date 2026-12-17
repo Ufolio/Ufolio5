@@ -11,6 +11,9 @@ struct VaultInterior: View {
     @State private var editing: VaultEditTarget?
     @State private var changingCodes = false
     @State private var newRecoveryKey: String?
+    /// A tool picked under the kinds (Password Health, Two-Factor Codes…): it takes the list and detail space.
+    @State private var tool: VaultTool?
+    @State private var importing = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -19,13 +22,20 @@ struct VaultInterior: View {
                 .frame(width: 210)
                 .background(Color(white: 0.085))
             Divider().overlay(Color.white.opacity(0.06))
-            list
-                .frame(width: 270)
-                .background(Color(white: 0.06))
-            Divider().overlay(Color.white.opacity(0.06))
-            detail
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(white: 0.045))
+            if let tool {
+                tool.view
+                    .id(tool)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(white: 0.045))
+            } else {
+                list
+                    .frame(width: 270)
+                    .background(Color(white: 0.06))
+                Divider().overlay(Color.white.opacity(0.06))
+                detail
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(white: 0.045))
+            }
         }
         .environment(\.colorScheme, .dark)
         .onAppear { model.load() }
@@ -41,6 +51,7 @@ struct VaultInterior: View {
             }
         }
         .sheet(isPresented: $changingCodes) { ChangeCodesSheet { changingCodes = false } }
+        .sheet(isPresented: $importing) { VaultImportSheet { importing = false } }
         // Something that couldn't be deleted says so (it was set, but never shown: nothing seemed to happen).
         .alert(model.problem ?? "", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK", role: .cancel) {}
@@ -77,35 +88,76 @@ struct VaultInterior: View {
             .padding(.bottom, 12)
             ForEach(VaultCategory.allCases) { kind in
                 let count = model.entries.filter { kind.includes($0) }.count
-                Button { category = kind } label: {
+                let picked = tool == nil && category == kind
+                Button { category = kind; tool = nil } label: {
                     HStack(spacing: 9) {
                         Image(systemName: kind.symbol)
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(category == kind ? .black : kind.tint)
+                            .foregroundStyle(picked ? .black : kind.tint)
                             .frame(width: 18)
                         Text(kind.title).font(.system(size: 13))
                         Spacer()
                         if count > 0 {
                             Text("\(count)").font(.system(size: 11, weight: .medium).monospacedDigit())
-                                .foregroundStyle(category == kind ? .black.opacity(0.6) : .white.opacity(0.4))
+                                .foregroundStyle(picked ? .black.opacity(0.6) : .white.opacity(0.4))
                         }
                     }
-                    .foregroundStyle(category == kind ? .black : .white.opacity(0.88))
+                    .foregroundStyle(picked ? .black : .white.opacity(0.88))
                     .padding(.horizontal, 10)
                     .frame(height: 28)
                     .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(category == kind ? VaultLight.open.color : Color.clear))
+                        .fill(picked ? VaultLight.open.color : Color.clear))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 8)
                 .accessibilityLabel("\(kind.title), \(count)")
-                .accessibilityAddTraits(category == kind ? .isSelected : [])
+                .accessibilityAddTraits(picked ? .isSelected : [])
+            }
+            Text("TOOLS")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(1)
+                .foregroundStyle(.white.opacity(0.35))
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 4)
+            ForEach(VaultTool.allCases) { item in
+                let picked = tool == item
+                Button { tool = item } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(picked ? .black : item.tint)
+                            .frame(width: 18)
+                        Text(item.title).font(.system(size: 13))
+                        Spacer()
+                    }
+                    .foregroundStyle(picked ? .black : .white.opacity(0.88))
+                    .padding(.horizontal, 10)
+                    .frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(picked ? VaultLight.open.color : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+                .accessibilityLabel(item.title)
+                .accessibilityAddTraits(picked ? .isSelected : [])
             }
             Spacer()
             Divider().overlay(Color.white.opacity(0.06))
             HStack {
                 Menu {
+                    Button("Import Passwords…") { importing = true }
+                    Divider()
+                    if Vault.touchIDPossible {
+                        Toggle("Unlock with Touch ID", isOn: Binding(get: { _ = vault.revision; return Vault.touchIDIsOn },
+                                                                     set: { on in Task { _ = await vault.setTouchID(on) } }))
+                    } else {
+                        Toggle("Use Mac Password Instead of Code", isOn: Binding(get: { _ = vault.revision; return Vault.isRememberedOnThisMac },
+                                                                                 set: { on in Task { _ = await vault.setRemembered(on) } }))
+                    }
+                    Divider()
                     Button("Change Code and Password…") { changingCodes = true }
                     Button("Make a New Recovery Key…") {
                         AutofillWork.run({ Vault.newRecoveryKey() }) { key in newRecoveryKey = key }
@@ -155,6 +207,8 @@ struct VaultInterior: View {
                     ForEach(VaultItem.Kind.allCases) { kind in
                         Button(kind.title) { editing = .item(VaultItem(kind: kind), isNew: true) }
                     }
+                    Divider()
+                    Button("Import from Another App…") { importing = true }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
                 }
