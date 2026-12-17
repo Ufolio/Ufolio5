@@ -71,13 +71,17 @@ final class WindowNotices {
     func show(_ notice: Notice, buttons: [NoticeButton] = [], standing isStanding: Bool = false, stays: TimeInterval? = nil, onDismiss: @escaping () -> Void = {}) {
         let entry = Model.Entry(notice: notice, buttons: buttons, onDismiss: onDismiss)
         let again = !isStanding && model.shown?.notice.id == notice.id
+        // The same standing notice shown again (the install countdown, each second): not read out again each time.
+        let sameStanding = isStanding && standing?.notice.id == notice.id
         if isStanding { standing = entry } else {
             passing = entry
             startCountdown(stays ?? notice.readingTime(buttons: buttons.count))
         }
         present(bump: again)
-        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: notice.title, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        if !sameStanding {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: "\(notice.title). \(notice.detail)", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+        }
     }
 
     /// Takes the standing notice away (the update was dismissed in another window, say).
@@ -374,6 +378,8 @@ private struct NoticeCard: View {
             .onHover { hovering = $0 }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("\(notice.title). \(notice.detail)")
+            // Its close button shows only on hover, so VoiceOver couldn't reach it.
+            .accessibilityAction(named: "Dismiss") { onClose() }
     }
 
     private var content: some View {

@@ -160,7 +160,8 @@ struct StartPageView: View {
     private static let card: CGFloat = 158, cardGap: CGFloat = 16
 
     /// Shown until you've added an extension or put it away.
-    private var showsExtensions: Bool { !extensionsHidden && extensions.installed.isEmpty }
+    /// Personal only: extensions don't run in other profiles' windows.
+    private var showsExtensions: Bool { !extensionsHidden && extensions.installed.isEmpty && model.space.isPersonal }
 
     private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, recent: Bool, promo: Bool, privacy: Bool) -> some View {
         let tiles = max(1, Int((width + Self.tileGap) / (Self.tile + Self.tileGap)))
@@ -249,9 +250,8 @@ private struct BlockedSoFar: View {
     @ObservedObject private var stats = BlockStats.shared
 
     var body: some View {
-        Text(stats.total == 1 ? "1 ad blocked so far" : "\(stats.total.formatted()) ads blocked so far")
-            .contentTransition(.numericText())
-            .animation(Motion.smooth, value: stats.total)
+        // Ads and trackers: the total counts both (it called 2,000 trackers "ads"). Still, as all of Ufolio is.
+        Text(stats.total == 1 ? "1 ad or tracker blocked so far" : "\(stats.total.formatted()) ads and trackers blocked so far")
     }
 }
 

@@ -77,8 +77,18 @@ final class BookmarkStore: ObservableObject {
     func remove(_ bookmark: Bookmark) { remove(ids: [bookmark.id]) }
 
     func remove(ids: Set<UUID>) {
+        let was = Set(items.filter { ids.contains($0.id) }.compactMap(\.folder))
         items.removeAll { ids.contains($0.id) }
+        keepEmptied(was)
         save()
+    }
+
+    /// Folders that lost their last bookmark stay, empty (a folder vanished when you deleted or moved its last one).
+    private func keepEmptied(_ names: Set<String>) {
+        let still = Set(items.compactMap(\.folder))
+        for name in names.sorted() where !still.contains(name) && !emptyFolders.contains(name) && !Self.isFavouritesFolder(name) {
+            emptyFolders.append(name)
+        }
     }
 
     // MARK: Editing (the History & Bookmarks window)
@@ -91,8 +101,10 @@ final class BookmarkStore: ObservableObject {
     }
 
     func move(_ ids: Set<UUID>, toFolder folder: String?) {
+        let was = Set(items.filter { ids.contains($0.id) }.compactMap(\.folder))
         for i in items.indices where ids.contains(items[i].id) { items[i].folder = folder }
         if let folder { emptyFolders.removeAll { $0 == folder } }
+        keepEmptied(was)
         save()
     }
 

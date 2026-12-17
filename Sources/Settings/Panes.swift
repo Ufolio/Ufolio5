@@ -501,7 +501,9 @@ struct PerformancePane: View {
                 if memorySaver {
                     Picker("Memory limit", selection: $memoryLimit) {
                         Text("Automatic (\(MemoryLimit.bytes(chosenGB: 0, installed: ProcessInfo.processInfo.physicalMemory, share: effectiveMode.memoryShare).formatted(.byteCount(style: .memory))))").tag(0.0)
-                        ForEach([1.0, 2, 4, 8, 16], id: \.self) { Text("\(Int($0)) GB").tag($0) }
+                        // Only less than this Mac has: a bigger limit is really all of it, and Memory Saver never acted.
+                        ForEach([1.0, 2, 4, 8, 16].filter { UInt64($0) * 1_073_741_824 < ProcessInfo.processInfo.physicalMemory || $0 == memoryLimit },
+                                id: \.self) { Text("\(Int($0)) GB").tag($0) }
                     }
                 }
                 SettingToggle(title: "Free up memory automatically",
@@ -523,7 +525,7 @@ struct PerformancePane: View {
                     .disabled(gliding)
                 SettingToggle(title: "Head Start notices",
                               detail: "When you visit a site Head Start has learned you use often, or open a page it loaded ahead, a notice in the corner says so. Mute a site from the notice.",
-                              isOn: $headStartNotices)
+                              isOn: (gliding || !headStart) ? .constant(false) : $headStartNotices)   // off while Head Start is
                     .disabled(!headStart || gliding)
             }
             Section {
@@ -709,7 +711,7 @@ private struct WebsiteDataSheet: View {
                 if !chosen.isEmpty { remove(chosen) }
             }
             .overlay { if loading { ProgressView().accessibilityLabel("Loading website data") } }
-            .overlay(alignment: .topLeading) { if !loading && shown.isEmpty { EmptyNote("No website data.").padding(10) } }
+            .overlay(alignment: .topLeading) { if !loading && shown.isEmpty { EmptyNote(filter.isEmpty ? "No website data." : "No websites match “\(filter)”.").padding(10) } }
             .frame(minHeight: 280)
             HStack {
                 // What's listed: a row selected and then filtered out of sight isn't removed, and while searching,

@@ -48,7 +48,8 @@ final class Save4Later: ObservableObject {
         guard let clean = HistoryStore.key(url) else { return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let about = summary?.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)
-        let fallback = photo ? (clean.lastPathComponent.isEmpty ? "Photo" : clean.lastPathComponent) : (clean.host ?? clean.absoluteString)
+        let last = clean.lastPathComponent   // "/" for a picture at a site's root, not ""
+        let fallback = photo ? (last.isEmpty || last == "/" ? "Photo" : last) : (clean.host ?? clean.absoluteString)
         for old in items where Self.same(old.url, clean) { Save4LaterPhotos.forget(old.id) }
         items.removeAll { Self.same($0.url, clean) }
         let item = Item(url: clean, title: name.isEmpty ? fallback : name,

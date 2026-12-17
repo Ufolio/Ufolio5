@@ -395,6 +395,8 @@ struct BlockedHereDisclosure: View {
     let host: String
     @ObservedObject var page: PageBlockedDomains
     var isPrivate = false
+    /// False with Force Field off or lowered here: nothing will be blocked, so it doesn't say "yet".
+    var blocking = true
     let onChange: () -> Void
     @ObservedObject private var allowances = SiteAllowances.shared
     @State private var open = false
@@ -430,7 +432,7 @@ struct BlockedHereDisclosure: View {
             .accessibilityHint(open ? "Hides what was blocked" : "Shows what was blocked, and lets you allow a company on this site")
             if open {
                 if rows.isEmpty {
-                    Text("Nothing blocked on this page yet.")
+                    Text(blocking ? "Nothing blocked on this page yet." : "Force Field is off here, so nothing is blocked.")
                         .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                 } else {
                     list(rows)
@@ -453,7 +455,8 @@ struct BlockedHereDisclosure: View {
             }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(CGFloat(rows.count), 5.5) * rowHeight)
+        // The hairlines between rows too: without them the last row was cut off by a few points.
+        .frame(height: min(CGFloat(rows.count), 5.5) * rowHeight + CGFloat(max(0, min(rows.count, 6) - 1)))
         .guardCard()
         .transition(.opacity.combined(with: .move(edge: .top)))
     }

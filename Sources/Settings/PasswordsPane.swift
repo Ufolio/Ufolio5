@@ -202,7 +202,8 @@ struct PasswordsPane: View {
     @ViewBuilder private var passwordList: some View {
         if !unlocked {
             LabeledContent {
-                Button("Unlock…", action: unlock).keyboardShortcut(.defaultAction)
+                // No Return shortcut: Return in the sidebar's search asked for Touch ID.
+                Button("Unlock…", action: unlock)
             } label: {
                 Label("Your passwords are locked.", systemImage: "lock.fill")
             }
@@ -594,9 +595,11 @@ private struct CardSheet: View {
                         Picker("Month", selection: $month) {
                             ForEach(1...12, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
                         }
+                        .onChange(of: month) { error = nil }
                         Picker("Year", selection: $year) {
                             ForEach(thisYear...(thisYear + 15), id: \.self) { Text(String($0)).tag($0) }
                         }
+                        .onChange(of: year) { error = nil }   // "That card has expired." stayed after you fixed the date
                     }
                     .labelsHidden()
                     .fixedSize()

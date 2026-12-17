@@ -144,19 +144,19 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var keywords: String {
         switch self {
         case .general: "default browser homepage new window new tab opens with setup guide last tab downloads save folder remove download items"
-        case .appearance: "layout vertical original sidebar full address picture in picture motion zoom compact accent colour color website colour sound arrival launch dark light mode theme system"
-        case .tabs: "open pages windows command click switch tabs shortcuts active orbits close tabs automatically pop-up"
+        case .appearance: "layout vertical original sidebar full address picture in picture motion zoom compact accent colour color website colour sound arrival launch dark light mode theme system reduce"
+        case .tabs: "open pages windows command click switch tabs shortcuts active orbits close tabs automatically pop-up pinned next to current last used reopen undo"
         case .search: "engine google duckduckgo bing ecosia suggestions private head start preload"
         case .profiles: "profile work school personal separate cookies history favourites"
         case .sync: "icloud pairing code macs devices bookmarks history tabs settings"
-        case .performance: "memory sleep tabs head start preload cache media energy memory saver warp cruise glide low power battery"
+        case .performance: "memory sleep tabs head start preload cache media energy memory saver warp cruise glide low power battery clear disk notices"
         case .extensions: "safari web extension add-on chrome web store unpacked"
         case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting shred keep hidden elements milestone pop-up autoplay videos notices busy tabs forgotten miners ad walls"
         case .privacy: "tracking https links redirects amp look-alike fraud javascript website data cookies http warning global privacy control reset erase"
         case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save"
         case .websites: "camera microphone location permissions allow deny ask websites"
         case .updates: "update version beta channel automatic install download release notes"
-        case .advanced: "font size tab highlight style sheet proxies developer inspector smooth text minimum font accessibility spelling grammar full screen escape esc"
+        case .advanced: "font size tab highlight style sheet proxies developer inspector smooth text minimum font accessibility spelling grammar full screen escape esc proxy web"
         }
     }
 

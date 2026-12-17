@@ -110,7 +110,8 @@ enum BookmarkImport {
 enum BookmarkExport {
     /// Every bookmark in the standard bookmarks file, which every browser can import: Favourites
     /// in the bar, then each folder.
-    static func html(_ items: [Bookmark]) -> String {
+    /// `folders`: every folder in order, empty ones too (nil: the bookmarks' own).
+    static func html(_ items: [Bookmark], folders: [String]? = nil) -> String {
         func escape(_ s: String) -> String {
             s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
                 .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
@@ -131,7 +132,7 @@ enum BookmarkExport {
         out += links(items.filter { BookmarkStore.isFavouritesFolder($0.folder) }, indent: "        ")
         out += "    </DL><p>\n"
         var seen = Set<String>()
-        for folder in items.compactMap(\.folder) where !BookmarkStore.isFavouritesFolder(folder) && seen.insert(folder).inserted {
+        for folder in (folders ?? items.compactMap(\.folder)) where !BookmarkStore.isFavouritesFolder(folder) && seen.insert(folder).inserted {
             out += "    <DT><H3>\(escape(folder))</H3>\n    <DL><p>\n"
             out += links(items.filter { $0.folder == folder }, indent: "        ")
             out += "    </DL><p>\n"

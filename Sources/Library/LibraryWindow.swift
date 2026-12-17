@@ -295,6 +295,7 @@ final class LibraryModel: ObservableObject {
 
     private func registerBookmarks(_ state: BookmarkStore.Snapshot, name: String, undo: UndoManager?) {
         let after = Set(bookmarkStore.snapshot.items.map(\.id))
+        let shown = place   // the folder you were in, before a rename or delete moved you
         undo?.registerUndo(withTarget: self) { model in
             let current = model.bookmarkStore.snapshot
             // Bookmarks added since (⌘D in a browser window, or from your other Macs) are kept: Undo put the whole
@@ -303,6 +304,8 @@ final class LibraryModel: ObservableObject {
             let since = current.items.filter { !after.contains($0.id) && !before.contains($0.id) }
             model.bookmarkStore.restore(BookmarkStore.Snapshot(items: state.items + since, emptyFolders: state.emptyFolders))
             model.registerBookmarks(current, name: name, undo: undo)   // Redo
+            // Back in the folder you were in, once it's back (undoing a rename left you on Favourites).
+            if case .folder(let folder) = shown, model.bookmarkStore.folders.contains(folder) { model.place = shown }
         }
         undo?.setActionName(name)
     }
@@ -357,6 +360,7 @@ final class LibraryModel: ObservableObject {
     private func clearClosedTabs(since start: Date, undo: UndoManager?) {
         let closed = closedStore.tabs
         closedStore.clear(since: start)
+        guard closedStore.tabs != closed else { return }   // nothing cleared: no Undo that does nothing
         undo?.registerUndo(withTarget: historyStore) { [weak self] store in
             guard let self else { return }
             let since = self.closedStore.tabs.filter { !closed.contains($0) }
@@ -787,7 +791,7 @@ private struct BookmarkList: View {
         panel.allowedContentTypes = [.html]
         panel.nameFieldStringValue = "Ufolio Bookmarks.html"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try BookmarkExport.html(model.bookmarkStore.items).write(to: url, atomically: true, encoding: .utf8) }
+        do { try BookmarkExport.html(model.bookmarkStore.items, folders: model.bookmarkStore.folders).write(to: url, atomically: true, encoding: .utf8) }
         catch { message = "Ufolio couldn’t save the file." }
     }
 

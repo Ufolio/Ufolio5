@@ -76,7 +76,8 @@ struct QuickSwitches: View {
     var body: some View {
         HStack(spacing: 8) {
             button("shield.lefthalf.filled", "Strict", "Strict blocking", now.blocking == .strict) {
-                set(\.blocking, now.blocking == .strict ? .standard : .strict)
+                // Off goes back to your default (as This site's switch does), not always to Standard.
+                set(\.blocking, now.blocking == .strict ? (defaults.blocking == .strict ? .standard : defaults.blocking) : .strict)
             }
             button("curlybraces", "Scripts", "Block other companies’ scripts", now.scripts != .allow) {
                 set(\.scripts, now.scripts != .allow ? ScriptPolicy.allow : .blockThirdParty)
@@ -87,7 +88,8 @@ struct QuickSwitches: View {
                     : (defaults.fingerprinting == .off ? .standard : defaults.fingerprinting))
             }
             button("hand.raised.fill", "Cookies", "Block other companies’ cookies", now.cookies != .allowAll) {
-                set(\.cookies, now.cookies != .allowAll ? .allowAll : .blockThirdParty)
+                // On goes back to your default (Block All stayed weaker, at other companies' only).
+                set(\.cookies, now.cookies != .allowAll ? .allowAll : (defaults.cookies == .allowAll ? .blockThirdParty : defaults.cookies))
             }
         }
     }

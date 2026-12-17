@@ -218,7 +218,7 @@ struct ResetUfolioSection: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Reset Ufolio")
-                    Text("History, website data, settings, open tabs, bookmarks, Orbits and extensions go, and Ufolio reopens as new. You choose whether saved passwords go too.")
+                    Text("History, website data, settings, open tabs, bookmarks, Orbits and extensions go, and Ufolio reopens as new. You choose whether The Vault (passwords, cards and the rest) goes too.")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

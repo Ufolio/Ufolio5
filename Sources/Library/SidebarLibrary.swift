@@ -154,7 +154,8 @@ struct SidebarLibraryView: View {
             let unread = later.items.filter { !$0.read }.count
             return later.items.isEmpty ? "Pages and photos kept for later" : unread == 0 ? "All read" : "\(unread.formatted()) unread"
         case .history:
-            return "The last two weeks"
+            // The card shows the latest 14 days you browsed on, which can reach back further than two weeks.
+            return model.days.isEmpty && model.searchIsEmpty && !model.sortingHistory ? "Nothing visited yet" : "Most recent first"
         }
     }
 
@@ -188,7 +189,9 @@ struct SidebarLibraryView: View {
     /// Save4Later: unread first, then read, newest first in each.
     @ViewBuilder private var saved: some View {
         let q = model.search.trimmingCharacters(in: .whitespaces).lowercased()
-        let items = later.items.filter { q.isEmpty || $0.title.lowercased().contains(q) || $0.url.absoluteString.lowercased().contains(q) }
+        // The summary line each row shows, too (a word you could see didn't find its page).
+        let items = later.items.filter { q.isEmpty || $0.title.lowercased().contains(q) || $0.url.absoluteString.lowercased().contains(q)
+            || ($0.summary?.lowercased().contains(q) ?? false) }
         if items.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "tray.and.arrow.down").font(.system(size: 26, weight: .light)).foregroundStyle(.tertiary)
@@ -264,7 +267,8 @@ enum Save4LaterDrop {
 
     /// Takes what was dropped, if it's a web link or a photo; false if there's nothing to keep.
     static func take(_ providers: [NSItemProvider]) -> Bool {
-        let wanted = providers.filter { $0.canLoadObject(ofClass: URL.self) || $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+        // A web address only: a file from Finder or Photos was taken (the card switched to Save4Later) and then dropped.
+        let wanted = providers.filter { !$0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) && $0.canLoadObject(ofClass: URL.self) }
         guard !wanted.isEmpty else { return false }
         for provider in wanted {
             Task { @MainActor in

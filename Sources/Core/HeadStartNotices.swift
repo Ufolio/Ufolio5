@@ -1,8 +1,8 @@
 import Foundation
 
 /// Sites you've muted with the Head Start notice's Mute button ("… is ready to go").
-/// When the notice shows (each time a page loaded ahead is used, at most every 10 minutes) is up
-/// to the window; Settings › Performance › Head Start notices (or the notice's Turn Off button)
+/// When the notice shows (each visit to a site Head Start has learned you use often, or to a page it loaded
+/// ahead) is up to the window; Settings › Performance › Head Start notices (or the notice's Turn Off button)
 /// stops it everywhere.
 enum HeadStartNotices {
     private static let mutedKey = "headStartNoticeMuted"

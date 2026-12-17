@@ -56,7 +56,7 @@ struct ForceFieldPanel: View {
             scopePicker
             scopeContent
             if let host, liveState == .on { QuickSwitches(host: host, isPrivate: isPrivate, onChange: onSiteChange) }
-            if let host { BlockedHereDisclosure(host: host, page: page.blocked, isPrivate: isPrivate, onChange: onSiteChange) }
+            if let host { BlockedHereDisclosure(host: host, page: page.blocked, isPrivate: isPrivate, blocking: liveState == .on, onChange: onSiteChange) }
             if host != nil { siteDisclosure }
             footer
             // Who's being stopped on this page, as a radar, at the foot of the card.
@@ -93,8 +93,11 @@ struct ForceFieldPanel: View {
                         .tint(.green)
                         .labelsHidden()
                         .onChange(of: shieldsUp) { _, up in onToggle(up) }
+                        // Turned off for this site by Ufolio itself (PushQuick): the switch said "on" and nothing changed.
+                        .disabled(!Live.isOn("forceField", host: ContentBlocker.normalize(host ?? "")))
                         .accessibilityLabel("Force Field on this site")
-                        .help("Turn Force Field off if this site doesn’t work properly")
+                        .help(Live.isOn("forceField", host: ContentBlocker.normalize(host ?? "")) ? "Turn Force Field off if this site doesn’t work properly"
+                                                                  : "Force Field is off on this site while Ufolio fixes a problem with it")
                 }
                 Text(caption).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(statusColor)
                     .accessibilityLabel("\(host.map(Domains.site) ?? "Start Page"): \(status)")
@@ -105,7 +108,7 @@ struct ForceFieldPanel: View {
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
         .padding(.trailing, 120)   // the saucer's side
-        .background(alignment: .topTrailing) { CornerSaucer(on: liveState == .on) }
+        .background(alignment: .topTrailing) { CornerSaucer(on: liveState == .on).equatable() }
     }
 
     private var caption: String {
@@ -336,10 +339,74 @@ enum SlideOut {
 
 /// Ufolio's saucer at the head of the card, stamped into the frost (CornerStamp). Its beam reaches down and melts
 /// into the card. With Force Field off (or lowered) the halo greys and the beam goes, as the website's saucer does.
-private struct CornerSaucer: View {
+/// Equatable, so it's drawn again only when Force Field goes on or off, not each time a block is counted (the
+/// card's counts change several times a second, and the stamp's big blur redrawn with them flickered).
+private struct CornerSaucer: View, Equatable {
     let on: Bool
     var body: some View {
-        CornerStamp(lit: on) { StickerSaucer(beam: on ? 0.9 : 0, grey: true).frame(width: 178, height: 178) }
+        CornerStamp(lit: on) { SleekSaucer(beam: on).frame(width: 178, height: 178).offset(x: -26, y: 4) }   // clear of the card's edge
+    }
+}
+
+/// Force Field's saucer, drawn for the frost (the sticker's cartoon outline looked clumsy greyed out): a slim
+/// brushed-metal hull with a raised deck, a glass dome with a highlight, a row of small lights round the rim, and,
+/// while it's guarding, a soft beam fading down beneath it. No outlines: shading alone. Still.
+struct SleekSaucer: View {
+    var beam = true
+
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            let cx = w / 2, hullY = h * 0.5
+            let hull = CGRect(x: cx - w * 0.33, y: hullY - h * 0.075, width: w * 0.66, height: h * 0.15)
+            let deck = CGRect(x: cx - w * 0.22, y: hullY - h * 0.12, width: w * 0.44, height: h * 0.1)
+            let dome = CGRect(x: cx - w * 0.13, y: hullY - h * 0.27, width: w * 0.26, height: h * 0.26)
+
+            // The beam: from under the hull, widening and fading down.
+            if beam {
+                var cone = Path()
+                cone.move(to: CGPoint(x: cx - w * 0.12, y: hullY + h * 0.05))
+                cone.addLine(to: CGPoint(x: cx + w * 0.12, y: hullY + h * 0.05))
+                cone.addLine(to: CGPoint(x: cx + w * 0.32, y: h))
+                cone.addLine(to: CGPoint(x: cx - w * 0.32, y: h))
+                cone.closeSubpath()
+                context.fill(cone, with: .linearGradient(Gradient(colors: [.white.opacity(0.55), .white.opacity(0)]),
+                                                         startPoint: CGPoint(x: cx, y: hullY), endPoint: CGPoint(x: cx, y: h)))
+            }
+
+            // The dome: glass, the top half of a circle, lit from the upper left.
+            var glass = Path()
+            glass.addArc(center: CGPoint(x: dome.midX, y: dome.midY + dome.height * 0.12), radius: dome.width / 2,
+                         startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+            glass.closeSubpath()
+            context.fill(glass, with: .linearGradient(Gradient(colors: [.white.opacity(0.95), .white.opacity(0.35)]),
+                                                      startPoint: CGPoint(x: dome.minX, y: dome.minY), endPoint: CGPoint(x: dome.maxX, y: dome.maxY)))
+            var shine = Path()
+            shine.addArc(center: CGPoint(x: dome.midX, y: dome.midY + dome.height * 0.12), radius: dome.width / 2 - 6,
+                         startAngle: .degrees(200), endAngle: .degrees(250), clockwise: false)
+            context.stroke(shine, with: .color(.white), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+
+            // The hull: a slim lens of brushed metal, light on top and darker underneath, with a raised deck.
+            context.fill(Path(ellipseIn: hull), with: .linearGradient(
+                Gradient(stops: [.init(color: Color(white: 0.98), location: 0), .init(color: Color(white: 0.78), location: 0.5),
+                                 .init(color: Color(white: 0.45), location: 1)]),
+                startPoint: CGPoint(x: cx, y: hull.minY), endPoint: CGPoint(x: cx, y: hull.maxY)))
+            context.fill(Path(ellipseIn: deck), with: .linearGradient(
+                Gradient(colors: [Color(white: 1), Color(white: 0.82)]),
+                startPoint: CGPoint(x: cx, y: deck.minY), endPoint: CGPoint(x: cx, y: deck.maxY)))
+            // A fine bright line where the deck meets the hull, so the two read as separate pieces.
+            context.stroke(Path(ellipseIn: deck.insetBy(dx: 1, dy: 1)), with: .color(.white.opacity(0.9)), lineWidth: 0.8)
+
+            // The lights round the rim: small, each with a soft glow.
+            for i in 0..<5 {
+                let t = (Double(i) - 2) / 2.6
+                let x = cx + CGFloat(t) * hull.width * 0.36
+                let y = hullY + hull.height * 0.18 * CGFloat(1 - t * t * 0.6)
+                context.fill(Path(ellipseIn: CGRect(x: x - 5, y: y - 5, width: 10, height: 10)), with: .color(.white.opacity(0.35)))
+                context.fill(Path(ellipseIn: CGRect(x: x - 2.2, y: y - 2.2, width: 4.4, height: 4.4)), with: .color(.white))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -374,6 +441,9 @@ struct CornerStamp<Art: View>: View {
         .mask(RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45),
                                      .init(color: .clear, location: 1)],
                              center: UnitPoint(x: 0.6, y: 0.36), startRadius: 0, endRadius: 150))
+        // Drawn into one picture: the blur, the three greys and the mask weren't redrawn as separate layers on
+        // every change around them.
+        .drawingGroup()
         .offset(x: 96, y: -52)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -740,5 +810,7 @@ private struct SiteToolsRow: View {
                 .padding(.leading, 4)
             }
         }
+        // Each time the card opens: "Shredded" stayed (and Shred Site stayed off) on the same site's next visit.
+        .onAppear { shredded = false }
     }
 }

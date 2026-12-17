@@ -66,7 +66,6 @@ struct LowerForVisitButton: View {
         }
         .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(Motion.hover, value: hovering)
         .help(lowered ? "Turn Force Field back on for this page"
                       : "Turn Force Field off in this tab until you go to another site")
         .accessibilityHint(lowered ? "Turns Force Field back on and loads the page again"

@@ -153,6 +153,8 @@ final class SlideCard: NSView {
             let isEsc = event.keyCode == 53, window = event.window
             let used = MainActor.assumeIsolated { () -> Bool in
                 guard let self, self.isOpen, isEsc, window === self.window else { return false }
+                // Typing in the address field (or any field outside the card): Esc is the field's, to put its text back.
+                if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor, !editor.isDescendant(of: self) { return false }
                 self.close()
                 return true
             }
