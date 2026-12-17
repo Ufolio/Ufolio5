@@ -17,9 +17,10 @@ enum WebViewFactory {
         // sites turned the browser away.
         config.applicationNameForUserAgent = "Version/\(safariVersion) Safari/605.1.15"
         config.defaultWebpagePreferences.preferredContentMode = .desktop
-        // Pages may use fonts you've installed (Inter, SF Pro…), as in Orion: a site asking for one
-        // gets it rather than a stand-in. (Safari keeps them from pages, as a fingerprint.)
-        setPrivate("_setShouldAllowUserInstalledFonts:", true, on: config.preferences)
+        // Pages get the Mac's own fonts, not ones you've installed, as in Safari. Handing every new page
+        // process your installed fonts held the window up about 33 ms each time (Project Butter's profile),
+        // and the list of them is a fingerprint sites can read.
+        setPrivate("_setShouldAllowUserInstalledFonts:", false, on: config.preferences)
         // Text in a page's own layers (fixed headers, anything animated) is smoothed like the rest
         // of the page: WebKit leaves it off by default, and it looked thin and grey beside it.
         if TestHooks.value("UFOLIO_SCROLL_VARIANT") != "nosubpixel" {   // scripts/measure-scroll.sh
