@@ -482,11 +482,15 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             let host = URL(string: item.text)?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? item.text
             // In the row's own font: an attributed line without one drew in 12-point Helvetica, unlike the search rows.
             let font = cell.label.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            // One line, cut off with "…": styled text ignores the field's own truncation, so a long title wrapped and
+            // its site ran into the row below.
+            let oneLine = NSMutableParagraphStyle()
+            oneLine.lineBreakMode = .byTruncatingTail
             let line = NSMutableAttributedString(string: item.title.isEmpty ? host : item.title,
-                                                 attributes: [.foregroundColor: NSColor.labelColor, .font: font])
+                                                 attributes: [.foregroundColor: NSColor.labelColor, .font: font, .paragraphStyle: oneLine])
             let after = item.kind == .openTab ? "Switch to tab" : item.title.isEmpty ? nil : host
             if let after {
-                line.append(NSAttributedString(string: " — \(after)", attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: font]))
+                line.append(NSAttributedString(string: " — \(after)", attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: font, .paragraphStyle: oneLine]))
             }
             cell.label.attributedStringValue = line
         }
@@ -728,6 +732,9 @@ private final class SuggestionCell: NSTableCellView {
         icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
         label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.cell?.usesSingleLineMode = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)   // narrows (with "…") to fit the row
         let stack = NSStackView(views: [icon, label])
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
