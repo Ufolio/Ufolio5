@@ -33,9 +33,13 @@ final class StartPageModel: ObservableObject {
     /// The window's profile: its Favourites and history fill the page.
     let space: ProfileSpace
 
-    init(space: ProfileSpace? = nil) {
+    /// Whether anything shows the Privacy Report (the Favourites sheet doesn't: it was worked out on every open).
+    let showsReport: Bool
+
+    init(space: ProfileSpace? = nil, showsReport: Bool = true) {
         let space = space ?? .personal
         self.space = space
+        self.showsReport = showsReport
         historyWatch = space.history.$entries
             .dropFirst()
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
@@ -47,12 +51,19 @@ final class StartPageModel: ObservableObject {
             .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown == true { self?.reload() } } }
     }
 
+    /// A tile's name: the page's title, tidied, or its site when the title is only spaces or invisible characters
+    /// (a tile showed no name at all).
+    nonisolated static func named(_ title: String, or site: String) -> String {
+        let name = PasswordVault.shownName(title)
+        return name.isEmpty ? site : name
+    }
+
     func reload() {
         let marks = space.bookmarks.favourites
         // A favourite saved without a name goes by its site (its tile had no name under it, and VoiceOver read nothing).
-        favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: $0.title.isEmpty ? TileIcons.host($0.url) : $0.title, url: $0.url, bookmark: $0) }
+        favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: Self.named($0.title, or: TileIcons.host($0.url)), url: $0.url, bookmark: $0) }
         // The Privacy Report is Personal's: other profiles' start pages showed its numbers as their own.
-        report = space.profile.isPersonal ? PrivacyLog.shared.report() : PrivacyLog.Report()
+        if showsReport { report = space.profile.isPersonal ? PrivacyLog.shared.report() : PrivacyLog.Report() }
         for site in favourites { TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() } }
         // Suggestions are learnt from you: the sites you've visited most over the last 30 days.
         // (None while History is still loading at launch, rather than from a half-read list.)
@@ -69,7 +80,7 @@ final class StartPageModel: ObservableObject {
                 HistoryEntry.mostVisitedSites(entries, limit: 6, site: { Domains.site(TileIcons.host($0)) }, excluding: taken)
                     .map { page, last in
                         let host = TileIcons.host(page.url)
-                        return Site(id: Domains.site(host), title: page.title.isEmpty ? host : page.title, url: page.url, lastVisit: last)
+                        return Site(id: Domains.site(host), title: Self.named(page.title, or: host), url: page.url, lastVisit: last)
                     }
             }.value
             guard let self, !Task.isCancelled else { return }
@@ -307,7 +318,7 @@ private struct ClosedTabPill: View {
                     .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                     .foregroundStyle(.secondary)
                 // A page closed before it had a title is named by its site (the pill was blank).
-                Text(tab.title.isEmpty ? TileIcons.host(tab.url) : tab.title).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                Text(StartPageModel.named(tab.title, or: TileIcons.host(tab.url))).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)

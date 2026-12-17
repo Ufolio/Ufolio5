@@ -69,7 +69,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// it was (an error page there would be a new entry, losing everything ahead).
     private var historyMoves: Set<ObjectIdentifier> = []
     private var pagePrefsSignature = ""
-    private var shieldClosed: NSObjectProtocol?
     /// The ⋯ menu's filler (the menu is filled each time it opens).
     /// Compact Mode: the strip along the top that brings the chrome back, whether it's showing,
     /// and the check that puts it away once the pointer has gone.
@@ -225,6 +224,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if newTab { self.openTab(url, select: true) } else { self.go(to: url.absoluteString) }
         }
         made.anchor = { [weak self] in self?.suggestions.anchor }
+        // As the start page's tiles: a tile you rest on loads ahead (the sheet never preloaded).
+        made.onRest = { [weak self] url in
+            guard let self else { return }
+            if let url { self.preloadAhead(url) } else { self.headStart.discardShortLived() }
+        }
         madeDropdown = made
         return made
     }
@@ -247,7 +251,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var pendingRaise: [TabID: String] = [:]
     /// When each page last crashed and was reloaded (see webViewWebContentProcessDidTerminate).
     var crashedAt: [ObjectIdentifier: Date] = [:]
-    lazy var shieldPopover = ToolbarPopover()
+    /// Force Field: a card that slides out over the page's right edge (made the first time it's needed).
+    private(set) var madeForceFieldCard: SlideCard?
+    var forceFieldCard: SlideCard {
+        if let madeForceFieldCard { return madeForceFieldCard }
+        let card = SlideCard(width: 372, label: "Force Field")
+        // The site's switches take effect on the page once the card goes (one reload, not one per switch).
+        card.onClose = { [weak self] in
+            guard let self, self.shieldSiteChanged else { return }
+            self.shieldSiteChanged = false
+            self.selectedWebView?.reload()
+        }
+        container.forceFieldCard = card
+        madeForceFieldCard = card
+        return card
+    }
     lazy var downloadsPopover = ToolbarPopover()
     lazy var syncPopover = ToolbarPopover()
     var syncWatch: AnyCancellable?
@@ -581,6 +599,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         refreshChrome()
+        if madeForceFieldCard?.isOpen == true { prepareForceField() }   // the card shows the tab now in front
         // An empty tab: typing goes to the address field (as ⌘T's), not the blank page hidden under the start page.
         if selectedTabIsEmpty { focusAddressField() } else if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
         showPermissionBar(for: id)   // a request waiting on this tab comes back with it
@@ -907,6 +926,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Not the hidden page's colour round Reader's own page.
         let readerUp = tabs.selectedID.map { readers[$0] != nil } ?? false
         let color = readerUp ? nil : selectedWebView.flatMap(WebsiteColor.color)
+        // A tab that finished loading behind was never read (only the front one is, below): read it now it's in front.
+        if !readerUp, let page = selectedWebView {
+            WebsiteColor.ensureSampled(page) { [weak self, weak page] in
+                if let self, let page, self.selectedWebView === page { self.paintWebsiteColor() }
+            }
+        }
         frost.siteColor = color
         let appDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let wantDark = color.map { WebsiteColor.isDark($0, over: appDark) } ?? appDark
@@ -2061,9 +2086,13 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
-        // Show website colour, for a site that names no theme colour: the colour along the top of the page.
-        WebsiteColor.sample(webView) { [weak self, weak webView] in
-            if let self, let webView, self.selectedWebView === webView { self.paintWebsiteColor() }
+        // Show website colour, for a site that names no theme colour: the colour along the top of the page. Only the
+        // front tab's (a page loaded behind is read when it comes to the front): a burst of links ran a page script
+        // in every tab as each finished.
+        if selectedWebView === webView {
+            WebsiteColor.sample(webView) { [weak self, weak webView] in
+                if let self, let webView, self.selectedWebView === webView { self.paintWebsiteColor() }
+            }
         }
         // A page titled as the one before never changes the title, so History hears it here.
         if !isPrivate, let url = webView.url, let title = webView.title { space.history.updateTitle(url, title: title) }
@@ -2122,23 +2151,15 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
 extension BrowserWindowController {
     @objc func showForceField(_ sender: Any?) {
-        if shieldPopover.closeIfOpen() { return }
-        guard let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .shield }), prepareForceField() else { return }
+        if forceFieldCard.isOpen { forceFieldCard.close(); return }
+        guard prepareForceField() else { return }
         shieldSiteChanged = false
-        if let token = shieldClosed { NotificationCenter.default.removeObserver(token) }
-        // The site's switches take effect on the page once the popup closes (one reload, not one per switch).
-        shieldClosed = NotificationCenter.default.addObserver(forName: NSPopover.didCloseNotification, object: shieldPopover, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if let token = self.shieldClosed { NotificationCenter.default.removeObserver(token); self.shieldClosed = nil }
-                if self.shieldSiteChanged { self.selectedWebView?.reload() }
-            }
-        }
-        shieldPopover.show(relativeTo: item)
+        container.layoutSubtreeIfNeeded()   // its frame is the page's before it moves
+        forceFieldCard.open()
     }
 
-    /// The Force Field pop-up for the tab in front: its views are made once, then brought up to
-    /// date for each click (a different site starts its own, so its switches show that site).
+    /// The Force Field card for the tab in front: its views are made once, then brought up to date for each click and
+    /// each tab switched to while it's out (a different site starts its own, so its switches show that site).
     @discardableResult
     func prepareForceField() -> Bool {
         guard let id = tabs.selectedID else { return false }
@@ -2146,15 +2167,15 @@ extension BrowserWindowController {
         let page = blockCounts[id] ?? PageBlockCount()
         let shieldsDown = host.map { ContentBlocker.shared.isShieldsDown($0, privately: isPrivate) } ?? false
         let visit = visitControls()
-        shieldPopover.setSwiftUI(ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, isPrivate: isPrivate, onToggle: { [weak self] up in
+        forceFieldCard.setContent(ForceFieldPanel(host: host, icon: Favicons.shared.icon(for: selectedWebView?.url), page: page, isPrivate: isPrivate, onToggle: { [weak self] up in
             guard let host, let self else { return }
             ContentBlocker.shared.setShields(up, for: host, privately: self.isPrivate)
             self.selectedWebView?.reload()
         }, onSiteChange: { [weak self] in self?.shieldSiteChanged = true }, onSettings: { [weak self] in
-            self?.shieldPopover.performClose(nil)
+            self?.forceFieldCard.close()
             SettingsWindow.show(.forceField)
         }, tools: SiteTools(hidden: hiddenElements, hideElement: { [weak self] in
-            self?.shieldPopover.performClose(nil)
+            self?.forceFieldCard.close()
             self?.hideElement(nil)
         }, shred: { done in
             guard let host else { done(); return }
@@ -2167,7 +2188,7 @@ extension BrowserWindowController {
     /// ahead, so even the first click on Force Field or Sync opens at once.
     func prepareToolbarPanels() {
         guard window?.isVisible == true else { return }
-        if shieldPopover.contentViewController == nil { prepareForceField() }
+        if madeForceFieldCard == nil { prepareForceField() }
         prepareSyncPanel()
         // Downloads too: its first click used to build the whole list before the pop-up could open.
         if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList(data: websiteData)) }
