@@ -515,9 +515,11 @@ struct SiteSwitches: View {
                 SymbolTile(symbol: symbol, tint: tint, size: 24)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
-                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                    if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
             }
+            // Fills the row, so every icon lines up on the left and every switch on the right.
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
         .controlSize(.small)
@@ -607,11 +609,13 @@ private struct SiteToolsRow: View {
                     Text("Shred Site Data and auto-shred leave you signed in here").font(.caption).foregroundStyle(.secondary)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
         .controlSize(.small)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
+        .frame(maxWidth: .infinity)   // as wide as the card of switches above it
         .guardCard()
     }
 
