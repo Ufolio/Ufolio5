@@ -37,7 +37,7 @@ final class FavouritesDropdown {
 
     init(field: AddressField, space: ProfileSpace, open: @escaping (URL, _ newTab: Bool) -> Void) {
         self.field = field
-        model = StartPageModel(space: space)
+        model = StartPageModel(space: space, showsReport: false)
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -207,7 +207,7 @@ private struct DropdownGlass: ViewModifier {
 /// The glow is only outside the sheet, so the glass isn't tinted; it's drawn `reach` beyond the sheet on every side.
 struct AuroraGlow: View {
     let shape: RoundedRectangle
-    static let reach: CGFloat = 36
+    static let reach: CGFloat = 42
     private static let colours: [Color] = [0xff375f, 0xff2d92, 0xbf5af2, 0x5e5ce6, 0x0a84ff, 0x64d2ff, 0x5e5ce6, 0xbf5af2, 0xff375f]
         .map { (v: Int) -> Color in
             Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
@@ -219,12 +219,22 @@ struct AuroraGlow: View {
         shape.strokeBorder(aurora, lineWidth: 1).opacity(0.75).allowsHitTesting(false)
     }
 
+    /// Rings at fixed distances out from the edge, each fainter as a 15-point blur fades along a straight edge. A blur
+    /// of the sheet's shape faded away at the rounded corners (less of the shape is near them), leaving them unlit.
+    private static let step: CGFloat = 2, spread: CGFloat = 34
+    private static func strength(_ distance: CGFloat) -> Double { 0.5 * erfc(Double(distance) / (15 * 2.0.squareRoot())) }
+
     var body: some View {
-        shape.fill(Self.aurora)
-            .padding(-2)
-            .blur(radius: 15)
+        ZStack {
+            ForEach(0..<Int(Self.spread / Self.step), id: \.self) { i in
+                let d = CGFloat(i) * Self.step
+                shape.inset(by: -d - Self.step / 2).stroke(Self.aurora, lineWidth: Self.step + 0.5)
+                    .opacity(Self.strength(d + Self.step / 2))
+            }
+        }
+            .blur(radius: 2)   // smooths the rings into one glow
             .saturation(1.3)
-            .opacity(0.42)
+            .opacity(0.52)
             .mask {
                 Rectangle().padding(-Self.reach)
                     .overlay(shape.blendMode(.destinationOut))
