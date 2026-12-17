@@ -101,6 +101,9 @@ final class UfolioSync: ObservableObject {
     private var historyChangedAt: Date?
     private var mineFile: URL { AppPaths.support.appendingPathComponent("sync-state.json") }
     private var others: [String: (date: Date, file: SyncFile)] = [:]
+    /// Other Macs' files that couldn't be opened, by their date: not read and unsealed again every
+    /// 45 seconds (one can be 60 MB) until they change.
+    private var unreadable: [String: Date] = [:]
     private var lastWritten: Data?
     private var running = false
     private var again = false
@@ -195,20 +198,28 @@ final class UfolioSync: ObservableObject {
         status = .off
         devices = []
         waits = 0
+        unreadable = [:]
     }
 
     private var removeAfterRound = false
 
     /// This Mac's file in iCloud Drive and its own records here.
     private func removeThisMacsFiles() {
-        if let folder = Self.folder { try? FileManager.default.removeItem(at: folder.appendingPathComponent(deviceID + ".json")) }
+        // iCloud Drive away from the main thread: it can take a while to answer.
+        if let folder = Self.folder {
+            let file = folder.appendingPathComponent(deviceID + ".json")
+            Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) }
+        }
         try? FileManager.default.removeItem(at: mineFile)
     }
 
     /// The pairing code from one of your Macs that already syncs. False if it's not right.
     func pair(with typed: String) async -> Bool {
+        // iCloud Drive turned off meanwhile: said so, rather than "That code doesn't match".
+        guard let folder = Self.folder else { status = .needsICloud; return false }
         // Off the main thread: the pairing file is in iCloud Drive, which can take a while to open.
-        guard let folder = Self.folder, await Task.detached(operation: { SyncLock.pair(with: typed, in: folder) }).value else { return false }
+        guard await Task.detached(operation: { SyncLock.pair(with: typed, in: folder) }).value else { return false }
+        unreadable = [:]   // a new key may open them
         await sync()
         return true
     }
@@ -223,6 +234,7 @@ final class UfolioSync: ObservableObject {
         generation += 1
         lastWritten = nil
         others = [:]
+        unreadable = [:]
         macsInCloud = []
         waits = 0
         localChanged = true
@@ -235,7 +247,8 @@ final class UfolioSync: ObservableObject {
 
     func forget(_ device: Device) {
         guard !device.isThisMac, let folder = Self.folder else { return }
-        try? FileManager.default.removeItem(at: folder.appendingPathComponent(device.id + ".json"))
+        let file = folder.appendingPathComponent(device.id + ".json")
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) }
         others[device.id] = nil
         devices.removeAll { $0.id == device.id }
     }
@@ -345,11 +358,11 @@ final class UfolioSync: ObservableObject {
         }
         do {
             let me = deviceID
-            let known = others.mapValues(\.date)
+            let known = others.mapValues(\.date).merging(unreadable) { kept, _ in kept }
             // iCloud Drive is only touched off the main thread: the folder, the pairing file, then
             // the other Macs' files. (SyncLock's wait before a first pairing is only kept here, and
             // rounds never overlap, so it's never read and written at once.)
-            typealias Found = (lock: SyncLock.State, macs: [Date], read: (changed: [String: (date: Date, file: SyncFile)], present: Set<String>)?)
+            typealias Found = (lock: SyncLock.State, macs: [Date], read: (changed: [String: (date: Date, file: SyncFile)], present: Set<String>, failed: [String: Date])?)
             let found = try await Task.detached(priority: .utility) { () throws -> Found in
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let lock = SyncLock.state(in: folder)
@@ -376,7 +389,8 @@ final class UfolioSync: ObservableObject {
             }
             waits = 0
             guard case .ready(let key) = found.lock, let read = found.read else { return }
-            for (id, entry) in read.changed { others[id] = entry }
+            for (id, entry) in read.changed { others[id] = entry; unreadable[id] = nil }
+            unreadable = unreadable.filter { read.present.contains($0.key) }.merging(read.failed) { _, new in new }
             for id in others.keys where !read.present.contains(id) { others[id] = nil }
             let tabsNow = syncs(.tabs) ? openTabs() : nil
             let fresh = Date().timeIntervalSince(mine.updated ?? .distantPast) < 86_400
@@ -467,11 +481,12 @@ final class UfolioSync: ObservableObject {
 
     /// The other Macs' files (only those changed since last read), away from the main thread.
     nonisolated private static func readOthers(in folder: URL, except me: String, known: [String: Date], key: SymmetricKey)
-        -> (changed: [String: (date: Date, file: SyncFile)], present: Set<String>) {
+        -> (changed: [String: (date: Date, file: SyncFile)], present: Set<String>, failed: [String: Date]) {
         let manager = FileManager.default
-        guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return ([:], []) }
+        guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return ([:], [], [:]) }
         var changed: [String: (date: Date, file: SyncFile)] = [:]
         var present: Set<String> = []
+        var failed: [String: Date] = [:]
         for name in names {
             // Not downloaded yet (".<name>.icloud"): ask for it; still one of your Macs meanwhile.
             if name.hasPrefix("."), name.hasSuffix(".json.icloud") {
@@ -488,13 +503,14 @@ final class UfolioSync: ObservableObject {
             let url = folder.appendingPathComponent(name)
             let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             if known[id] == date { continue }
-            guard let raw = try? Data(contentsOf: url), raw.count < 60_000_000, let data = SyncLock.open(raw, with: key),
-                  let file = try? SyncEngine.decoder.decode(SyncFile.self, from: data) else { continue }
+            guard let raw = try? Data(contentsOf: url) else { continue }   // not readable yet: tried again next round
+            guard raw.count < 60_000_000, let data = SyncLock.open(raw, with: key),
+                  let file = try? SyncEngine.decoder.decode(SyncFile.self, from: data) else { failed[id] = date; continue }
             var trusted = file.repairingDates()
             trusted.tabs = trusted.tabs?.filter { SyncEngine.isWeb($0.url) }   // opened from the start page
             changed[id] = (date, trusted)
         }
-        return (changed, present)
+        return (changed, present, failed)
     }
 
     private func writeMine(to folder: URL, key: SymmetricKey) async throws {

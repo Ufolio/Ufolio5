@@ -45,8 +45,18 @@ final class AutoInstall {
         deadline?.invalidate()
         deadline = nil
         let board = NoticeBoard.shared
-        guard case .ready = Updater.shared.state else { board.installsOn = nil; stopCountdown(); return }
         let defaults = UserDefaults.standard
+        guard case .ready = Updater.shared.state else {
+            board.installsOn = nil
+            stopCountdown()
+            // Nothing waiting any more (let go, or cleared from the temporary folder): the 7-day clock
+            // stops too. It kept running, and the next update installed 10 seconds after it downloaded.
+            if !Updater.shared.hasPendingUpdate {
+                defaults.removeObject(forKey: Self.firstReadyKey)
+                defaults.removeObject(forKey: Self.firstReadyFromKey)
+            }
+            return
+        }
         let first = UpdatePolicy.firstReady(stored: defaults.object(forKey: Self.firstReadyKey) as? Date, now: Date())
         if defaults.object(forKey: Self.firstReadyKey) == nil {
             defaults.set(first, forKey: Self.firstReadyKey)

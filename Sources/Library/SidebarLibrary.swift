@@ -77,9 +77,14 @@ struct SidebarLibraryView: View {
                 .padding(12)
             }
         }
-        .onAppear {
-            if (SidebarPlace(rawValue: placeRaw) ?? .bookmarks) == .history, model.place != .history { model.place = .history }
-            model.refresh()
+        .onAppear { model.refresh() }
+        // The switch is kept for every window: switched in another window's card, this card's list
+        // followed only when it next appeared, and the switch and the list disagreed.
+        .onChange(of: placeRaw, initial: true) { _, raw in
+            let chosen = SidebarPlace(rawValue: raw) ?? .bookmarks
+            guard chosen != .save4Later else { return }
+            let wanted: LibraryModel.Place = chosen == .history ? .history : .favourites
+            if model.place != wanted { model.place = wanted }
         }
     }
 
@@ -307,7 +312,8 @@ private struct Save4LaterRow: View {
                     Text(item.title).fontWeight(item.read ? .regular : .semibold).lineLimit(2)
                     Text(item.summary ?? (item.url.host ?? "").replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    Text(item.added.formatted(.relative(presentation: .named)))
+                    // Ticks while the card is open ("1 minute ago" stayed as it was).
+                    TimelineView(.periodic(from: .now, by: 30)) { _ in Text(item.added.formatted(.relative(presentation: .named))) }
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
                 Spacer(minLength: 0)
@@ -319,6 +325,7 @@ private struct Save4LaterRow: View {
         .buttonStyle(.plain)
         .help(item.url.absoluteString)
         .accessibilityLabel(item.isPhoto ? "Photo: \(item.title)" : item.title)
+        .accessibilityValue(item.read ? "Read" : "Unread")
         .contextMenu {
             Button("Open in New Tab") { go(newTab: true) }
             Button(item.read ? "Mark as Unread" : "Mark as Read") { Save4Later.shared.setRead(item.id, !item.read) }

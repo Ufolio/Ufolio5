@@ -4,6 +4,59 @@ import WebKit
 
 // MARK: General
 
+/// Set to Current Page and Choose Bookmark, beside the homepage. Looked at again whenever a window
+/// comes to the front: the page, the profile and its bookmarks used to be as they were when the
+/// pane was drawn, so Set to Current Page could stay greyed (or set an old page).
+private struct HomepageShortcuts: View {
+    let choose: (String) -> Void
+    /// Never a private window's page.
+    @State private var currentPage: URL?
+    @State private var store: BookmarkStore = .shared
+
+    var body: some View {
+        HStack {
+            Button("Set to Current Page") {
+                if let url = currentPage { choose(url.absoluteString) }
+            }
+            .disabled(currentPage == nil)
+            BookmarkChooser(store: store, choose: choose)
+        }
+        .onAppear(perform: look)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in look() }
+    }
+
+    private func look() {
+        currentPage = AppDelegate.shared?.frontNormalWindow?.selectedWebView?.url
+        // The bookmarks of the profile you're browsing in, not always Personal's.
+        let front = MenuFiller.front?.space.bookmarks ?? .shared
+        if front !== store { store = front }
+    }
+}
+
+/// The bookmarks to choose a homepage from: Favourites, then a submenu for each folder. Follows
+/// the store, so a bookmark added with Settings open is there (it was one flat list, fixed when drawn).
+private struct BookmarkChooser: View {
+    @ObservedObject var store: BookmarkStore
+    let choose: (String) -> Void
+
+    var body: some View {
+        let favourites = store.items.filter { BookmarkStore.isFavouritesFolder($0.folder) }
+        Menu("Choose Bookmark") {
+            ForEach(favourites, content: item)
+            ForEach(store.folders.filter { !BookmarkStore.isFavouritesFolder($0) }, id: \.self) { folder in
+                let marks = store.items.filter { $0.folder == folder }
+                if !marks.isEmpty { Menu(folder) { ForEach(marks, content: item) } }
+            }
+        }
+        .fixedSize()
+        .disabled(store.items.isEmpty)
+    }
+
+    private func item(_ mark: Bookmark) -> some View {
+        Button(mark.title.isEmpty ? (mark.url.host ?? mark.url.absoluteString) : mark.title) { choose(mark.url.absoluteString) }
+    }
+}
+
 struct GeneralPane: View {
     @AppStorage(Prefs.opensWith) private var opensWith = "lastSession"
     @AppStorage(Prefs.newWindowPage) private var newWindowPage = "startPage"
@@ -15,8 +68,6 @@ struct GeneralPane: View {
     @FocusState private var homepageFocused: Bool
     /// Asked when the pane appears, not each time Settings redraws it (every key typed in its search).
     @State private var isDefault = true
-    /// Never a private window's page.
-    private var currentPage: URL? { AppDelegate.shared?.frontNormalWindow?.selectedWebView?.url }
 
     var body: some View {
         SettingsPage(pane: .general) {
@@ -53,24 +104,7 @@ struct GeneralPane: View {
                     .onChange(of: homepageFocused) { _, focused in if !focused { saveHomepage() } }
                     .onDisappear { saveHomepage() }   // typed, then Settings closed
                 LabeledContent("") {
-                    HStack {
-                        Button("Set to Current Page") {
-                            if let url = currentPage { setHomepage(url.absoluteString) }
-                        }
-                        .disabled(currentPage == nil)
-                        // The bookmarks of the profile you're browsing in, not always Personal's (and
-                        // greyed by the same list: it was greyed by Personal's, or empty but enabled).
-                        let marks = (MenuFiller.front?.space.bookmarks ?? BookmarkStore.shared).items
-                        Menu("Choose Bookmark") {
-                            ForEach(marks) { mark in
-                                Button(mark.title.isEmpty ? (mark.url.host ?? mark.url.absoluteString) : mark.title) {
-                                    setHomepage(mark.url.absoluteString)
-                                }
-                            }
-                        }
-                        .fixedSize()
-                        .disabled(marks.isEmpty)
-                    }
+                    HomepageShortcuts(choose: setHomepage)
                 }
             }
             DownloadsSettingsSection()   // Save downloads to, Remove download items (SettingsExtras.swift)
@@ -409,8 +443,6 @@ struct PerformancePane: View {
     @AppStorage(Prefs.preloadPages) private var headStart = true
     @AppStorage(Prefs.headStartNotices) private var headStartNotices = true
     @AppStorage(Prefs.clearCacheOnQuit) private var clearCache = true
-    /// Measured by the task below, not each time Settings redraws the pane (every key typed in its search).
-    @State private var usage = MemoryUsage(bytes: 0, liveTabs: 0)
     /// Low Power Mode, followed while the pane shows: switched on or off with Settings open, the pane kept
     /// saying what it said before (Glide's notes and greyed switches, or none).
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -454,20 +486,7 @@ struct PerformancePane: View {
                     .disabled(gliding)
             }
             Section {
-                HStack(alignment: .firstTextBaseline) {
-                    // The figure and its words read as one; the button stays its own.
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(usage.bytes.formatted(.byteCount(style: .memory))).font(.system(size: 30, weight: .semibold)).monospacedDigit()
-                        // Sleeping tabs aren't counted: it said "open tabs", far fewer than you had open.
-                        Text("used by Ufolio and \(usage.liveTabs) awake \(usage.liveTabs == 1 ? "tab" : "tabs")").foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    Spacer()
-                    Button("Sleep Background Tabs") {
-                        AppDelegate.shared?.sleepBackgroundTabs()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { usage = MemoryUsage.now() }
-                    }
-                }
+                MemoryFigure()
                 Picker("Sleep inactive tabs", selection: $tabSleep) {
                     Text("Never").tag(0.0)
                     Text("After 5 minutes").tag(5.0)
@@ -503,7 +522,7 @@ struct PerformancePane: View {
                               symbol: "bolt.fill", color: .orange, isOn: gliding ? .constant(false) : $headStart)
                     .disabled(gliding)
                 SettingToggle(title: "Head Start notices",
-                              detail: "When a page Head Start loaded opens, a notice in the corner says so, at most every 10 minutes. Mute a site from the notice.",
+                              detail: "When you visit a site Head Start has learned you use often, or open a page it loaded ahead, a notice in the corner says so. Mute a site from the notice.",
                               isOn: $headStartNotices)
                     .disabled(!headStart || gliding)
             }
@@ -516,18 +535,48 @@ struct PerformancePane: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
-        // The figure stays current while the pane is showing, and stops when Settings closes.
+    }
+}
+
+/// The memory figure and Sleep Background Tabs. A view of its own, so measuring every 3 seconds
+/// redraws only this row: kept on the pane, the whole Performance pane was rebuilt each time, a
+/// hitch in Settings' scrolling.
+private struct MemoryFigure: View {
+    @State private var usage = MemoryUsage(bytes: 0, liveTabs: 0)
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            // The figure and its words read as one; the button stays its own.
+            HStack(alignment: .firstTextBaseline) {
+                Text(usage.bytes.formatted(.byteCount(style: .memory))).font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                // Sleeping tabs aren't counted: it said "open tabs", far fewer than you had open.
+                Text("used by Ufolio and \(usage.liveTabs) awake \(usage.liveTabs == 1 ? "tab" : "tabs")").foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer()
+            Button("Sleep Background Tabs") {
+                AppDelegate.shared?.sleepBackgroundTabs()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { measure() }
+            }
+        }
+        // Stays current while the pane is showing, and stops when Settings closes.
         .task(id: SettingsWindow.model.isOpen) {
             while SettingsWindow.model.isOpen, !Task.isCancelled {
-                usage = MemoryUsage.now()
+                measure()
                 try? await Task.sleep(for: .seconds(3))
             }
         }
     }
+
+    /// Only a changed figure redraws.
+    private func measure() {
+        let now = MemoryUsage.now()
+        if now != usage { usage = now }
+    }
 }
 
 /// Ufolio's memory: the app plus each page's web process, counted once each.
-struct MemoryUsage {
+struct MemoryUsage: Equatable {
     var bytes: Int64
     var liveTabs: Int
 
@@ -659,7 +708,7 @@ private struct WebsiteDataSheet: View {
                 let chosen = shown.filter { selection.contains($0.displayName) }
                 if !chosen.isEmpty { remove(chosen) }
             }
-            .overlay { if loading { ProgressView() } }
+            .overlay { if loading { ProgressView().accessibilityLabel("Loading website data") } }
             .overlay(alignment: .topLeading) { if !loading && shown.isEmpty { EmptyNote("No website data.").padding(10) } }
             .frame(minHeight: 280)
             HStack {

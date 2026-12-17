@@ -8,7 +8,9 @@ enum ProcessRunner {
         var succeeded: Bool { status == 0 }
     }
 
-    static func run(_ tool: String, _ arguments: [String]) async throws -> Result {
+    /// A tool still running after `timeout` seconds is stopped (and fails), so a hung one can't leave
+    /// "Downloading…" up for good with every later install refused.
+    static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval = 120) async throws -> Result {
         try await Task.detached(priority: .userInitiated) {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: tool)
@@ -17,6 +19,9 @@ enum ProcessRunner {
             process.standardOutput = pipe
             process.standardError = FileHandle.nullDevice
             try process.run()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                if process.isRunning { process.terminate() }
+            }
             // Read before waiting, so a chatty tool can't fill the pipe and stall.
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()

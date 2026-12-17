@@ -68,7 +68,8 @@ struct UpdatesPane: View {
     static func readable(_ notes: String) -> AttributedString {
         let lines = notes.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
             let trimmed = line.drop { $0 == " " }
-            if trimmed.hasPrefix("#") { return String(trimmed.drop { $0 == "#" }.drop { $0 == " " }) }
+            // A heading ("## Fixes"), not any line starting with "#" ("#123 fixed" kept its number).
+            if let heading = trimmed.range(of: #"^#{1,6} +"#, options: .regularExpression) { return String(trimmed[heading.upperBound...]) }
             if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") { return "• " + trimmed.dropFirst(2) }
             return String(line)
         }
@@ -116,13 +117,15 @@ struct UpdatesPane: View {
 
     @ViewBuilder private var action: some View {
         switch updater.state {
-        case .checking, .downloading:
-            ProgressView().controlSize(.small)
+        case .checking:
+            ProgressView().controlSize(.small).accessibilityLabel("Checking for updates")
+        case .downloading:
+            ProgressView().controlSize(.small).accessibilityLabel("Downloading update")
         case .available:
             Button("Download and Install") { Task { await updater.download() } }
         case .ready:
+            // No Return shortcut: Return in Settings' search field restarted Ufolio.
             Button("Install Now") { updater.restartToUpdate() }
-                .keyboardShortcut(.defaultAction)
         default:
             Button("Check Now") { Task { await updater.check(userInitiated: true) } }
         }

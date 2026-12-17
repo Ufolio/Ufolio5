@@ -191,7 +191,7 @@ private struct OrbitEditor: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.pop)
-                        .accessibilityLabel(tint.rawValue.capitalized)
+                        .accessibilityLabel(tint.spoken)
                         .accessibilityAddTraits(orbit.colour == tint ? .isSelected : [])
                     }
                 }

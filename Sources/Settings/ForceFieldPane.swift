@@ -119,7 +119,7 @@ struct ForceFieldPane: View {
                     Button("Import from File…") { importFile() }
                     Button("Add from the Web…") { askingAddress = true }
                     Spacer()
-                    if blocker.isWorking { ProgressView().controlSize(.small) }
+                    if blocker.isWorking { ProgressView().controlSize(.small).accessibilityLabel("Updating filter lists") }
                 }
                 if let status = blocker.status {
                     Text(status).font(.callout).foregroundStyle(blocker.statusIsError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))

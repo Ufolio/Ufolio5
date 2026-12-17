@@ -36,7 +36,9 @@ final class Updater: ObservableObject {
 
     private var latest: (version: String, asset: URL, digest: String?)?
     private var signatureURL: URL?
-    private var pending: (version: String, newApp: URL, workDir: URL)?
+    /// The update downloaded and waiting, with its own notes and page (a newer one that then failed
+    /// left the waiting one showing the failed one's "What's New").
+    private var pending: (version: String, newApp: URL, workDir: URL, notes: String?, page: URL?)?
     private var timer: Timer?
     private var updateNotice: AnyCancellable?
 
@@ -162,10 +164,10 @@ final class Updater: ObservableObject {
         }
         defer {
             // Nothing newer (or it failed): the one waiting is still ready.
-            if let waiting, pending?.version == waiting {
+            if let waiting, let pending, pending.version == waiting {
                 switch state {
                 case .ready, .downloading: break
-                default: state = .ready(version: waiting)
+                default: restore(pending)   // with its own notes, not those of the newer one just looked at
                 }
             }
         }
@@ -195,10 +197,11 @@ final class Updater: ObservableObject {
                     let reset = http?.value(forHTTPHeaderField: "x-ratelimit-reset").flatMap(Double.init)
                     apiPausedUntil = reset.map { Date(timeIntervalSince1970: $0) } ?? Date().addingTimeInterval(3600)
                 } else {
+                    // Only a real answer counts as checked: an error 500 said "Last checked just now".
+                    guard status == 200 || status == 404 else { throw UpdateError("GitHub didn’t answer properly (error \(status)).") }
                     lastChecked = Date()
                     UserDefaults.standard.set(lastChecked, forKey: "updates.lastChecked")
                     if status == 404 { state = .upToDate; return } // nothing published yet
-                    guard status == 200 else { throw UpdateError("GitHub didn’t answer properly (error \(status)).") }
                     found = try Self.fromAPI(data, beta: beta, skipping: skipped)
                     if found == nil { state = .upToDate; return }
                 }
@@ -218,7 +221,8 @@ final class Updater: ObservableObject {
             guard AppVersion.isNewer(version, than: waiting ?? currentVersion) else { state = .upToDate; return }
             // A version that didn't start and was rolled back is skipped until a newer one is out. Not when
             // this version is too old to use any more: skipping the only update there was locked you out.
-            if UserDefaults.standard.string(forKey: Rollback.skipKey) == version, UpdateGate.shared.state != .blocked {
+            // (Nor during the warning before that: Update Now said it couldn't download.)
+            if UserDefaults.standard.string(forKey: Rollback.skipKey) == version, UpdateGate.shared.state == .ok {
                 state = .upToDate
                 return
             }
@@ -376,7 +380,9 @@ final class Updater: ObservableObject {
 
     static var channel: Channel {
         get {
-            let chosen = UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?[Prefs.betaUpdates] as? Bool
+            // Only a value you chose (not the registered default), read on its own: copying the whole
+            // settings domain, History's big dictionaries included, ran three times per Software Update redraw.
+            let chosen = CFPreferencesCopyAppValue(Prefs.betaUpdates as CFString, kCFPreferencesCurrentApplication) as? Bool
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
             return AppVersion.followsBeta(version, chosen: chosen) ? .beta : .stable
         }
@@ -482,9 +488,15 @@ final class Updater: ObservableObject {
             try await Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path])
             try? FileManager.default.removeItem(at: zip)
 
+            // Switched to Stable while a beta downloaded: let go, not installed.
+            if latest.version.contains("-"), Self.channel == .stable {
+                Self.discard(workDir)
+                if let pending, FileManager.default.fileExists(atPath: pending.newApp.path) { restore(pending) } else { state = .idle }
+                return
+            }
             // A newer one replaces the one that was waiting.
             if let older = pending { Self.discard(older.workDir) }
-            pending = (latest.version, newApp, workDir)
+            pending = (latest.version, newApp, workDir, releaseNotes, releasePage)
             state = .ready(version: latest.version)
         } catch {
             Self.discard(workDir)
@@ -492,7 +504,7 @@ final class Updater: ObservableObject {
             // "failed", with no Install button, though a good update was there.
             if let pending, FileManager.default.fileExists(atPath: pending.newApp.path) {
                 NSLog("Ufolio: update \(latest.version) couldn't be downloaded (\(error.localizedDescription)); \(pending.version) is still ready")
-                state = .ready(version: pending.version)
+                restore(pending)
             } else {
                 state = .failed(error.localizedDescription)
             }
@@ -500,6 +512,16 @@ final class Updater: ObservableObject {
     }
 
     // MARK: Installing
+
+    /// The waiting update shown again, with its own notes and page.
+    private func restore(_ waiting: (version: String, newApp: URL, workDir: URL, notes: String?, page: URL?)) {
+        releaseNotes = waiting.notes
+        releasePage = waiting.page
+        state = .ready(version: waiting.version)
+    }
+
+    /// Whether an update is downloaded and waiting to install.
+    var hasPendingUpdate: Bool { pending != nil }
 
     /// Installs the downloaded version and reopens Hush.
     func restartToUpdate() {

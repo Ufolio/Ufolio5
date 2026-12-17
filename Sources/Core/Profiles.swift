@@ -8,6 +8,8 @@ struct Profile: Codable, Identifiable, Equatable, Hashable {
     enum Tint: String, Codable, CaseIterable, Identifiable {
         case blue, purple, pink, red, orange, yellow, green, teal, gray
         var id: String { rawValue }
+        /// Its name as VoiceOver says it, in British spelling ("Grey", not "Gray").
+        var spoken: String { self == .gray ? "Grey" : rawValue.capitalized }
         /// A colour this version doesn't know (one from a newer Ufolio) is blue: it used to fail the whole list,
         /// and every profile but Personal vanished, to be saved over at the next change.
         init(from decoder: Decoder) throws {

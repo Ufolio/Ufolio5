@@ -140,7 +140,10 @@ final class LibraryModel: ObservableObject {
     @Published var selection: Set<UUID> = []
     @Published var historySelection: Set<String> = []
     @Published private(set) var bookmarks: [Bookmark] = []
-    @Published private(set) var days: [Day] = []
+    @Published private(set) var days: [Day] = [] { didSet { if days.isEmpty { listedIDs = [] } } }
+    /// Every page in `days`, gathered with the sort (off the main thread): a right-click gathered all of
+    /// them, up to tens of thousands, several times over.
+    private(set) var listedIDs: Set<String> = []
     /// Every page found, though a very long History lists only the newest of them.
     @Published private(set) var historyTotal = 0
     /// History is being sorted (off the main thread): its "No History" waits until it's known.
@@ -168,7 +171,13 @@ final class LibraryModel: ObservableObject {
         bookmarkStore = space.bookmarks
         historyStore = space.history
         closedStore = space.recentlyClosed
-        bookmarkStore.objectWillChange.sink { [weak self] _ in self?.refreshSoon(0.05) }.store(in: &watch)
+        bookmarkStore.objectWillChange.sink { [weak self] _ in
+            guard let self else { return }
+            // Showing History or closed tabs, a bookmark change needs only the sidebar's folders: it
+            // re-sorted all of History each time.
+            if self.place.isBookmarks { self.refreshSoon(0.05) }
+            else { DispatchQueue.main.async { self.folders = self.bookmarkStore.folders } }   // once it has changed
+        }.store(in: &watch)
         historyStore.$entries.dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated { if self?.place == .history { self?.refreshSoon(0.5) } }
         }.store(in: &watch)
@@ -213,9 +222,11 @@ final class LibraryModel: ObservableObject {
                 let sorted = await Task.detached(priority: .userInitiated) {
                     var glance = Self.glance(of: entries.values)
                     glance.trackers = trackers
-                    return (days: Self.days(of: entries, since: since, query: q, cap: cap), glance: glance)
+                    let days = Self.days(of: entries, since: since, query: q, cap: cap)
+                    return (days: days, glance: glance, ids: Set(days.days.lazy.flatMap { $0.entries.map(\.id) }))
                 }.value
                 guard let self, self.generation == ticket else { return }
+                self.listedIDs = sorted.ids
                 self.days = sorted.days.days
                 self.historyTotal = sorted.days.total
                 self.glance = sorted.glance
@@ -225,7 +236,8 @@ final class LibraryModel: ObservableObject {
     }
 
     nonisolated private static func matches(_ title: String, _ url: URL, _ q: String) -> Bool {
-        q.isEmpty || title.lowercased().contains(q) || url.absoluteString.lowercased().contains(q)
+        // The address as it reads ("bücher.de"), as the address bar's suggestions match it.
+        q.isEmpty || title.lowercased().contains(q) || HistoryStore.readable(url).contains(q)
     }
 
     /// History since a date matching a search, newest first, grouped by day (at most `cap` pages, as
@@ -300,9 +312,11 @@ final class LibraryModel: ObservableObject {
         let removed = ids.compactMap { historyStore.entries[$0] }
         guard !removed.isEmpty else { return }
         historyStore.remove(ids: Set(removed.map(\.id)))
-        undo?.registerUndo(withTarget: self) { model in
-            model.historyStore.restore(removed)
-            undo?.registerUndo(withTarget: model) { $0.removeHistory(Set(removed.map(\.id)), name: name, undo: undo) }   // Redo
+        // Registered with History itself, not this model: Clear All History lets go of History's undos
+        // only (it took the bookmark undos with them).
+        undo?.registerUndo(withTarget: historyStore) { [weak self] store in
+            store.restore(removed)
+            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.removeHistory(Set(removed.map(\.id)), name: name, undo: undo) }   // Redo
             undo?.setActionName(name)
         }
         undo?.setActionName(name)
@@ -315,13 +329,14 @@ final class LibraryModel: ObservableObject {
         removeHistory(historyStore.ids(forSite: host), name: "Forget \(site)", undo: undo)
         forgetPermissions(site: site, undo: undo)
         TileIcons.shared.remove(site: site)   // its kept icons told where you'd been
+        undo?.setActionName("Forget \(site)")   // a site with no History left Edit › Undo with no name
     }
 
     private func forgetPermissions(site: String, undo: UndoManager?) {
         let snapshot = space.permissions.forget(site: site)
-        undo?.registerUndo(withTarget: self) { model in
-            model.space.permissions.restore(snapshot)
-            undo?.registerUndo(withTarget: model) { $0.forgetPermissions(site: site, undo: undo) }   // Redo
+        undo?.registerUndo(withTarget: historyStore) { [weak self] store in
+            self?.space.permissions.restore(snapshot)
+            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.forgetPermissions(site: site, undo: undo) }   // Redo
         }
     }
 
@@ -342,11 +357,12 @@ final class LibraryModel: ObservableObject {
     private func clearClosedTabs(since start: Date, undo: UndoManager?) {
         let closed = closedStore.tabs
         closedStore.clear(since: start)
-        undo?.registerUndo(withTarget: self) { model in
-            let since = model.closedStore.tabs.filter { !closed.contains($0) }
+        undo?.registerUndo(withTarget: historyStore) { [weak self] store in
+            guard let self else { return }
+            let since = self.closedStore.tabs.filter { !closed.contains($0) }
             let urls = Set(since.map(\.url))
-            model.closedStore.restore(since + closed.filter { !urls.contains($0.url) })
-            undo?.registerUndo(withTarget: model) { $0.clearClosedTabs(since: start, undo: undo) }   // Redo
+            self.closedStore.restore(since + closed.filter { !urls.contains($0.url) })
+            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.clearClosedTabs(since: start, undo: undo) }   // Redo
         }
     }
 }
@@ -1124,7 +1140,8 @@ private struct HistoryList: View {
             Button("All History", role: .destructive) {
                 // Nothing before it can be undone either: ⌘Z after it brought back a page deleted earlier, and Sync
                 // put it back on your other Macs.
-                undo?.removeAllActions(withTarget: model)
+                // (History's own, not the bookmark changes made in this window.)
+                undo?.removeAllActions(withTarget: model.historyStore)
                 // Closed tabs taken off the list before register their Undo with the list itself: ⌘Z after
                 // this brought them back, though All History can't be undone.
                 undo?.removeAllActions(withTarget: model.closedStore)
@@ -1183,7 +1200,7 @@ private struct HistoryList: View {
     /// Only pages listed now: a selection hidden by a search or a shorter span was deleted, opened,
     /// copied or added to Favourites unseen.
     private func listed(_ ids: Set<String>) -> Set<String> {
-        ids.intersection(model.days.flatMap { $0.entries.map(\.id) })
+        ids.intersection(model.listedIDs)
     }
 
     private func delete(_ ids: Set<String>) {
@@ -1320,7 +1337,10 @@ private struct RecentlyClosedList: View {
             } else {
                 List(selection: $selection) {
                     ForEach(shown) { tab in
-                        PageRow(title: tab.title, url: tab.url, trailing: tab.closed.formatted(.relative(presentation: .named))).tag(tab.id)
+                        TimelineView(.periodic(from: .now, by: 30)) { _ in   // "1 minute ago" kept up to date while the window's open
+                            PageRow(title: tab.title, url: tab.url, trailing: tab.closed.formatted(.relative(presentation: .named)))
+                        }
+                        .tag(tab.id)
                     }
                 }
                 .scrollContentBackground(.hidden)
@@ -1359,7 +1379,7 @@ private struct RecentlyClosedList: View {
     private var shownTabs: [RecentlyClosed.Tab] {
         let q = model.search.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return closed.tabs }
-        return closed.tabs.filter { $0.title.lowercased().contains(q) || $0.url.absoluteString.lowercased().contains(q) }
+        return closed.tabs.filter { $0.title.lowercased().contains(q) || HistoryStore.readable($0.url).contains(q) }
     }
 
     /// Out of the list, with Edit › Undo to bring them back (there was none).
@@ -1375,7 +1395,9 @@ private struct RecentlyClosedList: View {
         let name = list.count > 1 ? "Remove Closed Tabs" : "Remove Closed Tab"
         // Put back among any closed since, newest first, rather than the list as it was (which lost those).
         undo?.registerUndo(withTarget: closed) { store in
-            store.restore((store.tabs + list.filter { !store.tabs.contains($0) }).sorted { $0.closed > $1.closed })
+            // A page once (by address, as the list keeps it), so a tab closed again since isn't listed twice.
+            let urls = Set(store.tabs.map(\.url))
+            store.restore((store.tabs + list.filter { !urls.contains($0.url) }).sorted { $0.closed > $1.closed })
             undo?.registerUndo(withTarget: store) { Self.take(list, from: $0, undo: undo) }   // Redo
             undo?.setActionName(name)
         }
@@ -1384,9 +1406,14 @@ private struct RecentlyClosedList: View {
 
     /// Opens them in the front window, and they leave the list (as ⇧⌘T's do).
     private func reopen(_ list: [RecentlyClosed.Tab]) {
+        // No window open: one opens with them (a new window first left its homepage in a tab beside them).
+        if AppDelegate.shared?.frontNormalWindow == nil, !list.isEmpty {
+            AppDelegate.shared?.openWindow(list.map { Optional($0.url) }).window?.makeKeyAndOrderFront(nil)
+            list.forEach(closed.remove)
+            return
+        }
         for tab in list.reversed() {
             // Each back in the Orbit it was closed from, as ⇧⌘T does.
-            if AppDelegate.shared?.frontNormalWindow == nil { AppDelegate.shared?.newWindow(nil) }
             if let browser = AppDelegate.shared?.frontNormalWindow {
                 browser.reopen(tab)
                 browser.window?.makeKeyAndOrderFront(nil)

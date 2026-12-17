@@ -137,13 +137,18 @@ final class ExtensionStore: ObservableObject {
                 .init(name: "acceptformat", value: "crx2,crx3"),
                 .init(name: "x", value: "id=\(id)&uc"),
             ]
-            let (data, response) = try await URLSession.shared.data(from: components.url!)
-            guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else {
+            // To disk, then its size checked: read into memory, the whole download was held before the check.
+            let (file, response) = try await URLSession.shared.download(from: components.url!)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            guard (response as? HTTPURLResponse)?.statusCode == 200, size > 0 else {
                 throw ExtensionError("The Chrome Web Store didn’t provide this extension.")
             }
-            guard data.count < 200_000_000 else { throw ExtensionError("This extension is too large to add.") }
+            guard size < 200_000_000 else { throw ExtensionError("This extension is too large to add.") }
             // Off the main thread: an extension can be tens of megabytes.
-            let zip = try await Task.detached(priority: .userInitiated) { try Self.zipData(fromCRX: data) }.value
+            let zip = try await Task.detached(priority: .userInitiated) {
+                try Self.zipData(fromCRX: Data(contentsOf: file, options: .mappedIfSafe))
+            }.value
             let staging = try await Self.unpack(zip: zip)
             // Always link to the store page itself, never to whatever text was pasted.
             await finishInstall(from: staging, id: id, source: "https://chromewebstore.google.com/detail/\(id)")
@@ -201,7 +206,9 @@ final class ExtensionStore: ObservableObject {
         statusIsError = false
         let staging = FileManager.default.temporaryDirectory.appendingPathComponent("hush-ext-\(UUID().uuidString)")
         do {
+            // Checked before it's copied: choosing a big folder (Downloads, say) copied gigabytes first.
             try await Task.detached(priority: .userInitiated) {
+                try FolderSafety.check(url)
                 try FileManager.default.copyItem(at: url, to: staging)
             }.value
             // Named for its folder, so adding the same folder again (after changing it) updates the one
@@ -325,6 +332,12 @@ final class ExtensionStore: ObservableObject {
         let details = try await ProcessRunner.run("/usr/bin/zipinfo", [zipFile.path])
         guard details.succeeded, !details.output.split(whereSeparator: \.isNewline).contains(where: { $0.hasPrefix("l") }) else {
             throw ExtensionError("This extension’s files are packed in an unsafe way, so Ufolio didn’t add it.")
+        }
+        // Nor one that unpacks far larger than it downloads ("…, 123456 bytes uncompressed, …" ends the listing):
+        // it was only measured once unpacked, by which time it could have filled the disk.
+        if let match = details.output.range(of: #"([0-9]+) bytes uncompressed"#, options: .regularExpression),
+           let unpacked = Int(details.output[match].prefix { $0.isNumber }), unpacked > 500_000_000 {
+            throw ExtensionError("This extension is too large to add.")
         }
         let unzip = try await ProcessRunner.run("/usr/bin/ditto", ["-x", "-k", zipFile.path, temp.path])
         guard unzip.succeeded else {

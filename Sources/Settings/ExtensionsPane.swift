@@ -48,7 +48,7 @@ struct ExtensionsPane: View {
                     Button("Add from Chrome Web Store…") { askingLink = true }
                     Button("Add Unpacked Folder…") { addFolder() }
                     Spacer()
-                    if store.isWorking { ProgressView().controlSize(.small) }
+                    if store.isWorking { ProgressView().controlSize(.small).accessibilityLabel("Adding extension") }
                 }
                 .disabled(!ExtensionStore.isSupported || store.isWorking)
                 if let status = store.status {

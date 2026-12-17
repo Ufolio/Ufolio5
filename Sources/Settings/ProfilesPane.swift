@@ -151,7 +151,7 @@ private struct ProfileEditor: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.pop)
-                        .accessibilityLabel(tint.rawValue.capitalized)
+                        .accessibilityLabel(tint.spoken)
                         .accessibilityAddTraits(profile.color == tint ? .isSelected : [])
                     }
                 }

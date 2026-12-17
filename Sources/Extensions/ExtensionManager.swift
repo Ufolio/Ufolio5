@@ -130,11 +130,10 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
             for permission in ext.optionalPermissions where approved.permissions.contains(permission.rawValue) {
                 context.setPermissionStatus(.grantedExplicitly, for: permission)
             }
-            if !ext.optionalPermissionMatchPatterns.isEmpty {
-                let required = Set(ext.allRequestedMatchPatterns.map(\.string))
-                for text in approved.patterns where !required.contains(text) {
-                    if let pattern = try? WKWebExtension.MatchPattern(string: text) { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
-                }
+            // Sites you allowed it on when it asked (optional access, or "Allow on this site?") too.
+            let required = Set(ext.allRequestedMatchPatterns.map(\.string))
+            for text in approved.patterns where !required.contains(text) {
+                if let pattern = try? WKWebExtension.MatchPattern(string: text) { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
             }
             if extraPermissions.isEmpty && extraPatterns.isEmpty {
                 unapproved[record.id] = nil
@@ -334,8 +333,14 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
                                 in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping (Set<URL>, Date?) -> Void) {
         let name = extensionContext.webExtension.displayName ?? "An extension"
-        let yes = ask(title: "Allow “\(name)” on this site?", message: urls.compactMap(\.host).sorted().joined(separator: ", "),
+        let hosts = Set(urls.compactMap { $0.host?.lowercased() })
+        let yes = ask(title: "Allow “\(name)” on this site?", message: hosts.sorted().joined(separator: ", "),
                       yes: "Allow", icon: extensionContext.webExtension.icon(for: CGSize(width: 64, height: 64)))
+        // Kept, as the other answers are: it was asked again after every relaunch.
+        if yes, !hosts.isEmpty {
+            ExtensionStore.shared.addGrantedAccess(for: extensionContext.uniqueIdentifier, permissions: [],
+                                                   patterns: hosts.sorted().map { "*://\($0)/*" })
+        }
         completionHandler(yes ? urls : [], nil)
     }
 

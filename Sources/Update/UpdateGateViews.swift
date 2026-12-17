@@ -68,6 +68,7 @@ private struct UpdateGateBanner: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .help(detail)   // a longer problem is cut short in the bar: all of it on hover
             }
             Spacer(minLength: 12)
             if gate.updating {

@@ -8,6 +8,7 @@ struct SyncPane: View {
     /// A pairing under way (iCloud can be slow): Pair isn't pressed twice.
     @State private var pairingNow = false
     @State private var confirmOff = false
+    @State private var confirmingStartOver = false
     @State private var removing: UfolioSync.Device?
 
     var body: some View {
@@ -46,6 +47,11 @@ struct SyncPane: View {
                         // iCloud can be slow: Pair was simply greyed, with no sign anything was happening.
                         if pairingNow { ProgressView().controlSize(.small).accessibilityLabel("Pairing") }
                         Button("Pair This Mac", action: pair).disabled(!canPair)
+                    }
+                    // As the Sync pop-up offers: without it, a Mac whose other Macs are gone could only turn Sync off.
+                    HStack {
+                        Spacer()
+                        Button("Set Up New Sync…") { confirmingStartOver = true }
                     }
                 } header: {
                     Text("Pair this Mac")
@@ -108,6 +114,11 @@ struct SyncPane: View {
                             presenting: removing) { device in
             Button("Remove", role: .destructive) { sync.forget(device) }
         } message: { _ in Text(UfolioSync.removeMessage) }
+        .confirmationDialog("Set up a new Sync?", isPresented: $confirmingStartOver) {
+            Button("Set Up New Sync", role: .destructive) { Task { await sync.startOver() } }
+        } message: {
+            Text("Ufolio starts Sync afresh from this Mac with a new pairing code. Your other Macs keep everything they have, and sync again once you enter the new code on them.")
+        }
         .confirmationDialog("Turn off Ufolio Sync?", isPresented: $confirmOff) {
             Button("Turn Off") { sync.turnOff(removeThisMac: false) }
             Button("Turn Off and Remove This Mac", role: .destructive) { sync.turnOff(removeThisMac: true) }
