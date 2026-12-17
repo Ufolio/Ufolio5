@@ -1,16 +1,22 @@
 # Changelog
 
-## 5.0.0-beta.10 (in progress)
+## 5.0.0-beta.10
 
+- NEW · THE VAULT: passwords, passkeys, two-factor codes, cards, bank details, addresses and notes, locked behind your code and a strong password. Open it from the ⋯ menu
+- NEW · AUTOFILL: one Touch ID touch (or your Mac's password) fills a login, and Use a Throwaway Email signs you up without giving out your real address
+- NEW · PASSWORD HEALTH: shows which passwords are weak, reused or found in a breach, and imports from other browsers and password managers
 - NEW · READER: View › Show Reader (⇧⌘R) shows just the article, with your choice of text size, typeface and Light, Sepia or Dark
 - NEW · TRANSLATE PAGE: View › Translate Page translates the page into your language, privately, on your Mac
 - NEW · SAVE4LATER: Bookmarks › Add to Save4Later (⇧⌘D) keeps pages to read later, in the Library card beside Bookmarks and History
 - FORCE FIELD: a new pop-up with a live radar of who's being stopped, Just Now, and round switches for this site
 - FAVOURITES: clicking into the address bar shows Frequently Visited too, so it's never empty
-- SPLIT VIEW: the divider drags smoothly, and opening, closing and swapping sides fade gently
+- SPLIT VIEW: the divider drags smoothly
 - SETTINGS, HISTORY & BOOKMARKS: scrolling is smooth (no more stutter)
 - LINKS TO OTHER APPS: mail, FaceTime, Zoom and the like open after you say so
 - SECURITY: downloaded web pages can no longer read the other files in their folder; saved pages are marked as from the web; addresses can't hide the real site behind an @
+- NEW ICON: the UFO redrawn, with its alien, an amber beam and three stars
+- STILL: Ufolio no longer animates, apart from the setup guide
+- Over 200 bug fixes
 
 ## 5.0.0-beta.9
 
