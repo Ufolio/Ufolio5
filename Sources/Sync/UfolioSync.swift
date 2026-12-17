@@ -55,8 +55,7 @@ final class UfolioSync: ObservableObject {
     private var deviceID: String {
         // Tied to this Mac's hardware: copied to a new Mac by Migration Assistant, the ID came too, and the
         // two Macs wrote the same file over each other. A copy gets an ID of its own; the pairing stays.
-        var bytes = [UInt8](repeating: 0, count: 16), wait = timespec(tv_sec: 1, tv_nsec: 0)
-        let hardware = gethostuuid(&bytes, &wait) == 0 ? bytes.map { String(format: "%02x", $0) }.joined() : nil
+        let hardware = Self.hardwareID
         let macKey = Key.device + ".mac", seen = UserDefaults.standard.string(forKey: macKey)
         if let id = UserDefaults.standard.string(forKey: Key.device), hardware == nil || seen == nil || seen == hardware {
             if seen == nil, let hardware { UserDefaults.standard.set(hardware, forKey: macKey) }   // set before this check came
@@ -67,6 +66,12 @@ final class UfolioSync: ObservableObject {
         UserDefaults.standard.set(hardware, forKey: macKey)
         return id
     }
+    /// This Mac's hardware ID, asked for once: it can't change while Ufolio runs, and asking
+    /// (a call that can wait up to a second) happened several times every round, on the main thread.
+    private static let hardwareID: String? = {
+        var bytes = [UInt8](repeating: 0, count: 16), wait = timespec(tv_sec: 1, tv_nsec: 0)
+        return gethostuuid(&bytes, &wait) == 0 ? bytes.map { String(format: "%02x", $0) }.joined() : nil
+    }()
     private static let computerName: String = {
         (SCDynamicStoreCopyComputerName(nil, nil) as String?).flatMap { $0.isEmpty ? nil : $0 } ?? "Mac"
     }()

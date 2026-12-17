@@ -98,8 +98,11 @@ final class AutoInstall {
         // Still open well after that: the quit was cancelled, or the update had gone from the
         // temporary folder and is being fetched again. Let go, so it can install once it's ready
         // again (the state changing looks again; looking now would restart again and again).
+        // Only this countdown's: one called off and started again within 25 seconds had its notice cleared
+        // part-way through by the first one's, and a second countdown could start beside it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
-            self?.installing = false
+            guard let self, self.countdown == nil || self.countdown === restart else { return }
+            self.installing = false
             NoticeBoard.shared.installingIn = nil
         }
     }

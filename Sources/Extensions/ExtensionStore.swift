@@ -216,7 +216,7 @@ final class ExtensionStore: ObservableObject {
 
     @MainActor
     private func finishInstall(from staging: URL, id: String, source: String?) async {
-        defer { try? FileManager.default.removeItem(at: staging) }
+        defer { Self.discard(staging) }
         guard FileManager.default.fileExists(atPath: staging.appendingPathComponent("manifest.json").path) else {
             report("That isn’t a browser extension (it has no manifest.json).", error: true)
             return
@@ -272,7 +272,7 @@ final class ExtensionStore: ObservableObject {
             if wasInstalled && previous == nil {
                 // It was removed while this update ran: don't bring it back, and don't leave its
                 // freshly copied files behind.
-                try? FileManager.default.removeItem(at: destination)
+                Self.discard(destination)
                 report("“\(name)” was removed, so it wasn’t updated.", error: false)
                 return
             }
@@ -377,7 +377,18 @@ final class ExtensionStore: ObservableObject {
         installed.removeAll { $0.id == ext.id }
         save()
         // Safari extensions live inside their own app: never delete that.
-        if !ext.isSafari { try? FileManager.default.removeItem(at: directory(for: ext)) }
+        if !ext.isSafari { Self.discard(directory(for: ext)) }
+    }
+
+    /// Deletes a folder away from the main thread (an extension can be thousands of files, and
+    /// Remove stalled the window while they went). Renamed out of the way first, at once, so
+    /// adding the same extension again straight after can't have its new files deleted.
+    private static func discard(_ folder: URL) {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: folder.path) else { return }
+        let aside = folder.deletingLastPathComponent().appendingPathComponent(".removing-\(UUID().uuidString)", isDirectory: true)
+        let target = (try? manager.moveItem(at: folder, to: aside)) != nil ? aside : folder
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: target) }
     }
 
     @MainActor
