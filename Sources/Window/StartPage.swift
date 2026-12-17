@@ -60,14 +60,16 @@ final class StartPageModel: ObservableObject {
         // suggestions stay on screen until the new ones are ready.
         guard space.history.isLoaded else { frequent = []; return }
         let entries = Array(space.history.entries.values)
-        let taken = Set(favourites.map { TileIcons.host($0.url) })
+        // Sites are grouped as a whole (accounts.google.com is Google), so a favourite's other
+        // addresses don't come back as more tiles for it, and one site gets one tile.
+        let taken = Set(favourites.map { Domains.site(TileIcons.host($0.url)) })
         suggesting?.cancel()
         suggesting = Task { [weak self] in
             let found = await Task.detached(priority: .userInitiated) {
-                HistoryEntry.mostVisitedSites(entries, limit: 6, site: TileIcons.host, excluding: taken)
+                HistoryEntry.mostVisitedSites(entries, limit: 6, site: { Domains.site(TileIcons.host($0)) }, excluding: taken)
                     .map { page, last in
                         let host = TileIcons.host(page.url)
-                        return Site(id: host, title: page.title.isEmpty ? host : page.title, url: page.url, lastVisit: last)
+                        return Site(id: Domains.site(host), title: page.title.isEmpty ? host : page.title, url: page.url, lastVisit: last)
                     }
             }.value
             guard let self, !Task.isCancelled else { return }
@@ -94,8 +96,8 @@ final class StartPageModel: ObservableObject {
     func remove(_ site: Site) {
         if let bookmark = site.bookmark { space.bookmarks.remove(bookmark) } else {
             // The tile stands for the whole site: all its pages go, or the next one takes its place.
-            let host = TileIcons.host(site.url)
-            space.history.remove(ids: Set(space.history.entries.values.filter { TileIcons.host($0.url) == host }.map(\.id)))
+            let name = Domains.site(TileIcons.host(site.url))
+            space.history.remove(ids: Set(space.history.entries.values.filter { Domains.site(TileIcons.host($0.url)) == name }.map(\.id)))
         }
         reload()
     }
