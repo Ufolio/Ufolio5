@@ -128,8 +128,9 @@ func registerVaultFeaturesTests() {
         nonisolated(unsafe) var asked: [String] = []
         let saved = BreachCheck.fetchRange
         defer { BreachCheck.fetchRange = saved }
+        let askedLock = NSLock()   // asked from several requests at once
         BreachCheck.fetchRange = { prefix in
-            asked.append(prefix)
+            askedLock.withLock { asked.append(prefix) }
             return prefix == "5BAA6" ? "1E4C9B93F3F0682250B6CF8331B7EE68FD8:42" : ""
         }
         let key = SymmetricKey(size: .bits256)

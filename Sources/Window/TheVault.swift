@@ -30,7 +30,21 @@ final class TheVault {
     var shownRecoveryKey: String?
 
     /// What to do once you've unlocked (AutoFill asked for it): each runs once, then is forgotten.
-    private var afterUnlock: [@MainActor () -> Void] = []
+    /// What's waiting for The Vault to open, and what to do if it doesn't (a passkey must answer its page either way).
+    private struct Waiting {
+        let go: @MainActor () -> Void
+        let cancel: @MainActor () -> Void
+    }
+    private var afterUnlock: [Waiting] = []
+    /// A Touch ID or Mac-password prompt already up for filling: further fills wait on it rather than showing a second.
+    private var quickWaiting: [Waiting]?
+
+    /// Everything waiting is told it won't happen.
+    private func cancelWaiting() {
+        let waiting = afterUnlock
+        afterUnlock = []
+        waiting.forEach { $0.cancel() }
+    }
 
     private init() {
         state = Vault.isSetUp ? .locked : .notSetUp
@@ -138,7 +152,7 @@ final class TheVault {
         revision += 1
         let waiting = afterUnlock
         afterUnlock = []
-        waiting.forEach { $0() }
+        waiting.forEach { $0.go() }
     }
 
     private func wrong() {
@@ -180,26 +194,28 @@ final class TheVault {
         stopAwayTimer()
         state = .locked
         revision += 1
-        afterUnlock = []
+        cancelWaiting()
     }
 
     /// What AutoFill was waiting to do is dropped (the window was closed without unlocking).
-    func forgetWaiting() { if state != .open { afterUnlock = [] } }
+    func forgetWaiting() { if state != .open { cancelWaiting() } }
 
     /// Something inside changed: the window reads it again.
     func changed() { revision += 1 }
 
     /// Runs `action` now if The Vault is open, or once you've unlocked it (opening its window to
     /// ask). Used by AutoFill: picking a saved password while it's locked asks, then fills.
-    func whenOpen(reason: String? = nil, _ action: @escaping @MainActor () -> Void) {
+    /// `onCancel` runs instead if it isn't opened (the window closed, or it locked again).
+    func whenOpen(reason: String? = nil, onCancel: @escaping @MainActor () -> Void = {}, _ action: @escaping @MainActor () -> Void) {
         switch state {
         case .open:
             action()
         case .locked:
-            afterUnlock.append(action)
+            afterUnlock.append(Waiting(go: action, cancel: onCancel))
             VaultWindow.show(closingWhenUnlocked: true)
         case .notSetUp:
             VaultWindow.show()
+            onCancel()
         }
     }
 
@@ -209,44 +225,59 @@ final class TheVault {
     /// - Touch ID turned on: one touch;
     /// - locked only for being left alone: Touch ID or the Mac's password;
     /// - otherwise (just started, or after sleep): your codes, once, in The Vault's window.
-    func whenOpenForFill(reason: String, _ action: @escaping @MainActor () -> Void) {
-        guard state == .locked else { whenOpen(reason: reason, action); return }
+    /// `onCancel` runs instead when it isn't opened (a prompt cancelled, the window closed): a passkey's page was
+    /// left waiting for ever, and every later passkey on that tab was refused.
+    func whenOpenForFill(reason: String, onCancel: @escaping @MainActor () -> Void = {}, _ action: @escaping @MainActor () -> Void) {
+        guard state == .locked else { whenOpen(reason: reason, onCancel: onCancel, action); return }
+        let waiting = Waiting(go: action, cancel: onCancel)
+        // A prompt is already up (two boxes filled quickly): this waits on it; two prompts at once showed.
+        if quickWaiting != nil { quickWaiting?.append(waiting); return }
+        let quick = Vault.touchIDIsOn || Vault.canReopenFromMemory || Vault.isRememberedOnThisMac
+        guard quick else {
+            afterUnlock.append(Waiting(go: { [weak self] in action(); self?.offerTouchID() }, cancel: onCancel))
+            VaultWindow.show(closingWhenUnlocked: true)
+            return
+        }
+        quickWaiting = [waiting]
+        // How the prompt ended: opened, refused (each waiting one cancels), or on to The Vault's own codes.
+        let finish: @MainActor (_ opened: Bool, _ toCodes: Bool) -> Void = { [weak self] opened, toCodes in
+            guard let self else { return }
+            let waiters = self.quickWaiting ?? []
+            self.quickWaiting = nil
+            if opened {
+                if self.state != .open { self.opened() }
+                waiters.forEach { $0.go() }
+            } else if toCodes {
+                waiters.forEach { self.whenOpen(reason: reason, onCancel: $0.cancel, $0.go) }
+            } else {
+                waiters.forEach { $0.cancel() }
+            }
+        }
         if Vault.touchIDIsOn {
             let context = LAContext()
             context.localizedFallbackTitle = "Use Vault Code"
             context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { ok, error in
                 Task { @MainActor in
-                    let fallBack = (error as? LAError)?.code == .userFallback
-                    guard ok else {
-                        if fallBack { self.whenOpen(reason: reason, action) }
-                        return
-                    }
+                    guard ok else { finish(false, (error as? LAError)?.code == .userFallback); return }
                     let result = await Task.detached { Vault.unlockWithTouchID(context: context) }.value
                     switch result {
-                    case .opened: self.opened(); action()
-                    case .refused: break
-                    case .noLongerValid: self.whenOpen(reason: reason, action)   // fingers changed: codes once, then Touch ID can be turned on again
+                    case .opened: finish(true, false)
+                    case .refused: finish(false, false)
+                    case .noLongerValid: finish(false, true)   // fingers changed: codes once, then Touch ID can be turned on again
+                    case .unavailable: finish(false, true)     // codes this time; Touch ID stays on
                     }
                 }
             }
             return
         }
-        if Vault.canReopenFromMemory || Vault.isRememberedOnThisMac {
-            let context = LAContext()
-            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
-                Task { @MainActor in
-                    guard ok else { return }
-                    let reopened = await Task.detached { Vault.reopenFromMemory() || Vault.unlockFromThisMac() }.value
-                    if reopened { self.opened(); action() } else { self.whenOpen(reason: reason, action) }
-                }
+        let context = LAContext()
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
+            Task { @MainActor in
+                guard ok else { finish(false, false); return }
+                let reopened = await Task.detached { Vault.reopenFromMemory() || Vault.unlockFromThisMac() }.value
+                finish(reopened, !reopened)
             }
-            return
         }
-        afterUnlock.append { [weak self] in
-            action()
-            self?.offerTouchID()
-        }
-        VaultWindow.show(closingWhenUnlocked: true)
     }
 
     /// Offered once, after you've had to type your codes to fill something: Touch ID where the Mac
@@ -326,7 +357,7 @@ final class TheVault {
         wrongGuesses = 0
         waitUntil = nil
         problem = nil
-        afterUnlock = []
+        cancelWaiting()
         shownRecoveryKey = nil
         stopAwayTimer()
         state = .notSetUp

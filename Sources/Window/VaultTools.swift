@@ -134,6 +134,8 @@ private struct VaultHealthView: View {
     @State private var reports: [PasswordHealth.Report] = []
     @State private var total = 0
     @State private var checking = false
+    /// The breach check under way: called off when this screen goes (it carried on in the background).
+    @State private var checkTask: Task<Void, Never>?
     @State private var lastChecked: Date?
     @State private var loaded = false
     @State private var offline = false
@@ -170,6 +172,7 @@ private struct VaultHealthView: View {
             }
         }
         .onAppear { load(); check(force: false) }
+        .onDisappear { checkTask?.cancel(); checkTask = nil; checking = false }
         .onChange(of: vault.revision) { _, _ in load() }
     }
 
@@ -272,9 +275,10 @@ private struct VaultHealthView: View {
         guard !checking else { return }
         checking = true
         offline = false
-        Task.detached {
+        checkTask = Task.detached {
             // Asked for: everything's checked again now; on opening, only what's a week old (or changed).
             let (_, unreachable) = await BreachCheck.refresh(maxAge: force ? 0 : 7 * 24 * 3600)
+            guard !Task.isCancelled else { return }
             await MainActor.run {
                 checking = false
                 offline = unreachable

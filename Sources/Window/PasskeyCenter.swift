@@ -49,7 +49,8 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         let request = Request(body: body, origin: originURL, rpID: rpID)
-        TheVault.shared.whenOpenForFill(reason: "use a passkey for \(rpID)") { [weak self, weak webView] in
+        // Cancelled (the prompt, or The Vault's window closed): the page is told, and the tab can ask again.
+        TheVault.shared.whenOpenForFill(reason: "use a passkey for \(rpID)", onCancel: { reply(["error": "NotAllowedError"]) }) { [weak self, weak webView] in
             guard let self, let webView, self.stillOn(originURL, webView) else { reply(["error": "NotAllowedError"]); return }
             switch type {
             case "create": self.create(request, in: webView, reply: reply)

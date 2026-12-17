@@ -30,10 +30,13 @@ enum BreachCheck {
         request.setValue("true", forHTTPHeaderField: "Add-Padding")
         request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 20
-        let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return String(decoding: data, as: UTF8.self)
     }
+
+    /// One session for every request (one was made, and never let go, for each).
+    private static let session = URLSession(configuration: .ephemeral)
 
     /// The SHA-1 of a password in capitals, split into the 5 characters sent and the 35 kept here.
     static func hashParts(_ password: String) -> (prefix: String, suffix: String) {
@@ -73,31 +76,47 @@ enum BreachCheck {
     /// As checkAll, and whether any check couldn't reach the service (so "checked" isn't claimed).
     static func check(logins: [Vault.Login], previous: [Result], key: SymmetricKey,
                       now: Date = Date(), maxAge: TimeInterval = 7 * 24 * 3600) async -> (results: [Result], unreachable: Bool) {
-        var unreachable = false
-        var results: [Result] = []
-        var cache: [String: String] = [:]   // prefix → the service's answer
+        // Each password's fingerprint and its last answer, worked out first; then the prefixes still to ask about.
+        struct Pending { let login: Vault.Login; let print: String; let old: Result? }
+        var pending: [Pending] = []
         for login in logins where !login.password.isEmpty {
             let print = fingerprint(login.password, key: key)
-            if let old = previous.first(where: { $0.host == login.host && $0.account == login.account && $0.fingerprint == print }),
-               now.timeIntervalSince(old.checked) < maxAge {
-                results.append(old)
-                continue
+            let old = previous.first { $0.host == login.host && $0.account == login.account && $0.fingerprint == print }
+            pending.append(Pending(login: login, print: print, old: old))
+        }
+        let stale = pending.filter { p in p.old.map { now.timeIntervalSince($0.checked) >= maxAge } ?? true }
+        let prefixes = Array(Set(stale.map { hashParts($0.login.password).prefix }))
+        // Four at a time, not one after another: hundreds of passwords took minutes. And it stops when the screen
+        // that asked goes away (the task is cancelled), rather than carrying on in the background.
+        nonisolated(unsafe) let fetch = fetchRange
+        var ranges: [String: String] = [:]
+        var failed = false
+        await withTaskGroup(of: (String, String?).self) { group in
+            var next = 0
+            func start() {
+                guard next < prefixes.count, !Task.isCancelled else { return }
+                let prefix = prefixes[next]
+                next += 1
+                group.addTask { (prefix, try? await fetch(prefix)) }
             }
-            let (prefix, suffix) = hashParts(login.password)
-            do {
-                let range: String
-                if let cached = cache[prefix] { range = cached } else {
-                    range = try await fetchRange(prefix)
-                    cache[prefix] = range
-                }
-                results.append(Result(host: login.host, account: login.account, fingerprint: print,
+            for _ in 0..<4 { start() }
+            for await (prefix, range) in group {
+                if let range { ranges[prefix] = range } else { failed = true }
+                start()
+            }
+        }
+        var unreachable = failed || ranges.count < prefixes.count
+        var results: [Result] = []
+        for p in pending {
+            if let old = p.old, now.timeIntervalSince(old.checked) < maxAge { results.append(old); continue }
+            let (prefix, suffix) = hashParts(p.login.password)
+            if let range = ranges[prefix] {
+                results.append(Result(host: p.login.host, account: p.login.account, fingerprint: p.print,
                                       timesSeen: count(of: suffix, in: range), checked: now))
-            } catch {
+            } else {
                 unreachable = true
-                // Offline or the service is down: the last answer stands until it can be checked again.
-                if let old = previous.first(where: { $0.host == login.host && $0.account == login.account && $0.fingerprint == print }) {
-                    results.append(old)
-                }
+                // Offline, the service down, or cancelled: the last answer stands until it can be checked again.
+                if let old = p.old { results.append(old) }
             }
         }
         return (results, unreachable)
