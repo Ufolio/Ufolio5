@@ -208,12 +208,8 @@ private struct DropdownGlass: ViewModifier {
 struct AuroraGlow: View {
     let shape: RoundedRectangle
     static let reach: CGFloat = 42
-    private static let colours: [Color] = [0xff375f, 0xff2d92, 0xbf5af2, 0x5e5ce6, 0x0a84ff, 0x64d2ff, 0x5e5ce6, 0xbf5af2, 0xff375f]
-        .map { (v: Int) -> Color in
-            Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
-        }
-    /// The colours, round a circle (Force Field's corner saucer glows with them too).
-    static var aurora: AngularGradient { AngularGradient(colors: colours, center: .center, angle: .degrees(-90)) }
+    /// The colours, round a circle (kept in SlideOut, so the slide-out cards' halos glow with the same ones).
+    private static var aurora: AngularGradient { SlideOut.aurora }
 
     /// The lit rim, laid on the sheet's own edge.
     static func rim(_ shape: RoundedRectangle) -> some View {

@@ -6,8 +6,8 @@ import SwiftUI
 /// the page, Esc, or the button again puts it away.
 @MainActor
 final class SlideCard: NSView {
-    /// Every slide-out's width (Force Field's, and History and Bookmarks'), so they're all alike.
-    static let width: CGFloat = 340
+    /// Every slide-out's width, so they're all alike (SlideOut.width).
+    static var width: CGFloat { SlideOut.width }
     /// The gap between the card and the page's edges.
     private static let inset: CGFloat = 8
 

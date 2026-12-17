@@ -63,7 +63,7 @@ struct ForceFieldPanel: View {
             if liveState == .on { RadarCard(page: page, blocked: page.blocked).padding(.top, 4) }
         }
         .padding(14)
-        .frame(width: SlideCard.width)
+        .frame(width: SlideOut.width)
         // Nothing in Force Field moves: numbers, sections and switches change in place.
         .transaction { $0.animation = nil; $0.disablesAnimations = true }
         .onAppear { stats.rollHours() }
@@ -321,6 +321,19 @@ struct ForceFieldPanel: View {
     private func counted(_ n: Int, _ word: String) -> String { "\(n.formatted()) \(word)\(n == 1 ? "" : "s")" }
 }
 
+/// What every slide-out card shares, kept here (not with the cards in Window) so the tests, which build Core and
+/// Blocker only, still compile.
+enum SlideOut {
+    /// Every slide-out's width (Force Field's, and Bookmarks and History's), so they're all alike.
+    static let width: CGFloat = 340
+    /// The address sheet's glow colours (AuroraGlow), round a circle: the halo behind a card's corner stamp.
+    static let colours: [Color] = [0xff375f, 0xff2d92, 0xbf5af2, 0x5e5ce6, 0x0a84ff, 0x64d2ff, 0x5e5ce6, 0xbf5af2, 0xff375f]
+        .map { (v: Int) -> Color in
+            Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
+        }
+    static var aurora: AngularGradient { AngularGradient(colors: colours, center: .center, angle: .degrees(-90)) }
+}
+
 /// Ufolio's saucer at the head of the card, stamped into the frost (CornerStamp). Its beam reaches down and melts
 /// into the card. With Force Field off (or lowered) the halo greys and the beam goes, as the website's saucer does.
 private struct CornerSaucer: View {
@@ -342,7 +355,7 @@ struct CornerStamp<Art: View>: View {
         let dark = scheme == .dark
         ZStack {
             Circle()
-                .fill(AuroraGlow.aurora)
+                .fill(SlideOut.aurora)
                 .frame(width: 150, height: 150)
                 .blur(radius: 38)
                 .saturation(lit ? 1.25 : 0)
