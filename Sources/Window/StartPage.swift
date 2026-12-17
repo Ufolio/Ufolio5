@@ -73,7 +73,7 @@ final class StartPageModel: ObservableObject {
         let entries = Array(space.history.entries.values)
         // Sites are grouped as a whole (accounts.google.com is Google), so a favourite's other
         // addresses don't come back as more tiles for it, and one site gets one tile.
-        let taken = Set(favourites.map { Domains.site(TileIcons.host($0.url)) })
+        let taken = Set(favourites.map { Domains.site(TileIcons.host($0.url)) }).union(hiddenSites)
         suggesting?.cancel()
         suggesting = Task { [weak self] in
             let found = await Task.detached(priority: .userInitiated) {
@@ -106,11 +106,17 @@ final class StartPageModel: ObservableObject {
 
     func remove(_ site: Site) {
         if let bookmark = site.bookmark { space.bookmarks.remove(bookmark) } else {
-            // The tile stands for the whole site: all its pages go, or the next one takes its place.
-            let name = Domains.site(TileIcons.host(site.url))
-            space.history.remove(ids: Set(space.history.entries.values.filter { Domains.site(TileIcons.host($0.url)) == name }.map(\.id)))
+            // The site is no longer suggested; its history stays (removing the tile quietly erased all of it).
+            hiddenSites.insert(Domains.site(TileIcons.host(site.url)))
         }
         reload()
+    }
+
+    /// Sites you've taken out of Suggestions, kept for each profile.
+    private var hiddenKey: String { space.isPersonal ? "startPage.hiddenSuggestions" : "startPage.hiddenSuggestions.\(space.id.uuidString)" }
+    private var hiddenSites: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: hiddenKey) }
     }
 }
 
