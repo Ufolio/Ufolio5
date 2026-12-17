@@ -34,8 +34,6 @@ final class Save4Later: ObservableObject {
     /// The file is there but couldn't be opened: never saved over.
     private var unreadable = false
 
-    var unreadCount: Int { items.lazy.filter { !$0.read }.count }
-
     func contains(_ url: URL) -> Bool { items.contains { Self.same($0.url, url) } }
 
     /// Saves a page (or, if it's there already, moves it back to the top as unread with its newer title).

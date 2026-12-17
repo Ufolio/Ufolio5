@@ -150,7 +150,7 @@ private struct VaultHealthView: View {
             if !loaded {
                 ToolEmpty(symbol: "heart.text.square", title: "Looking…", text: "")
             } else if total == 0 {
-                ToolEmpty(symbol: "key", title: "No Passwords Yet", text: "Once you've saved some, Password Health shows which are weak, reused or found in a breach.")
+                ToolEmpty(symbol: "key", title: "No Passwords Yet", text: "Once you’ve saved some, Password Health shows which are weak, reused or found in a breach.")
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -178,7 +178,7 @@ private struct VaultHealthView: View {
 
     private var subtitle: String {
         if checking { return "Checking your passwords against known breaches…" }
-        if offline { return "Couldn't reach the breach list; showing the last results." }
+        if offline { return "Couldn’t reach the breach list; showing the last results." }
         if let lastChecked { return "Breaches last checked \(relative.localizedString(for: lastChecked, relativeTo: Date()))." }
         return "Weak, reused and breached passwords, and how to fix them."
     }
@@ -422,12 +422,12 @@ private struct AddCodeSheet: View {
             // A setup link names the site only as its issuer: kept, and the website matched from it if none was typed.
             if code.host.isEmpty, !code.issuer.isEmpty { code.host = code.issuer.lowercased().replacingOccurrences(of: " ", with: "") + ".com" }
             AutofillWork.run({ OneTimeCodes.save(code) }) { ok in
-                if ok { done(true) } else { problem = "The Vault couldn't save it. Is it still unlocked?" }
+                if ok { done(true) } else { problem = "The Vault couldn’t save it. Is it still unlocked?" }
             }
         } catch OneTimeCodes.Problem.unsupported {
-            problem = "That's a counter-based code, which Ufolio doesn't support. Ask the site for a time-based (TOTP) one."
+            problem = "That’s a counter-based code, which Ufolio doesn’t support. Ask the site for a time-based (TOTP) one."
         } catch {
-            problem = "That doesn't look like a two-factor setup link or secret."
+            problem = "That doesn’t look like a two-factor setup link or secret."
         }
     }
 
@@ -463,7 +463,7 @@ private struct VaultPasskeysView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ToolHeader(tool: .passkeys, subtitle: "Sign in without a password. Sites only ever get a key that's useless to anyone else.") { EmptyView() }
+            ToolHeader(tool: .passkeys, subtitle: "Sign in without a password. Sites only ever get a key that’s useless to anyone else.") { EmptyView() }
             if passkeys.isEmpty {
                 ToolEmpty(symbol: "person.badge.key", title: "No Passkeys Yet",
                           text: "When a site offers to make a passkey (often in its security settings), Ufolio asks to save it here.")
@@ -503,7 +503,7 @@ private struct VaultPasskeysView: View {
         alert.symbol = "person.badge.key.fill"
         alert.subtitle = key.rpID
         alert.messageText = "Delete This Passkey?"
-        alert.informativeText = "You won't be able to sign in to \(key.rpID) with it again. Remove it in the site's settings too."
+        alert.informativeText = "You won’t be able to sign in to \(key.rpID) with it again. Remove it in the site’s settings too."
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -640,7 +640,7 @@ private struct VaultDocumentsView: View {
             do { _ = try VaultDocuments.add(contentsOf: url); return nil }
             catch VaultDocuments.Problem.tooLarge { return "\(url.lastPathComponent) is over 50 MB, too big for The Vault." }
             catch VaultDocuments.Problem.locked { return "The Vault locked before \(url.lastPathComponent) could be added." }
-            catch { return "\(url.lastPathComponent) couldn't be added." }
+            catch { return "\(url.lastPathComponent) couldn’t be added." }
         }) { failure in
             if let failure { problem = failure } else { TheVault.shared.changed() }
         }
@@ -654,7 +654,7 @@ private struct VaultDocumentsView: View {
         AutofillWork.run({ () -> Bool in
             guard let data = VaultDocuments.contents(of: doc) else { return false }
             return (try? data.write(to: url, options: .atomic)) != nil
-        }) { ok in if !ok { problem = "The copy couldn't be saved." } }
+        }) { ok in if !ok { problem = "The copy couldn’t be saved." } }
     }
 
     private func confirmDelete(_ doc: VaultDocument) {
@@ -662,7 +662,7 @@ private struct VaultDocumentsView: View {
         let alert = UfolioAlert()
         alert.symbol = "doc.fill"
         alert.messageText = "Delete \(doc.name)?"
-        alert.informativeText = "It's erased from The Vault for good. Copies elsewhere on your Mac are left alone."
+        alert.informativeText = "It’s erased from The Vault for good. Copies elsewhere on your Mac are left alone."
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -706,7 +706,7 @@ private struct VaultEmailView: View {
                 }
                 if aliases.isEmpty {
                     ToolEmpty(symbol: "envelope.badge.shield.half.filled", title: "No Addresses Yet",
-                              text: "On a sign-up form, click the email box and choose Use a Throwaway Email. Its inbox shows here. mail.tm deletes inboxes left unused for a long time, so don't use one for an account you'll need to recover.")
+                              text: "On a sign-up form, click the email box and choose Use a Throwaway Email. Its inbox shows here. mail.tm deletes inboxes left unused for a long time, so don’t use one for an account you’ll need to recover.")
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 6) {
@@ -865,7 +865,7 @@ private struct VaultEmailView: View {
         let alert = UfolioAlert()
         alert.symbol = "envelope.badge.shield.half.filled.fill"
         alert.messageText = "Delete This Address?"
-        alert.informativeText = "\(alias.address) and its inbox are deleted at mail.tm. Any account that uses it won't get email any more."
+        alert.informativeText = "\(alias.address) and its inbox are deleted at mail.tm. Any account that uses it won’t get email any more."
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -896,7 +896,7 @@ struct VaultImportSheet: View {
                 Text(imported ? "Imported" : "Import Passwords").font(.system(size: 16, weight: .bold))
             }
             if imported, let file {
-                Text("Everything's in The Vault. The export you imported from still holds every password unencrypted. Move it to the Bin?")
+                Text("Everything’s in The Vault. The export you imported from still holds every password unencrypted. Move it to the Bin?")
                     .font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
@@ -913,7 +913,7 @@ struct VaultImportSheet: View {
                     Text(plan.summary).font(.system(size: 14, weight: .semibold))
                     if plan.alreadySaved > 0 { Text("\(plan.alreadySaved) already in The Vault, left as they are.").font(.system(size: 12)).foregroundStyle(.secondary) }
                     if !plan.conflicts.isEmpty {
-                        Text("\(plan.conflicts.count) differ from what's saved: the newer password of each is kept.").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text("\(plan.conflicts.count) differ from what’s saved: the newer password of each is kept.").font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     if plan.skipped > 0 { Text("\(plan.skipped) skipped (app sign-ins or empty rows).").font(.system(size: 12)).foregroundStyle(.secondary) }
                 }
@@ -965,14 +965,14 @@ struct VaultImportSheet: View {
             case .success(let found): plan = found
             case .failure(VaultImport.Problem.unsupported(let why)): plan = nil; problem = why
             case .failure(VaultImport.Problem.noPasswords): plan = nil; problem = "No passwords were found in that file. Is it a password export?"
-            case .failure: plan = nil; problem = "That file couldn't be read."
+            case .failure: plan = nil; problem = "That file couldn’t be read."
             }
         }
     }
 
     private func apply(_ plan: VaultImport.Plan) {
         AutofillWork.run({ VaultImport.apply(plan) }) { ok in
-            if ok { imported = true; TheVault.shared.changed() } else { problem = "The Vault couldn't save the import. Is it still unlocked?" }
+            if ok { imported = true; TheVault.shared.changed() } else { problem = "The Vault couldn’t save the import. Is it still unlocked?" }
         }
     }
 }

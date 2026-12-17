@@ -25,7 +25,7 @@ enum PasswordHealth {
             case .breached: "This password has appeared in a data breach, so attackers will try it. Change it now, and anywhere else you use it."
             case .reused: "You use this password on other sites too. If one of them is breached, all of them are at risk."
             case .weak: "This password is easy to guess. Change it to a strong one Ufolio makes for you."
-            case .old: "This password hasn't been changed in over a year. Consider changing it, especially for important accounts."
+            case .old: "This password hasn’t been changed in over a year. Consider changing it, especially for important accounts."
             }
         }
         var symbol: String {

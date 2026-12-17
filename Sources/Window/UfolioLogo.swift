@@ -1,59 +1,6 @@
-// The saucer mark, the logo tile, the little green man and the wordmark. The saucer is UfolioArt's; the tile is
-// UfolioMark's.
+// The beam, the logo tile, the little green man and the wordmark. The saucer is UfolioArt's; the tile is the app
+// icon itself.
 import SwiftUI
-
-/// The Ufolio mark: a flying saucer, drawn in code so it's sharp at every size and can animate.
-///
-/// - `eclipse` 0…1 animates the saucer's tractor beam fading in (1 is the resting state).
-struct HushMark: View {
-    var color: Color = .white
-    var eclipse: CGFloat = 1
-    var showStars = true
-    /// Draws the saucer dimmed (used when Force Field is off).
-    var outlined = false
-
-    var body: some View {
-        GeometryReader { geo in
-            let d = min(geo.size.width, geo.size.height)
-            ZStack {
-                // The tractor beam.
-                BeamShape()
-                    .fill(LinearGradient(colors: [color.opacity(outlined ? 0.15 : 0.5 * eclipse), color.opacity(0)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .frame(width: d * 0.62, height: d * 0.36)
-                    .offset(y: d * 0.26)
-                // The saucer, as one clean silhouette.
-                SaucerShape()
-                    .fill(outlined ? color.opacity(0.4) : color)
-                    .frame(width: d * 0.92, height: d * 0.5)
-                    .offset(y: -d * 0.04)
-                if showStars {
-                    Circle().fill(color.opacity(0.85)).frame(width: d * 0.055, height: d * 0.055)
-                        .offset(x: d * 0.34, y: -d * 0.36)
-                    Circle().fill(color.opacity(0.65)).frame(width: d * 0.035, height: d * 0.035)
-                        .offset(x: -d * 0.38, y: -d * 0.30)
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .accessibilityLabel("Ufolio")
-    }
-}
-
-/// A saucer silhouette: a glass dome on a wide disc, with a little skirt underneath.
-struct SaucerShape: Shape {
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        // Dome.
-        p.addEllipse(in: CGRect(x: r.minX + r.width * 0.30, y: r.minY, width: r.width * 0.40, height: r.height * 0.78))
-        // Disc.
-        p.addEllipse(in: CGRect(x: r.minX, y: r.minY + r.height * 0.42, width: r.width, height: r.height * 0.40))
-        // Skirt.
-        p.addEllipse(in: CGRect(x: r.minX + r.width * 0.18, y: r.minY + r.height * 0.66, width: r.width * 0.64, height: r.height * 0.30))
-        return p
-    }
-}
 
 /// The tractor beam: a cone widening downwards.
 struct BeamShape: Shape {
@@ -133,15 +80,19 @@ struct Alien: View {
     }
 }
 
-/// The Ufolio logo, as the app icon draws it: the white saucer on its near-black tile (LogoTile), with a soft
-/// shadow under it.
-struct HushLogoTile: View {
+/// The Ufolio logo: the app icon itself (the UFO with its alien and amber beam), so the start page and notices always
+/// match the Dock. `size` is the tile's side; the icon's own clear margin round it is left outside that.
+struct UfolioLogoTile: View {
     var size: CGFloat
     var eclipse: CGFloat = 1
 
     var body: some View {
-        LogoTile()
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: size * 1024 / 824, height: size * 1024 / 824)   // macOS's grid: an 824-point tile on 1024
             .frame(width: size, height: size)
+            .accessibilityLabel("Ufolio")
             .shadow(color: .black.opacity(0.22), radius: size * 0.03, y: size * 0.02)
             .shadow(color: .black.opacity(0.22 * eclipse), radius: size * 0.16, y: size * 0.08)
     }

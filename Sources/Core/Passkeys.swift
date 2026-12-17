@@ -36,7 +36,6 @@ enum PasskeyAuthenticator {
         case unsupportedAlgorithm
         /// A passkey for this account is already saved (the site listed it as one not to repeat).
         case alreadySaved
-        case noPasskey
         case failed
     }
 

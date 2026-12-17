@@ -64,13 +64,13 @@ enum EmailAliases {
             let address = "\(randomName())@\(domain)"
             do {
                 let account = try await call("POST", "accounts", body: ["address": address, "password": password])
-                guard let remoteID = account["id"] as? String else { throw Problem.unavailable("mail.tm didn't make the address.") }
+                guard let remoteID = account["id"] as? String else { throw Problem.unavailable("mail.tm didn’t make the address.") }
                 return EmailAlias(address: (account["address"] as? String) ?? address, password: password, remoteID: remoteID, host: Domains.site(host))
             } catch Problem.unavailable(let why) where attempt < 3 {
                 NSLog("Ufolio: mail.tm turned an address down (\(why)); trying another")
             }
         }
-        throw Problem.unavailable("Couldn't make an address just now. Try again.")
+        throw Problem.unavailable("Couldn’t make an address just now. Try again.")
     }
 
     /// The emails in the inbox, newest first.

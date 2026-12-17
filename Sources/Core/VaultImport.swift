@@ -67,7 +67,7 @@ enum VaultImport {
 
     static func plan(file: URL, existing: Vault.Contents) throws -> Plan {
         let ext = file.pathExtension.lowercased()
-        if ext == "1pux" { throw Problem.unsupported("1Password's .1pux files can't be read yet. In 1Password, choose File › Export and pick CSV instead.") }
+        if ext == "1pux" { throw Problem.unsupported("1Password’s .1pux files can’t be read yet. In 1Password, choose File › Export and pick CSV instead.") }
         guard let data = try? Data(contentsOf: file) else { throw Problem.unreadable }
         return try plan(data: data, existing: existing)
     }

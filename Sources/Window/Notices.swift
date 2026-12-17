@@ -439,7 +439,7 @@ private struct NoticeArt: View {
         Group {
             switch kind {
             case .update:
-                HushLogoTile(size: side)
+                UfolioLogoTile(size: side)
                     .overlay(alignment: .bottomTrailing) {
                         badge(Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)), color: .green)
                     }

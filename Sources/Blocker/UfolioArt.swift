@@ -2,9 +2,8 @@ import AppKit
 import SwiftUI
 
 // Ufolio's saucer, as ufoliobrowser.com draws it (illustrations/common.js): the sticker saucer every picture of Ufolio
-// is made from, from the app icon and the start page's logo to the Force Field pop-up's mothership. Everything here is
-// in the website's units, and draws through Sticker. Needs nothing but SwiftUI, so scripts/make-icon.swift draws the app
-// icon from this same file.
+// is made from, from the setup guide to the Force Field pop-up's mothership. Everything here is in the website's units,
+// and draws through Sticker. Needs nothing but SwiftUI.
 
 enum UfolioArt {
     /// Ufolio's colours (the website's UFOLIO palette).

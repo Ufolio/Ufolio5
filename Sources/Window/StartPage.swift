@@ -204,7 +204,7 @@ struct StartPageView: View {
     /// The logo, the wordmark, then the greeting with how many ads Ufolio has blocked so far.
     private var header: some View {
         VStack(spacing: 6) {
-            HushLogoTile(size: 56).padding(.bottom, 4)
+            UfolioLogoTile(size: 56).padding(.bottom, 4)
             AlienTitle(size: 46)
             HStack(spacing: 8) {
                 Text(greeting)

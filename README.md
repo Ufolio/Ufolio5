@@ -286,7 +286,6 @@ within about 4 hours. Every key and switch is listed in [live/README.md](live/RE
 | `tests` | Unit tests for `Core` and `Blocker` (`./scripts/test.sh`) |
 | `scripts/build-app.sh` | Builds the app, update zip and DMG |
 | `scripts/make-dmg-background.swift`, `scripts/dmg-settings.py` | The styled installer window |
-| `scripts/make-icon.swift` | Draws the app icon |
 
 </details>
 

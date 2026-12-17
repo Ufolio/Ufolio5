@@ -513,7 +513,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                     guard let window = webView?.window else { return }
                     let alert = UfolioAlert()
                     alert.symbol = "envelope.badge.shield.half.filled.fill"
-                    alert.messageText = "Couldn't Make a Throwaway Email"
+                    alert.messageText = "Couldn’t Make a Throwaway Email"
                     alert.informativeText = Self.aliasProblem(error)
                     alert.beginSheetModal(for: window, completionHandler: nil)
                 }
@@ -576,7 +576,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         case .busy?: return "The throwaway email service is busy. Try again in a few seconds."
         case .unavailable(let why)?: return why
         case .gone?: return "The throwaway email service turned the request down. Try again."
-        case nil: return "Couldn't reach the throwaway email service. Check your connection and try again."
+        case nil: return "Couldn’t reach the throwaway email service. Check your connection and try again."
         }
     }
 

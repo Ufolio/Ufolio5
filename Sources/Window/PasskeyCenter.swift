@@ -98,7 +98,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             alert.messageText = replacing == nil ? "Save a Passkey?" : "Replace Your Passkey?"
             let who = displayName.isEmpty ? userName : displayName
             alert.informativeText = (who.isEmpty ? "A passkey for \(request.rpID)" : "A passkey for \(who) on \(request.rpID)")
-                + " will be kept in The Vault. You'll sign in with it instead of a password."
+                + " will be kept in The Vault. You’ll sign in with it instead of a password."
             alert.addButton(withTitle: replacing == nil ? "Save Passkey" : "Replace")
             alert.addButton(withTitle: "Cancel")
             alert.beginSheetModal(for: window) { response in

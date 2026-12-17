@@ -290,7 +290,7 @@ final class TheVault {
         let alert = UfolioAlert()
         alert.symbol = "lock.open.laptopcomputer"
         alert.messageText = "Skip Your Vault Code on This Mac?"
-        alert.informativeText = "AutoFill will ask for your Mac's password instead of The Vault's code and password, even after Ufolio restarts. The Vault's key is kept in your login keychain."
+        alert.informativeText = "AutoFill will ask for your Mac’s password instead of The Vault’s code and password, even after Ufolio restarts. The Vault’s key is kept in your login keychain."
         alert.addButton(withTitle: "Use Mac Password")
         alert.addButton(withTitle: "Not Now")
         alert.beginSheetModal(for: window) { response in
@@ -364,12 +364,6 @@ final class TheVault {
         revision += 1
     }
 
-    /// Reset Ufolio or tests may change the files underneath: the state follows them.
-    func refreshState() {
-        if !Vault.isSetUp { state = .notSetUp } else if Vault.isLocked { state = .locked }
-        if state != .open { stopAwayTimer() }
-        revision += 1
-    }
 
     // MARK: Away for 15 minutes, asleep, or locked
 
