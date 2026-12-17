@@ -6,6 +6,8 @@ import SwiftUI
 /// the page, Esc, or the button again puts it away.
 @MainActor
 final class SlideCard: NSView {
+    /// Every slide-out's width (Force Field's, and History and Bookmarks'), so they're all alike.
+    static let width: CGFloat = 340
     /// The gap between the card and the page's edges.
     private static let inset: CGFloat = 8
 
@@ -68,7 +70,10 @@ final class SlideCard: NSView {
 
     override func layout() {
         super.layout()
-        if isOpen, !sliding { card.frame = shownFrame }
+        guard !sliding else { return }
+        // Put away, it waits just past the right edge, so it always slides in from there (it sat at the bottom-left
+        // corner until first opened, and the first slide came from the left).
+        card.frame = isOpen ? shownFrame : hiddenFrame
     }
 
     /// Slides out over the page's right edge: quick off the mark, gliding gently into place.
@@ -86,6 +91,7 @@ final class SlideCard: NSView {
         }
         card.alphaValue = 1
         card.frame = hiddenFrame
+        CATransaction.flush()   // the slide starts from there, not from wherever the card was last drawn
         sliding = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.34

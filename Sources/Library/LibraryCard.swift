@@ -6,7 +6,7 @@ import SwiftUI
 /// opening it costs a big page nothing. A click on the page, Esc or the book button puts it away.
 @MainActor
 final class LibraryCard: NSView {
-    static let width: CGFloat = 300
+    static var width: CGFloat { SlideCard.width }   // all slide-outs alike
     /// The gap between the card and the page's edges.
     private static let inset: CGFloat = 8
 

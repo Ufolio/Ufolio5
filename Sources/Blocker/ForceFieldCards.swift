@@ -8,11 +8,16 @@ struct PageCounts: View {
 
     var body: some View {
         let companies = Set(blocked.entries.map { TrackerCompanies.names[$0.domain] ?? $0.domain }).count
-        HStack(spacing: 8) {
+        // One strip, split by hairlines (three boxes side by side read as a kit of parts).
+        HStack(spacing: 0) {
             tile(page.ads, "Ads", .orange)
+            Divider().frame(height: 30)
             tile(max(0, page.count - page.ads), "Trackers", scheme == .dark ? Color(red: 0.39, green: 0.82, blue: 1) : .blue)
+            Divider().frame(height: 30)
             tile(companies, companies == 1 ? "Company" : "Companies", GuardPalette.violet)
         }
+        .padding(.vertical, 10)
+        .guardCard(radius: 12)
     }
 
     private func tile(_ n: Int, _ title: String, _ tint: Color) -> some View {
@@ -25,8 +30,6 @@ struct PageCounts: View {
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 9)
-        .guardCard(radius: 12)
         .accessibilityElement(children: .combine)
     }
 }
@@ -37,7 +40,6 @@ struct JustNowList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("JUST NOW").font(.system(size: 10.5, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
             if blocked.recent.isEmpty {
                 Text("Nothing stopped yet. Each ad or tracker this page tries to load shows up here.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -128,8 +130,7 @@ private struct QuickSwitch: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(on ? Color.white : Color.primary)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(on ? AnyShapeStyle(Color.green.gradient) : AnyShapeStyle(Color.primary.opacity(0.12))))
-                    .shadow(color: on ? Color.green.opacity(0.4) : .clear, radius: 6, y: 1)
+                    .background(Circle().fill(on ? Color.green : Color.primary.opacity(0.12)))
                     .contentTransition(.symbolEffect(.replace))
                 Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
             }

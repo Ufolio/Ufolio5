@@ -255,7 +255,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private(set) var madeForceFieldCard: SlideCard?
     var forceFieldCard: SlideCard {
         if let madeForceFieldCard { return madeForceFieldCard }
-        let card = SlideCard(width: 372, label: "Force Field")
+        let card = SlideCard(width: SlideCard.width, label: "Force Field")
         // The site's switches take effect on the page once the card goes (one reload, not one per switch).
         card.onClose = { [weak self] in
             guard let self, self.shieldSiteChanged else { return }

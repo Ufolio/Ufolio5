@@ -9,6 +9,8 @@
 - SAVE4LATER: drag a link or a photo off any page into Save4Later, or right-click it and choose Add Link (or Image) to Save4Later
 - THE VAULT & PASSKEYS: 30 fixes. Passwords imported from Chrome, Safari and 1Password now fill (they kept "www." and never matched), and re-importing no longer duplicates notes or claims updates it didn't make. Signing in with a passkey uses the account you picked when two look alike, and asks for Touch ID when a site requires it. Passkeys aren't offered before The Vault is set up, or saved from private windows. The Vault no longer pauses AutoFill while it saves, and closes properly after a Touch ID offer. Plus clearer messages, VoiceOver labels and small polish
 - FORCE FIELD SLIDES OUT: the shield button slides Force Field out over the page's right edge, as Bookmarks and History slide out over its left. A click on the page or Esc puts it away, and it follows the tab you switch to
+- FORCE FIELD, REDRAWN: a flat frosted card, as wide as Bookmarks and History, with Ufolio's saucer stamped into its corner over a soft glow in the address sheet's colours (it dims when Force Field is off). The site, its switch and "Force Field is on" sit together at the top, the three counts share one strip, and "Just now" is a menu that switches to the last 24 hours or all time. It now always slides in from the right
+- PUSHQUICK FROM THIS MAC: scripts/push-quick-local.sh checks, signs and publishes the PushQuick pack when GitHub's run can't get a Mac (it checks exactly as the GitHub run does)
 - QUICKER QUESTIONS: Ufolio's boxes (save this password, downloads and the rest) appear instantly and close the moment you answer
 - SETTINGS: frosted glass edge to edge again
 

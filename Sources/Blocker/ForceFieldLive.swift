@@ -74,8 +74,8 @@ struct LiveCard: View {
                 let adShare = page.count > 0 ? CGFloat(page.ads) / CGFloat(page.count) : 0
                 let gap: CGFloat = page.ads > 0 && trackers > 0 ? 2 : 0
                 HStack(spacing: gap) {
-                    if page.ads > 0 { Capsule().fill(Self.adColour.gradient).frame(width: max(6, (geo.size.width - gap) * adShare)) }
-                    if trackers > 0 { Capsule().fill(Self.trackerColour.gradient) }
+                    if page.ads > 0 { Capsule().fill(Self.adColour).frame(width: max(6, (geo.size.width - gap) * adShare)) }
+                    if trackers > 0 { Capsule().fill(Self.trackerColour) }
                 }
             }
             .frame(height: 8)

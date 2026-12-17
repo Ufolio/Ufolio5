@@ -61,7 +61,7 @@ struct ForceFieldPanel: View {
             footer
         }
         .padding(14)
-        .frame(width: 372)
+        .frame(width: SlideCard.width)
         // Nothing in Force Field moves: numbers, sections and switches change in place.
         .transaction { $0.animation = nil; $0.disablesAnimations = true }
         .onAppear { stats.rollHours() }
@@ -69,44 +69,47 @@ struct ForceFieldPanel: View {
 
     // MARK: The site and its switch
 
-    /// "FORCE FIELD · ON" over the site's name, and its switch, glowing while it's on.
+    /// The card's head: the site, how it's protected and its switch on the left; Ufolio's saucer stamped into the
+    /// frost on the right, over a soft halo of the address sheet's glow colours, its beam fading down the card.
     private var header: some View {
-        HStack(spacing: 10) {
-            Group {
-                if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 20, height: 20) }
-                else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 15)).foregroundStyle(.secondary) }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 9) {
+                Group {
+                    if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 18, height: 18) }
+                    else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 14)).foregroundStyle(.secondary) }
+                }
+                .frame(width: 28, height: 28)
+                .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 8, style: .continuous), lit: true))
+                Text(host.map(Domains.site) ?? "Start Page")
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .lineLimit(1).truncationMode(.middle)
             }
-            .frame(width: 32, height: 32)
-            .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 9, style: .continuous), lit: true))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(caption)
-                    .font(.system(size: 10.5, weight: .semibold)).tracking(0.9)
-                    .foregroundStyle(statusColor)
-                    .contentTransition(.opacity)
-                Text(host.map(Domains.site) ?? "Start Page").font(.headline).lineLimit(1).truncationMode(.middle)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(host.map(Domains.site) ?? "Start Page"): \(status)")
-            Spacer()
-            if host != nil {
-                Toggle("", isOn: $shieldsUp)
-                    .toggleStyle(.switch)
-                    .tint(.green)
-                    .labelsHidden()
-                    .shadow(color: Color.green.opacity(liveState == .on ? (scheme == .dark ? 0.6 : 0.35) : 0), radius: 7)
-                    .onChange(of: shieldsUp) { _, up in onToggle(up) }
-                    .accessibilityLabel("Force Field on this site")
-                    .help("Turn Force Field off if this site doesn’t work properly")
+            HStack(spacing: 9) {
+                if host != nil {
+                    Toggle("", isOn: $shieldsUp)
+                        .toggleStyle(.switch)
+                        .tint(.green)
+                        .labelsHidden()
+                        .onChange(of: shieldsUp) { _, up in onToggle(up) }
+                        .accessibilityLabel("Force Field on this site")
+                        .help("Turn Force Field off if this site doesn’t work properly")
+                }
+                Text(caption).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(statusColor)
+                    .accessibilityLabel("\(host.map(Domains.site) ?? "Start Page"): \(status)")
             }
         }
         .padding(.horizontal, 4)
-        .padding(.top, 2)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
+        .padding(.trailing, 120)   // the saucer's side
+        .background(alignment: .topTrailing) { CornerSaucer(on: liveState == .on) }
     }
 
     private var caption: String {
-        if everywhereOff { return "FORCE FIELD · OFF" }
-        if !shieldsUp { return "FORCE FIELD · OFF HERE" }
-        return lowered ? "FORCE FIELD · LOWERED" : "FORCE FIELD · ON"
+        if everywhereOff { return "Force Field is off" }
+        if !shieldsUp { return "Off for this site" }
+        return lowered ? "Lowered for this visit" : "Force Field is on"
     }
 
     /// Dark enough to read on the light pop-up too (system green and orange are too pale for small text there).
@@ -120,14 +123,44 @@ struct ForceFieldPanel: View {
 
     private var shownScope: Scope { scope == .page && liveState != .on ? .today : scope }
 
+    /// The readings' heading is the switch: "Just now ⌄" opens a menu of the three (a row of three buttons sat
+    /// squeezed between the cards).
     private var scopePicker: some View {
-        Picker("Show", selection: Binding(get: { shownScope }, set: { scope = $0 })) {
-            if liveState == .on { Text("This page").tag(Scope.page) }
-            Text("Today").tag(Scope.today)
-            Text("All time").tag(Scope.allTime)
+        Menu {
+            if liveState == .on { scopeItem(.page) }
+            scopeItem(.today)
+            scopeItem(.allTime)
+        } label: {
+            HStack(spacing: 5) {
+                Text(Self.title(of: shownScope)).font(.headline).foregroundStyle(.primary)
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        // Plain, so it reads as the heading it is (the borderless style tinted it the accent colour, arrow first).
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+        .accessibilityLabel("Show")
+        .accessibilityValue(Self.title(of: shownScope))
+    }
+
+    private func scopeItem(_ choice: Scope) -> some View {
+        Button { scope = choice } label: {
+            if choice == shownScope { Label(Self.title(of: choice), systemImage: "checkmark") } else { Text(Self.title(of: choice)) }
+        }
+    }
+
+    private static func title(of scope: Scope) -> String {
+        switch scope {
+        case .page: "Just now"
+        case .today: "Last 24 hours"
+        case .allTime: "All time"
+        }
     }
 
     @ViewBuilder private var scopeContent: some View {
@@ -194,14 +227,13 @@ struct ForceFieldPanel: View {
         let start = Calendar.current.date(byAdding: .hour, value: -23, to: Date()) ?? Date()
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Last 24 hours").font(.headline)
                 Spacer()
                 Text("\(total.formatted()) blocked").font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
             }
             HStack(alignment: .bottom, spacing: 3) {
                 ForEach(hours.indices, id: \.self) { i in
                     UnevenRoundedRectangle(topLeadingRadius: 2.5, topTrailingRadius: 2.5, style: .continuous)
-                        .fill(i == hours.count - 1 ? AnyShapeStyle(Color.green.gradient)
+                        .fill(i == hours.count - 1 ? AnyShapeStyle(Color.green)
                               : hours[i] > 0 ? AnyShapeStyle(Color.green.opacity(0.45)) : AnyShapeStyle(Color.primary.opacity(0.12)))
                         .frame(height: max(3, 54 * CGFloat(hours[i]) / CGFloat(peak)))
                         .frame(maxWidth: .infinity)
@@ -287,6 +319,46 @@ struct ForceFieldPanel: View {
     private func counted(_ n: Int, _ word: String) -> String { "\(n.formatted()) \(word)\(n == 1 ? "" : "s")" }
 }
 
+/// Ufolio's saucer at the head of the card, stamped into the frost: grey, lit along its top edge and shaded along its
+/// bottom, over a halo of the address sheet's glow colours. Its beam reaches down and melts into the card. With Force
+/// Field off (or lowered) the halo dims and the beam goes, as the website's saucer does. Still, and never clickable.
+private struct CornerSaucer: View {
+    let on: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        ZStack {
+            Circle()
+                .fill(AuroraGlow.aurora)
+                .frame(width: 150, height: 150)
+                .blur(radius: 38)
+                .saturation(on ? 1.25 : 0)
+                .opacity(on ? (dark ? 0.55 : 0.42) : 0.18)
+                .offset(x: 6, y: -6)
+            ZStack {
+                Color.white.mask(saucer).offset(y: 1.2).opacity(dark ? 0.16 : 0.85)
+                Color.black.mask(saucer).offset(y: -1).opacity(dark ? 0.4 : 0.1)
+                saucer.opacity(dark ? 0.5 : 0.38)
+            }
+            .rotationEffect(.degrees(-10))
+        }
+        .offset(x: 28, y: -8)
+        // Room for the halo's blur on every side, faded out from the saucer in a circle, so there's no edge anywhere.
+        .frame(width: 320, height: 250)
+        .mask(RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45),
+                                     .init(color: .clear, location: 1)],
+                             center: UnitPoint(x: 0.6, y: 0.36), startRadius: 0, endRadius: 150))
+        .offset(x: 96, y: -52)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private var saucer: some View {
+        StickerSaucer(beam: on ? 0.9 : 0, grey: true).frame(width: 178, height: 178)
+    }
+}
+
 /// A reading: a title, a big number, and a detail, sparkline or meter.
 private struct StatTile: View {
     let title: String
@@ -312,7 +384,7 @@ private struct StatTile: View {
                 let peak = max(1, sparkline.max() ?? 1)
                 HStack(alignment: .bottom, spacing: 1.5) {
                     ForEach(sparkline.indices, id: \.self) { i in
-                        Capsule().fill(i == sparkline.count - 1 ? AnyShapeStyle(tint.gradient) : AnyShapeStyle(Color.primary.opacity(0.2)))
+                        Capsule().fill(i == sparkline.count - 1 ? AnyShapeStyle(tint) : AnyShapeStyle(Color.primary.opacity(0.2)))
                             .frame(width: 2.5, height: max(2, 12 * CGFloat(sparkline[i]) / CGFloat(peak)))
                     }
                 }
@@ -320,7 +392,7 @@ private struct StatTile: View {
             } else if let meter {
                 Capsule().fill(Color.primary.opacity(0.1)).frame(height: 4)
                     .overlay(alignment: .leading) {
-                        GeometryReader { geo in Capsule().fill(Color.green.gradient).frame(width: max(4, geo.size.width * meter)) }
+                        GeometryReader { geo in Capsule().fill(Color.green).frame(width: max(4, geo.size.width * meter)) }
                     }
                     .padding(.vertical, 4)
             } else if let detail {
@@ -339,8 +411,8 @@ extension View {
     func guardCard(radius: CGFloat = 14) -> some View { modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: radius, style: .continuous))) }
 }
 
-/// Flat frosted glass in a pop-up: a pale wash over the pop-up's own frost, and a hairline lit
-/// from above (brighter along the top edge, as light catches glass). `lit` is a touch brighter.
+/// Flat frosted glass: a pale, even wash over the frost behind it and an even hairline round it (no light catching
+/// the top edge, no gradient). `lit` is a touch brighter.
 struct PanelGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     var lit = false
@@ -350,9 +422,7 @@ struct PanelGlass<S: InsettableShape>: ViewModifier {
         let dark = scheme == .dark
         content
             .background(shape.fill(dark ? Color.white.opacity(lit ? 0.12 : 0.055) : Color.white.opacity(lit ? 0.85 : 0.55)))
-            .overlay(shape.strokeBorder(LinearGradient(colors: dark ? [.white.opacity(0.16), .white.opacity(0.05)]
-                                                                    : [.black.opacity(0.06), .black.opacity(0.10)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.5))
+            .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07), lineWidth: 0.5))
     }
 }
 
@@ -410,8 +480,7 @@ struct PanelIconButton: View {
     }
 }
 
-/// A symbol on a small coloured tile, as System Settings marks its rows: a soft top-lit gradient
-/// with a fine highlight along the top edge.
+/// A symbol on a small coloured tile, as System Settings marks its rows: one flat colour.
 struct SymbolTile: View {
     let symbol: String
     let tint: Color
@@ -423,9 +492,7 @@ struct SymbolTile: View {
             .font(.system(size: size * 0.46, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(shape.fill(LinearGradient(colors: [tint.mix(with: .white, by: 0.18), tint], startPoint: .top, endPoint: .bottom)))
-            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
-                                        lineWidth: 0.5))
+            .background(shape.fill(tint))
             .accessibilityHidden(true)
     }
 }

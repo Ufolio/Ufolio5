@@ -212,7 +212,8 @@ struct AuroraGlow: View {
         .map { (v: Int) -> Color in
             Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
         }
-    private static var aurora: AngularGradient { AngularGradient(colors: colours, center: .center, angle: .degrees(-90)) }
+    /// The colours, round a circle (Force Field's corner saucer glows with them too).
+    static var aurora: AngularGradient { AngularGradient(colors: colours, center: .center, angle: .degrees(-90)) }
 
     /// The lit rim, laid on the sheet's own edge.
     static func rim(_ shape: RoundedRectangle) -> some View {
