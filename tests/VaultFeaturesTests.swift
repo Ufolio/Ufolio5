@@ -155,7 +155,6 @@ func registerVaultFeaturesTests() {
         BreachCheck.fetchRange = { _ in throw URLError(.notConnectedToInternet) }
         let offline = try wait { await BreachCheck.checkAll(logins: logins, previous: first, key: key, now: now.addingTimeInterval(30 * 86400)) }
         expect(offline == first, "offline: the last answer stands")
-        expect(BreachCheck.newlyFound(first, since: []).count == 2 && BreachCheck.newlyFound(first, since: first).isEmpty, "alerted once")
     }
 
     // MARK: Password Health

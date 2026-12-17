@@ -59,6 +59,8 @@ struct ForceFieldPanel: View {
             if let host { BlockedHereDisclosure(host: host, page: page.blocked, isPrivate: isPrivate, onChange: onSiteChange) }
             if host != nil { siteDisclosure }
             footer
+            // Who's being stopped on this page, as a radar, at the foot of the card.
+            if liveState == .on { RadarCard(page: page, blocked: page.blocked).padding(.top, 4) }
         }
         .padding(14)
         .frame(width: SlideCard.width)
@@ -319,11 +321,21 @@ struct ForceFieldPanel: View {
     private func counted(_ n: Int, _ word: String) -> String { "\(n.formatted()) \(word)\(n == 1 ? "" : "s")" }
 }
 
-/// Ufolio's saucer at the head of the card, stamped into the frost: grey, lit along its top edge and shaded along its
-/// bottom, over a halo of the address sheet's glow colours. Its beam reaches down and melts into the card. With Force
-/// Field off (or lowered) the halo dims and the beam goes, as the website's saucer does. Still, and never clickable.
+/// Ufolio's saucer at the head of the card, stamped into the frost (CornerStamp). Its beam reaches down and melts
+/// into the card. With Force Field off (or lowered) the halo greys and the beam goes, as the website's saucer does.
 private struct CornerSaucer: View {
     let on: Bool
+    var body: some View {
+        CornerStamp(lit: on) { StickerSaucer(beam: on ? 0.9 : 0, grey: true).frame(width: 178, height: 178) }
+    }
+}
+
+/// Art stamped into the frost at the head of a slide-out card (Force Field's saucer, Bookmarks' book): grey, lit
+/// along its top edge and shaded along its bottom, tilted a little, over a halo of the address sheet's glow colours,
+/// and faded out in a circle so it has no edge anywhere. `art` is drawn in its own grey. Still, and never clickable.
+struct CornerStamp<Art: View>: View {
+    var lit = true
+    @ViewBuilder let art: () -> Art
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -333,18 +345,18 @@ private struct CornerSaucer: View {
                 .fill(AuroraGlow.aurora)
                 .frame(width: 150, height: 150)
                 .blur(radius: 38)
-                .saturation(on ? 1.25 : 0)
-                .opacity(on ? (dark ? 0.55 : 0.42) : 0.18)
+                .saturation(lit ? 1.25 : 0)
+                .opacity(lit ? (dark ? 0.55 : 0.42) : 0.18)
                 .offset(x: 6, y: -6)
             ZStack {
-                Color.white.mask(saucer).offset(y: 1.2).opacity(dark ? 0.16 : 0.85)
-                Color.black.mask(saucer).offset(y: -1).opacity(dark ? 0.4 : 0.1)
-                saucer.opacity(dark ? 0.5 : 0.38)
+                Color.white.mask(art()).offset(y: 1.2).opacity(dark ? 0.16 : 0.85)
+                Color.black.mask(art()).offset(y: -1).opacity(dark ? 0.4 : 0.1)
+                art().opacity(dark ? 0.5 : 0.38)
             }
             .rotationEffect(.degrees(-10))
         }
         .offset(x: 28, y: -8)
-        // Room for the halo's blur on every side, faded out from the saucer in a circle, so there's no edge anywhere.
+        // Room for the halo's blur on every side, faded out from the art in a circle.
         .frame(width: 320, height: 250)
         .mask(RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45),
                                      .init(color: .clear, location: 1)],
@@ -352,10 +364,6 @@ private struct CornerSaucer: View {
         .offset(x: 96, y: -52)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    private var saucer: some View {
-        StickerSaucer(beam: on ? 0.9 : 0, grey: true).frame(width: 178, height: 178)
     }
 }
 

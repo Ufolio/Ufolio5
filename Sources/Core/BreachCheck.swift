@@ -136,11 +136,4 @@ extension BreachCheck {
         }
         return (results.filter { $0.timesSeen > 0 }, unreachable)
     }
-
-    /// Breaches found since `previous`: the ones to alert about (each is told once, not every check).
-    static func newlyFound(_ results: [Result], since previous: [Result]) -> [Result] {
-        results.filter { r in
-            r.timesSeen > 0 && !previous.contains { $0.host == r.host && $0.account == r.account && $0.fingerprint == r.fingerprint && $0.timesSeen > 0 }
-        }
-    }
 }

@@ -25,28 +25,23 @@ struct SidebarLibraryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // The switch on its own at the top, the search under it: one quiet column of controls.
-            VStack(spacing: 10) {
-                LibrarySwitch(place: place, canSave: canSave)
+            // The heading (which is also the switch) and its emblem stamped in the corner, then the search.
+            VStack(alignment: .leading, spacing: 12) {
+                header
                 LibrarySearchField(text: $model.search, prompt: showingLater ? "Search Save4Later"
                                    : model.place == .history ? "Search History" : "Search Bookmarks",
                                    focused: $searchFocused)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
+            .padding(.horizontal, 14)
+            .padding(.top, 16)
             .padding(.bottom, 6)
             List {
                 if showingLater { saved } else if model.place == .history { history } else { bookmarks }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
-            // Save4Later: a link or a photo dragged off a page is kept here.
-            .onDrop(of: Save4LaterDrop.types, isTargeted: $dropTargeted) { providers in
-                guard showingLater, canSave else { return false }
-                return Save4LaterDrop.take(providers)
-            }
             .overlay {
-                if dropTargeted && showingLater && canSave {
+                if dropTargeted && canSave {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(Color.accentColor.opacity(0.08))
                         .strokeBorder(Color.accentColor, lineWidth: 2)
@@ -59,10 +54,9 @@ struct SidebarLibraryView: View {
                 Button { withAnimation(Motion.smooth) { later.clearRead() } } label: {
                     Label("Clear Read Pages", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
                 }
-                .controlSize(.large)
-                .buttonStyle(.bordered)
+                .buttonStyle(PanelButtonStyle(height: 34))
                 .disabled(!later.items.contains { $0.read })
-                .padding(12)
+                .padding(14)
             } else {
                 Button {
                     close()
@@ -72,10 +66,15 @@ struct SidebarLibraryView: View {
                           systemImage: model.place == .history ? "clock" : "book")
                         .frame(maxWidth: .infinity)
                 }
-                .controlSize(.large)
-                .buttonStyle(.bordered)
-                .padding(12)
+                .buttonStyle(PanelButtonStyle(height: 34))
+                .padding(14)
             }
+        }
+        // A link or a photo dragged off a page onto the card is kept in Save4Later, which then shows.
+        .onDrop(of: canSave ? Save4LaterDrop.types : [], isTargeted: $dropTargeted) { providers in
+            guard Save4LaterDrop.take(providers) else { return false }
+            place.wrappedValue = .save4Later
+            return true
         }
         .onAppear { model.refresh() }
         // The switch is kept for every window: switched in another window's card, this card's list
@@ -87,6 +86,79 @@ struct SidebarLibraryView: View {
             if model.place != wanted { model.place = wanted }
         }
     }
+
+    // MARK: The heading
+
+    /// "Bookmarks ⌄" is the switch: a menu of the three (as Force Field's "Just now ⌄"), with a line on what's
+    /// in it underneath and the place's emblem stamped into the frost beside it.
+    private var header: some View {
+        let shown = place.wrappedValue
+        return VStack(alignment: .leading, spacing: 4) {
+            Menu {
+                ForEach([SidebarPlace.bookmarks, .save4Later, .history], id: \.self) { choice in
+                    Button { place.wrappedValue = choice } label: {
+                        if choice == shown { Label(Self.title(choice), systemImage: "checkmark") } else { Text(Self.title(choice)) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(Self.title(shown)).font(.system(size: 19, weight: .bold, design: .rounded)).foregroundStyle(.primary)
+                    Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Show")
+            .accessibilityValue(Self.title(shown))
+            Text(subtitle(shown)).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+        .padding(.trailing, 110)   // the emblem's side
+        .background(alignment: .topTrailing) {
+            // Up a little and smaller than Force Field's saucer: this heading is shorter, and the search sits under it.
+            CornerStamp {
+                Image(systemName: Self.emblem(shown))
+                    .font(.system(size: 60, weight: .regular))
+                    .foregroundStyle(Color(white: 0.55))
+                    .frame(width: 178, height: 178)
+            }
+            .offset(x: -4, y: -38)
+        }
+    }
+
+    private static func title(_ place: SidebarPlace) -> String {
+        switch place {
+        case .bookmarks: "Bookmarks"
+        case .save4Later: "Save4Later"
+        case .history: "History"
+        }
+    }
+
+    private static func emblem(_ place: SidebarPlace) -> String {
+        switch place {
+        case .bookmarks: "book.closed.fill"
+        case .save4Later: "tray.and.arrow.down.fill"
+        case .history: "clock.fill"
+        }
+    }
+
+    private func subtitle(_ place: SidebarPlace) -> String {
+        switch place {
+        case .bookmarks:
+            let n = model.bookmarkStore.items.count
+            return n == 0 ? "Nothing bookmarked yet" : "\(n.formatted()) bookmark\(n == 1 ? "" : "s")"
+        case .save4Later:
+            let unread = later.items.filter { !$0.read }.count
+            return later.items.isEmpty ? "Pages and photos kept for later" : unread == 0 ? "All read" : "\(unread.formatted()) unread"
+        case .history:
+            return "The last two weeks"
+        }
+    }
+
+    // MARK: The lists
 
     @ViewBuilder private var bookmarks: some View {
         let store = model.bookmarkStore
@@ -125,6 +197,8 @@ struct SidebarLibraryView: View {
                     Text(canSave ? "Press ⇧⌘D on any page, or drag a link or photo here, to keep it for later."
                                  : "Press ⇧⌘D on any page to keep it here for later.")
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .lineLimit(3)   // a sidebar list keeps rows to one line unless told: it was cut short
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -179,59 +253,6 @@ private struct SidebarLibraryRow: View {
                 NSPasteboard.general.setString(url.absoluteString, forType: .string)
             }
         }
-    }
-}
-
-/// Bookmarks or History: two icons in a capsule of Liquid Glass, like a toolbar group (the owner's
-/// choice for this control; flat frosted glass before macOS 26). The one showing sits on a soft
-/// highlight that glides across.
-private struct LibrarySwitch: View {
-    @Binding var place: SidebarPlace
-    var canSave = true
-    @Namespace private var highlight
-    @State private var laterTargeted = false
-
-    var body: some View {
-        HStack(spacing: 2) {
-            choice(.bookmarks, "Bookmarks", symbol: "book")
-            choice(.save4Later, "Save4Later", symbol: "tray.and.arrow.down")
-            choice(.history, "History", symbol: "clock")
-        }
-        .padding(3)
-        .modifier(SwitchGlass())
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Show")
-    }
-
-    private func choice(_ value: SidebarPlace, _ title: String, symbol: String) -> some View {
-        let showing = place == value
-        return Button {
-            withAnimation(Motion.spring) { place = value }
-        } label: {
-            Image(systemName: symbol)
-                .symbolVariant(showing ? .fill : .none)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(showing ? .primary : .secondary)
-                .frame(width: 44, height: 28)
-                .background {
-                    if showing {
-                        Capsule().fill(Color.primary.opacity(0.12)).matchedGeometryEffect(id: "highlight", in: highlight)
-                    }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.pop)
-        // A link or photo dropped on Save4Later's button is kept there, and Save4Later shows.
-        .onDrop(of: value == .save4Later && canSave ? Save4LaterDrop.types : [], isTargeted: value == .save4Later ? $laterTargeted : .constant(false)) { providers in
-            guard Save4LaterDrop.take(providers) else { return false }
-            place = .save4Later
-            return true
-        }
-        .overlay { if value == .save4Later && laterTargeted { Capsule().strokeBorder(Color.accentColor, lineWidth: 2) } }
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(showing ? .isSelected : [])
     }
 }
 
@@ -348,18 +369,6 @@ private struct Save4LaterRow: View {
     private func go(newTab: Bool) {
         Save4Later.shared.setRead(item.id)
         open(item.url, newTab)
-    }
-}
-
-/// The switch's capsule: Liquid Glass on macOS 26, flat frosted glass before it.
-private struct SwitchGlass: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Capsule())
-        } else {
-            content.background(Capsule().fill(.regularMaterial))
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
-        }
     }
 }
 
