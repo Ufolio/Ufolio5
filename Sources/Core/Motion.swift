@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// Ufolio is still: nothing in the app animates (the owner's call), apart from the setup guide, which
-/// moves unless the Mac's Reduce Motion or Ufolio's own (Settings › Accessibility) is on. Everything
+/// Ufolio is still: nothing in the app animates (the owner's call), apart from the setup guide and the
+/// Bookmarks and History card sliding out (LibraryCard), which move unless the Mac's Reduce Motion or
+/// Ufolio's own (Settings › Accessibility) is on. Everything
 /// that animates asks `reduced` (always true) or uses `smooth`/`hover`/`spring` (always nil); the
 /// guide asks `guideStill` and uses the `guide…` curves. The AppKit side is in Design.swift.
 enum Motion {

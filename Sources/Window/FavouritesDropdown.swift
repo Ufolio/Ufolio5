@@ -9,6 +9,9 @@ import SwiftUI
 @MainActor
 final class FavouritesDropdown {
     private let panel: NSPanel
+    /// The glow round the sheet's edge, in a window of its own that clicks go straight through (it overlaps the
+    /// address field above the sheet).
+    private let glow: NSPanel
     private let model: StartPageModel
     private weak var field: AddressField?
     private(set) var isShown = false
@@ -31,6 +34,13 @@ final class FavouritesDropdown {
         let host = FirstClickHostingView(rootView: FavouritesDropdownView(model: model))
         host.sizingOptions = []
         panel.contentView = host
+        glow = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        glow.isOpaque = false
+        glow.backgroundColor = .clear
+        glow.hasShadow = false
+        glow.ignoresMouseEvents = true
+        glow.isReleasedWhenClosed = false
+        glow.contentView = NSHostingView(rootView: AuroraGlow(shape: FavouritesDropdownView.shape))
         model.onOpen = { [weak self] url, newTab in
             self?.hide()
             open(url, newTab)
@@ -70,12 +80,18 @@ final class FavouritesDropdown {
         x = min(max(x, screen.minX + 16), screen.maxX - 16 - width)
         let frame = NSRect(x: x, y: fieldRect.minY - height - 6, width: width, height: height)
         if panel.frame != frame { panel.setFrame(frame, display: false) }
+        // The glow first, so the sheet is above it.
+        let glowFrame = frame.insetBy(dx: -AuroraGlow.reach, dy: -AuroraGlow.reach)
+        if glow.frame != glowFrame { glow.setFrame(glowFrame, display: false) }
+        if glow.parent == nil { window.addChildWindow(glow, ordered: .above) }
+        glow.orderFront(nil)
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
         let appearing = !isShown
         isShown = true
         closing += 1
         panel.orderFront(nil)
         if appearing { Motion.popIn(panel) } else { panel.alphaValue = 1 }
+        glow.alphaValue = 1
     }
 
     /// The window was resized while it's open: it stays under the field, at the field's width.
@@ -95,6 +111,8 @@ final class FavouritesDropdown {
             guard let self, self.closing == this else { return }
             self.panel.parent?.removeChildWindow(self.panel)
             self.panel.orderOut(nil)
+            self.glow.parent?.removeChildWindow(self.glow)
+            self.glow.orderOut(nil)
         }
     }
 }
@@ -106,6 +124,7 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 
 struct FavouritesDropdownView: View {
     @ObservedObject var model: StartPageModel
+    static let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
     static let tile: CGFloat = 92, gap: CGFloat = 14, padding: CGFloat = 34, across = 8, rows = 3
 
     static func width(for count: Int) -> CGFloat {
@@ -114,7 +133,7 @@ struct FavouritesDropdownView: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let shape = Self.shape
         VStack(alignment: .leading, spacing: 26) {
             if !model.favourites.isEmpty { section("Favourites", Array(model.favourites.prefix(Self.across * Self.rows))) }
             if !model.frequent.isEmpty { section("Frequently Visited", Array(model.frequent.prefix(Self.across))) }
@@ -122,6 +141,7 @@ struct FavouritesDropdownView: View {
         .padding(Self.padding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(DropdownGlass(shape: shape))
+        .overlay(AuroraGlow.rim(shape))
     }
 
     private func section(_ title: String, _ sites: [StartPageModel.Site]) -> some View {
@@ -147,5 +167,37 @@ private struct DropdownGlass: ViewModifier {
                 .background(.regularMaterial, in: shape)
                 .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
         }
+    }
+}
+
+/// The website's download box's edge (ufoliobrowser.com): a fine lit rim in reds, violets and blues on the sheet, and a
+/// soft glow of the same colours round it, reaching less far than the website's and still (Ufolio doesn't animate).
+/// The glow is only outside the sheet, so the glass isn't tinted; it's drawn `reach` beyond the sheet on every side.
+struct AuroraGlow: View {
+    let shape: RoundedRectangle
+    static let reach: CGFloat = 36
+    private static let colours: [Color] = [0xff375f, 0xff2d92, 0xbf5af2, 0x5e5ce6, 0x0a84ff, 0x64d2ff, 0x5e5ce6, 0xbf5af2, 0xff375f]
+        .map { (v: Int) -> Color in
+            Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
+        }
+    private static var aurora: AngularGradient { AngularGradient(colors: colours, center: .center, angle: .degrees(-90)) }
+
+    /// The lit rim, laid on the sheet's own edge.
+    static func rim(_ shape: RoundedRectangle) -> some View {
+        shape.strokeBorder(aurora, lineWidth: 1).opacity(0.75).allowsHitTesting(false)
+    }
+
+    var body: some View {
+        shape.fill(Self.aurora)
+            .padding(-2)
+            .blur(radius: 15)
+            .saturation(1.3)
+            .opacity(0.42)
+            .mask {
+                Rectangle().padding(-Self.reach)
+                    .overlay(shape.blendMode(.destinationOut))
+                    .compositingGroup()
+            }
+            .padding(Self.reach)
     }
 }

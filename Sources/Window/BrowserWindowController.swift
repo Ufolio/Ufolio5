@@ -60,6 +60,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Compact Mode: the strip along the top that brings the chrome back, whether it's showing,
     /// and the check that puts it away once the pointer has gone.
     var compactEdge: NSView?
+    /// Follows the Mac's light and dark for Show website colour (paintWebsiteColor).
+    private var appearanceWatch: NSKeyValueObservation?
     var compactBackdrop: NSVisualEffectView?
     var compactRevealed = false
     var compactWatch: Timer?
@@ -320,6 +322,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         split.view.autoresizingMask = [.width, .height]
         frosted.view.addSubview(split.view)
         window.contentViewController = frosted
+        // Show website colour pins the pages to the app's own look while the toolbar's differs: that follows the Mac.
+        appearanceWatch = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.window?.appearance != nil else { return }
+                self.window?.appearance = nil
+                self.container.appearance = nil
+                self.paintWebsiteColor()
+            }
+        }
         window.setFrame(placed, display: false)   // setting the controller shrank it to the empty view's size
 
         setUpSplitView()
@@ -465,7 +476,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// A tab's page closes (or sleeps): nothing about it is kept.
     private func removeWebView(_ id: TabID) {
         if let webView = container.webView(for: id) {
-            PageError.forget(webView); DialogGuard.forget(webView); DownloadGate.forget(webView); WebsiteColorPainter.forget(webView)
+            PageError.forget(webView); DialogGuard.forget(webView); DownloadGate.forget(webView); WebsiteColor.forget(webView)
             PageTranslator.forget(webView)
             forgetAddresses(webView)
         }
@@ -644,7 +655,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         webView.uiDelegate = self
         if blockCounts[id] == nil { blockCounts[id] = PageBlockCount() }
         AutofillCenter.shared.register(webView, in: self)   // Passwords & AutoFill (pages loaded ahead too)
-        WebsiteColorPainter.paint(webView)   // a page loaded ahead arrives with its colour already known
         observations[id] = [
             webView.observe(\.title) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv, titleChanged: true) } },
             webView.observe(\.url) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
@@ -652,7 +662,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
             webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
             webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.updateReloadButton() } } },
-            webView.observe(\.themeColor) { wv, _ in MainActor.assumeIsolated { WebsiteColorPainter.paint(wv) } },
+            webView.observe(\.themeColor) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.paintWebsiteColor() } } },
             webView.observe(\.cameraCaptureState, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
             webView.observe(\.microphoneCaptureState, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
         ]
@@ -853,6 +863,24 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if window?.title != title { window?.title = title }
         updateReloadButton()
         updateStartPage()
+        paintWebsiteColor()
+    }
+
+    /// Show website colour: the frost takes on the colour of the site in front (WebsiteColor), and the toolbar's
+    /// icons and text turn light or dark to stay readable on it, while the page keeps the look it had. Never in a
+    /// private window, which keeps its purple.
+    func paintWebsiteColor() {
+        guard !isPrivate, let window, let frost = window.contentViewController?.view as? WindowFrost else { return }
+        let color = selectedWebView.flatMap(WebsiteColor.color)
+        frost.siteColor = color
+        let appDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let wantDark = color.map { WebsiteColor.isDark($0, over: appDark) } ?? appDark
+        let chrome: NSAppearance? = wantDark == appDark ? nil : NSAppearance(named: wantDark ? .darkAqua : .aqua)
+        if window.appearance?.name != chrome?.name {
+            window.appearance = chrome
+            // The pages keep the app's own look (a site's dark mode follows Ufolio's, not the toolbar's colour).
+            container.appearance = chrome == nil ? nil : NSApp.effectiveAppearance
+        }
     }
 
     /// Reload, at the end of the address field (Stop while a page loads), as Safari's.
@@ -1282,7 +1310,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             lastCleaned[ObjectIdentifier(old)] = nil; upgrading[ObjectIdentifier(old)] = nil
             historyMoves.remove(ObjectIdentifier(old)); crashedAt[ObjectIdentifier(old)] = nil
             forgetAddresses(old)
-            PageError.forget(old); DialogGuard.forget(old); DownloadGate.forget(old); WebsiteColorPainter.forget(old)
+            PageError.forget(old); DialogGuard.forget(old); DownloadGate.forget(old); WebsiteColor.forget(old)
         }
         // Nothing of the old page's carries over: its camera question, Force Field lowered for its visit, its count.
         denyPendingPermissions(tab: id)
@@ -1313,8 +1341,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         for webView in container.webViews.values {
             WebViewFactory.apply(webView.configuration.preferences)
             if webView.isInspectable != inspectable { webView.isInspectable = inspectable }
-            WebsiteColorPainter.paint(webView)
         }
+        if let webView = selectedWebView { WebsiteColor.sample(webView) { [weak self] in self?.paintWebsiteColor() } }
+        paintWebsiteColor()
     }
 
     /// You switched away from a tab: its video floats (Picture in Picture), or its sound and
@@ -1950,6 +1979,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
+        // Show website colour, for a site that names no theme colour: the colour along the top of the page.
+        WebsiteColor.sample(webView) { [weak self, weak webView] in
+            if let self, let webView, self.selectedWebView === webView { self.paintWebsiteColor() }
+        }
         // A page titled as the one before never changes the title, so History hears it here.
         if !isPrivate, let url = webView.url, let title = webView.title { space.history.updateTitle(url, title: title) }
         if let id = tabID(of: webView), id == tabs.selectedID, (blockCounts[id]?.count ?? 0) > 0 { celebrateBlocking() }

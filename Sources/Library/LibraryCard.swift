@@ -80,7 +80,7 @@ final class LibraryCard: NSView {
         isHidden = false
         setAccessibilityHidden(false)
         watchClicksAndKeys()
-        if Motion.reduced {
+        if Motion.guideStill {   // slides, like the setup guide (the owner's call), unless Reduce Motion is on
             card.frame = shownFrame
             card.alphaValue = 0
             Motion.animate(Motion.quick) { [card] in card.animator().alphaValue = 1 }
@@ -112,7 +112,7 @@ final class LibraryCard: NSView {
             self.card.alphaValue = 1
             self.model.search = ""
         }
-        if Motion.reduced {
+        if Motion.guideStill {
             done()
         } else {
             sliding = true

@@ -643,9 +643,25 @@ final class WindowFrost: NSVisualEffectView {
 
     private let veil = NSView()
 
+    /// The site in front's colour (Show website colour), laid see-through over the frost, so the frost still shows.
+    var siteColor: NSColor? {
+        didSet {
+            guard siteColor != oldValue else { return }
+            if siteVeil.superview == nil {
+                siteVeil.wantsLayer = true
+                addSubview(siteVeil, positioned: .above, relativeTo: veil.superview == nil ? nil : veil)
+                siteVeil.frame = bounds
+            }
+            siteVeil.layer?.backgroundColor = siteColor?.withAlphaComponent(WebsiteColor.strength).cgColor
+            siteVeil.isHidden = siteColor == nil
+        }
+    }
+    private let siteVeil = NSView()
+
     override func layout() {
         super.layout()
         veil.frame = bounds
+        siteVeil.frame = bounds
     }
 
     override convenience init(frame: NSRect) { self.init(tint: nil) }

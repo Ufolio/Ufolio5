@@ -118,7 +118,7 @@ struct AppearancePane: View {
     @AppStorage(Prefs.tabLayout) private var layout = TabLayout.top.rawValue
     @AppStorage(Prefs.compactMode) private var compact = false
     @AppStorage(Prefs.showFullAddress) private var fullAddress = false
-    @AppStorage(Prefs.showWebsiteColor) private var websiteColor = false
+    @AppStorage(Prefs.showWebsiteColor) private var websiteColor = true
     @AppStorage(Prefs.useMacAccent) private var useMacAccent = false
     @AppStorage(Prefs.autoPictureInPicture) private var pip = true
     @AppStorage(Prefs.autoPictureInPictureAway) private var pipAway = true
@@ -143,11 +143,9 @@ struct AppearancePane: View {
             }
             Section("Toolbar and tabs") {
                 SettingToggle(title: "Show full website address", isOn: $fullAddress)
-                // Only tabs along the top have a toolbar for it to fill.
-                SettingToggle(title: "Show website colour in toolbar",
-                              detail: "With tabs along the top, a site’s own colour fills the toolbar behind its glass.",
+                SettingToggle(title: "Show website colour",
+                              detail: "The window’s frosted glass takes on the colour of the site you’re on.",
                               isOn: $websiteColor)
-                    .disabled(layout == TabLayout.side.rawValue)
                 SettingToggle(title: "Use your Mac’s accent colour",
                               detail: "Off: buttons, switches and selections are Ufolio’s alien green.",
                               isOn: $useMacAccent)

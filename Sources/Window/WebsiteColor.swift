@@ -1,0 +1,97 @@
+import WebKit
+
+/// Settings › Appearance › Show website colour (on unless you turn it off), as Safari 26 does it: the window's frost
+/// takes on the colour of the site you're on. The frost stays frost (it still blurs what's behind the window); a
+/// see-through layer of the site's colour lies over it (WindowFrost.siteColor), and the toolbar's icons and text turn
+/// light or dark to stay readable on it. Pages keep their own light or dark look.
+///
+/// The colour is the site's own theme colour where it names one; else the colour along the top of the page, where the
+/// top is one plain colour (a header bar, or the page's background). A top that's a picture or several colours gives
+/// none, and the frost stays as it is.
+@MainActor
+enum WebsiteColor {
+    /// The colour for the window while this page is in front, or nil for the plain frost.
+    static func color(of webView: WKWebView) -> NSColor? {
+        guard Prefs.bool(Prefs.showWebsiteColor), !PageError.isShowing(webView) else { return nil }
+        if let theme = webView.themeColor.flatMap(solid) { return theme }
+        // Kept per site, not per address: the next page on the same site keeps the colour while it loads.
+        guard let found = sampled[ObjectIdentifier(webView)], found.host == webView.url?.host else { return nil }
+        return found.color
+    }
+
+    /// Reads the colour along the top of a page that has just loaded (only needed without a theme colour), then calls
+    /// `done` if it changed.
+    static func sample(_ webView: WKWebView, done: @escaping () -> Void) {
+        let id = ObjectIdentifier(webView)
+        guard Prefs.bool(Prefs.showWebsiteColor), webView.themeColor.flatMap(solid) == nil,
+              let url = webView.url, ["http", "https"].contains(url.scheme ?? ""), !PageError.isShowing(webView) else {
+            if sampled.removeValue(forKey: id) != nil { done() }
+            return
+        }
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+            MainActor.assumeIsolated {
+                let color = (try? result.get() as? String).flatMap(parse)
+                let before = sampled[id]
+                sampled[id] = color.map { (url.host, $0) }
+                if before?.color != color || before?.host != url.host { done() }
+            }
+        }
+    }
+
+    /// A tab's web view has gone: its colour goes too.
+    static func forget(_ webView: WKWebView) { sampled.removeValue(forKey: ObjectIdentifier(webView)) }
+
+    /// The colour last read along the top of each page, and the site it was read on.
+    private static var sampled: [ObjectIdentifier: (host: String?, color: NSColor)] = [:]
+
+    /// Three points along the top edge (left, middle, right): each one's colour is the first solid background up from
+    /// the element there, or the page's own. All three the same: that's the colour. A picture there gives none.
+    private static let script = """
+    (() => {
+      const solid = c => { const m = c && c.match(/[\\d.]+/g); return m && (m.length < 4 || +m[3] >= 0.9) ? c : null; };
+      const page = () => solid(getComputedStyle(document.documentElement).backgroundColor)
+        || (document.body && solid(getComputedStyle(document.body).backgroundColor)) || 'rgb(255, 255, 255)';
+      const at = x => {
+        let el = document.elementFromPoint(x, 1);
+        if (el && /^(IMG|VIDEO|CANVAS|IFRAME|svg|PICTURE)$/.test(el.tagName)) return null;
+        for (; el; el = el.parentElement) {
+          const s = getComputedStyle(el);
+          if (s.backgroundImage && s.backgroundImage !== 'none') return null;
+          const c = solid(s.backgroundColor);
+          if (c) return c;
+        }
+        return page();
+      };
+      const w = innerWidth, seen = [w * 0.05, w * 0.5, w * 0.95].map(at);
+      return seen[0] && seen.every(c => c === seen[0]) ? seen[0] : null;
+    })()
+    """
+
+    /// "rgb(12, 34, 56)" or "rgba(12, 34, 56, 1)".
+    private static func parse(_ css: String) -> NSColor? {
+        let parts = css.split { !"0123456789.".contains($0) }.compactMap { Double($0) }
+        guard parts.count >= 3 else { return nil }
+        return NSColor(srgbRed: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255, alpha: 1)
+    }
+
+    /// A theme colour that's mostly see-through says nothing about the site.
+    private static func solid(_ color: NSColor) -> NSColor? {
+        guard let c = color.usingColorSpace(.sRGB), c.alphaComponent >= 0.5 else { return nil }
+        return c.withAlphaComponent(1)
+    }
+
+    /// How much of the site's colour lies over the frost: enough to read as the site's, little enough that the frost
+    /// still shows through it.
+    static let strength: CGFloat = 0.55
+
+    /// Whether the frost with this colour over it is dark (so the toolbar's icons and text go light). `frostIsDark`:
+    /// the frost as it is now.
+    static func isDark(_ color: NSColor, over frostIsDark: Bool) -> Bool {
+        guard let c = color.usingColorSpace(.sRGB) else { return frostIsDark }
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let site = 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
+        let frost: CGFloat = frostIsDark ? 0.02 : 0.80   // the sidebar material's own, roughly
+        let seen = frost * (1 - strength) + site * strength
+        return seen < 0.18   // about mid-grey to the eye
+    }
+}
