@@ -512,6 +512,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let title = other.webView(for: state.id)?.title ?? state.title
                 // A sleeping tab stays asleep: merging used to load every one of them at once.
                 let id = front.openTab(url, select: false, after: after, asleep: other.webView(for: state.id) == nil)
+                front.takeHistory(other.history(of: state.id), for: id)   // Back and Forward come too (they were lost)
                 front.tabs.update(id) { $0.orbit = state.orbit; if !title.isEmpty { $0.title = title } }
                 after = id
             }

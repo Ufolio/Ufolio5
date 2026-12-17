@@ -65,6 +65,7 @@ extension BrowserWindowController {
         wentOutOfSight(hidden)
         showPages()
         reloadTabBar()
+        refreshChrome()   // the other side's start page is put away (it kept reloading with every visit)
     }
 
     /// A tab leaving this window's view (put back to its pinned page, or moved to another Orbit):

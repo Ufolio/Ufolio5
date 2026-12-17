@@ -16,7 +16,8 @@ enum HeadStartPlan {
         var seen = Set<String>()
         var list: [URL] = []
         func add(_ url: URL) {
-            guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+            // Never a sign-out or "remove" page: fetched ahead at every launch, it signed you out.
+            guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), !PageRules.hasSideEffects(url),
                   seen.insert(Domains.site(host)).inserted else { return }
             list.append(url)
         }

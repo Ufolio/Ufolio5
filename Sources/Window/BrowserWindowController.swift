@@ -51,6 +51,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
     /// A sleeping tab's Back and Forward history (WKWebView.interactionState), so it wakes with it.
     private var sleptHistory: [TabID: Any] = [:]
+
+    /// A tab's Back and Forward history: its page's, or the one kept while it sleeps.
+    func history(of id: TabID) -> Any? { webView(for: id)?.interactionState ?? sleptHistory[id] }
+    /// Gives a tab moved here (Merge All Windows) the history it had: at once if its page is open, else when it wakes.
+    func takeHistory(_ history: Any?, for id: TabID) {
+        guard let history else { return }
+        if let webView = webView(for: id) { webView.interactionState = history } else { sleptHistory[id] = history }
+    }
     /// Web views whose page is on its way from Back or Forward: if it fails, the history stays as
     /// it was (an error page there would be a new entry, losing everything ahead).
     private var historyMoves: Set<ObjectIdentifier> = []
@@ -294,7 +302,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Its size and place from last time, set while the window is still empty: done once the
         // tabs and toolbar were in, it laid the whole window out a second time.
         window.center()
-        window.setFrameAutosaveName(isPrivate ? "PrivateWindow" : "BrowserWindow")
+        // Another window already has the name (only one can): this one would open exactly on top of it, so it steps
+        // down and across from the window in front, as new windows do on the Mac.
+        if !window.setFrameAutosaveName(isPrivate ? "PrivateWindow" : "BrowserWindow"),
+           let front = NSApp.mainWindow ?? NSApp.orderedWindows.first(where: { $0 is BrowserWindow }) {
+            window.setFrame(NSRect(origin: window.frame.origin, size: front.frame.size), display: false)
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
+        }
         let placed = window.frame   // last time's size and place (or the centred default)
         super.init(window: window)
         window.delegate = self
@@ -402,8 +416,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.settingsCatchUpQueued = false
+                    self.applyPagePreferences()   // (has its own check of what changed)
+                    // The window's layout only when a setting it's built from changed: every write in the app (a window's
+                    // saved frame as you drag or resize it, Force Field's counters, Split View's ratio) laid out the
+                    // toolbar, tab bar, Favourites bar and profile button again in every window.
+                    let layout = Self.layoutSignature()
+                    guard layout != self.layoutSettings else { return }
+                    self.layoutSettings = layout
                     self.applyLayout(TabLayout.current()); self.applyCompactMode(); self.updateTabBarVisibility()
-                    self.applyPagePreferences(); self.placeFavourites(); self.updateProfileItem(); self.updateOrbitItem()
+                    self.placeFavourites(); self.updateProfileItem(); self.updateOrbitItem()
                 }
             }
         }
@@ -486,6 +507,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // longer knew it was there).
         if let reader = readers.removeValue(forKey: id), container.overlay(forTab: id) === reader { container.setOverlay(nil, forTab: id) }
         pendingWarnings[id] = nil
+        headStartAnnounced[id] = nil
         container.remove(id)
     }
     var selectedWebView: WKWebView? { tabs.selectedID.flatMap(webView(for:)) }
@@ -553,7 +575,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         refreshChrome()
-        if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
+        // An empty tab: typing goes to the address field (as ⌘T's), not the blank page hidden under the start page.
+        if selectedTabIsEmpty { focusAddressField() } else if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
         showPermissionBar(for: id)   // a request waiting on this tab comes back with it
         updateCaptureCapsule()
     }
@@ -682,7 +705,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let before = tabs.tabs.first { $0.id == id }
         tabs.update(id) {
             if let url = self.shownURL(webView) { $0.url = url }
-            $0.title = webView.title ?? ""
+            $0.title = PageError.isShowing(webView) ? "" : (webView.title ?? "")   // asleep, it kept the error as its name
         }
         let after = tabs.tabs.first { $0.id == id }
         guard after?.title != before?.title || after?.url != before?.url else { return }   // KVO fires with nothing new
@@ -861,7 +884,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         backForward?.subitems.first?.isEnabled = webView?.canGoBack ?? false
         backForward?.subitems.last?.isEnabled = webView?.canGoForward ?? false
         // Set only when it changes: each set has AppKit redo the title bar and tell everyone.
-        let title = webView?.title ?? "Ufolio Browser"
+        // An empty tab's page has "" for a title, not nil: the window was untitled (blank in the Window menu, Mission
+        // Control and VoiceOver), and a private window lost "Private Browsing".
+        let title = webView?.title.flatMap { $0.isEmpty ? nil : $0 } ?? (isPrivate ? "Private Browsing" : "Ufolio Browser")
         if window?.title != title { window?.title = title }
         updateReloadButton()
         updateStartPage()
@@ -924,7 +949,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         } else if let webView, PageError.isShowing(webView) {
             (symbol, help) = ("exclamationmark.triangle", "This page couldn’t be opened")   // nothing secure about it
         } else if shown?.scheme != "https" {
-            (symbol, help) = ("globe", nil)
+            // VoiceOver heard nothing on a plain-HTTP page; sighted users see the globe.
+            (symbol, help) = ("globe", shown?.scheme == "http" ? "This page isn’t secure" : nil)
         } else if loadingShown || (shown == webView?.url && webView?.hasOnlySecureContent == true) {
             (symbol, help) = ("lock.fill", "Secure connection")
         } else {
@@ -1169,22 +1195,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         reviewPanel = panel
     }
 
-    /// The last Head Start notice, in any window.
-    private static var lastHeadStartNotice = Date.distantPast
+    /// The site each tab was last told about: moving between pages of one site says nothing more, coming back to it
+    /// from another site says it again.
+    private var headStartAnnounced: [TabID: String] = [:]
 
-    /// A page Head Start loaded ahead (the start page's pick, a Favourite or suggestion you rested
-    /// on) was just opened: said so, as Ufolio2 did, each time one is used, at most every ten
-    /// minutes, never for a site you've muted.
+    /// A page Head Start loaded ahead (the start page's pick, a Favourite or suggestion you rested on) was just opened.
     private func announceHeadStart(_ url: URL) {
+        guard let id = tabs.selectedID else { return }
+        noteHeadStartVisit(url, tab: id, ahead: true)
+    }
+
+    /// You arrived at a site, by any route (typed, a link, a Favourite, the start page, Back): if it's one Head Start
+    /// has learned you visit often (and keeps loaded ahead), or the page came from Head Start, its notice says so.
+    /// Every visit, unless you've muted that site or turned the notices off. It was said only for a page opened from
+    /// Head Start's own preload, fully loaded, at most every ten minutes: so almost never.
+    private func noteHeadStartVisit(_ url: URL, tab id: TabID, ahead: Bool) {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         let host = TileIcons.host(url)
         let pick = startPagePick.flatMap { PageRules.same(url, $0.url) || TileIcons.host($0.url) == host ? $0 : nil }
-        startPagePick = nil
-        guard Prefs.bool(Prefs.headStartNotices), !HeadStartNotices.isMuted(host),
-              Date().timeIntervalSince(Self.lastHeadStartNotice) > 600 else { return }
-        Self.lastHeadStartNotice = Date()
+        if ahead { startPagePick = nil }
+        guard headStartAnnounced[id] != host else { return }
+        // Only the tab you're looking at: a restored session or a tab loading behind says nothing.
+        guard id == tabs.selectedID, !isPrivate, HeadStart.enabled, Prefs.bool(Prefs.headStartNotices) else { return }
+        let often = pick?.frequent ?? HeadStartPicks.learned(url, space: space)
+        guard ahead || often else { return }
+        headStartAnnounced[id] = host
+        guard !HeadStartNotices.isMuted(host) else { return }
         let favourite = space.bookmarks.favourites.first { TileIcons.host($0.url) == host }?.title
         let name = [pick?.title, favourite].compactMap { $0 }.first { !$0.isEmpty } ?? host
-        showHeadStart(url, name: name, often: pick?.frequent ?? HeadStartPicks.visitedOften(url, space: space))
+        showHeadStart(url, name: name, often: often)
     }
 
     private func showHeadStart(_ url: URL, name: String, often: Bool) {
@@ -1350,6 +1389,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Settings that apply to open pages too (Privacy & Security, Advanced).
     /// Settings that apply to open pages, applied only when one of them changed (any setting
     /// written anywhere calls this, and going through hundreds of tabs each time would stutter).
+    /// The settings the window's own layout is built from (see the settings catch-up in init).
+    private static func layoutSignature() -> String {
+        let d = UserDefaults.standard
+        return [Prefs.tabLayout, Prefs.compactMode, Prefs.alwaysShowTabBar, Prefs.showBookmarkBar, Prefs.profilesEnabled]
+            .map { "\(d.object(forKey: $0) ?? "-")" }.joined(separator: "|")
+            + "|\(d.double(forKey: Prefs.sideTabsWidth))|\(d.data(forKey: Profiles.key)?.hashValue ?? 0)|\(d.string(forKey: Profiles.key)?.hashValue ?? 0)"
+    }
+    private var layoutSettings: String?
+
     func applyPagePreferences() {
         let signature = [Prefs.fraudWarning, Prefs.tabHighlightsLinks, Prefs.blockPopups, Prefs.developerFeatures, Prefs.showWebsiteColor]
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + "\(Prefs.double(Prefs.minimumFontSize))" + PerformanceMode.current.rawValue
@@ -1988,6 +2036,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         let failed = PageError.committed(webView)   // "can't open this page": not a visit
         DownloadGate.arrived(webView)
         if !isPrivate, !failed, let url = webView.url { space.history.record(url, title: "") }
+        if !failed, let url = webView.url, let id = tabID(of: webView) {
+            if ["http", "https"].contains(url.scheme?.lowercased() ?? "") { noteHeadStartVisit(url, tab: id, ahead: false) }
+            // Left for another site (or a page of Ufolio's own): coming back is a new visit.
+            if let told = headStartAnnounced[id], TileIcons.host(url) != told { headStartAnnounced[id] = nil }
+        }
         ForgetOnClose.noteChange()   // the page may have left a site that's to be forgotten
         ElementHider.apply(in: webView, from: hiddenElements)   // things you've hidden on this site
         // A private window's sites are never counted: the report is saved on disk. Nor another profile's: the report is

@@ -9,6 +9,9 @@ func registerAddressInputTests() {
     func r(_ s: String) -> String? { AddressInput.resolve(s, search: search)?.absoluteString }
     let cases: [(String, String?)] = [
         ("example.com", "https://example.com"),
+        ("nas:5000", "http://nas:5000"),
+        ("devbox:8080/admin", "http://devbox:8080/admin"),
+        ("nas:abc", "https://s.test/?q=nas:abc"),
         ("example.com.", "https://example.com."),
         ("https://example.com/my file.pdf", "https://example.com/my%20file.pdf"),
         ("what is https", "https://s.test/?q=what%20is%20https"),

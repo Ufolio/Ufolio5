@@ -481,7 +481,7 @@ struct SiteSwitches: View {
             Text("On \(site)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 4)
             VStack(spacing: 0) {
                 row("shield.lefthalf.filled", .red, "Strict blocking", "Also social widgets and tracking pings",
-                    binding(\.blocking, on: .strict, off: .standard) { $0 == .strict })
+                    binding(\.blocking, on: .strict, off: defaults.blocking == .strict ? .standard : defaults.blocking) { $0 == .strict })
                 Divider().padding(.leading, 48)
                 row("curlybraces", .orange, "Block other companies’ scripts", nil, scriptsFromOthers)
                     .disabled(now.scripts == .blockAll)
@@ -492,7 +492,7 @@ struct SiteSwitches: View {
                     binding(\.fingerprinting, on: defaults.fingerprinting == .off ? .standard : defaults.fingerprinting, off: .off) { $0 != .off })
                 Divider().padding(.leading, 48)
                 row("hand.raised.fill", .teal, "Block other companies’ cookies", nil,
-                    binding(\.cookies, on: .blockThirdParty, off: .allowAll) { $0 != .allowAll })
+                    binding(\.cookies, on: defaults.cookies == .allowAll ? .blockThirdParty : defaults.cookies, off: .allowAll) { $0 != .allowAll })
                 Divider().padding(.leading, 48)
                 row("clock.arrow.circlepath", .blue, "Forget when closed", "Signs you out once its last tab closes", forget)
                 Divider().padding(.leading, 48)

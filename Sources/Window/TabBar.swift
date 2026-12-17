@@ -588,8 +588,11 @@ final class TabButton: NSView {
             self.capture = capture
             updateMark()
         }
-        favicon = image
-        updateIcon()
+        // Only a new icon redraws it: every tab switch configures every tab, and each one re-set its image.
+        if favicon !== image {
+            favicon = image
+            updateIcon()
+        }
         guard title.stringValue != text else { return }
         title.stringValue = text
         toolTip = isAsleep ? "\(text)\nAsleep to save memory" : text

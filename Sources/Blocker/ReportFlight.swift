@@ -145,9 +145,10 @@ struct SaucerFlightAnimator<Content: View>: View {
             }
             KeyframeTrack(\.receipt) {
                 if reduced {
-                    LinearKeyframe(1, duration: 0.25, timingCurve: .easeOut)
-                    LinearKeyframe(1, duration: 1.0)
-                    LinearKeyframe(0, duration: 0.35, timingCurve: .easeIn)
+                    // Still, as the rest of Ufolio: there, then gone (it faded in and out).
+                    LinearKeyframe(1, duration: 0.01)
+                    LinearKeyframe(1, duration: 1.5)
+                    LinearKeyframe(0, duration: 0.01)
                 } else {
                     LinearKeyframe(0, duration: 0.01)
                 }

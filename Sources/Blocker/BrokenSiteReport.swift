@@ -11,7 +11,8 @@ enum BrokenSiteReport {
         guard let parts = URLComponents(url: page, resolvingAgainstBaseURL: false),
               let scheme = parts.scheme?.lowercased(), let host = parts.host?.lowercased(), !host.isEmpty else { return nil }
         let port = parts.port.map { ":\($0)" } ?? ""
-        return "\(scheme)://\(host)\(port)"
+        let shown = host.contains(":") ? "[\(host)]" : host   // an IPv6 address, readable back
+        return "\(scheme)://\(shown)\(port)"
     }
 
     /// The new-issue address, its title, body and label written out. Each value is encoded
@@ -21,7 +22,7 @@ enum BrokenSiteReport {
         guard let origin = origin(of: page), let host = page.host?.lowercased() else { return nil }
         let fields = [
             ("title", "Broken site: \(Domains.site(host))"),
-            ("body", "Site: \(origin)\n\nUfolio \(version)\n\n(Describe what's broken, if you like.)"),
+            ("body", "Site: \(origin)\n\nUfolio \(version)\n\n(Describe what’s broken, if you like.)"),
             ("labels", "broken-site"),
         ]
         var allowed = CharacterSet.urlQueryAllowed

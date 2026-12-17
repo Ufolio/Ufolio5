@@ -18,6 +18,10 @@ enum AddressInput {
         if name.hasSuffix(".") { name.removeLast() }   // "example.com." is example.com, as typed in Safari
         if isLocal(name) || isIPv4(name) { return URL(string: "http://" + s) ?? search(s) }   // "localhost:abc": Enter did nothing   // a bare IP address rarely has https
         if looksLikeDomain(name) { return URL(string: "https://" + s) ?? search(s) }
+        // A device on your network by its name and port ("nas:5000", "devbox:8080"): opened, not searched for.
+        let parts = host.split(separator: ":", omittingEmptySubsequences: false)
+        if parts.count == 2, let port = Int(parts[1]), (1...65535).contains(port), !name.isEmpty,
+           name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) { return URL(string: "http://" + s) ?? search(s) }
         return search(s)
     }
 

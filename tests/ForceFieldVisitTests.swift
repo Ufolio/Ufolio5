@@ -24,7 +24,7 @@ func registerForceFieldVisitTests() {
         expect(url.absoluteString.hasPrefix("https://github.com/Ufolio/Ufolio5/issues/new?"), "the new-issue page (\(url))")
         let items = Dictionary(uniqueKeysWithValues: (parts.queryItems ?? []).map { ($0.name, $0.value ?? "") })
         expect(items["title"] == "Broken site: example.co.uk", "title (\(items["title"] ?? "-"))")
-        expect(items["body"] == "Site: https://shop.example.co.uk\n\nUfolio 5.0.0-beta.5\n\n(Describe what's broken, if you like.)",
+        expect(items["body"] == "Site: https://shop.example.co.uk\n\nUfolio 5.0.0-beta.5\n\n(Describe what’s broken, if you like.)",
                "body (\(items["body"] ?? "-"))")
         expect(items["labels"] == "broken-site", "label")
         for leak in ["basket", "checkout", "token", "secret", "Ann", "pay"] {

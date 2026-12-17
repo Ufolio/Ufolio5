@@ -12,6 +12,8 @@ enum CleanLinks {
         "hsctatracking", "mkt_tok", "vero_id", "vero_conv", "oly_anon_id", "oly_enc_id", "rb_clickid",
         "s_cid", "sc_cid", "wickedid", "_openstat", "epik", "ref_src", "ref_url", "srsltid", "_kx",
         "gad_source", "gad_campaignid", "irclickid", "cmpid", "zanpid", "spm", "scm",
+        // Google's cross-site linker, Branch, Eloqua, Vero and Facebook's older share tags (they slipped through).
+        "_gl", "_ga", "_branch_match_id", "elqtrackid", "elqtrack", "vgo_ee", "fb_action_ids", "fb_action_types", "fb_source",
     ]
     /// Prefixes removed everywhere (utm_source, utm_medium, …; pk_campaign…).
     private static let prefixes = ["utm_", "pk_", "piwik_", "mtm_", "hsa_", "ga_"]
@@ -33,7 +35,9 @@ enum CleanLinks {
               let query = components.percentEncodedQuery, !query.isEmpty else { return nil }
         let host = url.host?.lowercased().strippingWWW ?? ""
         guard Live.isOn("cleanLinks", host: host) else { return nil }
-        let siteRules = perSite.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value ?? []
+        // Amazon's tags on every Amazon store (amazon.de, .co.jp, .com.au…), not only .com and .co.uk.
+        let siteRules = perSite.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value
+            ?? (Domains.site(host).hasPrefix("amazon.") ? perSite["amazon.com"] : nil) ?? []
         let pushed = LivePack.shared.trackingTags   // more tags from PushQuick
         // Work on the raw, still-encoded pieces, so everything kept stays exactly as it was.
         let pieces = query.split(separator: "&", omittingEmptySubsequences: false)

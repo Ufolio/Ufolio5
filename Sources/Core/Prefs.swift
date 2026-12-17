@@ -270,7 +270,7 @@ enum BlockingMode: String, CaseIterable, Identifiable {
         case .off: return "No ad or tracker blocking. Not recommended."
         }
     }
-    static var current: BlockingMode { BlockingMode(rawValue: Prefs.string(Prefs.blockingMode)) ?? .standard }
+    static var current: BlockingMode { BlockingMode(rawValue: Prefs.string(Prefs.blockingMode)) ?? .strict }   // Ufolio's default (an unknown value fell to Standard)
 }
 
 

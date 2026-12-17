@@ -428,6 +428,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         if panel.frame != frame { panel.setFrame(frame, display: false) }
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+        // The window's look, not the app's: a child panel doesn't inherit it (a light list under a private window, or
+        // under a toolbar a site's colour had turned dark).
+        if panel.appearance?.name != window.effectiveAppearance.name { panel.appearance = window.effectiveAppearance }
         let appearing = !isShown
         isShown = true
         closing += 1   // a fade-out still running mustn't put it away now

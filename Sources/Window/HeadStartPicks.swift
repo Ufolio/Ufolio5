@@ -29,6 +29,22 @@ enum HeadStartPicks {
     }
 
     /// You visit `url`'s site often, by History.
+    /// The sites Head Start has learned you visit often, worked out from History in one pass and kept a minute
+    /// (asked on every page that arrives, so it mustn't walk all of History each time).
+    @MainActor static func learned(_ url: URL, space: ProfileSpace) -> Bool {
+        let key = ObjectIdentifier(space)
+        if let cached = learnedSites[key], Date().timeIntervalSince(cached.at) < 60 { return cached.sites.contains(TileIcons.host(url)) }
+        let now = Date()
+        var scores: [String: Double] = [:]
+        for entry in space.history.entries.values where ["http", "https"].contains(entry.url.scheme ?? "") {
+            scores[TileIcons.host(entry.url), default: 0] += entry.score(at: now)
+        }
+        let sites = Set(scores.filter { $0.value >= HeadStartPlan.minimumScore }.keys)
+        learnedSites[key] = (now, sites)
+        return sites.contains(TileIcons.host(url))
+    }
+    @MainActor private static var learnedSites: [ObjectIdentifier: (at: Date, sites: Set<String>)] = [:]
+
     @MainActor static func visitedOften(_ url: URL, space: ProfileSpace) -> Bool {
         let host = TileIcons.host(url)
         let now = Date()

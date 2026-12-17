@@ -33,6 +33,7 @@ enum UserStyleSheet {
               let json = try? JSONSerialization.data(withJSONObject: [css]),
               let literal = String(data: json, encoding: .utf8) else { return nil }
         let source = "(()=>{const r=document.head||document.documentElement;if(!r)return;const s=document.createElement('style');s.textContent=\(literal)[0];r.appendChild(s)})()"
-        return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+        // At the start, so your style is there for the first paint (at the end it flashed in after the page was drawn).
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     }
 }
