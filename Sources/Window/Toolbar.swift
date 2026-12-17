@@ -454,7 +454,9 @@ extension BrowserWindowController {
     @objc func addBookmark(_ sender: Any?) {
         guard let webView = selectedWebView, let url = shownURL(webView), ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }
         // Already a bookmark: a beep, rather than nothing happening at all.
-        if !space.bookmarks.add(url: url, title: webView.title?.isEmpty == false ? webView.title! : (url.host ?? url.absoluteString)) {
+        // Never the title of Ufolio's own "can't open this page" page: the bookmark was named after the error.
+        let named = webView.title.flatMap { $0.isEmpty || PageError.isShowing(webView) ? nil : $0 }
+        if !space.bookmarks.add(url: url, title: named ?? (url.host ?? url.absoluteString)) {
             NSSound.beep()
         }
     }

@@ -575,7 +575,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             // A sleeping tab has no page, only its saved address and title.
             let state = tabs.tabs.first { $0.id == id }
             if remembering, let url = container.webView(for: id)?.url ?? state?.url {
-                closedTabs.add(url, title: container.webView(for: id)?.title ?? state?.title ?? "", orbit: state?.orbit.raw)
+                // Not the title of Ufolio's own "can't open this page" page: Recently Closed listed the tab by the error.
+                let page = container.webView(for: id)
+                let title = page.map { PageError.isShowing($0) ? "" : ($0.title ?? "") } ?? state?.title ?? ""
+                closedTabs.add(url, title: title, orbit: state?.orbit.raw)
             }
             ExtensionEvents.tabClosed(id, in: self)
             extensionTabs[id] = nil
@@ -1739,8 +1742,6 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         closeIfOnlyADownload(webView)
     }
 
-    /// A download link that opened a new tab leaves nothing to see in it: the tab goes once the
-    /// download has started, as in Safari.
     /// Opens a link meant for another app once you say so (the app's name and the site asking are shown).
     private func offerOtherApp(_ url: URL, from webView: WKWebView) {
         // Only from the page you're looking at, just after you clicked or typed: a script's a.click() or form.submit()
@@ -1760,6 +1761,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    /// A download link that opened a new tab leaves nothing to see in it: the tab goes once the
+    /// download has started, as in Safari.
     private func closeIfOnlyADownload(_ webView: WKWebView) {
         guard webView.backForwardList.currentItem == nil, let id = tabID(of: webView), openedByPage.contains(id),
               tabs.tabs.count > 1 else { return }
@@ -1779,7 +1782,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // A link for another app (mailto:, facetime:, zoommtg:…): WebKit can't open it, and it did nothing. Asked
         // first, as Safari does, and only for a link you clicked (a page can't launch apps by itself).
         if let url = action.request.url, let scheme = url.scheme?.lowercased(),
-           !["http", "https", "about", "blob", "data", "file", "javascript"].contains(scheme) {
+           // Nor an extension's own pages (its Options, or a tab it opens): they were stopped, and offered to "another app".
+           !["http", "https", "about", "blob", "data", "file", "javascript", "webkit-extension"].contains(scheme) {
             decisionHandler(.cancel, preferences)
             if action.navigationType == .linkActivated || action.navigationType == .formSubmitted { offerOtherApp(url, from: webView) }
             return
@@ -1884,6 +1888,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         alert.informativeText = detail
         alert.addButton(withTitle: Live.text("warning.goBack", "Go Back"))
         alert.addButton(withTitle: Live.text("warning.visit", "Visit Website"))
+        alert.escapeGoesAhead = true   // Esc is Go Back too: it visited the site
         alert.beginSheetModal(for: window) { [weak self, weak webView] answer in
             MainActor.assumeIsolated {
                 guard let self, let webView else { return }

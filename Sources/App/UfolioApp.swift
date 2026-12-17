@@ -224,8 +224,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     private var linkBurst: LinkBurst?
 
-    /// Picture in Picture when you leave Ufolio (another app, or the window minimised), and back
-    /// when you return.
     // MARK: Last session
 
     private var savedSession: SavedSession?

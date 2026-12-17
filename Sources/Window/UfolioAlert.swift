@@ -55,6 +55,10 @@ final class UfolioAlert {
         alertStyle = .warning
     }
 
+    /// The first button is the safe way out as well as the one Return presses (a warning's Go Back): Esc presses it
+    /// too, never the last button (on a look-alike site's warning, Esc went on to the site).
+    var escapeGoesAhead = false
+
     @discardableResult
     func addButton(withTitle title: String) -> NSButton {
         let button = NSButton(title: title, target: nil, action: nil)
@@ -107,7 +111,7 @@ final class UfolioAlert {
     private func present(over parent: NSWindow?) {
         Self.showing.append(self)
         if buttons.isEmpty { addButton(withTitle: "OK") }
-        if !buttons.contains(where: { $0.keyEquivalent == "\u{1b}" }), buttons.count > 1 {
+        if !escapeGoesAhead, !buttons.contains(where: { $0.keyEquivalent == "\u{1b}" }), buttons.count > 1 {
             buttons.last?.keyEquivalent = "\u{1b}"   // two or more: the last is the way out
         } else if buttons.count == 1 {
             buttons[0].keyEquivalent = "\r"
@@ -168,7 +172,7 @@ final class UfolioAlert {
                 let key: String
                 switch code {
                 case 36, 76: key = "\r"
-                case 53: key = "\u{1b}"
+                case 53: key = self.escapeGoesAhead ? "\r" : "\u{1b}"
                 default: return false
                 }
                 guard let index = self.buttons.firstIndex(where: { $0.keyEquivalent == key }) else { return false }

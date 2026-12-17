@@ -303,7 +303,8 @@ extension BrowserWindowController {
         let pages = visibleTabs.compactMap { tab -> (URL, String)? in
             guard let url = webView(for: tab.id)?.url ?? tab.url, ["http", "https"].contains(url.scheme ?? ""),
                   seen.insert(url).inserted else { return nil }
-            return (url, webView(for: tab.id)?.title ?? tab.title)
+            let page = webView(for: tab.id)
+            return (url, page.map { PageError.isShowing($0) ? "" : ($0.title ?? "") } ?? tab.title)   // never an error page's title
         }
         guard !pages.isEmpty else { NSSound.beep(); return }
         askName(title: "Add Bookmarks for \(pages.count == 1 ? "1 Tab" : "\(pages.count) Tabs")",
