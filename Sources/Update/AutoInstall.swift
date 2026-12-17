@@ -105,6 +105,13 @@ final class AutoInstall {
         }
         countdown = restart
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: restart)
+        // The notice counts down (it said "Restarting in 10 seconds" until it restarted).
+        for left in 1...9 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(10 - left)) { [weak self] in
+                guard let self, self.countdown === restart, NoticeBoard.shared.installingIn != nil else { return }
+                NoticeBoard.shared.installingIn = left
+            }
+        }
         // Still open well after that: the quit was cancelled, or the update had gone from the
         // temporary folder and is being fetched again. Let go, so it can install once it's ready
         // again (the state changing looks again; looking now would restart again and again).
