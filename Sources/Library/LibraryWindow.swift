@@ -8,10 +8,25 @@ import WebKit
 /// and History down the side, and search, editing and Clear History on the right.
 @MainActor
 enum LibraryWindow {
-    private static var controller: NSWindowController?
-    static let model = LibraryModel()
+    /// One window for each profile, each showing that profile's History and Bookmarks (it always showed
+    /// Personal's, even opened from a Work window).
+    private static var controllers: [UUID: NSWindowController] = [:]
+    private static var models: [UUID: LibraryModel] = [:]
 
-    static func show(_ place: LibraryModel.Place? = nil) {
+    /// The library of `space` (made the first time it's asked for).
+    static func model(for space: ProfileSpace) -> LibraryModel {
+        if let model = models[space.id] { return model }
+        let model = LibraryModel(space: space)
+        models[space.id] = model
+        return model
+    }
+
+    /// Opens the library of `space`, or of the front window's profile.
+    @discardableResult
+    static func show(_ place: LibraryModel.Place? = nil, space given: ProfileSpace? = nil) -> LibraryModel {
+        let space = given ?? AppDelegate.shared?.frontNormalWindow?.space ?? .personal
+        let model = model(for: space)
+        var controller = controllers[space.id]
         // Opened afresh, it starts with no search: ⌘Y showed "Search Results" for whatever was typed
         // the last time the window was open, with History seemingly gone.
         if let window = controller?.window, !window.isVisible, !window.isMiniaturized { model.search = "" }
@@ -24,29 +39,40 @@ enum LibraryWindow {
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.toolbarStyle = .unified
-            window.title = "History & Bookmarks"
+            window.title = space.isPersonal ? "History & Bookmarks" : "History & Bookmarks — \(space.profile.name)"
             window.isRestorable = false
             window.minSize = NSSize(width: 640, height: 420)
             window.setContentSize(NSSize(width: 860, height: 580))
             // Where you last left it; centred only the first time (centring after the saved frame
             // was put back moved it every time it opened).
-            if !window.setFrameUsingName("Library") { window.center() }
-            window.setFrameAutosaveName("Library")
-            controller = SettingsWindowController(window: window)   // ⌘W closes it
+            let frameName = space.isPersonal ? "Library" : "Library \(space.id.uuidString)"
+            if !window.setFrameUsingName(frameName) { window.center() }
+            window.setFrameAutosaveName(frameName)
+            let made = SettingsWindowController(window: window)   // ⌘W closes it
+            controllers[space.id] = made
+            controller = made
             // Closed, it stops re-sorting History as you browse (it's sorted afresh when it opens again).
-            model.isShowing = { controller?.window.map { $0.isVisible || $0.isMiniaturized } ?? false }
+            model.isShowing = { [weak made] in made?.window.map { $0.isVisible || $0.isMiniaturized } ?? false }
         }
         model.refresh()
         controller?.showWindow(nil)
         controller?.window?.makeKeyAndOrderFront(nil)
+        return model
+    }
+
+    /// The profile of the library window you're in (Personal from anywhere else).
+    private static var keyProfile: UUID {
+        controllers.first { $0.value.window?.isKeyWindow == true }?.key ?? Profiles.personalID
     }
 
     /// Opens a page in the front browser window (a new one if there's none).
     static func open(_ url: URL, newTab: Bool) {
         // None, or only private ones: a window opens with the page itself. A new window first, then the page,
         // left the homepage (when new windows open with it) in a tab of its own beside it.
-        guard let browser = AppDelegate.shared?.frontNormalWindow else {
-            AppDelegate.shared?.openWindow([url]).window?.makeKeyAndOrderFront(nil)
+        // In a window of the library's profile, so a Work bookmark opens with Work's cookies.
+        let profile = keyProfile
+        guard let browser = AppDelegate.shared?.frontNormalWindow(in: profile) else {
+            AppDelegate.shared?.openWindow([url], profile: profile).window?.makeKeyAndOrderFront(nil)
             return
         }
         // Into an empty New Tab rather than beside it (a window opened just for this was left with one).
@@ -157,7 +183,7 @@ final class LibraryModel: ObservableObject {
     /// all of History, and asked for the Privacy Report, for a window nobody could see.
     var isShowing: () -> Bool = { true }
 
-    /// The profile's stores this library shows (the History & Bookmarks window: Personal's).
+    /// The profile's stores this library shows.
     let bookmarkStore: BookmarkStore
     let historyStore: HistoryStore
     let closedStore: RecentlyClosed
@@ -1411,14 +1437,15 @@ private struct RecentlyClosedList: View {
     /// Opens them in the front window, and they leave the list (as ⇧⌘T's do).
     private func reopen(_ list: [RecentlyClosed.Tab]) {
         // No window open: one opens with them (a new window first left its homepage in a tab beside them).
-        if AppDelegate.shared?.frontNormalWindow == nil, !list.isEmpty {
-            AppDelegate.shared?.openWindow(list.map { Optional($0.url) }).window?.makeKeyAndOrderFront(nil)
+        let profile = model.space.id   // in a window of this library's profile
+        if AppDelegate.shared?.frontNormalWindow(in: profile) == nil, !list.isEmpty {
+            AppDelegate.shared?.openWindow(list.map { Optional($0.url) }, profile: profile).window?.makeKeyAndOrderFront(nil)
             list.forEach(closed.remove)
             return
         }
         for tab in list.reversed() {
             // Each back in the Orbit it was closed from, as ⇧⌘T does.
-            if let browser = AppDelegate.shared?.frontNormalWindow {
+            if let browser = AppDelegate.shared?.frontNormalWindow(in: profile) {
                 browser.reopen(tab)
                 browser.window?.makeKeyAndOrderFront(nil)
             }

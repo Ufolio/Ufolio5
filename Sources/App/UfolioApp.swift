@@ -24,6 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var frontNormalWindow: BrowserWindowController? {
         frontmost { !$0.isPrivate } ?? windows.last { !$0.isPrivate }
     }
+    /// The front non-private window of one profile.
+    func frontNormalWindow(in profile: UUID) -> BrowserWindowController? {
+        frontmost { !$0.isPrivate && $0.space.id == profile } ?? windows.last { !$0.isPrivate && $0.space.id == profile }
+    }
     /// Browser windows in screen order (front first), the first that fits.
     private func frontmost(where fits: (BrowserWindowController) -> Bool) -> BrowserWindowController? {
         for window in NSApp.orderedWindows {
@@ -502,8 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showAllHistory(_ sender: Any?) { LibraryWindow.show(.history) }
     /// History › Clear History…: the Library's History with its Clear sheet open.
     @objc func clearHistory(_ sender: Any?) {
-        LibraryWindow.show(.history)
-        LibraryWindow.model.clearingHistory = true
+        LibraryWindow.show(.history).clearingHistory = true
     }
     /// Window › Merge All Windows: every tab of the other windows (same kind: private with
     /// private, same profile) moves into the front one.
