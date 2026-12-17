@@ -20,8 +20,20 @@ final class FavouritesDropdown {
     /// out in the background, so with no Favourites the panel waits for it rather than not coming at all.
     private var wanted = false
     private var watch: AnyCancellable?
+    /// History or Favourites changed while it was away: read again next time it's shown (it scored all of history
+    /// on every click into the address field).
+    private var stale = true
+    private var changes: AnyCancellable?
+    /// The field it's lined up under, watched for moving (the sidebar shown or hidden) as well as the window resizing.
+    private var anchorWatch: NSObjectProtocol?
+    private weak var watchedAnchor: NSView?
     /// What it lines up under: the field's capsule (taller than the field itself, whose edge it overlapped).
     var anchor: () -> NSView? = { nil }
+    /// The pointer rests on a tile (nil: it left), for Head Start to load it ahead.
+    var onRest: (URL?) -> Void {
+        get { model.onRest }
+        set { model.onRest = newValue }
+    }
 
     init(field: AddressField, space: ProfileSpace, open: @escaping (URL, _ newTab: Bool) -> Void) {
         self.field = field
@@ -40,7 +52,9 @@ final class FavouritesDropdown {
         glow.hasShadow = false
         glow.ignoresMouseEvents = true
         glow.isReleasedWhenClosed = false
-        glow.contentView = NSHostingView(rootView: AuroraGlow(shape: FavouritesDropdownView.shape))
+        let glowHost = NSHostingView(rootView: AuroraGlow(shape: FavouritesDropdownView.shape))
+        glowHost.sizingOptions = []   // the panel's size is the glow's, not the other way round (it could show cut off)
+        glow.contentView = glowHost
         model.onOpen = { [weak self] url, newTab in
             self?.hide()
             open(url, newTab)
@@ -49,13 +63,18 @@ final class FavouritesDropdown {
             .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { if self?.wanted == true { self?.place() } } }
+        changes = space.history.$entries.map { _ in () }.merge(with: space.bookmarks.$items.map { _ in () })
+            .dropFirst()
+            .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown != true { self?.stale = true } } }
     }
 
     /// Under the field, about as wide as the window's middle (Safari's is), and as tall as the tiles need.
     func show() {
         guard let field, let window = field.window, window.isKeyWindow else { return }
         wanted = true
-        model.reload()
+        // While it's up, the model follows changes itself.
+        model.isShown = true
+        if stale || !model.space.history.isLoaded { stale = false; model.reload() }
         place()
     }
 
@@ -72,6 +91,7 @@ final class FavouritesDropdown {
         host.rootView = FavouritesDropdownView(model: model)
         // Measured at its width: the panel's own view has no size of its own to give (sizingOptions are off, so it
         // never resizes the panel by itself), and asking it opened the panel 0 points tall: there, but invisible.
+        // Measured afresh each time: a kept measurement came out short, and the sheet cut off its top and bottom.
         let fits = NSHostingController(rootView: FavouritesDropdownView(model: model))
             .sizeThatFits(in: NSSize(width: width, height: screen.height))
         let height = min(screen.height * 0.7, ceil(fits.height))
@@ -86,6 +106,7 @@ final class FavouritesDropdown {
         if glow.parent == nil { window.addChildWindow(glow, ordered: .above) }
         glow.orderFront(nil)
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+        watchMoves(of: shape)
         let appearing = !isShown
         isShown = true
         closing += 1
@@ -99,7 +120,18 @@ final class FavouritesDropdown {
 
     func hide() {
         wanted = false
+        model.isShown = false
         fadeAway()
+    }
+
+    private func watchMoves(of view: NSView) {
+        guard watchedAnchor !== view else { return }
+        if let anchorWatch { NotificationCenter.default.removeObserver(anchorWatch) }
+        watchedAnchor = view
+        view.postsFrameChangedNotifications = true
+        anchorWatch = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.follow() }
+        }
     }
 
     private func fadeAway() {

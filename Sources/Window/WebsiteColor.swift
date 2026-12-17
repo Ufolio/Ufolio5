@@ -19,6 +19,14 @@ enum WebsiteColor {
         return found.color
     }
 
+    /// For a tab coming to the front: reads its colour now if it hasn't been read for the site it's on (tabs loaded
+    /// behind aren't read as they load; only the one you look at). Calls `done` if it changed.
+    static func ensureSampled(_ webView: WKWebView, done: @escaping () -> Void) {
+        guard !webView.isLoading, webView.themeColor.flatMap(solid) == nil else { return }
+        if let found = sampled[ObjectIdentifier(webView)], found.host == webView.url?.host { return }
+        sample(webView, done: done)
+    }
+
     /// Reads the colour along the top of a page that has just loaded (only needed without a theme colour), then calls
     /// `done` if it changed.
     static func sample(_ webView: WKWebView, done: @escaping () -> Void) {
@@ -30,9 +38,13 @@ enum WebsiteColor {
         }
         webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
             MainActor.assumeIsolated {
-                let color = (try? result.get() as? String).flatMap(parse)
+                let answer = try? result.get() as? String
+                // Scrolled down (back to a page, or a tab woken): the top isn't in view, so what was read stays.
+                if answer == "keep" { return }
+                let color = answer.flatMap(parse)
                 let before = sampled[id]
-                sampled[id] = color.map { (url.host, $0) }
+                // "No colour" is kept too, so a site with none isn't read again each time its tab comes to the front.
+                sampled[id] = (url.host, color)
                 if before?.color != color || before?.host != url.host { done() }
             }
         }
@@ -42,15 +54,31 @@ enum WebsiteColor {
     static func forget(_ webView: WKWebView) { sampled.removeValue(forKey: ObjectIdentifier(webView)) }
 
     /// The colour last read along the top of each page, and the site it was read on.
-    private static var sampled: [ObjectIdentifier: (host: String?, color: NSColor)] = [:]
+    private static var sampled: [ObjectIdentifier: (host: String?, color: NSColor?)] = [:]
 
     /// Three points along the top edge (left, middle, right): each one's colour is the first solid background up from
     /// the element there, or the page's own. All three the same: that's the colour. A picture there gives none.
     private static let script = """
     (() => {
-      const solid = c => { const m = c && c.match(/[\\d.]+/g); return m && (m.length < 4 || +m[3] >= 0.9) ? c : null; };
-      const page = () => solid(getComputedStyle(document.documentElement).backgroundColor)
-        || (document.body && solid(getComputedStyle(document.body).backgroundColor)) || 'rgb(255, 255, 255)';
+      if (scrollY > 0) return 'keep';
+      // Any CSS colour (oklch(), lab(), display-p3 too) as the browser draws it in sRGB: "r,g,b", or null if it's
+      // see-through.
+      const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const solid = c => {
+        if (!c || c === 'transparent') return null;
+        ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = '#000'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1);
+        const d = ctx.getImageData(0, 0, 1, 1).data;
+        return d[3] >= 230 ? d[0] + ',' + d[1] + ',' + d[2] : null;
+      };
+      // No background of its own: the browser's, white, or dark for a page drawn in dark (then none is guessed).
+      const page = () => {
+        const own = solid(getComputedStyle(document.documentElement).backgroundColor)
+          || (document.body && solid(getComputedStyle(document.body).backgroundColor));
+        if (own) return own;
+        const scheme = getComputedStyle(document.documentElement).colorScheme || '';
+        const dark = scheme.includes('dark') && (!scheme.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
+        return dark ? null : '255,255,255';
+      };
       const at = x => {
         let el = document.elementFromPoint(x, 1);
         if (el && /^(IMG|VIDEO|CANVAS|IFRAME|svg|PICTURE)$/.test(el.tagName)) return null;
@@ -67,7 +95,7 @@ enum WebsiteColor {
     })()
     """
 
-    /// "rgb(12, 34, 56)" or "rgba(12, 34, 56, 1)".
+    /// "12,34,56", as the script gives it (sRGB, 0–255).
     private static func parse(_ css: String) -> NSColor? {
         let parts = css.split { !"0123456789.".contains($0) }.compactMap { Double($0) }
         guard parts.count >= 3 else { return nil }
