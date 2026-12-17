@@ -45,7 +45,7 @@ strip -x "$BUILD/Hush"
 if [ ! -f Resources/AppIcon.icns ]; then
   echo "  drawing app icon"
   swiftc -parse-as-library -sdk "$SDK" -target "$(uname -m)-apple-macos15.0" scripts/make-icon.swift \
-    Sources/Blocker/Sticker.swift Sources/Blocker/UfolioArt.swift -o "$BUILD/make-icon"
+    Sources/Window/SunsetLogo.swift -o "$BUILD/make-icon"
   "$BUILD/make-icon" "$PWD" >/dev/null
   iconutil -c icns "$BUILD/AppIcon.iconset" -o Resources/AppIcon.icns
 fi

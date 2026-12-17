@@ -1,4 +1,5 @@
-// The saucer logo, its tile, the little green man and the wordmark. The saucer and tile are UfolioArt's.
+// The saucer mark, the logo tile, the little green man and the wordmark. The saucer is UfolioArt's; the tile and
+// wordmark are SunsetLogo's.
 import SwiftUI
 
 /// The Ufolio mark: a flying saucer, drawn in code so it's sharp at every size and can animate.
@@ -132,27 +133,27 @@ struct Alien: View {
     }
 }
 
-/// The Ufolio logo, as the app icon draws it: the sticker saucer beaming on a night sky with a violet glow
-/// (UfolioTile), with a close shadow for depth and a violet glow under it.
+/// The Ufolio logo, as the app icon draws it: the cream saucer beaming over a sliced sunset (SunsetTile), with a
+/// close shadow for depth and a warm sunset glow under it.
 struct HushLogoTile: View {
     var size: CGFloat
     var eclipse: CGFloat = 1
 
     var body: some View {
-        UfolioTile(style: .night)
+        SunsetTile()
             .frame(width: size, height: size)
             .shadow(color: .black.opacity(0.28), radius: size * 0.03, y: size * 0.02)
-            .shadow(color: Color(red: 0.42, green: 0.25, blue: 0.82).opacity(0.38 * eclipse), radius: size * 0.18, y: size * 0.07)
+            .shadow(color: Sunset.tangerine.opacity(0.34 * eclipse), radius: size * 0.18, y: size * 0.07)
     }
 }
 
-/// "Ufolio" in sticker letters, as the website draws its pictures: heavy rounded letters in alien green, upright,
-/// with an ink outline and the website's slab under them (StickerWordmark). `size` is the letters' point size.
+/// "Ufolio" in the logo's groovy letters (GroovyWordmark): cream, outlined in plum with a magenta drop, its U in
+/// three sunset stripes. `size` is about the letters' point size.
 struct AlienTitle: View {
     var text = "Ufolio"
     var size: CGFloat = 50
 
     var body: some View {
-        StickerWordmark(text: text, size: size, lettering: .upright)
+        GroovyWordmark(text: text, size: size)
     }
 }

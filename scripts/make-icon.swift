@@ -1,10 +1,10 @@
 // Draws the Ufolio app icon and writes build/AppIcon.iconset (build-app.sh turns it into Resources/AppIcon.icns).
-// The icon is the website's sticker saucer beaming on a night sky with a violet glow: UfolioTile, from
-// Sources/Blocker/UfolioArt.swift, the same drawing as the start page's logo. So it's compiled with that:
-//   swiftc -parse-as-library scripts/make-icon.swift Sources/Blocker/Sticker.swift Sources/Blocker/UfolioArt.swift -o build/make-icon
+// The icon is the website's logo: a cream saucer beaming over a sliced 70s sun, a palm on the hills. SunsetTile, from
+// Sources/Window/SunsetLogo.swift, the same drawing as the start page's logo. So it's compiled with that:
+//   swiftc -parse-as-library scripts/make-icon.swift Sources/Window/SunsetLogo.swift -o build/make-icon
 //   build/make-icon "$PWD"
-// (build-app.sh does this when Resources/AppIcon.icns is missing.) At 32 pixels and under, the tile draws the saucer
-// alone, bigger, so the Dock's and Finder's smallest icons still read.
+// (build-app.sh does this when Resources/AppIcon.icns is missing.) At 32 pixels and under, the tile draws a bolder
+// picture, the saucer across a big sun, so the Dock's and Finder's smallest icons still read.
 import AppKit
 import SwiftUI
 
@@ -14,7 +14,7 @@ struct Icon: View {
     let px: CGFloat
     var body: some View {
         let s = px / 1024
-        UfolioTile(style: .night)
+        SunsetTile()
             .frame(width: 824 * s, height: 824 * s)
             .shadow(color: .black.opacity(px > 64 ? 0.28 : 0), radius: 12 * s, y: 10 * s)
             .frame(width: px, height: px)

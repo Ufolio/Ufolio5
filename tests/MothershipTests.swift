@@ -31,14 +31,7 @@ func registerMothershipTests() {
     test("Ufolio's art is the website's saucer") {
         expect(UfolioArt.hex(.main) == 0x6c3fd1 && UfolioArt.hex(.ok) == 0x6bdb5c && UfolioArt.hex(.ink) == 0x120d2b, "the website's colours")
         expect(UfolioArt.saucerBody.contains { $0.fill == .role(.ok) }, "the alien rides in the dome")
-        let icon = UfolioArt.tile(.night), small = UfolioArt.tile(.night, compact: true)
-        expect(icon.beam != nil && small.beam == nil, "the icon beams; at 32 pixels and under it's the saucer alone")
-        expect(small.art.layers.count < icon.art.layers.count, "and without its sparkles")
         expect(UfolioArt.saucer(beam: false).beam == nil && UfolioArt.saucer(beam: true).beam != nil, "the still saucer beams when asked")
-        let mark = UfolioArt.wordmark("Ufolio", size: 100, lettering: .upright)
-        expect(mark.scene.layers.first?.shapes.count == 6, "a sticker shape for each letter")
-        expect(mark.bounds.origin == .zero && mark.bounds.width > 250 && mark.bounds.width < 450 && mark.bounds.height > 80 && mark.bounds.height < 160,
-               "the wordmark is laid out from 0, 0, about its letters' size")
     }
 
 }
