@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// What the shield button shows: the site and its switch; a radar of what's being blocked on this page as it happens,
-/// with its ads, trackers and companies; a switcher for the latest stopped, the last 24 hours or the totals; this site's
-/// four main settings as round buttons; then the rest of this site's settings, and Lower for This Visit.
+/// What the shield button shows: the site and its switch; this page's ads, trackers and companies, as they're
+/// blocked; a switcher for the latest stopped, the last 24 hours or the totals; this site's four main settings as
+/// round buttons; then the rest of this site's settings, and Lower for This Visit.
 struct ForceFieldPanel: View {
     let host: String?
     var icon: NSImage? = nil
@@ -22,7 +22,7 @@ struct ForceFieldPanel: View {
     /// Lowered or raised here, ahead of the window's next look at the tab.
     @State private var loweredChoice: Bool?
     @State private var showSite = false
-    /// What the switcher under the radar shows: this page's latest, the last 24 hours, or the totals.
+    /// What the switcher under the counts shows: this page's latest, the last 24 hours, or the totals.
     enum Scope: Hashable { case page, today, allTime }
     @State private var scope: Scope = .page
     @Environment(\.colorScheme) private var scheme
@@ -49,7 +49,6 @@ struct ForceFieldPanel: View {
         VStack(spacing: 10) {
             header
             if liveState == .on {
-                RadarCard(page: page, blocked: page.blocked)
                 PageCounts(page: page, blocked: page.blocked)
             } else {
                 LiveCard(page: page, blocked: page.blocked, state: liveState)

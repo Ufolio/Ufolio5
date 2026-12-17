@@ -1,0 +1,147 @@
+import SwiftUI
+
+/// At the top of the Force Field pop-up: the page's ads, trackers and companies, each a small glass tile.
+struct PageCounts: View {
+    @ObservedObject var page: PageBlockCount
+    @ObservedObject var blocked: PageBlockedDomains
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let companies = Set(blocked.entries.map { TrackerCompanies.names[$0.domain] ?? $0.domain }).count
+        HStack(spacing: 8) {
+            tile(page.ads, "Ads", .orange)
+            tile(max(0, page.count - page.ads), "Trackers", scheme == .dark ? Color(red: 0.39, green: 0.82, blue: 1) : .blue)
+            tile(companies, companies == 1 ? "Company" : "Companies", GuardPalette.violet)
+        }
+    }
+
+    private func tile(_ n: Int, _ title: String, _ tint: Color) -> some View {
+        VStack(spacing: 1) {
+            Text(n.formatted())
+                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(tint)
+                .contentTransition(.numericText(value: Double(n)))
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 9)
+        .guardCard(radius: 12)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The last few addresses stopped on this page, newest first.
+struct JustNowList: View {
+    @ObservedObject var blocked: PageBlockedDomains
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("JUST NOW").font(.system(size: 10.5, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
+            if blocked.recent.isEmpty {
+                Text("Nothing stopped yet. Each ad or tracker this page tries to load shows up here.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(blocked.recent) { item in
+                    HStack(spacing: 8) {
+                        Circle().fill(item.ad ? Color.orange : Color.blue).frame(width: 6, height: 6)
+                        Text(item.host).font(.callout).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Text(item.ad ? "ad" : "tracker").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .guardCard()
+    }
+}
+
+/// This site's four main settings as round buttons, Control Center's way: lit green when on. The rest are under
+/// This Site. A change is for this site only, exactly as the switches there make it.
+struct QuickSwitches: View {
+    let host: String
+    var isPrivate = false
+    let onChange: () -> Void
+    @ObservedObject private var store = ShieldSettings.shared
+
+    private var now: Shields { store.effective(for: host, privately: isPrivate) }
+    private var defaults: Shields { ShieldSettings.defaults }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            button("shield.lefthalf.filled", "Strict", "Strict blocking", now.blocking == .strict) {
+                set(\.blocking, now.blocking == .strict ? .standard : .strict)
+            }
+            button("curlybraces", "Scripts", "Block other companies’ scripts", now.scripts != .allow) {
+                set(\.scripts, now.scripts != .allow ? ScriptPolicy.allow : .blockThirdParty)
+            }
+            .disabled(now.scripts == .blockAll)
+            button("touchid", "Fingerprint", "Fingerprint protection", now.fingerprinting != .off) {
+                set(\.fingerprinting, now.fingerprinting != .off ? .off
+                    : (defaults.fingerprinting == .off ? .standard : defaults.fingerprinting))
+            }
+            button("hand.raised.fill", "Cookies", "Block other companies’ cookies", now.cookies != .allowAll) {
+                set(\.cookies, now.cookies != .allowAll ? .allowAll : .blockThirdParty)
+            }
+        }
+    }
+
+    private func button(_ symbol: String, _ title: String, _ help: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        QuickSwitch(symbol: symbol, title: title, on: on, action: action)
+            .help(help)
+            .accessibilityLabel(help)
+            .accessibilityValue(on ? "On" : "Off")
+            .accessibilityAddTraits(.isToggle)
+    }
+
+    private func set<T: RawRepresentable & Equatable>(_ path: KeyPath<Shields, T>, _ value: T) where T.RawValue == String {
+        let raw = value == defaults[keyPath: path] ? nil : value.rawValue
+        store.update(host, privately: isPrivate) { o in
+            switch path {
+            case \Shields.blocking: o.blocking = raw
+            case \Shields.scripts: o.scripts = raw
+            case \Shields.fingerprinting: o.fingerprinting = raw
+            case \Shields.cookies: o.cookies = raw
+            default: break
+            }
+        }
+        onChange()
+    }
+}
+
+private struct QuickSwitch: View {
+    let symbol: String
+    let title: String
+    let on: Bool
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(on ? Color.white : Color.primary)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(on ? AnyShapeStyle(Color.green.gradient) : AnyShapeStyle(Color.primary.opacity(0.12))))
+                    .shadow(color: on ? Color.green.opacity(0.4) : .clear, radius: 6, y: 1)
+                    .contentTransition(.symbolEffect(.replace))
+                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(on ? Color.green.opacity(0.14) : Color.clear))
+            .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), lit: hovering))
+            .opacity(enabled ? 1 : 0.5)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.pop)
+        .onHover { hovering = $0 }
+    }
+}

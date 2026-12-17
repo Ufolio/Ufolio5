@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.0.0-beta.11 (in progress)
+
+- WEBSITE COLOUR: the window's frosted glass takes on the colour of the site you're on (on by default; it did nothing before)
+- FAVOURITES: the sheet under the address bar has a soft glowing edge, like ufoliobrowser.com's
+- FORCE FIELD: the radar is gone; the pop-up opens straight to the page's counts, and this site's switches line up neatly
+- BOOKMARKS & HISTORY: the card slides out again
+
 ## 5.0.0-beta.10
 
 - NEW · THE VAULT: passwords, passkeys, two-factor codes, cards, bank details, addresses and notes, locked behind your code and a strong password. Open it from the ⋯ menu
