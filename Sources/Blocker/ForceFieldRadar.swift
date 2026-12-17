@@ -24,21 +24,13 @@ struct RadarCard: View {
             Blip(name: c.name, count: c.count, ad: c.ads > c.count / 2, angle: Self.slots[i].angle, reach: Self.slots[i].reach)
         }
         ZStack(alignment: .bottom) {
-            if Motion.reduced {
-                RadarDrawing(blips: blips, sweep: nil, pulse: 0, dark: scheme == .dark)
-            } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                    let t = context.date.timeIntervalSinceReferenceDate
-                    RadarDrawing(blips: blips, sweep: 180 - 180 * (t.truncatingRemainder(dividingBy: 3.6) / 3.6),
-                                 pulse: t.truncatingRemainder(dividingBy: 1.8) / 1.8, dark: scheme == .dark)
-                }
-            }
+            // Still: no sweep, no pulse (Force Field has no animations).
+            RadarDrawing(blips: blips, sweep: nil, pulse: 0, dark: scheme == .dark)
             VStack(spacing: 1) {
                 Text(page.count.formatted())
                     .font(.system(size: 40, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText(value: Double(page.count)))
-                    .animation(Motion.smooth, value: page.count)
                     .shadow(color: Color.green.opacity(scheme == .dark ? 0.55 : 0.25), radius: 12)
                 Text(page.count == 0 ? "Watching this page" : "stopped on this page")
                     .font(.caption).foregroundStyle(.secondary)
@@ -194,7 +186,6 @@ struct PageCounts: View {
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .contentTransition(.numericText(value: Double(n)))
-                .animation(Motion.smooth, value: n)
             Text(title).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -230,7 +221,6 @@ struct JustNowList: View {
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
         .guardCard()
-        .animation(Motion.smooth, value: blocked.recent)
     }
 }
 
@@ -317,7 +307,5 @@ private struct QuickSwitch: View {
         }
         .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(Motion.hover, value: hovering)
-        .animation(Motion.smooth, value: on)
     }
 }

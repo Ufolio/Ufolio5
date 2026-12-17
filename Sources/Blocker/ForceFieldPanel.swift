@@ -63,10 +63,8 @@ struct ForceFieldPanel: View {
         }
         .padding(14)
         .frame(width: 372)
-        .animation(Motion.smooth, value: shieldsUp)
-        .animation(Motion.smooth, value: showSite)
-        .animation(Motion.smooth, value: lowered)
-        .animation(Motion.smooth, value: scope)
+        // Nothing in Force Field moves: numbers, sections and switches change in place.
+        .transaction { $0.animation = nil; $0.disablesAnimations = true }
         .onAppear { stats.rollHours() }
     }
 
@@ -260,7 +258,7 @@ struct ForceFieldPanel: View {
             if host != nil, shieldsUp, !everywhereOff {
                 LowerForVisitButton(lowered: lowered) {
                     let lower = !lowered
-                    withAnimation(Motion.smooth) { loweredChoice = lower }
+                    loweredChoice = lower
                     visit.setLowered(lower)
                 }
                 .transition(.opacity)
@@ -376,9 +374,7 @@ struct PanelButtonStyle: ButtonStyle {
                 .modifier(PanelGlass(shape: shape, lit: style.prominent || (hovering && enabled)))
                 .contentShape(shape)
                 .opacity(enabled ? 1 : 0.5)
-                .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.97 : 1)
-                .animation(Motion.hover, value: configuration.isPressed)
-                .animation(Motion.hover, value: hovering)
+                .scaleEffect(1)
                 .onHover { hovering = $0 }
         }
     }
@@ -402,7 +398,6 @@ struct PanelIconButton: View {
         }
         .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(Motion.hover, value: hovering)
         .help(help)
         .accessibilityLabel(help)
     }
@@ -616,7 +611,7 @@ private struct SiteToolsRow: View {
                     shredding = true
                     tools.shred {
                         shredding = false
-                        withAnimation(Motion.reduced ? .easeOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.7)) { shredded = true }
+                        shredded = true
                     }
                 } label: {
                     Label(shredded ? "Shredded" : "Shred Site", systemImage: shredded ? "checkmark" : "flame")

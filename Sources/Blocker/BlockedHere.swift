@@ -351,7 +351,7 @@ struct BlockedHereDisclosure: View {
         let rows = rows
         let blocked = rows.filter { $0.count > 0 }.count
         VStack(spacing: 8) {
-            Button { withAnimation(Motion.smooth) { open.toggle() } } label: {
+            Button { open.toggle() } label: {
                 HStack(spacing: 10) {
                     SymbolTile(symbol: "hand.raised.slash.fill", tint: .red)
                     Text("Blocked on this page").font(.headline)
@@ -384,7 +384,6 @@ struct BlockedHereDisclosure: View {
                 }
             }
         }
-        .animation(Motion.smooth, value: rows.map(\.id))
     }
 
     /// Up to five rows show at once; more scroll inside the card, so the pop-up never outgrows the screen.

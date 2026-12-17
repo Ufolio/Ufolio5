@@ -2,7 +2,7 @@ import AppKit
 import WebKit
 
 /// The ⋯ toolbar button: quick ways into Ufolio's features. A new private window, the page's
-/// zoom, Print and Share, Bookmarks, History and Downloads, Compact Mode (tabs along the top),
+/// zoom, Print and Share, Bookmarks, History, Downloads and The Vault, Compact Mode (tabs along the top),
 /// Software Update and Settings. Built as it opens, so it always shows how things are now, and
 /// shown as a gliding menu out of its button.
 extension BrowserWindowController {
@@ -75,6 +75,7 @@ extension BrowserWindowController {
         _ = add("Bookmarks", "book", #selector(AppDelegate.showAllBookmarks(_:)), app, key: "b", modifiers: [.command, .option])
         _ = add("History", "clock", #selector(AppDelegate.showAllHistory(_:)), app, key: "y")
         _ = add("Downloads", "arrow.down.circle", #selector(showDownloads(_:)), self, key: "l", modifiers: [.command, .option])
+        _ = add("The Vault", "lock.shield", #selector(AppDelegate.showTheVault(_:)), app, key: "v", modifiers: [.command, .option])
 
         menu.addItem(.separator())
         let split = add(tabs.shownSplit != nil ? "Close Split View" : "Split View", "rectangle.split.2x1",

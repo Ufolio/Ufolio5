@@ -20,7 +20,6 @@ struct LiveCard: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .guardCard(radius: 16)
-        .animation(Motion.smooth, value: state)
     }
 
     // MARK: On: the page's count, live
@@ -42,7 +41,6 @@ struct LiveCard: View {
                     .font(.system(size: 44, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .contentTransition(.numericText(value: Double(page.count)))
-                    .animation(Motion.smooth, value: page.count)
                 Text("blocked")
                     .font(.title3.weight(.medium)).foregroundStyle(.secondary)
             }
@@ -77,8 +75,6 @@ struct LiveCard: View {
                     if page.ads > 0 { Capsule().fill(Self.adColour.gradient).frame(width: max(6, (geo.size.width - gap) * adShare)) }
                     if trackers > 0 { Capsule().fill(Self.trackerColour.gradient) }
                 }
-                .animation(Motion.smooth, value: page.ads)
-                .animation(Motion.smooth, value: page.count)
             }
             .frame(height: 8)
             HStack(spacing: 14) {
@@ -122,7 +118,6 @@ struct LiveCard: View {
                         .frame(minWidth: 26, alignment: .trailing)
                         .contentTransition(.numericText())
                 }
-                .animation(Motion.smooth, value: entry.count)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(entry.name): \(entry.count) blocked")
             }

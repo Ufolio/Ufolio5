@@ -16,6 +16,9 @@ OBJ="$TRY/obj"
 APP="$TRY/Ufolio Browser.app"
 SDK="$(xcrun --show-sdk-path)"
 mkdir -p "$OBJ"
+# Its own temporary folder: the system one can be cleared or unreachable mid-build.
+export TMPDIR="$PWD/$TRY/tmp/"
+mkdir -p "$TMPDIR"
 
 # Each source file's own compiled piece, kept between tries: the map tells swiftc where they are.
 SOURCES=()
@@ -38,7 +41,7 @@ for f in "${SOURCES[@]}"; do ABS+=("$PWD/$f"); done
 
 echo "→ Trying Ufolio $VERSION (only what changed is compiled)"
 START=$(date +%s)
-swiftc -Onone -g -incremental -enable-batch-mode -j "$(sysctl -n hw.ncpu)" \
+swiftc -Onone -incremental -enable-batch-mode -j "$(sysctl -n hw.ncpu)" \
   -output-file-map "$MAP" -module-name Hush -parse-as-library \
   -sdk "$SDK" -target "$(uname -m)-apple-macos15.0" \
   "${ABS[@]}" -o "$TRY/Hush"
@@ -55,4 +58,10 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 codesign --force --deep --sign - "$APP" 2>/dev/null
 echo "✓ $APP"
 
-if [ "${1:-}" != "--no-open" ]; then open -n "$APP"; fi
+if [ "${1:-}" != "--no-open" ]; then
+  # A test copy still open would be handed the new one's window (a second Ufolio passes everything to the first
+  # and quits): test copies from build/ are quit first. The Ufolio in Applications is never touched.
+  for pid in $(pgrep -f "$PWD/build/.*Ufolio Browser.app/Contents/MacOS/Hush" || true); do kill "$pid" 2>/dev/null || true; done
+  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$PWD/build/.*Ufolio Browser.app/Contents/MacOS/Hush" >/dev/null || break; sleep 0.5; done
+  open -n "$APP"
+fi
