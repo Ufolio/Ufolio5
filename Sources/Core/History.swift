@@ -269,7 +269,11 @@ final class HistoryStore: ObservableObject {
         remove(ids: Set(entries.values.filter { $0.lastVisit >= start }.map(\.id)))
     }
 
+    /// All of a profile's history was cleared (what else keeps pages you visited lets them go too).
+    static let clearedAll = Notification.Name("UfolioHistoryClearedAll")
+
     func clear() {
+        NotificationCenter.default.post(name: Self.clearedAll, object: self)
         clearedAt = Date()
         if !isLoaded { clearedBeforeLoad = true; removedBeforeLoad = [] }
         removals = [:]; restorations = [:]

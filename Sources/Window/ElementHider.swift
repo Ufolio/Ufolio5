@@ -25,6 +25,12 @@ enum ElementHider {
         webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { _ in }
     }
 
+    /// You left the tab: a picker still waiting there stops, hiding nothing. (Left armed, the first ordinary click on
+    /// that page, maybe hours later, hid what you clicked for good, and a new picker couldn't start there.)
+    static func stopPicking(in webView: WKWebView) {
+        webView.evaluateJavaScript("window.__ufolioCancelPick && window.__ufolioCancelPick()", in: nil, in: .defaultClient) { _ in }
+    }
+
     /// Starts picking on the page; what you click is hidden and remembered for its site.
     static func pick(in webView: WKWebView, into store: HiddenElements) {
         guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { NSSound.beep(); return }
@@ -121,6 +127,7 @@ enum ElementHider {
         removeEventListener('keydown', key, true);
         box.remove(); tip.remove(); hint.remove();
         window.__ufolioPicking = false;
+        delete window.__ufolioCancelPick;
         resolve(value);
       }
       function click(e) { if (!e.isTrusted) return; swallow(e); var el = current || target(e); done(el ? selector(el) : ''); }
@@ -130,6 +137,7 @@ enum ElementHider {
         else if (e.key === 'ArrowUp' && current && usable(current.parentElement)) { swallow(e); stack.push(current); show(current.parentElement); }
         else if (e.key === 'ArrowDown' && stack.length) { swallow(e); show(stack.pop()); }
       }
+      window.__ufolioCancelPick = function () { done(''); };
       addEventListener('mousemove', move, true); addEventListener('click', click, true);
       addEventListener('mousedown', swallow, true); addEventListener('mouseup', swallow, true);
       addEventListener('keydown', key, true);

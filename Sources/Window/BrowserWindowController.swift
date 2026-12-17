@@ -586,7 +586,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Going from one side of Split View to the other leaves nothing: both stay on screen.
         let pair = tabs.shownSplit
         if let leaving = tabs.selectedID, leaving != id, pair?.contains(id) != true {
-            if let old = container.webView(for: leaving) { leftTab(leaving, old) }
+            if let old = container.webView(for: leaving) { leftTab(leaving, old); ElementHider.stopPicking(in: old) }
             if let other = pair?.partner(of: leaving) { wentOutOfSight(other) }   // the other side goes with it
         }
         if floatingTab == id, let back = container.webView(for: id) {   // its video comes home

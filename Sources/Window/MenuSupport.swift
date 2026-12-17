@@ -8,6 +8,15 @@ import WebKit
 final class MenuFiller: NSObject, NSMenuDelegate {
     static let shared = MenuFiller()
 
+    private override init() {
+        super.init()
+        // All History cleared: the windows you closed (and the last session's) went on offering every page they had,
+        // and reopening them put the pages back in History.
+        NotificationCenter.default.addObserver(forName: HistoryStore.clearedAll, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closedWindows.removeAll(); self?.lastSession = nil }
+        }
+    }
+
     /// The History menu's pages go after the item with this tag, and are tagged `pageTag`.
     static let historyMarkTag = 7_000
     static let pageTag = 7_001

@@ -130,8 +130,21 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         countWork?.cancel()
         count.stringValue = ""
         webKitFound = nil
+        // Only the match Find selected goes, from the page Find searched (Reader's, when it's up): closing it cleared
+        // whatever you'd selected yourself, and with Reader up the hidden page's instead of the highlight you saw.
+        if findSelected {
+            webView()?.evaluateJavaScript("window.getSelection && window.getSelection().removeAllRanges()", in: nil, in: .defaultClient) { _ in }
+        }
         findSelected = false
         onClose()
+    }
+
+    /// Another tab came to the front: what was found was that tab's (its selection stays there).
+    func forgetFound() {
+        countWork?.cancel()
+        count.stringValue = ""
+        webKitFound = nil
+        findSelected = false
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {

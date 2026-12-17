@@ -62,15 +62,23 @@ final class TileIcons {
     /// Fetches the site's icon if it isn't known (at most once a week for a site without one).
     /// `keep` false (a Private window): held in memory only, so the sites you visit there leave
     /// no icon, nor a mark, in the Tile Icons folder.
+    /// Moves on with each Clear History or Forget: an icon still being fetched then is let go, not kept (it was
+    /// written back to disk after the clear, and the folder listed the site again).
+    private var generation = 0
+    /// Disk work in the order it was asked for: a write queued before a clear could otherwise land after it.
+    nonisolated private static let disk = DispatchQueue(label: "ufolio.tile-icons.disk", qos: .utility)
+
     func load(_ url: URL, keep: Bool = true, done: @escaping @MainActor () -> Void) {
         let host = Self.host(url)
         guard !host.isEmpty, icon(for: url) == nil, loading.insert(host).inserted else { return }
         let none = folder.appendingPathComponent("\(host).noicon")
         if let date = (try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date,
            Date().timeIntervalSince(date) < 7 * 86_400 { loading.remove(host); return }
+        let asked = generation
         Task { @MainActor in
             defer { loading.remove(host) }
             let (found, answered) = await fetch(host)
+            guard asked == generation else { return }   // cleared meanwhile
             guard let image = found else {
                 // Only a site that answered and has no icon is left alone for a week: offline,
                 // or a site that's down, it's tried again next time.
@@ -81,7 +89,7 @@ final class TileIcons {
             notOnDisk.remove(host)
             if keep, let drawn = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {   // kept for next launch, written off the main thread
                 let file = folder.appendingPathComponent("\(host).png")
-                Task.detached(priority: .utility) {
+                Self.disk.async {
                     guard let png = NSBitmapImageRep(cgImage: drawn).representation(using: .png, properties: [:]) else { return }
                     do { try png.write(to: file, options: .atomic) }
                     catch { NSLog("Ufolio: a site icon couldn't be kept: \(error.localizedDescription)") }
@@ -93,10 +101,11 @@ final class TileIcons {
 
     /// Clear History: the icons kept for sites go too, so the folder doesn't list where you've been.
     func removeAll() {
+        generation += 1
         cache.removeAllObjects()
         notOnDisk = []
         let folder = self.folder
-        Task.detached(priority: .utility) {
+        Self.disk.async {
             let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
             for file in files { try? FileManager.default.removeItem(at: file) }
         }
@@ -108,9 +117,10 @@ final class TileIcons {
         guard !site.isEmpty else { return }
         notOnDisk = notOnDisk.filter { $0 != site && !$0.hasSuffix("." + site) }
         // The cache can't be listed for the site's subdomains: it's emptied (the rest come back from disk).
+        generation += 1
         cache.removeAllObjects()
         let folder = self.folder
-        Task.detached(priority: .utility) {
+        Self.disk.async {
             let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
             for file in files {
                 let host = file.deletingPathExtension().lastPathComponent

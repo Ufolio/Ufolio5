@@ -49,6 +49,13 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         refresh()
     }
 
+    /// Ufolio quitting: the list isn't kept, so nothing can resume after it. Downloads still under way stop, and every
+    /// part-file goes to the Bin (each stayed in Downloads under its real name, a cut-short file that looked whole).
+    func quitting() {
+        for item in items where item.state == .running { item.cancel() }
+        items.forEach(Self.trashPartial)
+    }
+
     /// A stopped or failed download's part-file, once it can no longer be resumed from the list: to the Trash. Left
     /// under its real name, it looked like a whole file in Downloads ("installer.dmg", cut short).
     private static func trashPartial(_ item: DownloadItem) {
@@ -109,8 +116,18 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         guard let item = byDownload[ObjectIdentifier(download)] else { return nil }
         // Settings › General › Save downloads to (DownloadsFolder.swift): a folder, or a save panel (nil: cancelled).
         let page = download.webView
-        let shown = page.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.width > 0 } ?? false
-        guard let destination = await DownloadsFolder.destination(for: DownloadNames.safe(suggestedFilename), window: page?.window, shown: shown) else {
+        // Resume in Downloads is you asking: its save box comes over the window in front, whichever tab it came from.
+        let shown = item.resumedByYou || (page.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.width > 0 } ?? false)
+        let window = item.resumedByYou ? (NSApp.keyWindow ?? page?.window) : page?.window
+        item.resumedByYou = false
+        if !shown, DownloadsFolder.location == .ask {
+            // A tab in the background asks nothing over the page you're on: it waits in Downloads, stopped, and Resume
+            // asks where to save it. (It was dropped from the list, as if you'd cancelled: gone without a trace.)
+            item.waitingToAsk()
+            refresh()
+            return nil
+        }
+        guard let destination = await DownloadsFolder.destination(for: DownloadNames.safe(suggestedFilename), window: window, shown: shown) else {
             // You cancelled the save panel: it leaves the list (it stayed, marked "Failed", as if something went wrong).
             byDownload.removeValue(forKey: ObjectIdentifier(download))
             items.removeAll { $0 === item }
@@ -278,6 +295,15 @@ final class DownloadItem: ObservableObject, Identifiable {
         if state == .running { state = (error as NSError).code == NSURLErrorCancelled ? .stopped : .failed }
     }
 
+    /// Resume pressed: the next save box is yours to answer, wherever the download came from.
+    var resumedByYou = false
+
+    /// Stopped before it began, to ask where to save it when you choose Resume.
+    func waitingToAsk() {
+        watch = nil
+        state = .stopped
+    }
+
     func cancel() {
         guard state == .running, let download else { return }
         state = .stopped
@@ -290,6 +316,7 @@ final class DownloadItem: ObservableObject, Identifiable {
     /// Carries on from where it stopped when the server allows it, otherwise starts again.
     func resume() {
         guard canResume, let webView, let center else { return }
+        resumedByYou = true
         let adopt: @MainActor (WKDownload) -> Void = { [weak self] download in
             guard let self else { return }
             self.download = download

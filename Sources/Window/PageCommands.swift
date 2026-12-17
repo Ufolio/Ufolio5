@@ -32,7 +32,7 @@ extension BrowserWindowController {
     func hideFindBar() {
         guard isFinding else { return }
         findAccessory.isHidden = true
-        selectedWebView?.evaluateJavaScript("window.getSelection().removeAllRanges()")
+        findBar?.forgetFound()   // (the Find bar's own close clears its match; this ran on the new tab's page too)
         if let webView = selectedWebView { window?.makeFirstResponder(webView) }
     }
 
@@ -232,7 +232,8 @@ extension BrowserWindowController {
         guard visibleTabs.count > 1, let url = pageURL(id) else { NSSound.beep(); return }
         // In the new window the tab stays in its Orbit (it took whichever Orbit another window last showed).
         if let app = AppDelegate.shared, let orbit = tab(id)?.orbit {
-            let fresh = app.openWindow([url], isPrivate: isPrivate, profile: space.id)
+            // A Stealth tab stays in its Stealth session (a fresh one signed it out of everything).
+            let fresh = app.openWindow([url], isPrivate: isPrivate, profile: space.id, privateStore: isPrivate ? websiteData : nil)
             // With its Back and Forward, as Safari moves a tab (it arrived with no history).
             if let history = webView(for: id)?.interactionState, let moved = fresh.selectedWebView { moved.interactionState = history }
             if let moved = fresh.tabs.selectedID, fresh.orbitStore.orbit(orbit) != nil, orbit != fresh.currentOrbit {

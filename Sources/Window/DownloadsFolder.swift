@@ -53,11 +53,14 @@ enum DownloadsFolder {
             answer = panel.runModal()
         }
         guard answer == .OK, let url = panel.url else { return nil }
+        // Read again now you've answered: a download saved from another window while this box was up holds its name
+        // too, and Replace binned the file it had started writing.
+        let takenNow = Set(DownloadCenter.shared.items.filter { $0.state != .done }.compactMap { $0.file?.standardizedFileURL.path })
         // A name another download in the list holds (one still writing, or stopped): never replaced, a
         // number added instead. Replacing binned a file WebKit was still writing.
-        if taken.contains(url.standardizedFileURL.path) {
+        if takenNow.contains(url.standardizedFileURL.path) {
             return DownloadNames.free(url.lastPathComponent, in: url.deletingLastPathComponent()) {
-                FileManager.default.fileExists(atPath: $0.path) || taken.contains($0.standardizedFileURL.path)
+                FileManager.default.fileExists(atPath: $0.path) || takenNow.contains($0.standardizedFileURL.path)
             }
         }
         // The panel asked whether to replace a file already there: it goes to the Bin (never
@@ -103,6 +106,7 @@ enum DownloadAutoRemover {
         timer?.tolerance = 120
         quitWatch = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
+                DownloadCenter.shared.quitting()
                 guard DownloadAutoRemove.current() == .quit else { return }
                 // Finished ones only: removing a stopped or failed one binned the part-file it could resume from.
                 DownloadCenter.shared.items.filter { $0.state == .done }.forEach(DownloadCenter.shared.remove)
