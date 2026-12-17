@@ -121,7 +121,8 @@ struct VaultRoot: View {
     private func finishOpening() {
         if VaultWindow.closesWhenUnlocked {
             VaultWindow.closesWhenUnlocked = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { VaultWindow.close() }
+            // At once: there's no door to watch swing open any more (it waited a third of a second for it).
+            DispatchQueue.main.async { VaultWindow.close() }
         }
     }
 

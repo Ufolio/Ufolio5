@@ -563,7 +563,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 guard let self, let pending = self.pendingOffer, let webView = pending.webView else { return }
                 self.pendingOffer = nil
                 webView.window?.makeKeyAndOrderFront(nil)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                // A moment for the page's window to take the keyboard back (it waited almost half a second).
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     self.offer(kind: pending.kind, rect: pending.rect, host: pending.host, in: webView)
                 }
             }
