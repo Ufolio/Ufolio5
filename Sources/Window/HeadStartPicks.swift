@@ -50,8 +50,9 @@ enum HeadStartPicks {
             let host = TileIcons.host(mark.url)
             guard seen.insert(host).inserted else { continue }
             let used = visits[host] ?? 0
+            // (An untitled favourite goes by its site: its notice had a blank for the name.)
             // A favourite you never open still ranks by its place in the bar, behind ones you do.
-            scored.append((Pick(url: mark.url, title: mark.title, frequent: used >= 3), used + 1.5 / Double(i + 1)))
+            scored.append((Pick(url: mark.url, title: mark.title.isEmpty ? host : mark.title, frequent: used >= 3), used + 1.5 / Double(i + 1)))
         }
         // The 20 best pages, scored once each (as many pages of one site may be among them).
         let frequent = space.history.entries.values

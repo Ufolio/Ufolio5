@@ -62,7 +62,11 @@ enum PasswordVault {
             guard secure else { return nil }
             return withPort(name, port)
         }
-        return "\(name):\(port > 0 ? port : (secure ? 443 : 80))"
+        // This Mac's IPv6 address in brackets, however the page gave it ("::1" or "[::1]"), as Settings writes it
+        // ("[::1]:3000"): kept as "::1:3000", a login typed in Settings never filled.
+        let bare = name.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let shown = bare.contains(":") ? "[\(bare)]" : bare
+        return "\(shown):\(port > 0 ? port : (secure ? 443 : 80))"
     }
     /// A website's name with any port other than https's own (0: none given).
     private static func withPort(_ name: String, _ port: Int) -> String {

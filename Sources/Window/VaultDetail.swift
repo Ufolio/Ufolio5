@@ -84,8 +84,10 @@ struct VaultDetail: View {
             VaultFieldRow(label: "Name on Card", value: card.name)
             divider
             VaultFieldRow(label: "Card Number", value: grouped(card.digits), secret: true, masked: "•••• •••• •••• " + card.last4, copyValue: card.digits)
-            divider
-            VaultFieldRow(label: "Expires", value: card.expiry)
+            if card.expMonth != 0 {
+                divider
+                VaultFieldRow(label: "Expires", value: card.expiry)
+            }
         case .item(let item):
             let fields = item.fields.filter { !$0.value.isEmpty }
             if fields.isEmpty {
@@ -347,7 +349,10 @@ private struct CardEditor: View {
         }
         .onAppear {
             guard let original else { return }
-            name = original.name; number = original.digits; month = original.expMonth; year = original.expYear
+            name = original.name; number = original.digits
+            // A card saved with no expiry keeps the pickers on a real month and year (they showed blank).
+            if (1...12).contains(original.expMonth) { month = original.expMonth }
+            if original.expYear > 0 { year = original.expYear }
         }
     }
 
@@ -446,6 +451,7 @@ struct ChangeCodesSheet: View {
     @State private var pin = ""
     @State private var password = ""
     @State private var newPIN = ""
+    @State private var confirmPIN = ""
     @State private var newPassword = ""
     @State private var confirm = ""
     @State private var busy = false
@@ -458,11 +464,13 @@ struct ChangeCodesSheet: View {
             PINBoxes(pin: $pin, focused: $focus, field: .currentPIN, onComplete: { focus = .current })
             VaultSecureField(title: "Current password", text: $password, focused: $focus, field: .current)
             Divider().overlay(Color.white.opacity(0.1))
-            PINBoxes(pin: $newPIN, focused: $focus, field: .newPIN, onComplete: { focus = .newPassword })
+            // The new code twice, as when setting up: one mistyped digit used to lock you out until the recovery key.
+            PINBoxes(pin: $newPIN, focused: $focus, field: .newPIN, onComplete: { focus = .confirmPIN })
+            PINBoxes(pin: $confirmPIN, focused: $focus, field: .confirmPIN, onComplete: { focus = .newPassword })
             VaultSecureField(title: "New password", text: $newPassword, focused: $focus, field: .newPassword)
             VaultSecureField(title: "New password again", text: $confirm, focused: $focus, field: .confirm, onSubmit: go)
             PasswordChecklist(password: newPassword).frame(maxWidth: .infinity, alignment: .leading)
-            if let problem { Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color) }
+            if let problem = problem ?? mismatch { Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color) }
             HStack {
                 Button("Cancel", action: done).buttonStyle(VaultButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
                 Button(busy ? "Changing…" : "Change", action: go).buttonStyle(VaultButtonStyle()).disabled(!ready)
@@ -473,8 +481,14 @@ struct ChangeCodesSheet: View {
         .onAppear { focus = .currentPIN }
     }
 
+    private var mismatch: String? {
+        if confirmPIN.count == 4, newPIN.count == 4, confirmPIN != newPIN { return "The two new codes aren’t the same." }
+        if !confirm.isEmpty, confirm.count >= newPassword.count, confirm != newPassword { return "The two new passwords aren’t the same." }
+        return nil
+    }
+
     private var ready: Bool {
-        VaultCrypto.isValidPIN(pin) && !password.isEmpty && VaultCrypto.isValidPIN(newPIN)
+        VaultCrypto.isValidPIN(pin) && !password.isEmpty && VaultCrypto.isValidPIN(newPIN) && newPIN == confirmPIN
             && VaultCrypto.passwordNeeds(newPassword).isEmpty && newPassword == confirm && !busy
     }
 

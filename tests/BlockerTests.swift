@@ -26,6 +26,18 @@ func registerBlockerTests() {
         expect(out.ruleCount == 2 && out.skipped == 2, "2 rules, 2 skipped (got \(out.ruleCount), \(out.skipped))")
         expect(!out.json.contains("shop.a.example") && !out.json.contains(".ad\""), "neither mixed rule half-kept: \(out.json)")
     }
+    test("converter blocks a bare file name anywhere, not as a site") {
+        let out = try FilterConverter.convert("adframe.js")
+        expect(out.json.contains("adframe\\\\.js") && !out.json.contains("[\\/:]\""), out.json)
+    }
+    test("converter blocks a $script,subdocument rule's scripts in the page itself, not only in frames") {
+        let out = try FilterConverter.convert("||ads.example^$script,subdocument")
+        let rules = json(Substring(out.json)) as? [[String: Any]] ?? []
+        let triggers = rules.compactMap { $0["trigger"] as? [String: Any] }
+        expect(triggers.count == 2, "a frame rule and a script rule (got \(out.json))")
+        expect(triggers.contains { ($0["resource-type"] as? [String]) == ["script"] && $0["load-context"] == nil }, "scripts anywhere")
+        expect(triggers.contains { ($0["resource-type"] as? [String]) == ["document"] && ($0["load-context"] as? [String]) == ["child-frame"] }, "frames")
+    }
     test("YouTube scripts' signatures accepted, tampered rejected") {
         for (name, script) in [("youtube-ads", YouTubeAds.shared), ("youtube-shield", YouTubeAds.shield)] {
             let data = try file("rules/\(name).js"), sig = try text("rules/\(name).js.sig")

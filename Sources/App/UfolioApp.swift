@@ -254,8 +254,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
         savedSession = session
+        // A window of a profile that's gone comes back in Personal (as Reopen All Windows does): it made
+        // the deleted profile's folders and website data afresh.
+        let profiles = Set(Profiles.all().map(\.id))
         for saved in session.windows {
-            let profile = Prefs.bool(Prefs.profilesEnabled) ? saved.profile : Profiles.personalID
+            let profile = Prefs.bool(Prefs.profilesEnabled) && profiles.contains(saved.profile) ? saved.profile : Profiles.personalID
             openWindow([], profile: profile).restore(saved)
         }
         return true
@@ -479,6 +482,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if item.action == #selector(toggleFavouritesBar(_:)) {
             item.title = Prefs.bool(Prefs.showBookmarkBar) ? "Hide Favourites Bar" : "Show Favourites Bar"
         }
+        // Greyed with no other window of the same kind to merge, as Safari does (it did nothing).
+        if item.action == #selector(mergeAllWindows(_:)) {
+            guard let front = frontWindow else { return false }
+            return windows.contains { $0 !== front && $0.isPrivate == front.isPrivate && $0.space.id == front.space.id }
+        }
         return true
     }
     @objc func toggleAlwaysShowTabBar(_ sender: Any?) {
@@ -504,7 +512,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for state in other.tabs.tabs where state.pinnedPage == nil {
                 guard let url = other.webView(for: state.id)?.url ?? state.url else { continue }
                 let title = other.webView(for: state.id)?.title ?? state.title
-                let id = front.openTab(url, select: false, after: after)
+                // A sleeping tab stays asleep: merging used to load every one of them at once.
+                let id = front.openTab(url, select: false, after: after, asleep: other.webView(for: state.id) == nil)
                 front.tabs.update(id) { $0.orbit = state.orbit; if !title.isEmpty { $0.title = title } }
                 after = id
             }

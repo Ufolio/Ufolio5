@@ -188,6 +188,7 @@ enum Fingerprinting {
             if (host.indexOf('www.') === 0) host = host.slice(4);
             var p = host.split('.');
             if (p.length <= 2) return p.join('.');
+            if (p.length > 4 && THREE.hasOwnProperty(p.slice(-4).join('.'))) return p.slice(-5).join('.');
             if (p.length > 3 && THREE.hasOwnProperty(p.slice(-3).join('.'))) return p.slice(-4).join('.');
             if (TWO.hasOwnProperty(p.slice(-2).join('.'))) return p.slice(-3).join('.');
             if (p[p.length - 1].length === 2 && GENERIC.hasOwnProperty(p[p.length - 2])) return p.slice(-3).join('.');

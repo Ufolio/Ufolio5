@@ -45,7 +45,10 @@ final class MenuFiller: NSObject, NSMenuDelegate {
     static func item(in menu: NSMenu, matching event: NSEvent) -> NSMenuItem? {
         let relevant: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
         let pressed = event.modifierFlags.intersection(relevant)
-        let key = (event.charactersIgnoringModifiers ?? "").lowercased()
+        // The key itself, without Shift's change to it (⇧] types "}"), and the Delete key as the menus write it: History
+        // answers its own shortcuts, and Shred Site Data's ⇧⌘⌫ was never found there, so it did nothing.
+        var key = (event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers ?? "").lowercased()
+        if key == "\u{7f}" { key = "\u{8}" }
         for item in menu.items where item.isEnabled || item.action != nil {
             if let sub = item.submenu, sub.delegate == nil, let found = Self.item(in: sub, matching: event) { return found }
             guard !item.keyEquivalent.isEmpty else { continue }
@@ -91,7 +94,7 @@ final class MenuFiller: NSObject, NSMenuDelegate {
             guard let start = calendar.date(byAdding: .day, value: -back, to: today),
                   let end = calendar.date(byAdding: .day, value: 1, to: start) else { continue }
             let day = entries.filter { $0.lastVisit >= start && $0.lastVisit < end }
-            if !day.isEmpty { items.append(dayItem(start.formatted(.dateTime.weekday(.wide).day().month(.wide).year()), day)) }
+            if !day.isEmpty { items.append(dayItem(start.formatted(.dateTime.weekday(.wide).day().month(.wide)), day)) }
         }
         let separator = NSMenuItem.separator()
         items.append(separator)
@@ -148,7 +151,14 @@ final class MenuFiller: NSObject, NSMenuDelegate {
             menu.addItem(none)
             return
         }
-        closed.prefix(20).forEach { menu.addItem(page($0.title, $0.url)) }
+        for tab in closed.prefix(20) {
+            // Named by its site when it closed before it had a title (a blank row), and reopened as a tab, in its
+            // own Orbit, leaving the list (it replaced the page you were on, and stayed listed).
+            let item = page(tab.title.isEmpty ? TileIcons.host(tab.url) : tab.title, tab.url)
+            item.action = #selector(BrowserWindowController.reopenClosedFromMenu(_:))
+            item.representedObject = tab
+            menu.addItem(item)
+        }
     }
 
     private func fillFavourites(_ menu: NSMenu) {
@@ -260,6 +270,13 @@ extension MenuFiller: NSMenuItemValidation {}
 
 extension BrowserWindowController {
     /// A page picked from History, Recently Closed or Favourites: in this tab, or a new one with ⌘.
+    /// History › Recently Closed: that tab back, as ⇧⌘T brings back the last.
+    @objc func reopenClosedFromMenu(_ sender: NSMenuItem) {
+        guard let tab = sender.representedObject as? RecentlyClosed.Tab else { return }
+        forgetClosed(tab)
+        reopen(tab)
+    }
+
     @objc func openFromMenu(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
         if NSEvent.modifierFlags.contains(.command) { openTab(url, select: true) } else { go(to: url.absoluteString) }
@@ -317,10 +334,16 @@ extension BrowserWindowController {
         field.placeholderString = placeholder
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        alert.beginSheetModal(for: window) { response in
+        alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
-            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            done(name.isEmpty ? placeholder : name)
+            let typed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            // A name a folder already has gets a number ("Saved Tabs 2"): the new bookmarks were poured into the
+            // existing folder unasked, and Add Bookmark Folder did nothing at all.
+            let base = typed.isEmpty ? placeholder : typed
+            let taken = Set((self?.space.bookmarks.folders ?? []).map { $0.lowercased() })
+            var name = base, n = 2
+            while taken.contains(name.lowercased()) { name = "\(base) \(n)"; n += 1 }
+            done(name)
         }
     }
 

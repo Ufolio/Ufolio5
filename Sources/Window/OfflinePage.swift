@@ -24,13 +24,9 @@ enum OfflinePage {
     .game { margin-top: 22px; border-radius: 20px; padding: 10px; display: none;
             background: rgba(255,255,255,0.55); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.08), 0 10px 30px rgba(60,30,120,0.10);
             -webkit-backdrop-filter: blur(20px); }
-    .game.on { display: block; animation: rise .35s cubic-bezier(.2,.9,.3,1.1); }
+    .game.on { display: block; }
     canvas { display: block; width: 100%; height: 210px; border-radius: 12px; outline: none; }
     .help { font-size: 11px; color: #86868b; margin: 8px 0 2px; }
-    @keyframes rise { from { opacity: 0; transform: translateY(8px) scale(.98); } }
-    @keyframes bob { 50% { transform: translateY(-3px); } }
-    .alien g.me { animation: bob 3s ease-in-out infinite; }
-    @media (prefers-reduced-motion: reduce) { .alien g.me, .game.on { animation: none; } }
     @media (prefers-color-scheme: dark) {
       body { color: #f5f5f7; background: radial-gradient(120% 90% at 70% 10%, #3b2a78 0%, #211a45 45%, #15131f 100%); }
       p { color: #a1a1a6; } .help { color: #8e8e93; }

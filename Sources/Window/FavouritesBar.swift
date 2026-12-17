@@ -104,10 +104,13 @@ private struct Chip: View {
     @State private var editing = false
     @State private var resting: Task<Void, Never>?
 
+    /// A favourite saved without a name (a page that had no title) goes by its site: its chip was an icon alone.
+    private var name: String { bookmark.title.isEmpty ? TileIcons.host(bookmark.url) : bookmark.title }
+
     var body: some View {
         HStack(spacing: 5) {
             SiteIcon(url: bookmark.url)
-            Text(bookmark.title).font(.system(size: 12)).lineLimit(1).frame(maxWidth: 150, alignment: .leading).fixedSize()
+            Text(name).font(.system(size: 12)).lineLimit(1).frame(maxWidth: 150, alignment: .leading).fixedSize()
         }
         .padding(.horizontal, 7)
         .frame(height: 24)
@@ -131,9 +134,9 @@ private struct Chip: View {
             open(bookmark.url, NSEvent.modifierFlags.contains(.command))
         }
         .onDisappear { resting?.cancel() }
-        .help("\(bookmark.title)\n\(bookmark.url.absoluteString)")
+        .help("\(name)\n\(bookmark.url.absoluteString)")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(bookmark.title)
+        .accessibilityLabel(name)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { open(bookmark.url, false) }
         .contextMenu {
@@ -157,7 +160,7 @@ private struct FolderChip: View {
 
     var body: some View {
         Menu {
-            ForEach(marks) { mark in Button(mark.title) { open(mark.url, NSEvent.modifierFlags.contains(.command)) } }
+            ForEach(marks) { mark in Button(mark.title.isEmpty ? TileIcons.host(mark.url) : mark.title) { open(mark.url, NSEvent.modifierFlags.contains(.command)) } }
             if marks.isEmpty { Text("Empty") }
             if marks.count > 1 {
                 Divider()
@@ -200,7 +203,7 @@ struct EditBookmarkForm: View {
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    if let url { store.update(bookmark.id, title: title, url: url) }
+                    if let url { store.update(bookmark.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines), url: url) }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

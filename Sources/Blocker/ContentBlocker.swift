@@ -154,7 +154,8 @@ final class ContentBlocker: ObservableObject {
                     status = "“\(list.name)” was turned off because an older version of Ufolio converted it incorrectly. Please import it again."
                     statusIsError = true
                 }
-                store.removeContentRuleList(forIdentifier: list.identifier) { _ in }
+                // Every part: a big list's later parts (tens of megabytes) stayed compiled on disk.
+                for id in list.identifiers { store.removeContentRuleList(forIdentifier: id) { _ in } }
                 continue
             }
             for (part, id) in list.identifiers.enumerated() {

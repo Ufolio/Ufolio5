@@ -58,6 +58,7 @@ final class TheVault {
                     self.shownRecoveryKey = recovery
                     self.state = .open
                     self.revision += 1
+                    self.startAwayTimer()
                     done(recovery)
                 case .failure(let error):
                     self.problem = switch error as? Vault.SetUpProblem {
@@ -127,6 +128,7 @@ final class TheVault {
 
     private func opened() {
         state = .open
+        startAwayTimer()
         problem = nil
         wrongGuesses = 0
         waitUntil = nil
@@ -168,6 +170,8 @@ final class TheVault {
         guard state == .open else { return }
         Vault.lockNow()
         UserAuth.lock()
+        VaultClipboard.clearIfOurs()
+        stopAwayTimer()
         state = .locked
         revision += 1
         afterUnlock = []
@@ -203,6 +207,7 @@ final class TheVault {
         problem = nil
         afterUnlock = []
         shownRecoveryKey = nil
+        stopAwayTimer()
         state = .notSetUp
         revision += 1
     }
@@ -210,6 +215,7 @@ final class TheVault {
     /// Reset Ufolio or tests may change the files underneath: the state follows them.
     func refreshState() {
         if !Vault.isSetUp { state = .notSetUp } else if Vault.isLocked { state = .locked }
+        if state != .open { stopAwayTimer() }
         revision += 1
     }
 
@@ -227,12 +233,21 @@ final class TheVault {
         ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: lockNow)
         DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.screenIsLocked"),
                                                             object: nil, queue: .main, using: lockNow)
-        // Checked every 30 s, only while it's open: 15 minutes with no keyboard, mouse or trackpad
-        // at all (in any app), and nothing done with The Vault, locks it.
+    }
+
+    /// Checked every 30 s, only while it's open (it ran all the time, locked or not, waking the Mac for nothing):
+    /// 15 minutes with no keyboard, mouse or trackpad at all (in any app) locks it.
+    private func startAwayTimer() {
+        guard awayTimer == nil else { return }
         awayTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
             Task { @MainActor in TheVault.shared.checkAway() }
         }
         awayTimer?.tolerance = 10
+    }
+
+    private func stopAwayTimer() {
+        awayTimer?.invalidate()
+        awayTimer = nil
     }
 
     private func checkAway() {

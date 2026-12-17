@@ -119,10 +119,13 @@ enum PageTranslator {
         let key = ObjectIdentifier(window)
         weak var weakPage = page
         let started = page.url
+        /// You went to another page (or closed the tab) partway: it doesn't then say the page was translated.
+        final class Left { var yes = false }
+        let left = Left()
         let host = NSHostingView(rootView: TranslatorHost(configuration: .init(source: source, target: target), texts: texts, title: title,
             batch: { pairs, title in
                 // Gone to another page meanwhile: the rest isn't for it (it was marked translated, and offered Show Original).
-                guard let page = weakPage, page.url == started else { return }
+                guard let page = weakPage, page.url == started else { left.yes = true; return }
                 page.callAsyncJavaScript(apply, arguments: ["pairs": pairs, "title": title ?? ""], in: nil, in: .defaultClient) { _ in }
                 translated.insert(ObjectIdentifier(page))
             },
@@ -132,7 +135,7 @@ enum PageTranslator {
                 if let error {
                     notify(.feature("translate", symbol: "translate", title: "Translation stopped",
                                     detail: (error as? LocalizedError)?.errorDescription ?? "macOS couldn’t translate this page."))
-                } else {
+                } else if !left.yes, weakPage?.url == started {
                     notify(.feature("translate", symbol: "translate", title: "Translated into \(languageName(target))",
                                     detail: "From \(languageName(source)), on this Mac. View › Show Original Page puts it back."))
                 }

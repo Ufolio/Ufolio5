@@ -461,12 +461,14 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 // slow to read (or asks for your Mac password), and that froze the window.
                 AutofillWork.run({ CardVault.card(summary.id) }) { card in
                     guard let card, let self, let webView else { return }
-                    let month2 = String(format: "%02d", card.expMonth)
-                    let monthName = DateFormatter().monthSymbols[max(0, min(11, card.expMonth - 1))]
+                    // A card saved without an expiry leaves those boxes alone (it filled in January, 00/00).
+                    let dated = (1...12).contains(card.expMonth) && card.expYear > 0
+                    let month2 = dated ? String(format: "%02d", card.expMonth) : ""
+                    let monthName = dated ? DateFormatter().monthSymbols[card.expMonth - 1] : ""
                     self.send(kind: "card", data: [
-                        "number": card.digits, "name": card.name, "exp": card.expiry,
-                        "month2": month2, "month": String(card.expMonth), "monthName": monthName,
-                        "year": String(card.expYear), "year2": String(format: "%02d", card.expYear % 100),
+                        "number": card.digits, "name": card.name, "exp": dated ? card.expiry : "",
+                        "month2": month2, "month": dated ? String(card.expMonth) : "", "monthName": monthName,
+                        "year": dated ? String(card.expYear) : "", "year2": dated ? String(format: "%02d", card.expYear % 100) : "",
                     ], host: host, to: webView)
                 }
             }
@@ -631,10 +633,11 @@ extension AutofillCenter {
            let i = item.fields.firstIndex(where: { $0.key == "address-line1" }) { item.fields[i].value = street }
         item.title = item.value(for: "name") ?? "Address"
         let summary = [item.value(for: "address-line1"), item.value(for: "postal-code")].compactMap { $0 }.joined(separator: ", ")
+        let settled = item   // the check below reads a copy, not the var it captured
         let same: @Sendable ([VaultItem]) -> Bool = { kept in
             kept.contains { k in
                 ["name", "address-line1", "postal-code", "email"].allSatisfy { key in
-                    (k.value(for: key) ?? "").lowercased() == (item.value(for: key) ?? "").lowercased()
+                    (k.value(for: key) ?? "").lowercased() == (settled.value(for: key) ?? "").lowercased()
                 }
             }
         }

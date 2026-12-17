@@ -251,7 +251,8 @@ final class TabBar: NSView {
         }
         let appearing = glass.isHidden
         glass.isHidden = false
-        if animated && !appearing && dragging == nil {
+        // Still, as all of Ufolio: the glass slid from tab to tab even though nothing else moves.
+        if animated && !appearing && dragging == nil && !Motion.reduced && window != nil {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.28
                 context.timingFunction = Motion.glide
@@ -269,10 +270,23 @@ final class TabBar: NSView {
         let menu = NSMenu()
         for id in overflowing {
             guard let tab = states[id] else { continue }
-            let item = NSMenuItem(title: Self.title(tab), action: #selector(chooseHidden(_:)), keyEquivalent: "")
+            // Shortened in the middle, as Safari's menus are: one long title made the menu wider than the screen.
+            let item = NSMenuItem(title: MenuFiller.shortened(Self.title(tab)), action: #selector(chooseHidden(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = id
+            item.image = icon(tab).map { image in
+                let small = image.copy() as? NSImage ?? image
+                small.size = NSSize(width: 16, height: 16)
+                return small
+            }
             menu.addItem(item)
+        }
+        // More than fit on the screen: the Mac's own menu, which scrolls (the gliding one ran off the bottom of the
+        // screen, and the tabs past the edge couldn't be reached).
+        let room = (window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        if CGFloat(menu.items.count) * 24 > room - 120 {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: overflow.bounds.minY - 4), in: overflow)
+            return
         }
         GlideMenu.show(menu, from: overflow)
     }

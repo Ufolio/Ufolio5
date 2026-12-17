@@ -204,7 +204,8 @@ enum VaultClipboard {
         }
     }
 
-    private static func clearIfOurs() {
+    /// Also as The Vault locks: what you copied from it doesn't outlive it being open.
+    static func clearIfOurs() {
         if let copiedCount, NSPasteboard.general.changeCount == copiedCount { NSPasteboard.general.clearContents() }
     }
 }

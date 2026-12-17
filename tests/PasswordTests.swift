@@ -197,6 +197,8 @@ func registerPasswordTests() {
     test("AutoFill: logins saved before ports counted are offered to pick on example.com:8443, never filled by themselves") {
         expect(PasswordVault.withoutPort("example.com:8443") == "example.com", "the port taken off")
         expect(PasswordVault.withoutPort("[2001:db8::1]:8443") == "2001:db8::1", "an IPv6 address")
+        expect(PasswordVault.site(host: "::1", port: 3000, secure: false) == PasswordVault.host(from: "http://[::1]:3000"),
+               "this Mac's IPv6 address the same from the page as typed in Settings")
         expect(PasswordVault.withoutPort("example.com") == nil, "no port: nothing more")
         expect(PasswordVault.withoutPort("localhost:3000") == nil, "this Mac's servers keep their port")
         withVaultFolder { _ in

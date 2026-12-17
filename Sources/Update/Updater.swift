@@ -152,6 +152,14 @@ final class Updater: ObservableObject {
         case .ready(let version): if !dropVanishedUpdate() { waiting = version }
         default: break
         }
+        // Switched to Stable with a beta downloaded and waiting: it's let go, not installed (it still
+        // installed itself within the week, or at the next quit).
+        if let version = waiting, version.contains("-"), Self.channel == .stable, let pending, pending.version == version {
+            self.pending = nil
+            Self.discard(pending.workDir)
+            waiting = nil
+            state = .idle
+        }
         defer {
             // Nothing newer (or it failed): the one waiting is still ready.
             if let waiting, pending?.version == waiting {

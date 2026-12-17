@@ -72,8 +72,11 @@ struct UpdatesPane: View {
     @ViewBuilder private var status: some View {
         switch updater.state {
         case .idle:
-            Text(updater.lastChecked.map { "Last checked \($0.formatted(.relative(presentation: .named)))" } ?? "Not checked yet")
-                .foregroundStyle(.secondary)
+            // Ticks while it's showing ("Last checked 1 minute ago" stayed as it was when the pane opened).
+            TimelineView(.periodic(from: .now, by: 30)) { _ in
+                Text(updater.lastChecked.map { "Last checked \($0.formatted(.relative(presentation: .named)))" } ?? "Not checked yet")
+            }
+            .foregroundStyle(.secondary)
         case .checking:
             Text("Checking for updates…").foregroundStyle(.secondary)
         case .upToDate:

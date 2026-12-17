@@ -256,7 +256,8 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
 
     func webExtensionController(_ controller: WKWebExtensionController, openWindowsFor extensionContext: WKWebExtensionContext) -> [any WKWebExtensionWindow] {
         let front = self.front
-        return (front.map { [$0] } ?? []) + windows.filter { $0 !== front && $0.window?.isVisible == true }
+        // Minimised ones too: they're still open (windows.getAll left them out, and their tabs with them).
+        return (front.map { [$0] } ?? []) + windows.filter { $0 !== front && ($0.window?.isVisible == true || $0.window?.isMiniaturized == true) }
     }
 
     func webExtensionController(_ controller: WKWebExtensionController, focusedWindowFor extensionContext: WKWebExtensionContext) -> (any WKWebExtensionWindow)? {
@@ -266,8 +267,14 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     func webExtensionController(_ controller: WKWebExtensionController, openNewTabUsing configuration: WKWebExtension.TabConfiguration,
                                 for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void) {
-        guard let window = front else { completionHandler(nil, nil); return }
-        let id = window.openTab(configuration.url.flatMap { Self.allowedToOpen($0) ? $0 : nil }, select: configuration.shouldBeActive)
+        let url = configuration.url.flatMap { Self.allowedToOpen($0) ? $0 : nil }
+        // No window open: one opens with it (the extension was told nothing, and no tab came).
+        guard let window = front else {
+            let made = AppDelegate.shared?.openWindow([url])
+            completionHandler(made.flatMap { made in made.tabs.selectedID.map(made.extensionTab) }, nil)
+            return
+        }
+        let id = window.openTab(url, select: configuration.shouldBeActive)
         completionHandler(window.extensionTab(id), nil)
     }
 
@@ -282,7 +289,10 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
 
     func webExtensionController(_ controller: WKWebExtensionController, openOptionsPageFor extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping ((any Error)?) -> Void) {
-        if let url = extensionContext.optionsPageURL { front?.openTab(url, select: true) }
+        // In a new window if none is open (Settings… in its menu did nothing then).
+        if let url = extensionContext.optionsPageURL {
+            if let front { front.openTab(url, select: true) } else { AppDelegate.shared?.openWindow([url]) }
+        }
         completionHandler(nil)
     }
 
@@ -348,7 +358,12 @@ extension BrowserWindowController: WKWebExtensionWindow {
     func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] { tabs.tabs.map { extensionTab($0.id) } }
     func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? { tabs.selectedID.map(extensionTab) }
     func windowType(for context: WKWebExtensionContext) -> WKWebExtension.WindowType { .normal }
-    func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState { .normal }
+    /// Minimised or full screen as it is (every window said "normal").
+    func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState {
+        if window?.isMiniaturized == true { return .minimized }
+        if window?.styleMask.contains(.fullScreen) == true { return .fullscreen }
+        return .normal
+    }
     func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
     func frame(for context: WKWebExtensionContext) -> CGRect { window?.frame ?? .zero }
     func screenFrame(for context: WKWebExtensionContext) -> CGRect { window?.screen?.frame ?? .zero }

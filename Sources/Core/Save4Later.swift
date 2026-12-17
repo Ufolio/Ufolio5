@@ -23,11 +23,16 @@ final class Save4Later: ObservableObject {
 
     init(file: URL) {
         self.file = file
-        if let data = try? Data(contentsOf: file),
-           let saved = try? JSONDecoder.iso.decode([Item].self, from: data) {
-            items = saved.sorted { $0.added > $1.added }
+        // A file that couldn't be read was saved over with the next page you kept, and every saved page was lost:
+        // a damaged one is kept as a copy first, and one that couldn't be opened is never written over.
+        switch AppPaths.read([Item].self, from: file, decoder: .iso) {
+        case .found(let saved): items = saved.sorted { $0.added > $1.added }
+        case .none, .damaged: break
+        case .unreadable: unreadable = true
         }
     }
+    /// The file is there but couldn't be opened: never saved over.
+    private var unreadable = false
 
     var unreadCount: Int { items.lazy.filter { !$0.read }.count }
 
@@ -69,7 +74,7 @@ final class Save4Later: ObservableObject {
     }
 
     private func save() {
-        guard let data = try? JSONEncoder.iso.encode(items) else { return }
+        guard !unreadable, let data = try? JSONEncoder.iso.encode(items) else { return }
         try? data.write(to: file, options: .atomic)
     }
 

@@ -101,7 +101,8 @@ final class FindBar: NSView, NSSearchFieldDelegate {
                     let webKit = self.webKitFound.flatMap { $0.text == text ? $0.found : nil }
                     if webKit == false { self.count.stringValue = "Not found"; return }
                     if n == 0 { self.count.stringValue = webKit == true ? "Found" : "Not found"; return }
-                    self.count.stringValue = n == 1 ? "1 match" : "\(n.formatted()) matches"
+                    // The count stops at 10,000: it said exactly "10,000 matches" for a page with far more.
+                    self.count.stringValue = n == 1 ? "1 match" : n > 9999 ? "Over 9,999 matches" : "\(n.formatted()) matches"
                 }
             }
         }

@@ -21,7 +21,7 @@ enum Domains {
         "framer.app", "framer.website", "weebly.com", "square.site", "godaddysites.com", "translate.goog",
         "googleusercontent.com", "azurestaticapps.net", "amplifyapp.com", "deno.dev", "railway.app", "up.railway.app",
     ]
-    /// Shared hosts three labels long ("x.s3.amazonaws.com", "x.blogspot.co.uk").
+    /// Shared hosts three (or four) labels long ("x.s3.amazonaws.com", "x.blogspot.co.uk", "x.web.core.windows.net").
     static let threePartSuffixes: Set<String> = [
         "s3.amazonaws.com", "blogspot.co.uk", "blogspot.com.au", "elasticbeanstalk.com", "up.railway.app",
         "web.core.windows.net", "blob.core.windows.net",
@@ -36,7 +36,10 @@ enum Domains {
         if lower.contains(":") || (!lower.isEmpty && lower.allSatisfy { $0.isNumber || $0 == "." }) { return lower }
         let parts = lower.strippingWWW.split(separator: ".").map(String.init)
         guard parts.count > 2 else { return parts.joined(separator: ".") }
-        if parts.count > 3, threePartSuffixes.contains(parts.suffix(3).joined(separator: ".")) { return parts.suffix(4).joined(separator: ".") }
+        // Four labels too ("x.web.core.windows.net"): checked only three at a time, every Azure site was one "windows.net".
+        for n in [4, 3] where parts.count > n && threePartSuffixes.contains(parts.suffix(n).joined(separator: ".")) {
+            return parts.suffix(n + 1).joined(separator: ".")
+        }
         let lastTwo = parts.suffix(2).joined(separator: ".")
         if twoPartSuffixes.contains(lastTwo) { return parts.suffix(3).joined(separator: ".") }
         if parts[parts.count - 1].count == 2, genericSecondLevel.contains(parts[parts.count - 2]) { return parts.suffix(3).joined(separator: ".") }

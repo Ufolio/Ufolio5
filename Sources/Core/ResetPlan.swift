@@ -13,7 +13,7 @@ enum ResetPlan {
             case .websiteData: "Website data and cookies"
             case .settings: "Settings"
             case .session: "Open tabs and windows"
-            case .bookmarks: "Bookmarks"
+            case .bookmarks: "Bookmarks and Save4Later"
             case .orbits: "Orbits"
             case .extensions: "Extensions"
             case .passwords: "Saved passwords and cards"
@@ -28,7 +28,8 @@ enum ResetPlan {
             case .websiteData: ["SitePermissions.json", "Tile Icons"]
             case .settings: ["Filters", "Profiles", "sync-state.json", "sync-pairing-code"]
             case .session: ["Session.json"]
-            case .bookmarks: ["bookmarks.json"]
+            // Save4Later's pages too: they outlived a reset, every page you'd kept to read still listed.
+            case .bookmarks: ["bookmarks.json", "Save4Later.json"]
             case .orbits: ["Orbits.json"]
             case .extensions: ["Extensions"]
             case .passwords: []

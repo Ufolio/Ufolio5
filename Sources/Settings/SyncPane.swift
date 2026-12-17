@@ -5,20 +5,25 @@ struct SyncPane: View {
     @ObservedObject private var sync = UfolioSync.shared
     @State private var typedCode = ""
     @State private var wrongCode = false
+    /// A pairing under way (iCloud can be slow): Pair isn't pressed twice.
+    @State private var pairingNow = false
     @State private var confirmOff = false
     @State private var removing: UfolioSync.Device?
 
     var body: some View {
         SettingsPage(pane: .sync) {
             Section {
-                SettingRow(symbol: sync.status.symbol, color: sync.status.color, title: "Ufolio Sync",
-                           detail: sync.isOn ? sync.statusText : "Nothing leaves your Macs except through your own iCloud Drive, sealed with a code only your Macs have.") {
-                    if sync.isOn {
-                        Button("Sync Now") { Task { await sync.syncNow() } }
-                            .disabled(sync.status == .syncing)
-                    } else {
-                        Button("Turn On") { Task { await sync.turnOn() } }
-                            .buttonStyle(.borderedProminent)
+                // Ticks while it's showing, as the Sync pop-up does: "Up to date · 1 minute ago" stayed as it was.
+                TimelineView(.periodic(from: .now, by: 30)) { _ in
+                    SettingRow(symbol: sync.status.symbol, color: sync.status.color, title: "Ufolio Sync",
+                               detail: sync.isOn ? sync.statusText : "Nothing leaves your Macs except through your own iCloud Drive, sealed with a code only your Macs have.") {
+                        if sync.isOn {
+                            Button("Sync Now") { Task { await sync.syncNow() } }
+                                .disabled(sync.status == .syncing)
+                        } else {
+                            Button("Turn On") { Task { await sync.turnOn() } }
+                                .buttonStyle(.borderedProminent)
+                        }
                     }
                 }
                 .animation(Motion.smooth, value: sync.status)
@@ -72,9 +77,8 @@ struct SyncPane: View {
                                 Text(device.isThisMac ? "This Mac" : "No open tabs").foregroundStyle(.secondary)
                             }
                             ForEach(device.tabs, id: \.self) { tab in
-                                Button(tab.title.isEmpty ? tab.url.absoluteString : tab.title) {
-                                    AppDelegate.shared?.frontNormalWindow?.openTab(tab.url, select: true)
-                                }
+                                // A new window if none is open (it did nothing then).
+                                Button(tab.title.isEmpty ? tab.url.absoluteString : tab.title) { LibraryWindow.open(tab.url, newTab: true) }
                                 .buttonStyle(.link)
                                 .help(tab.url.absoluteString)
                             }
@@ -84,9 +88,11 @@ struct SyncPane: View {
                             }
                         } label: {
                             // The same tile as every other row here, as System Settings lists your devices.
-                            SettingRow(symbol: device.laptop ? "laptopcomputer" : "desktopcomputer", color: .gray,
-                                       title: device.name + (device.isThisMac ? " (this Mac)" : ""),
-                                       detail: device.seen.formatted(.relative(presentation: .named))) { EmptyView() }
+                            TimelineView(.periodic(from: .now, by: 30)) { _ in
+                                SettingRow(symbol: device.laptop ? "laptopcomputer" : "desktopcomputer", color: .gray,
+                                           title: device.name + (device.isThisMac ? " (this Mac)" : ""),
+                                           detail: device.seen.formatted(.relative(presentation: .named))) { EmptyView() }
+                            }
                         }
                         .contextMenu {
                             if !device.isThisMac { Button("Remove from Sync…", role: .destructive) { removing = device } }
@@ -108,12 +114,14 @@ struct SyncPane: View {
     }
 
     /// A whole code: counted with its dashes, a code three characters short could be tried (and called wrong).
-    private var canPair: Bool { SyncLock.normalized(typedCode) != nil }
+    private var canPair: Bool { !pairingNow && SyncLock.normalized(typedCode) != nil }
 
     private func pair() {
+        pairingNow = true
         Task {
             wrongCode = !(await sync.pair(with: typedCode))
             if !wrongCode { typedCode = "" }
+            pairingNow = false
         }
     }
 }

@@ -110,7 +110,13 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         // Settings › General › Save downloads to (DownloadsFolder.swift): a folder, or a save panel (nil: cancelled).
         let page = download.webView
         let shown = page.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.width > 0 } ?? false
-        guard let destination = await DownloadsFolder.destination(for: DownloadNames.safe(suggestedFilename), window: page?.window, shown: shown) else { return nil }
+        guard let destination = await DownloadsFolder.destination(for: DownloadNames.safe(suggestedFilename), window: page?.window, shown: shown) else {
+            // You cancelled the save panel: it leaves the list (it stayed, marked "Failed", as if something went wrong).
+            byDownload.removeValue(forKey: ObjectIdentifier(download))
+            items.removeAll { $0 === item }
+            refresh()
+            return nil
+        }
         item.started(file: destination, expected: response.expectedContentLength)
         return destination
     }
@@ -590,8 +596,8 @@ private struct DownloadRow: View {
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { item.open() }
         .contextMenu {
-            if item.state == .done { Button("Open") { item.open() } }
-            if item.file != nil { Button("Show in Finder") { item.reveal() } }
+            if item.state == .done, !fileGone { Button("Open") { item.open() } }
+            if item.file != nil, !fileGone { Button("Show in Finder") { item.reveal() } }
             if let source = item.source {
                 Button("Copy Address") {
                     NSPasteboard.general.clearContents()
@@ -613,8 +619,15 @@ private struct DownloadRow: View {
         case .failed, .stopped:
             if item.canResume { RowButton(symbol: "arrow.clockwise.circle.fill", label: "Resume") { item.resume() } }
         case .done:
-            RowButton(symbol: "magnifyingglass.circle.fill", label: "Show in Finder") { item.reveal() }
+            if !fileGone { RowButton(symbol: "magnifyingglass.circle.fill", label: "Show in Finder") { item.reveal() } }
         }
+    }
+
+    /// A finished download that has since been moved or put in the Bin: it says so, rather than offering to show a file
+    /// that isn't there (Show in Finder did nothing).
+    private var fileGone: Bool {
+        guard item.state == .done else { return false }
+        return item.file.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
     }
 
     private var icon: NSImage {
@@ -628,7 +641,8 @@ private struct DownloadRow: View {
     private var detail: String {
         let bytes = { (n: Int64) in ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
         switch item.state {
-        case .done: return bytes(item.total)
+        // The size it came to (a site that never said how big it was showed "Zero KB").
+        case .done: return fileGone ? "Moved or deleted" : bytes(item.total > 0 ? item.total : item.received)
         case .failed: return "Failed"
         case .stopped: return item.received > 0 ? "Stopped at \(bytes(item.received))" : "Stopped"
         case .running:

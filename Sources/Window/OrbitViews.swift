@@ -268,18 +268,30 @@ private struct OrbitDot: View {
 /// An AppKit menu's items shown as a SwiftUI context menu (the tab's menu is built in AppKit).
 private struct ContextMenuBridge: View {
     let menu: NSMenu?
+    /// Items enabled as the menu would enable them (validateMenuItem), and hidden ones left out: an item meant to be
+    /// hidden showed, and a checked item lost its checkmark.
+    private var items: [NSMenuItem] {
+        menu?.update()
+        return (menu?.items ?? []).filter { !$0.isHidden }
+    }
+
     var body: some View {
-        ForEach(Array((menu?.items ?? []).enumerated()), id: \.offset) { _, item in
+        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
             if item.isSeparatorItem {
                 Divider()
             } else if let submenu = item.submenu {
                 Menu(item.title) { AnyView(ContextMenuBridge(menu: submenu)) }
+            } else if item.state == .on {
+                Toggle(item.title, isOn: Binding(get: { true }, set: { _ in Self.run(item) }))
+                    .disabled(!item.isEnabled)
             } else {
-                Button(item.title) {
-                    if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
-                }
-                .disabled(!item.isEnabled)
+                Button(item.title) { Self.run(item) }
+                    .disabled(!item.isEnabled)
             }
         }
+    }
+
+    private static func run(_ item: NSMenuItem) {
+        if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
     }
 }

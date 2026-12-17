@@ -143,6 +143,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private lazy var closedTabs: RecentlyClosed = isPrivate ? RecentlyClosed(file: nil) : space.recentlyClosed
     /// The tabs you closed, latest first (History › Recently Closed).
     var recentlyClosedTabs: [RecentlyClosed.Tab] { closedTabs.tabs }
+    /// A closed tab reopened from the menu leaves the list.
+    func forgetClosed(_ tab: RecentlyClosed.Tab) { closedTabs.remove(tab) }
     weak var profileItem: NSToolbarItem?
     var profileSignature = ""
     /// The profile's Orbits (a private window keeps a single one of its own, in memory).
@@ -200,10 +202,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     let addressField = AddressField()
     lazy var suggestions = SuggestionsController(field: addressField)
     /// Your Favourites under the address field as you click in, as Safari's.
-    lazy var favouritesDropdown = FavouritesDropdown(field: addressField, space: space) { [weak self] url, newTab in
-        guard let self else { return }
-        if newTab { self.openTab(url, select: true) } else { self.go(to: url.absoluteString) }
+    var favouritesDropdown: FavouritesDropdown {
+        if let madeDropdown { return madeDropdown }
+        let made = FavouritesDropdown(field: addressField, space: space) { [weak self] url, newTab in
+            guard let self else { return }
+            if newTab { self.openTab(url, select: true) } else { self.go(to: url.absoluteString) }
+        }
+        made.anchor = { [weak self] in self?.suggestions.anchor }
+        madeDropdown = made
+        return made
     }
+    /// The panel once it's been made (closing the window or leaving it never makes one just to hide it).
+    private(set) var madeDropdown: FavouritesDropdown?
     let headStart = HeadStart()
     /// The tab whose video floated into Picture in Picture when you left it.
     private var floatingTab: TabID?
@@ -381,7 +391,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         windowObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.placeFavourites() }
+            MainActor.assumeIsolated { self?.placeFavourites(); self?.madeDropdown?.follow() }
         })
         applyPagePreferences()
         applyCompactMode()
@@ -455,7 +465,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             PageTranslator.forget(webView)
             forgetAddresses(webView)
         }
-        readers[id] = nil
+        // Its Reader goes with the page: left over the tab, it came back stuck when the tab woke (⇧⌘R and Escape no
+        // longer knew it was there).
+        if let reader = readers.removeValue(forKey: id), container.overlay(forTab: id) === reader { container.setOverlay(nil, forTab: id) }
         pendingWarnings[id] = nil
         container.remove(id)
     }
@@ -771,12 +783,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         reloadTabBar()
     }
 
-    /// The toolbar's Sidebar button: slides the tabs away and back (no slide with Reduce Motion).
     /// History › Reopen Last Closed Tab (⇧⌘T).
     @objc func reopenClosedTab(_ sender: Any?) {
         guard let tab = closedTabs.popLatest() else { NSSound.beep(); return }
+        reopen(tab)
+    }
+
+    /// A closed tab back in the Orbit it was closed from (from ⇧⌘T, or the Library's Recently Closed list, which
+    /// put it in whichever Orbit was showing).
+    func reopen(_ tab: RecentlyClosed.Tab) {
         if let raw = tab.orbit, let orbit = orbitStore.orbit(OrbitID(raw))?.id, orbit != currentOrbit { switchOrbit(to: orbit) }
-        openTab(tab.url, select: true)
+        if selectedTabIsEmpty { go(to: tab.url.absoluteString) } else { openTab(tab.url, select: true) }
     }
 
     /// History and Bookmarks: a card that slides out over the page's left edge (built the first
@@ -906,7 +923,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // A page's box ("evil.com says…") is up: it belongs to this tab, so nothing moves you to another tab under it.
         // Closing the tab still works: that's the way out of a page that keeps asking.
         let tabMoves: [Selector] = [#selector(newTab(_:)), #selector(nextTab(_:)), #selector(previousTab(_:)), #selector(selectTabByNumber(_:)),
-                                    #selector(duplicateTab(_:)), #selector(moveTabToNewWindow(_:)), #selector(reopenClosedTab(_:))]
+                                    #selector(duplicateTab(_:)), #selector(moveTabToNewWindow(_:)), #selector(reopenClosedTab(_:)),
+                                    #selector(reopenClosedFromMenu(_:))]
         if let action = item.action, tabMoves.contains(action), let window, UfolioAlert.isShowing(over: window) { return false }
         if item.action == #selector(toggleSidebarLibrary(_:)) {   // Show or Hide, as Safari's
             item.title = container.libraryCard?.isOpen == true ? "Hide Bookmarks" : "Show Bookmarks"
@@ -1143,7 +1161,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                     guard let self else { return }
                     if newTab { self.openTab(url, select: Prefs.bool(Prefs.newTabsActive)) } else { self.go(to: url.absoluteString) }
                 }
-                startPage = (model, NSHostingView(rootView: StartPageView(model: model, closed: space.recentlyClosed).brandTint()))
+                startPage = (model, NSHostingView(rootView: StartPageView(model: model, closed: closedTabs).brandTint()))
             }
             if container.overlayShown == false { startPage?.model.reload() }
             startPage?.model.isShown = true
@@ -1175,7 +1193,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if isPrivate { container.setOverlay(otherPrivateStartPage, forTab: other); return }
         if otherStartPage == nil {
             let model = StartPageModel(space: space)
-            otherStartPage = (model, NSHostingView(rootView: StartPageView(model: model, closed: space.recentlyClosed).brandTint()))
+            otherStartPage = (model, NSHostingView(rootView: StartPageView(model: model, closed: closedTabs).brandTint()))
         }
         guard let page = otherStartPage else { return }
         // A tile there opens in that side's tab (it becomes the one you're in).
@@ -1568,6 +1586,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Another window or app in front: the Favourites and suggestions under the field go, as Safari's do (they stayed over the page).
+    func windowDidResignKey(_ notification: Notification) { madeDropdown?.hide(); suggestions.hide() }
+
     func windowWillClose(_ notification: Notification) {
         if !mergedAway { MenuFiller.shared.windowClosed(savedWindow) }   // History › Reopen Last Closed Window
         denyAllPendingPermissions()   // WebKit must hear back about every request, even as the window goes
@@ -1590,6 +1611,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         observations.removeAll(); audioWatchers.removeAll()
         blockCounts.removeAll(); lastCleaned.removeAll(); upgrading.removeAll()
         suggestions.hide()
+        madeDropdown?.hide()
         headStart.discard()
         ExtensionEvents.windowClosed(self)   // before its tabs go, so extensions hear of the real ones
         extensionTabs.removeAll()

@@ -31,6 +31,8 @@ struct VaultInterior: View {
         .onAppear { model.load() }
         .onChange(of: vault.revision) { _, _ in model.load() }
         .onChange(of: category) { _, _ in if !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
+        // A search that hides the one you had open moves to the first it finds (it stayed showing, beside a list without it).
+        .onChange(of: search) { _, _ in if !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
         .onChange(of: model.entries) { _, _ in if selection == nil || !model.entries.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
         .sheet(item: $editing) { target in
             VaultEditor(target: target) { saved in
@@ -39,6 +41,10 @@ struct VaultInterior: View {
             }
         }
         .sheet(isPresented: $changingCodes) { ChangeCodesSheet { changingCodes = false } }
+        // Something that couldn't be deleted says so (it was set, but never shown: nothing seemed to happen).
+        .alert(model.problem ?? "", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
         .sheet(item: Binding(get: { newRecoveryKey.map(IdentifiedString.init) }, set: { newRecoveryKey = $0?.value })) { key in
             NewRecoveryKeySheet(key: key.value) { newRecoveryKey = nil }
         }
@@ -111,6 +117,7 @@ struct VaultInterior: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help("Codes and Recovery Key")
+                .accessibilityLabel("Codes and Recovery Key")
                 Spacer()
                 Button { vault.lock() } label: {
                     Label("Lock", systemImage: "lock.fill").font(.system(size: 12, weight: .semibold))
@@ -213,8 +220,9 @@ struct VaultInterior: View {
 
     @ViewBuilder private var detail: some View {
         if let entry = model.entries.first(where: { $0.id == selection }) {
+            // Made afresh when it's edited too: a password shown or copied before an edit stayed the old one.
             VaultDetail(entry: entry, onEdit: { edit(entry) }, onDelete: { delete(entry) })
-                .id(entry.id)
+                .id(entry)
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "lock.open.fill").font(.system(size: 34)).foregroundStyle(VaultLight.open.color.opacity(0.5))
@@ -300,7 +308,7 @@ enum VaultEntry: Identifiable, Hashable {
     var subtitle: String {
         switch self {
         case .login(let l): l.account.isEmpty ? "(no username)" : l.account
-        case .card(let c): [c.name, "Expires \(c.expiry)"].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .card(let c): [c.name, c.expMonth == 0 ? "" : "Expires \(c.expiry)"].filter { !$0.isEmpty }.joined(separator: " · ")
         case .item(let i): i.summary.isEmpty ? i.kind.title : i.summary
         }
     }

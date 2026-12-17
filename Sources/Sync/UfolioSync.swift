@@ -210,6 +210,10 @@ final class UfolioSync: ObservableObject {
     func startOver() async {
         guard let folder = Self.folder else { return }
         await Task.detached { SyncLock.startOver(in: folder) }.value
+        // A round already under way holds the old key: it stops, and this Mac's file is written
+        // again under the new one (unchanged, it was left sealed with the old key your Macs no longer had).
+        generation += 1
+        lastWritten = nil
         others = [:]
         macsInCloud = []
         waits = 0

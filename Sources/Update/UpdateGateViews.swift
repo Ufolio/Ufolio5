@@ -75,6 +75,7 @@ private struct UpdateGateBanner: View {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
             }
             .buttonStyle(.pop)
+            .help("Close")   // an icon on its own: it said nothing on hover
             .accessibilityLabel("Close")
             .accessibilityHint("Reminds you next time Ufolio opens")
         }

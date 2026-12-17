@@ -188,7 +188,7 @@ final class ReaderView: NSView, WKNavigationDelegate {
         @media (prefers-color-scheme:dark){html[data-theme=auto]{--bg:#1c1c1e;--fg:#e6e6e9;--muted:#a1a1a6;--link:#6cb4ff;--rule:rgba(255,255,255,.12);--code:rgba(255,255,255,.07);color-scheme:dark}}
         html[data-font=serif]{--ff:"New York",ui-serif,Georgia,serif}
         html[data-font=sans]{--ff:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
-        html,body{background:var(--bg);transition:background .25s,color .25s}
+        html,body{background:var(--bg)}
         body{margin:0;color:var(--fg);font:var(--fs)/1.62 var(--ff);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;hanging-punctuation:first}
         article{max-width:34em;margin:0 auto;padding:84px 36px 140px}
         .site{font:600 12.5px/1.2 -apple-system,system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
@@ -296,7 +296,8 @@ extension BrowserWindowController {
             return
         }
         page.callAsyncJavaScript(ReaderExtract.script, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak page] result in
-            guard let self, let page, page.url == url, self.tabs.selectedID == id else { return }
+            // Pressed twice while the article was being read: one Reader (the second was laid over the first, which stayed).
+            guard let self, let page, page.url == url, self.tabs.selectedID == id, self.readers[id] == nil else { return }
             guard case .success(let value) = result, let json = value as? String,
                   let article = try? JSONDecoder().decode(ReaderArticle.self, from: Data(json.utf8)), !article.html.isEmpty else {
                 self.notices.show(.feature("readerUnavailable", symbol: "doc.plaintext", title: "Reader isn’t available here",

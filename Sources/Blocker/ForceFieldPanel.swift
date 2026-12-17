@@ -242,7 +242,7 @@ struct ForceFieldPanel: View {
             if showSite, let host {
                 if shieldsUp {
                     SiteSwitches(host: host, isPrivate: isPrivate, onChange: onSiteChange)
-                    SiteToolsRow(host: host, tools: tools, onChange: onSiteChange)
+                    SiteToolsRow(host: host, tools: tools, isPrivate: isPrivate, onChange: onSiteChange)
                 } else {
                     Text("Turn Force Field back on to change this site’s settings.")
                         .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
@@ -571,15 +571,18 @@ struct SiteTools {
 private struct SiteToolsRow: View {
     let host: String
     let tools: SiteTools
+    /// A private window keeps no site's data to begin with, and a site kept from one was written down for good.
+    var isPrivate = false
     let onChange: () -> Void
     @ObservedObject private var hidden: HiddenElements
     @State private var kept: Bool
     @State private var shredded = false
     @State private var shredding = false
 
-    init(host: String, tools: SiteTools, onChange: @escaping () -> Void) {
+    init(host: String, tools: SiteTools, isPrivate: Bool = false, onChange: @escaping () -> Void) {
         self.host = host
         self.tools = tools
+        self.isPrivate = isPrivate
         self.onChange = onChange
         hidden = tools.hidden
         _kept = State(initialValue: KeptSites.contains(Domains.site(host)))
@@ -587,22 +590,26 @@ private struct SiteToolsRow: View {
 
     private var site: String { Domains.site(host) }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle(isOn: Binding(get: { kept }, set: { kept = $0; KeptSites.set(site, kept: $0) })) {
-                HStack(spacing: 10) {
-                    SymbolTile(symbol: "person.crop.circle.badge.checkmark", tint: .green, size: 24)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Keep data when shredding")
-                        Text("Shred Site Data and auto-shred leave you signed in here").font(.caption).foregroundStyle(.secondary)
-                    }
+    private var keepToggle: some View {
+        Toggle(isOn: Binding(get: { kept }, set: { kept = $0; KeptSites.set(site, kept: $0) })) {
+            HStack(spacing: 10) {
+                SymbolTile(symbol: "person.crop.circle.badge.checkmark", tint: .green, size: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Keep data when shredding")
+                    Text("Shred Site Data and auto-shred leave you signed in here").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .guardCard()
+        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .guardCard()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !isPrivate { keepToggle }
             HStack(spacing: 8) {
                 Button { tools.hideElement() } label: {
                     Label("Hide an Element…", systemImage: "eye.slash").frame(maxWidth: .infinity)

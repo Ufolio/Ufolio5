@@ -97,7 +97,8 @@ enum BookmarkImport {
             let code = ns.substring(with: match.range(at: 1))
             let number: UInt32? = code.hasPrefix("#x") || code.hasPrefix("#X") ? UInt32(code.dropFirst(2), radix: 16)
                 : code.hasPrefix("#") ? UInt32(code.dropFirst()) : nil
-            guard let char = number.flatMap(Unicode.Scalar.init).map(String.init) ?? named[code.lowercased()] else { continue }
+            // Never "&#0;" as a hidden null character in an imported title: left as written, as browsers show it.
+            guard number != 0, let char = number.flatMap(Unicode.Scalar.init).map(String.init) ?? named[code.lowercased()] else { continue }
             out += ns.substring(with: NSRange(location: last, length: match.range.location - last)) + char
             last = match.range.location + match.range.length
         }

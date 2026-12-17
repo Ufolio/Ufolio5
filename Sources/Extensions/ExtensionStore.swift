@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 import WebKit
 
@@ -203,8 +204,10 @@ final class ExtensionStore: ObservableObject {
             try await Task.detached(priority: .userInitiated) {
                 try FileManager.default.copyItem(at: url, to: staging)
             }.value
-            let id = "local-" + UUID().uuidString.lowercased().prefix(12)
-            await finishInstall(from: staging, id: String(id), source: nil)
+            // Named for its folder, so adding the same folder again (after changing it) updates the one
+            // already added, keeping its place and switch, rather than adding a second copy.
+            let path = SHA256.hash(data: Data(url.standardizedFileURL.path.utf8)).map { String(format: "%02x", $0) }.joined()
+            await finishInstall(from: staging, id: "local-" + path.prefix(12), source: nil)
         } catch {
             try? FileManager.default.removeItem(at: staging)   // a copy that stopped part way was left in the temporary folder
             report("Couldn’t read that folder: \(error.localizedDescription)", error: true)

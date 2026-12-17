@@ -119,8 +119,14 @@ final class HistoryStore: ObservableObject {
                 if case .unreadable = read { self.unreadable = true; return }
                 // Pages removed, or history cleared, while it was being read stay gone.
                 if self.clearedBeforeLoad { loaded = [:] }
+                if let start = self.clearedSinceBeforeLoad {
+                    let gone = loaded.values.filter { $0.lastVisit >= start }.map(\.id)
+                    for id in gone { loaded[id] = nil }
+                    self.remove(ids: Set(gone))   // noted for Sync, as any cleared page is
+                }
                 for id in self.removedBeforeLoad { loaded[id] = nil }
                 self.clearedBeforeLoad = false
+                self.clearedSinceBeforeLoad = nil
                 self.removedBeforeLoad = []
                 // Pages visited while it was being read win over the file.
                 if !loaded.isEmpty { self.entries = loaded.merging(self.entries, uniquingKeysWith: HistoryEntry.merged) }
@@ -132,6 +138,8 @@ final class HistoryStore: ObservableObject {
     /// What was removed before the file was read, so the file doesn't bring it back.
     private var removedBeforeLoad: Set<String> = []
     private var clearedBeforeLoad = false
+    /// Clear History for a time span asked for before the file was read: from when.
+    private var clearedSinceBeforeLoad: Date?
     /// The file is there but couldn't be read, so saving would wipe the history in it.
     private var unreadable = false
 
@@ -248,6 +256,8 @@ final class HistoryStore: ObservableObject {
 
     /// Clear History for a time span (the last hour, today…): pages last visited since then.
     func clear(since start: Date) {
+        // Before the file is read too: its pages from then on came back once it had been read.
+        if !isLoaded { clearedSinceBeforeLoad = min(clearedSinceBeforeLoad ?? start, start) }
         remove(ids: Set(entries.values.filter { $0.lastVisit >= start }.map(\.id)))
     }
 

@@ -76,6 +76,8 @@ struct GeneralPane: View {
             DownloadsSettingsSection()   // Save downloads to, Remove download items (SettingsExtras.swift)
         }
         .onAppear { isDefault = DefaultBrowser.isDefault; homepageDraft = homepage }
+        // Changed in System Settings while this was open: it still said the old answer when you came back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isDefault = DefaultBrowser.isDefault }
         .onChange(of: homepage) { _, saved in if !homepageFocused { homepageDraft = saved } }   // changed by Sync
     }
 
@@ -442,7 +444,8 @@ struct PerformancePane: View {
                     // The figure and its words read as one; the button stays its own.
                     HStack(alignment: .firstTextBaseline) {
                         Text(usage.bytes.formatted(.byteCount(style: .memory))).font(.system(size: 30, weight: .semibold)).monospacedDigit()
-                        Text("used by Ufolio and \(usage.liveTabs) open \(usage.liveTabs == 1 ? "tab" : "tabs")").foregroundStyle(.secondary)
+                        // Sleeping tabs aren't counted: it said "open tabs", far fewer than you had open.
+                        Text("used by Ufolio and \(usage.liveTabs) awake \(usage.liveTabs == 1 ? "tab" : "tabs")").foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)
                     Spacer()
@@ -561,7 +564,7 @@ struct PrivacyPane: View {
         SettingsPage(pane: .privacy) {
             Section("Tracking protection") {
                 LabeledContent {
-                    Button("Force Field Settings…") { SettingsWindow.model.pane = .forceField }
+                    Button("Force Field Settings…") { SettingsWindow.show(.forceField) }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Ads, cookies, scripts and fingerprinting")
@@ -613,6 +616,8 @@ private struct WebsiteDataSheet: View {
     @State private var selection = Set<String>()
     @State private var filter = ""
     @State private var loading = true
+    /// Remove All asks first, as Safari does: one click signed you out of every site, with no way back.
+    @State private var confirmingAll = false
     let space: ProfileSpace
     private var store: WKWebsiteDataStore { space.dataStore }
     private let types = WKWebsiteDataStore.allWebsiteDataTypes()
@@ -627,6 +632,8 @@ private struct WebsiteDataSheet: View {
             Text((Profiles.all().count > 1 ? "In your \(space.profile.name) profile, these" : "These")
                  + " websites have stored data that can be used to track your browsing. Removing it may sign you out of them.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            // A field of its own: .searchable in a sheet has no toolbar to sit in, so there was no way to search.
+            SidebarSearchField(text: $filter)
             List(shown, id: \.displayName, selection: $selection) { record in
                 Text(record.displayName)
             }
@@ -638,15 +645,22 @@ private struct WebsiteDataSheet: View {
                 // Remove All is "all of these" (it removed every site's data, the hidden ones too).
                 Button("Remove") { remove(shown.filter { selection.contains($0.displayName) }) }
                     .disabled(!shown.contains { selection.contains($0.displayName) })
-                Button(filter.isEmpty ? "Remove All" : "Remove All Shown") { remove(shown) }.disabled(shown.isEmpty)
+                Button(filter.isEmpty ? "Remove All…" : "Remove All Shown…") { confirmingAll = true }.disabled(shown.isEmpty)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
-        .searchable(text: $filter)
         .padding(20)
         .frame(width: 480, height: 440)
         .task { await load() }
+        .confirmationDialog(filter.isEmpty ? "Remove all data stored by websites?"
+                                : shown.count == 1 ? "Remove the data stored by this website?" : "Remove the data stored by these \(shown.count) websites?",
+                            isPresented: $confirmingAll) {
+            Button("Remove Now", role: .destructive) { remove(shown) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You may be signed out of them. This can’t be undone.")
+        }
     }
 
     private func load() async {

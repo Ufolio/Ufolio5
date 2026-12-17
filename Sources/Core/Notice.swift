@@ -52,7 +52,7 @@ struct Notice: Identifiable, Equatable {
     static func installing(version: String, seconds: Int) -> Notice {
         Notice(id: "update:installing:\(version)", kind: .update(version: version),
                title: Live.text("notice.update.installingTitle", "Ufolio is updating to \(version)", ["version": version]),
-               detail: Live.text("notice.update.installingDetail", "Restarting in \(seconds) seconds. Your tabs come back just as they were.", ["seconds": "\(seconds)"]))
+               detail: Live.text("notice.update.installingDetail", "Restarting in \(counted(seconds, "second")). Your tabs come back just as they were.", ["seconds": "\(seconds)"]))
     }
 
     /// The page Head Start loaded ahead, now open: `often` when you visit the site a lot.

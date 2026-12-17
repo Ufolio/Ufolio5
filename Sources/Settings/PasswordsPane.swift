@@ -167,8 +167,13 @@ struct PasswordsPane: View {
         .onChange(of: SettingsWindow.model.isOpen) { _, open in if !open { lock() } }
         // Locks again as soon as you switch to another app.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in if !asking { lock() } }
+        // And when the Mac sleeps or its screen locks, as The Vault does: Ufolio stays the active app then, so
+        // the list (and any password shown) was still there when you came back.
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in lock() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in lock() }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked")).receive(on: RunLoop.main)) { _ in lock() }
         .sheet(item: $editing) { target in
-            LoginSheet(target: target, existing: logins) { reloadLogins() }
+            LoginSheet(target: target, existing: logins, confirm: confirm) { reloadLogins() }
         }
         .sheet(isPresented: $addingCard) {
             CardSheet { reloadCards() }
@@ -249,6 +254,7 @@ struct PasswordsPane: View {
         logins = []
         search = ""
         editing = nil
+        deletingLogin = nil   // its question stayed up over the locked list, and still deleted
     }
 
     private func reloadLogins() {
@@ -429,6 +435,9 @@ private struct LoginSheet: View {
     let target: Target
     /// The passwords already saved, to say when one would be replaced.
     let existing: [SavedLogin]
+    /// The pane's own asking (Touch ID or your Mac password), so its prompt doesn't count as leaving
+    /// Ufolio: asked here directly, the list locked and this sheet closed under it.
+    let confirm: (String, @escaping () -> Void) -> Void
     let onSave: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var website = ""
@@ -512,9 +521,7 @@ private struct LoginSheet: View {
     /// made, shows straight away.
     private func toggleShown() {
         guard !showPassword, let original, password == saved else { showPassword.toggle(); return }
-        UserAuth.confirm("show your password for \(original.host)") { ok in
-            if ok { showPassword = true }
-        }
+        confirm("show your password for \(original.host)") { showPassword = true }
     }
 
     /// Editing: the saved values, with the password read in the background (the list was

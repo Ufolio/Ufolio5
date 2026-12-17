@@ -105,7 +105,7 @@ struct ForceFieldPane: View {
                     Toggle(isOn: Binding(get: { list.enabled }, set: { blocker.setEnabled(list, $0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(list.name)
-                            Text("\(list.ruleCount.formatted()) rules").font(.callout).foregroundStyle(.secondary)
+                            Text("\(list.ruleCount.formatted()) \(list.ruleCount == 1 ? "rule" : "rules")").font(.callout).foregroundStyle(.secondary)
                         }
                     }
                     .controlSize(.small)

@@ -53,7 +53,9 @@ enum FilterConverter {
     }
 
     static func convert(_ text: String) throws -> Output {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A byte-order mark at the start (lists saved on Windows): a Safari list wasn't seen as JSON, and a
+        // hosts file's or ad-block list's first line was thrown away.
+        let trimmed = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
         // Safari JSON starts with "[{" — but Adblock lists start with a "[Adblock Plus 2.0]" header.
         if trimmed.hasPrefix("["),
            let next = trimmed.dropFirst().first(where: { !$0.isWhitespace }), next == "{" || next == "]" {
@@ -126,8 +128,8 @@ enum FilterConverter {
                 continue
             }
 
-            if let (rule, isException) = networkRule(line) {
-                if isException { exceptions.append(rule) } else { blocks.append(rule) }
+            if let (rules, isException) = networkRule(line) {
+                if isException { exceptions += rules } else { blocks += rules }
             } else {
                 skipped += 1
             }
@@ -239,12 +241,17 @@ enum FilterConverter {
             let candidate = parts[0].lowercased()
             // Not a file name from an ad-block list ("-ad-loader.js"): no real host starts or ends a label with - or _.
             let labelsOK = candidate.split(separator: ".").allSatisfy { !$0.hasPrefix("-") && !$0.hasSuffix("-") && !$0.hasPrefix("_") }
-            if isValidDomain(candidate) && candidate.contains(".") && labelsOK && !localNames.contains(candidate) {
+            // Nor a file ("adframe.js", "banner.gif"): read as a site that doesn't exist, it never blocked the file.
+            let isFile = candidate.split(separator: ".").last.map { fileEndings.contains(String($0)) } ?? false
+            if isValidDomain(candidate) && candidate.contains(".") && labelsOK && !isFile && !localNames.contains(candidate) {
                 return .domains([candidate])
             }
         }
         return .notHosts
     }
+
+    /// File endings no real site's address ends in.
+    private static let fileEndings: Set<String> = ["js", "css", "gif", "jpg", "jpeg", "png", "webp", "svg", "swf", "php", "html", "htm", "aspx", "asp", "cgi", "json", "mp4"]
 
     private static let domainCharacters = Set("abcdefghijklmnopqrstuvwxyz0123456789.-_")
 
@@ -276,7 +283,7 @@ enum FilterConverter {
     /// (Not ~image, ~font or ~media: "everything but images" isn't harmless, and kept as nothing it blocked the images too.)
     private static let harmlessOptions: Set<String> = ["important", "all"]
 
-    private static func networkRule(_ line: String) -> ([String: Any], Bool)? {
+    private static func networkRule(_ line: String) -> ([[String: Any]], Bool)? {
         var text = Substring(line)
         let isException = text.hasPrefix("@@")
         if isException { text = text.dropFirst(2) }
@@ -297,6 +304,9 @@ enum FilterConverter {
         var trigger: [String: Any] = [:]
         var types: Set<String> = []
         var hasDomainScope = false
+        /// $subdocument: frames, which need a rule of their own (a frame-only rule kept scripts and images named
+        /// beside it, "$script,subdocument", from being blocked in the page itself).
+        var frames = false
 
         for option in options {
             switch option {
@@ -307,8 +317,7 @@ enum FilterConverter {
             case "match-case":
                 trigger["url-filter-is-case-sensitive"] = true
             case "subdocument", "frame":
-                types.insert("document")
-                trigger["load-context"] = ["child-frame"]
+                frames = true
             default:
                 if let type = resourceTypes[option] {
                     types.insert(type)
@@ -322,15 +331,23 @@ enum FilterConverter {
             }
         }
 
-        guard let filter = urlFilter(pattern, allowMatchAll: hasDomainScope || !types.isEmpty) else { return nil }
+        guard let filter = urlFilter(pattern, allowMatchAll: hasDomainScope || !types.isEmpty || frames) else { return nil }
         trigger["url-filter"] = filter
+        let action = ["type": isException ? "ignore-previous-rules" : "block"]
+        var rules: [[String: Any]] = []
+        if frames {
+            var frameTrigger = trigger
+            frameTrigger["resource-type"] = ["document"]
+            frameTrigger["load-context"] = ["child-frame"]
+            rules.append(["trigger": frameTrigger, "action": action])
+            if types.isEmpty { return (rules, isException) }
+        }
         if !types.isEmpty { trigger["resource-type"] = types.sorted() }
         // No types named: everything a page loads, but not the page itself, as other blockers do.
         // (Left open, a rule meant for an ad's script blocked any page whose address matched.)
         else if !isException { trigger["resource-type"] = loadedTypes }
-
-        let action = isException ? "ignore-previous-rules" : "block"
-        return (["trigger": trigger, "action": ["type": action]], isException)
+        rules.append(["trigger": trigger, "action": action])
+        return (rules, isException)
     }
 
     /// Turns an Adblock Plus address pattern into the limited regex WebKit accepts.

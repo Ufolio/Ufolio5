@@ -46,7 +46,8 @@ final class StartPageModel: ObservableObject {
 
     func reload() {
         let marks = space.bookmarks.favourites
-        favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: $0.title, url: $0.url, bookmark: $0) }
+        // A favourite saved without a name goes by its site (its tile had no name under it, and VoiceOver read nothing).
+        favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: $0.title.isEmpty ? TileIcons.host($0.url) : $0.title, url: $0.url, bookmark: $0) }
         // The Privacy Report is Personal's: other profiles' start pages showed its numbers as their own.
         report = space.profile.isPersonal ? PrivacyLog.shared.report() : PrivacyLog.Report()
         for site in favourites { TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() } }
@@ -161,7 +162,7 @@ struct StartPageView: View {
                     .riseIn(1, arrived)
             }
             if recent, !closed.tabs.isEmpty {
-                RecentlyClosedSection(tabs: Array(closed.tabs.prefix(3)), model: model).riseIn(1, arrived)
+                RecentlyClosedSection(tabs: Array(closed.tabs.prefix(3)), closed: closed, model: model).riseIn(1, arrived)
             }
             StartSection(title: "Favourites") {
                 if model.favourites.isEmpty {
@@ -264,18 +265,20 @@ private struct StartSection<Content: View, Accessory: View>: View {
 
 private struct RecentlyClosedSection: View {
     let tabs: [RecentlyClosed.Tab]
+    /// The list shown: the window's own (a private window's, in one).
+    let closed: RecentlyClosed
     @ObservedObject var model: StartPageModel
 
     var body: some View {
         StartSection(title: "Recently Closed Tabs") {
-            Button { model.space.recentlyClosed.clear() } label: {
+            Button { closed.clear() } label: {
                 Label("Clear All", systemImage: "xmark.circle.fill").font(.system(size: 13, weight: .medium))
             }
             .buttonStyle(.pop)
             .foregroundStyle(.tint)
         } content: {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-                ForEach(tabs) { tab in ClosedTabPill(tab: tab, model: model) }
+                ForEach(tabs) { tab in ClosedTabPill(tab: tab, closed: closed, model: model) }
             }
         }
     }
@@ -283,13 +286,14 @@ private struct RecentlyClosedSection: View {
 
 private struct ClosedTabPill: View {
     let tab: RecentlyClosed.Tab
+    let closed: RecentlyClosed
     @ObservedObject var model: StartPageModel
     @State private var hovering = false
 
     var body: some View {
         let _ = model.icons
         Button {
-            model.space.recentlyClosed.remove(tab)
+            closed.remove(tab)
             model.onOpen(tab.url, NSEvent.modifierFlags.contains(.command))
         } label: {
             HStack(spacing: 9) {
@@ -297,7 +301,8 @@ private struct ClosedTabPill: View {
                     .resizable().interpolation(.high).frame(width: 16, height: 16)
                     .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                     .foregroundStyle(.secondary)
-                Text(tab.title).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                // A page closed before it had a title is named by its site (the pill was blank).
+                Text(tab.title.isEmpty ? TileIcons.host(tab.url) : tab.title).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)

@@ -13,6 +13,8 @@ func registerSupportTests() {
         expect(Domains.site("alice.github.io") == "alice.github.io", "each github.io site its own")
         expect(Domains.site("docs.app.vercel.app") == "app.vercel.app", "vercel.app")
         expect(Domains.site("github.io") == "github.io", "github.io alone")
+        expect(Domains.site("alice.web.core.windows.net") == "alice.web.core.windows.net", "each Azure site its own")
+        expect(Domains.site("bob.blob.core.windows.net") != Domains.site("alice.blob.core.windows.net"), "Azure storage")
     }
     test("layout defaults to tabs along the top") {
         let d = UserDefaults(suiteName: "ufolio-tests-\(UUID().uuidString)")!

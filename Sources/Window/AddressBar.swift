@@ -471,11 +471,13 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             // The page's title, then its site in grey, as Safari shows a Top Hit ("Switch to tab"
             // for one that's open).
             let host = URL(string: item.text)?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? item.text
+            // In the row's own font: an attributed line without one drew in 12-point Helvetica, unlike the search rows.
+            let font = cell.label.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
             let line = NSMutableAttributedString(string: item.title.isEmpty ? host : item.title,
-                                                 attributes: [.foregroundColor: NSColor.labelColor])
+                                                 attributes: [.foregroundColor: NSColor.labelColor, .font: font])
             let after = item.kind == .openTab ? "Switch to tab" : item.title.isEmpty ? nil : host
             if let after {
-                line.append(NSAttributedString(string: " — \(after)", attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+                line.append(NSAttributedString(string: " — \(after)", attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: font]))
             }
             cell.label.attributedStringValue = line
         }

@@ -10,6 +10,7 @@ struct SyncPanel: View {
 
     @State private var typedCode = ""
     @State private var wrongCode = false
+    @State private var pairingNow = false
     @State private var turningOn = false
     @State private var confirmingStartOver = false
     @State private var removing: UfolioSync.Device?
@@ -153,10 +154,11 @@ struct SyncPanel: View {
                     .padding(.horizontal, 10)
                     .frame(height: 30)
                     .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 9, style: .continuous), lit: true))
-                    .onSubmit(pair)
+                    .onSubmit { if canPair { pair() } }
+                    .onChange(of: typedCode) { wrongCode = false }   // not still saying a code you've since fixed was wrong
                 Button("Pair", action: pair)
                     .buttonStyle(PanelButtonStyle(prominent: true))
-                    .disabled(typedCode.filter { $0.isLetter || $0.isNumber }.count < 16)
+                    .disabled(!canPair)
             }
             if wrongCode {
                 Text("That code doesn’t match. Check it on your other Mac.")
@@ -180,8 +182,17 @@ struct SyncPanel: View {
         }
     }
 
+    /// A whole code, as Settings › Sync checks it: Return on a half-typed one called it wrong, and Pair
+    /// pressed twice while iCloud was slow paired twice.
+    private var canPair: Bool { !pairingNow && SyncLock.normalized(typedCode) != nil }
+
     private func pair() {
-        Task { wrongCode = !(await sync.pair(with: typedCode)) }
+        pairingNow = true
+        Task {
+            wrongCode = !(await sync.pair(with: typedCode))
+            if !wrongCode { typedCode = "" }
+            pairingNow = false
+        }
     }
 
     private var iCloudMissing: some View {
@@ -352,8 +363,9 @@ private struct DeviceRow: View {
     }
 
     private var detail: String {
+        // This Mac's own tabs aren't listed (it always read "0 tabs"): when it last synced instead.
+        if device.isThisMac { return "Synced \(device.seen.formatted(.relative(presentation: .named)))" }
         let tabs = device.tabs.count == 1 ? "1 tab" : "\(device.tabs.count) tabs"
-        if device.isThisMac { return tabs }
         return "\(device.seen.formatted(.relative(presentation: .named))) · \(tabs)"
     }
 }

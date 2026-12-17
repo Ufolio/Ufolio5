@@ -165,7 +165,12 @@ private struct OrbitEditor: View {
                             // Cleared: back to the symbol (the emoji stayed the icon though the field was empty).
                             if new.isEmpty, orbit.iconIsEmoji { orbit.icon = lastSymbol; return }
                             // Keep only the last emoji typed (the picker may add one after another).
-                            guard let last = new.last.map(String.init), Orbit.isEmoji(last) else { if new.isEmpty == false { emoji = "" }; return }
+                            // Not an emoji: the field goes back to the one in use (a letter typed after it cleared it, and the icon with it).
+                            guard let last = new.last.map(String.init), Orbit.isEmoji(last) else {
+                                let kept = orbit.iconIsEmoji ? orbit.icon : ""
+                                if new != kept { emoji = kept }
+                                return
+                            }
                             if emoji != last { emoji = last }
                             if !orbit.iconIsEmoji { lastSymbol = orbit.icon }
                             orbit.icon = last

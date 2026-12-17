@@ -34,8 +34,10 @@ final class WindowNotices {
     /// The passing notice's time left on screen, counted down only while it can be read.
     private var remaining: TimeInterval = 0
     private var countdown: Timer?
-    /// While the countdown sleeps (its window in the background): what wakes it.
-    private var wakers: [NSObjectProtocol] = []
+    /// While the countdown sleeps (its window in the background): what wakes it. Let go with the window too: a window
+    /// closed while a notice slept left its two watchers behind for the rest of the session.
+    nonisolated(unsafe) private var wakers: [NSObjectProtocol] = []
+    deinit { wakers.forEach(NotificationCenter.default.removeObserver) }
     private var lastTick = Date()
     private var hovering = false
     private var wasReadable = true

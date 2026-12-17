@@ -25,9 +25,10 @@ final class HiddenElements: ObservableObject {
 
     func add(_ selector: String, site: String) {
         let selector = selector.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Only a selector: a brace could end the rule and style the page, and "<" end the style tag.
+        // Only a selector: a brace could end the rule and style the page, and "<" end the style tag. And no "/*",
+        // which commented out every rule after it: the site's other hidden things came back.
         guard !selector.isEmpty, !site.isEmpty, selector.count < 500,
-              !selector.contains(where: { "{}<".contains($0) }) else { return }
+              !selector.contains(where: { "{}<".contains($0) }), !selector.contains("/*") else { return }
         var list = sites[site] ?? []
         guard !list.contains(selector) else { return }
         list.append(selector)

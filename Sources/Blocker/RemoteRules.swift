@@ -51,9 +51,7 @@ final class RemoteRules {
     }
 
     private init() {
-        var best = Bundle.main.url(forResource: "forcefield", withExtension: "json")
-            .flatMap { try? Data(contentsOf: $0) }
-            .flatMap { try? JSONDecoder().decode(Pack.self, from: $0) }
+        var best = Self.builtIn()
         // A downloaded copy is checked again every launch: a file changed on disk isn't trusted.
         if let data = try? Data(contentsOf: savedFile),
            let sig = try? String(contentsOf: savedSignature, encoding: .utf8),
@@ -63,6 +61,13 @@ final class RemoteRules {
             best = saved
         }
         if let best { pack = best }
+    }
+
+    /// The pack built into Ufolio.
+    private static func builtIn() -> Pack? {
+        Bundle.main.url(forResource: "forcefield", withExtension: "json")
+            .flatMap { try? Data(contentsOf: $0) }
+            .flatMap { try? JSONDecoder().decode(Pack.self, from: $0) }
     }
 
     /// Whether a part of Force Field is switched on (everything is, unless the pack says otherwise).
@@ -121,6 +126,12 @@ final class RemoteRules {
             ContentBlocker.shared.statusIsError = true
             try? FileManager.default.removeItem(at: self.savedFile)
             try? FileManager.default.removeItem(at: self.savedSignature)
+            // The built-in pack from now, as the message says: the set-aside pack's switches and rules stayed in
+            // use until Ufolio quit.
+            if let built = Self.builtIn(), built.version < self.pack.version {
+                self.pack = built
+                self.apply()
+            }
         }
     }
 

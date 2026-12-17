@@ -220,10 +220,15 @@ private struct UnlockPanel: View {
             }
         }
         .onAppear { focus = .pin }
+        .modifier(WaitEnds(tick: $waitTick))
     }
 
+    /// Bumped as a wait for another try ends, so Unlock comes back on by itself.
+    @State private var waitTick = 0
+
     private var ready: Bool {
-        VaultCrypto.isValidPIN(pin) && !password.isEmpty && !vault.busy && vault.secondsToWait == nil
+        _ = waitTick
+        return VaultCrypto.isValidPIN(pin) && !password.isEmpty && !vault.busy && vault.secondsToWait == nil
     }
 
     @ViewBuilder private var status: some View {
@@ -268,6 +273,7 @@ private struct RecoverPanel: View {
     private var vault: TheVault { TheVault.shared }
     @State private var recovery = ""
     @State private var pin = ""
+    @State private var confirmPIN = ""
     @State private var password = ""
     @State private var confirm = ""
     @State private var erasing = false
@@ -287,7 +293,8 @@ private struct RecoverPanel: View {
                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.16)))
                 .accessibilityLabel("Recovery key")
             Text("New 4-digit code").font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
-            PINBoxes(pin: $pin, focused: $focus, field: .newPIN, onComplete: { focus = .newPassword })
+            PINBoxes(pin: $pin, focused: $focus, field: .newPIN, onComplete: { focus = .confirmPIN })
+            PINBoxes(pin: $confirmPIN, focused: $focus, field: .confirmPIN, onComplete: { focus = .newPassword })
             VaultSecureField(title: "New password", text: $password, focused: $focus, field: .newPassword)
             VaultSecureField(title: "Password again", text: $confirm, focused: $focus, field: .confirm, onSubmit: go)
             PasswordChecklist(password: password).frame(maxWidth: .infinity, alignment: .leading)
@@ -307,6 +314,7 @@ private struct RecoverPanel: View {
             .foregroundStyle(.white.opacity(0.55))
         }
         .onAppear { focus = .recovery }
+        .modifier(WaitEnds(tick: $waitTick))
         .alert("Erase The Vault?", isPresented: $erasing) {
             Button("Erase Everything", role: .destructive) { TheVault.shared.eraseEverything() }
             Button("Cancel", role: .cancel) {}
@@ -316,18 +324,38 @@ private struct RecoverPanel: View {
     }
 
     private var mismatch: String? {
-        !confirm.isEmpty && confirm != password && confirm.count >= password.count ? "The two passwords aren’t the same." : nil
+        if confirmPIN.count == 4, pin.count == 4, confirmPIN != pin { return "The two codes aren’t the same." }
+        return !confirm.isEmpty && confirm != password && confirm.count >= password.count ? "The two passwords aren’t the same." : nil
     }
 
+    @State private var waitTick = 0
+
     private var ready: Bool {
-        VaultCrypto.parseRecoveryKey(recovery) != nil && VaultCrypto.isValidPIN(pin)
+        _ = waitTick
+        return VaultCrypto.parseRecoveryKey(recovery) != nil && VaultCrypto.isValidPIN(pin) && pin == confirmPIN
             && VaultCrypto.passwordNeeds(password).isEmpty && password == confirm && !vault.busy && vault.secondsToWait == nil
     }
 
     private func go() {
         guard ready else { return }
         vault.recover(recoveryKey: recovery, pin: pin, password: password) { ok in
-            if ok { recovery = ""; pin = ""; password = ""; confirm = "" }
+            if ok { recovery = ""; pin = ""; confirmPIN = ""; password = ""; confirm = "" }
+        }
+    }
+}
+
+/// When a wait for another try runs out, the door says so and its button comes back on (it stayed greyed out, still
+/// saying "Try again in 1 minute", until you typed something).
+private struct WaitEnds: ViewModifier {
+    @Binding var tick: Int
+    func body(content: Content) -> some View {
+        content.task(id: TheVault.shared.waitUntil) {
+            guard let until = TheVault.shared.waitUntil else { return }
+            let left = until.timeIntervalSinceNow
+            if left > 0 { try? await Task.sleep(nanoseconds: UInt64((left + 0.05) * 1_000_000_000)) }
+            guard !Task.isCancelled, TheVault.shared.secondsToWait == nil else { return }
+            if TheVault.shared.problem?.contains("Try again in") == true { TheVault.shared.problem = nil }
+            tick += 1
         }
     }
 }

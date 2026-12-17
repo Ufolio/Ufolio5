@@ -139,7 +139,7 @@ private struct PermissionBarView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
-        .animation(Motion.reduced ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.72),
+        .animation(nil,
                    value: model.shown?.id)
     }
 }

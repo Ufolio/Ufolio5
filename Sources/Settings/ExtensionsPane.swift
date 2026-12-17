@@ -8,6 +8,8 @@ struct ExtensionsPane: View {
     @State private var webStoreLink = ""
     @State private var askingLink = false
     @State private var safari: [SafariExtensionInfo] = []
+    /// Removing asks first: its files were deleted at once, from a right-click.
+    @State private var removing: InstalledExtension?
 
     var body: some View {
         SettingsPage(pane: .extensions) {
@@ -25,8 +27,10 @@ struct ExtensionsPane: View {
                                      color: ext.isSafari ? .blue : .orange, size: 26)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(ext.name)
-                                Text("Version \(ext.version)\(ext.isSafari ? " · Safari extension" : "")")
-                                    .font(.callout).foregroundStyle(.secondary)
+                                // No "Version " left hanging for an extension that gives none.
+                                let about = [ext.version.isEmpty ? nil : "Version \(ext.version)", ext.isSafari ? "Safari extension" : nil]
+                                    .compactMap { $0 }.joined(separator: " · ")
+                                if !about.isEmpty { Text(about).font(.callout).foregroundStyle(.secondary) }
                             }
                         }
                     }
@@ -35,7 +39,7 @@ struct ExtensionsPane: View {
                     // Not while an install is running: it reads this list after its awaits.
                     .disabled(store.isWorking)
                     .contextMenu {
-                        Button("Remove “\(ext.name)”", role: .destructive) { store.remove(ext) }.disabled(store.isWorking)
+                        Button("Remove “\(ext.name)”…", role: .destructive) { removing = ext }.disabled(store.isWorking)
                     }
                 }
                 HStack {
@@ -73,6 +77,14 @@ struct ExtensionsPane: View {
             }
         }
         .task { safari = await Task.detached { SafariExtensionFinder.find() }.value }
+        .confirmationDialog("Remove “\(removing?.name ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            presenting: removing) { ext in
+            Button("Remove", role: .destructive) { store.remove(ext) }
+            Button("Cancel", role: .cancel) {}
+        } message: { ext in
+            Text(ext.isSafari ? "It stays on your Mac in its app, and you can add it again here."
+                              : "Its files are deleted from Ufolio. You can add it again from where you found it.")
+        }
         .alert("Add from the Chrome Web Store", isPresented: $askingLink) {
             TextField("https://chromewebstore.google.com/detail/…", text: $webStoreLink)
             Button("Add") {

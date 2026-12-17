@@ -17,6 +17,8 @@ final class FavouritesDropdown {
     /// out in the background, so with no Favourites the panel waits for it rather than not coming at all.
     private var wanted = false
     private var watch: AnyCancellable?
+    /// What it lines up under: the field's capsule (taller than the field itself, whose edge it overlapped).
+    var anchor: () -> NSView? = { nil }
 
     init(field: AddressField, space: ProfileSpace, open: @escaping (URL, _ newTab: Bool) -> Void) {
         self.field = field
@@ -52,7 +54,8 @@ final class FavouritesDropdown {
         guard wanted, let field, let window = field.window, window.isKeyWindow else { return }
         guard !model.favourites.isEmpty || !model.frequent.isEmpty else { fadeAway(); return }
         guard let host = panel.contentView as? FirstClickHostingView<FavouritesDropdownView> else { return }
-        let fieldRect = window.convertToScreen(field.convert(field.bounds, to: nil))
+        let shape = anchor().flatMap { $0.window === window ? $0 : nil } ?? field
+        let fieldRect = window.convertToScreen(shape.convert(shape.bounds, to: nil))
         let screen = window.screen?.visibleFrame ?? window.frame
         let width = min(screen.width - 32, max(fieldRect.width + 40,
                                                FavouritesDropdownView.width(for: max(model.favourites.count, model.frequent.count))))
@@ -65,7 +68,7 @@ final class FavouritesDropdown {
         guard height > 1 else { fadeAway(); return }
         var x = fieldRect.midX - width / 2
         x = min(max(x, screen.minX + 16), screen.maxX - 16 - width)
-        let frame = NSRect(x: x, y: fieldRect.minY - height - 8, width: width, height: height)
+        let frame = NSRect(x: x, y: fieldRect.minY - height - 6, width: width, height: height)
         if panel.frame != frame { panel.setFrame(frame, display: false) }
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
         let appearing = !isShown
@@ -74,6 +77,9 @@ final class FavouritesDropdown {
         panel.orderFront(nil)
         if appearing { Motion.popIn(panel) } else { panel.alphaValue = 1 }
     }
+
+    /// The window was resized while it's open: it stays under the field, at the field's width.
+    func follow() { if isShown { place() } }
 
     func hide() {
         wanted = false

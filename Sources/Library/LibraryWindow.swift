@@ -42,7 +42,8 @@ enum LibraryWindow {
     static func open(_ url: URL, newTab: Bool) {
         if AppDelegate.shared?.frontNormalWindow == nil { AppDelegate.shared?.newWindow(nil) }   // none, or only private ones
         guard let browser = AppDelegate.shared?.frontNormalWindow else { return }
-        if newTab { browser.openTab(url, select: true) } else { browser.go(to: url.absoluteString) }
+        // Into an empty New Tab rather than beside it (a window opened just for this was left with one).
+        if newTab, !browser.selectedTabIsEmpty { browser.openTab(url, select: true) } else { browser.go(to: url.absoluteString) }
         browser.window?.makeKeyAndOrderFront(nil)
     }
 }
@@ -124,6 +125,9 @@ final class LibraryModel: ObservableObject {
     @Published var clearingHistory = false
     @Published var place: Place = .favourites { didSet { if place != oldValue { selection = []; historySelection = []; refresh() } } }
     @Published var search = "" { didSet { if search != oldValue { refreshSoon() } } }
+    /// Spaces alone aren't a search (the lists ignore them): the window said "Search Results" or
+    /// "No Results" over everything.
+    var searchIsEmpty: Bool { search.trimmingCharacters(in: .whitespaces).isEmpty }
     @Published var span: Span = .all { didSet { if span != oldValue { refresh() } } }
     @Published private(set) var glance = Glance()
     @Published var selection: Set<UUID> = []
@@ -322,12 +326,19 @@ final class LibraryModel: ObservableObject {
         for host in Set(cleared.map { TileIcons.host($0.url) }) where !host.isEmpty && !left.contains(host) {
             TileIcons.shared.remove(site: host)
         }
-        // Undo brings the closed tabs back too (only the history came back, and they'd gone for good).
+        clearClosedTabs(since: start, undo: undo)
+    }
+
+    /// Undo brings the closed tabs back too (only the history came back, and they'd gone for good),
+    /// and Redo clears them again. Tabs closed since stay at the top, and a page is listed once.
+    private func clearClosedTabs(since start: Date, undo: UndoManager?) {
         let closed = closedStore.tabs
         closedStore.clear(since: start)
         undo?.registerUndo(withTarget: self) { model in
-            let cleared = model.closedStore.tabs
-            model.closedStore.restore(closed + cleared.filter { !closed.contains($0) })
+            let since = model.closedStore.tabs.filter { !closed.contains($0) }
+            let urls = Set(since.map(\.url))
+            model.closedStore.restore(since + closed.filter { !urls.contains($0.url) })
+            undo?.registerUndo(withTarget: model) { $0.clearClosedTabs(since: start, undo: undo) }   // Redo
         }
     }
 }
@@ -376,7 +387,7 @@ struct LibraryRoot: View {
             TextField("Name", text: $folderName)
             Button("Rename") {
                 guard let old = renaming else { return }
-                let new = folderName.trimmingCharacters(in: .whitespaces)
+                let new = folderName.trimmingCharacters(in: .whitespacesAndNewlines)   // as the store trims it, so the folder stays selected
                 model.changeBookmarks("Rename Folder", undo: undo) { model.bookmarkStore.renameFolder(old, to: new) }
                 if model.place == .folder(old), !new.isEmpty { model.place = .folder(new) }
             }
@@ -390,7 +401,7 @@ struct LibraryRoot: View {
     private func canName(_ name: String, except old: String?) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !name.isEmpty && name != old && !BookmarkStore.isFavouritesFolder(name)
-            && !(old == nil && model.folders.contains(name))
+            && !model.folders.contains(name)   // renaming onto another folder's name quietly merged the two
     }
 
     private var sidebar: some View {
@@ -403,9 +414,10 @@ struct LibraryRoot: View {
                 Section {
                     placeRow(.favourites)
                         .dropDestination(for: String.self) { ids, _ in
-                            model.changeBookmarks("Move Bookmarks", undo: undo) {
-                                model.bookmarkStore.move(Set(ids.compactMap(UUID.init(uuidString:))), toFolder: nil)
-                            }
+                            // Only bookmarks: other text dropped here left an Undo that did nothing.
+                            let moving = Set(ids.compactMap(UUID.init(uuidString:)))
+                            guard !moving.isEmpty else { return false }
+                            model.changeBookmarks("Move Bookmarks", undo: undo) { model.bookmarkStore.move(moving, toFolder: nil) }
                             return true
                         }
                     ForEach(model.folders.filter { !BookmarkStore.isFavouritesFolder($0) }, id: \.self) { folder in
@@ -418,9 +430,9 @@ struct LibraryRoot: View {
                                 }
                             }
                             .dropDestination(for: String.self) { ids, _ in
-                                model.changeBookmarks("Move Bookmarks", undo: undo) {
-                                    model.bookmarkStore.move(Set(ids.compactMap(UUID.init(uuidString:))), toFolder: folder)
-                                }
+                                let moving = Set(ids.compactMap(UUID.init(uuidString:)))
+                                guard !moving.isEmpty else { return false }
+                                model.changeBookmarks("Move Bookmarks", undo: undo) { model.bookmarkStore.move(moving, toFolder: folder) }
                                 return true
                             }
                     }
@@ -617,8 +629,8 @@ private struct BookmarkList: View {
     var body: some View {
         Group {
             if model.bookmarks.isEmpty {
-                ContentUnavailableView(model.search.isEmpty ? "No Bookmarks" : "No Results", systemImage: model.search.isEmpty ? "star" : "magnifyingglass",
-                                       description: Text(model.search.isEmpty ? "Bookmark a page with ⌘D, or drag bookmarks here." : "Try another word."))
+                ContentUnavailableView(model.searchIsEmpty ? "No Bookmarks" : "No Results", systemImage: model.searchIsEmpty ? "star" : "magnifyingglass",
+                                       description: Text(model.searchIsEmpty ? "Bookmark a page with ⌘D, or drag bookmarks here." : "Try another word."))
             } else if grid {
                 cards
             } else {
@@ -646,17 +658,17 @@ private struct BookmarkList: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Bookmarks dragged in from another folder (or from the sidebar's) move here.
         .dropDestination(for: String.self) { ids, _ in
-            guard model.search.isEmpty else { return false }
+            guard model.searchIsEmpty else { return false }
             let moving = Set(ids.compactMap(UUID.init(uuidString:))).subtracting(model.bookmarks.map(\.id))
             guard !moving.isEmpty else { return false }
             model.changeBookmarks("Move Bookmarks", undo: undo) { model.bookmarkStore.move(moving, toFolder: model.currentFolder) }
             return true
         }
         .libraryBar {
-            LibraryHeader(title: model.search.isEmpty ? model.place.title : "Search Results",
+            LibraryHeader(title: model.searchIsEmpty ? model.place.title : "Search Results",
                           subtitle: count(model.bookmarks.count, "bookmark", "bookmarks"),
-                          symbol: model.search.isEmpty ? model.place.symbol : "magnifyingglass",
-                          color: model.search.isEmpty ? model.place.color : .gray) {
+                          symbol: model.searchIsEmpty ? model.place.symbol : "magnifyingglass",
+                          color: model.searchIsEmpty ? model.place.color : .gray) {
                 Picker("View", selection: $grid) {
                     Image(systemName: "list.bullet").accessibilityLabel("List").tag(false)
                     Image(systemName: "square.grid.2x2").accessibilityLabel("Grid").tag(true)
@@ -726,6 +738,8 @@ private struct BookmarkList: View {
     }
 
     private func imported(_ list: [ImportedBookmark], from source: String) {
+        // Nothing read at all (a file that isn't a bookmarks file, or an empty one): said so, not "you have them all".
+        guard !list.isEmpty else { message = "Ufolio didn’t find any bookmarks to import from \(source)."; return }
         var added = 0
         model.changeBookmarks("Import Bookmarks", undo: undo) { added = model.bookmarkStore.importing(list) }
         message = added == 0 ? "You have all of \(source)’s bookmarks already."
@@ -1004,7 +1018,7 @@ private struct HistoryList: View {
             if model.days.isEmpty && model.sortingHistory {
                 Color.clear   // a moment: History is being sorted
             } else if model.days.isEmpty {
-                if !model.search.isEmpty {
+                if !model.searchIsEmpty {
                     ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Try another word."))
                 } else if model.span != .all {
                     ContentUnavailableView {
@@ -1019,7 +1033,7 @@ private struct HistoryList: View {
                 }
             } else {
                 List(selection: $model.historySelection) {
-                    if model.search.isEmpty && model.span == .all {
+                    if model.searchIsEmpty && model.span == .all {
                         Section { GlanceCards(glance: model.glance) }
                             .listRowSeparator(.hidden)
                             .selectionDisabled()
@@ -1052,10 +1066,10 @@ private struct HistoryList: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .libraryBar {
-            LibraryHeader(title: model.search.isEmpty ? "History" : "Search Results",
+            LibraryHeader(title: model.searchIsEmpty ? "History" : "Search Results",
                           subtitle: count(model.days.isEmpty ? 0 : model.historyTotal, "page", "pages"),
-                          symbol: model.search.isEmpty ? LibraryModel.Place.history.symbol : "magnifyingglass",
-                          color: model.search.isEmpty ? LibraryModel.Place.history.color : .gray) {
+                          symbol: model.searchIsEmpty ? LibraryModel.Place.history.symbol : "magnifyingglass",
+                          color: model.searchIsEmpty ? LibraryModel.Place.history.color : .gray) {
                 Picker("Show", selection: $bySite) {
                     Text("Pages").tag(false)
                     Text("Sites").tag(true)
@@ -1079,7 +1093,7 @@ private struct HistoryList: View {
                 .help("How far back to look")
                 // Not while searching: it clears all of History, not what's found (and the
                 // header has no room for it beside "Search Results").
-                if model.search.isEmpty {
+                if model.searchIsEmpty {
                     Button("Clear History…") { model.clearingHistory = true }
                         .glassButton()
                         .fixedSize()
@@ -1274,12 +1288,13 @@ private struct RecentlyClosedList: View {
     @ObservedObject var closed: RecentlyClosed
     @State private var selection: Set<String> = []
     @State private var preview: URL?
+    @Environment(\.undoManager) private var undoManager
 
     var body: some View {
         let shown = shownTabs
         Group {
             if shown.isEmpty {
-                if model.search.isEmpty {
+                if model.searchIsEmpty {
                     ContentUnavailableView("No Closed Tabs", systemImage: "arrow.uturn.backward",
                                            description: Text("Tabs you close appear here, to open again."))
                 } else {
@@ -1298,20 +1313,20 @@ private struct RecentlyClosedList: View {
                         if ids.count == 1, let tab = tabs(ids).first { Button("Quick Look") { preview = tab.url } }
                         Button(ids.count > 1 ? "Copy Addresses" : "Copy Address") { copyAddresses(tabs(ids).map(\.url)) }
                         Divider()
-                        Button("Remove from List", role: .destructive) { tabs(ids).forEach(closed.remove) }
+                        Button("Remove from List", role: .destructive) { remove(tabs(ids)) }
                     }
                 } primaryAction: { ids in
                     reopen(tabs(ids))
                 }
-                .onDeleteCommand { tabs(selection).forEach(closed.remove) }
+                .onDeleteCommand { remove(tabs(selection)) }
                 .onKeyPress(.space) { preview = tabs(selection).first?.url; return preview == nil ? .ignored : .handled }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .libraryBar {
-            LibraryHeader(title: model.search.isEmpty ? "Recently Closed" : "Search Results", subtitle: count(shown.count, "tab", "tabs"),
-                          symbol: model.search.isEmpty ? LibraryModel.Place.recentlyClosed.symbol : "magnifyingglass",
-                          color: model.search.isEmpty ? LibraryModel.Place.recentlyClosed.color : .gray) {
+            LibraryHeader(title: model.searchIsEmpty ? "Recently Closed" : "Search Results", subtitle: count(shown.count, "tab", "tabs"),
+                          symbol: model.searchIsEmpty ? LibraryModel.Place.recentlyClosed.symbol : "magnifyingglass",
+                          color: model.searchIsEmpty ? LibraryModel.Place.recentlyClosed.color : .gray) {
                 Button("Reopen All") { reopen(shown) }
                     .glassButton(prominent: true)
                     .disabled(shown.isEmpty)
@@ -1330,10 +1345,26 @@ private struct RecentlyClosedList: View {
         return closed.tabs.filter { $0.title.lowercased().contains(q) || $0.url.absoluteString.lowercased().contains(q) }
     }
 
+    /// Out of the list, with Edit › Undo to bring them back (there was none).
+    private func remove(_ list: [RecentlyClosed.Tab]) {
+        guard !list.isEmpty else { return }
+        list.forEach(closed.remove)
+        // Put back among any closed since, newest first, rather than the list as it was (which lost those).
+        undoManager?.registerUndo(withTarget: closed) { store in
+            store.restore((store.tabs + list.filter { !store.tabs.contains($0) }).sorted { $0.closed > $1.closed })
+        }
+        undoManager?.setActionName(list.count > 1 ? "Remove Closed Tabs" : "Remove Closed Tab")
+    }
+
     /// Opens them in the front window, and they leave the list (as ⇧⌘T's do).
     private func reopen(_ list: [RecentlyClosed.Tab]) {
         for tab in list.reversed() {
-            LibraryWindow.open(tab.url, newTab: true)
+            // Each back in the Orbit it was closed from, as ⇧⌘T does.
+            if AppDelegate.shared?.frontNormalWindow == nil { AppDelegate.shared?.newWindow(nil) }
+            if let browser = AppDelegate.shared?.frontNormalWindow {
+                browser.reopen(tab)
+                browser.window?.makeKeyAndOrderFront(nil)
+            }
             closed.remove(tab)
         }
     }

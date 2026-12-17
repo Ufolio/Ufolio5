@@ -69,7 +69,11 @@ struct SidebarLibraryView: View {
         let store = model.bookmarkStore
         let q = model.search.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
+            // A search that found nothing said so (as History's does), rather than a blank card.
+            if model.bookmarks.isEmpty { Text("No Results").foregroundStyle(.secondary) }
             ForEach(model.bookmarks) { row($0.title, $0.url) }
+        } else if store.items.isEmpty {
+            Text("No Bookmarks").foregroundStyle(.secondary)
         } else {
             Section("Favourites") {
                 ForEach(store.favourites) { row($0.title, $0.url) }
@@ -131,6 +135,7 @@ private struct SidebarLibraryRow: View {
                     .resizable().interpolation(.high).frame(width: 16, height: 16)
                     .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)   // VoiceOver read "image" before every row
                 Text(title.isEmpty ? (url.host ?? url.absoluteString) : title).lineLimit(1)
                 Spacer(minLength: 0)
             }
@@ -210,6 +215,7 @@ private struct Save4LaterRow: View {
                     .resizable().interpolation(.high).frame(width: 16, height: 16)
                     .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                     .padding(.top, 2)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).fontWeight(item.read ? .regular : .semibold).lineLimit(2)
                     Text(item.summary ?? (item.url.host ?? "").replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression))
