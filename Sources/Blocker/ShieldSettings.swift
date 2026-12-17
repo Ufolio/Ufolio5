@@ -130,7 +130,9 @@ final class ShieldSettings: ObservableObject {
             // All back to Default: kept as such while there are saved settings to stand in front of (dropping it let
             // the saved "Off" come back, so the switch snapped back and the site couldn't be protected in Stealth).
             sessionSites[key] = (o.isEmpty && sites[key] == nil) ? nil : o
-            ContentBlocker.shared.refresh()   // nothing saved, so nothing else re-applies the rules
+            // Nothing saved, so nothing else re-applies the rules: this site's private tabs only (every tab in every
+            // window was set up again).
+            Self.reconfigurePrivate(key)
             return
         }
         sites[key] = o.isEmpty ? nil : o
@@ -144,9 +146,14 @@ final class ShieldSettings: ObservableObject {
         // update() keeps one. Dropping the private set let the saved ones show through, so Use Settings for This
         // Site did nothing there and stayed on screen.
         sessionSites[key] = privately && sites[key] != nil ? SiteOverrides() : nil
-        guard !privately else { ContentBlocker.shared.refresh(); return }
+        guard !privately else { Self.reconfigurePrivate(key); return }
         sites[key] = nil
         save()
+    }
+
+    /// Sets up again the private tabs on one site (by its key).
+    private static func reconfigurePrivate(_ key: String) {
+        ContentBlocker.shared.reconfigure { host, privately in privately && host.map(Self.key) == key }
     }
 
     private func save() {

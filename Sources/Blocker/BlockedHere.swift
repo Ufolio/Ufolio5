@@ -228,12 +228,54 @@ final class AllowRules: @unchecked Sendable {
     /// A list's rules with an exception at the end for each company let through: any load from
     /// it (or its subdomains) is let past every rule before.
     static func merged(_ json: String, letting domains: Set<String>) -> String? {
-        guard let rules = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any] else { return nil }
+        guard var rules = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [Any] else { return nil }
+        // Their widgets are shown too: let through, Taboola's and Outbrain's recommendations (and Google's ad slots)
+        // still loaded, but the list's element hiding kept them out of sight.
+        let marks = Set(domains.flatMap { widgetMarks[$0] ?? [] })
+        if !marks.isEmpty {
+            rules = rules.compactMap { rule in
+                guard var dict = rule as? [String: Any], var action = dict["action"] as? [String: Any],
+                      action["type"] as? String == "css-display-none", let selector = action["selector"] as? String else { return rule }
+                let kept = Self.selectorParts(selector).filter { part in !marks.contains { part.lowercased().contains($0) } }
+                if kept.isEmpty { return nil }
+                action["selector"] = kept.joined(separator: ", ")
+                dict["action"] = action
+                return dict
+            }
+        }
         let exceptions: [Any] = domains.sorted().map { domain in
             ["trigger": ["url-filter": FilterConverter.domainFilter(domain)], "action": ["type": "ignore-previous-rules"]]
         }
         guard let data = try? JSONSerialization.data(withJSONObject: rules + exceptions, options: [.sortedKeys]) else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    /// What marks a company's widgets in element-hiding selectors (lower case).
+    static let widgetMarks: [String: [String]] = {
+        let google = ["adsbygoogle", "google_ads", "div-gpt-ad", "data-google-query-id"]
+        return ["taboola.com": ["taboola"], "outbrain.com": ["outbrain"], "zemanta.com": ["outbrain"],
+                "doubleclick.net": google, "googlesyndication.com": google, "googleadservices.com": google,
+                "googletagservices.com": google]
+    }()
+
+    /// A selector list's selectors, split at the commas between them (not those inside brackets, brackets'
+    /// quotes or :not(…)).
+    static func selectorParts(_ selector: String) -> [String] {
+        var parts: [String] = [], current = "", depth = 0, quote: Character?
+        for ch in selector {
+            if let q = quote { current.append(ch); if ch == q { quote = nil }; continue }
+            switch ch {
+            case "\"", "'": quote = ch
+            case "(", "[": depth += 1
+            case ")", "]": depth = max(0, depth - 1)
+            case "," where depth == 0:
+                parts.append(current.trimmingCharacters(in: .whitespaces)); current = ""; continue
+            default: break
+            }
+            current.append(ch)
+        }
+        parts.append(current.trimmingCharacters(in: .whitespaces))
+        return parts.filter { !$0.isEmpty }
     }
 
     /// The copy of `identifier` a page on `host` should get, if it lets anything through and the
@@ -255,8 +297,19 @@ final class AllowRules: @unchecked Sendable {
     }
 
     private func compile(_ id: String, from base: String, letting domains: Set<String>) {
-        guard !compiling.contains(id), !failed.contains(id), let store, let json = baseJSON(base).flatMap({ Self.merged($0, letting: domains) }) else { return }
+        guard !compiling.contains(id), !failed.contains(id), let store, let baseJSON = baseJSON(base) else { return }
         compiling.insert(id)
+        // The list is read and written out again away from the main thread: it was done there, as the page started.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let json = Self.merged(baseJSON, letting: domains) else {
+                DispatchQueue.main.async { self?.compiling.remove(id); self?.failed.insert(id) }
+                return
+            }
+            DispatchQueue.main.async { self?.compile(id, json: json, base: base, domains: domains, in: store) }   // WebKit's store on the main thread, as elsewhere
+        }
+    }
+
+    private func compile(_ id: String, json: String, base: String, domains: Set<String>, in store: WKContentRuleListStore) {
         store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) { [weak self] list, error in
             DispatchQueue.main.async {
                 guard let self else { return }

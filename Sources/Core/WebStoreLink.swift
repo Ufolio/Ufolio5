@@ -3,8 +3,9 @@ import Foundation
 /// Chrome Web Store links: which extension one is about.
 enum WebStoreLink {
     /// The 32-letter extension ID in a Chrome Web Store link (or the ID on its own).
+    private static let pattern = try! NSRegularExpression(pattern: "(?:^|[/=])([a-p]{32})(?:$|[/?#&])")   // made once
+
     static func id(from text: String) -> String? {
-        let pattern = try! NSRegularExpression(pattern: "(?:^|[/=])([a-p]{32})(?:$|[/?#&])")
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let range = NSRange(trimmed.startIndex..., in: trimmed)
         guard let match = pattern.firstMatch(in: trimmed, range: range),

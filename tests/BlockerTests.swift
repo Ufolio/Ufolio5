@@ -76,6 +76,12 @@ func registerBlockerTests() {
         expect(!out.json.contains("\".ad\"") && !out.json.contains(".ad,") && out.json.contains(".banner"), out.json)
         expect(out.skipped == 1, "the .promo exception counted as skipped (got \(out.skipped))")
     }
+    test("a company let through on a site has its widgets shown, not only its loads") {
+        let base = #"[{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".taboola, [id^='taboola-'], .ad-slot"}},{"trigger":{"url-filter":".*"},"action":{"type":"css-display-none","selector":".OUTBRAIN"}}]"#
+        let merged = AllowRules.merged(base, letting: ["taboola.com", "outbrain.com"]) ?? ""
+        expect(!merged.contains("taboola-") && !merged.contains(".taboola") && !merged.contains("OUTBRAIN") && merged.contains(".ad-slot"), merged)
+        expect(AllowRules.selectorParts("a[title='x, y'], .b:not(.c, .d), .e") == ["a[title='x, y']", ".b:not(.c, .d)", ".e"], "split at the top level only")
+    }
     test("converter skips extended selectors WebKit can't run") {
         for selector in [".a:matches-media(print)", ".a:matches-prop(x)", ":spath(/a)"] {
             expect((try? FilterConverter.convert("##" + selector)) == nil, selector)

@@ -161,6 +161,16 @@ enum Fingerprinting {
               Object.defineProperty(obj, name, { get: fn, configurable: true, enumerable: old ? old.enumerable : true });
             } catch (e) {}
           }
+          // As getter, but worked out each time it's read (`read` is called on the object read from).
+          function liveGetter(obj, name, read) {
+            try {
+              var old = Object.getOwnPropertyDescriptor(obj, name);
+              var get = { get [name]() { return read.call(this); } };
+              var fn = Object.getOwnPropertyDescriptor(get, name).get;
+              if (old && old.get) natives.set(fn, old.get);
+              Object.defineProperty(obj, name, { get: fn, configurable: true, enumerable: old ? old.enumerable : true });
+            } catch (e) {}
+          }
           getter(Navigator.prototype, 'hardwareConcurrency', 8);
           // WebGPU: the graphics card's identity is reported as a plain "Apple" GPU, as WebGL's is
           // (sites read the vendor, architecture and model to tell Macs apart).
@@ -176,8 +186,20 @@ enum Fingerprinting {
           }
           if (STRICT) {
             getter(Navigator.prototype, 'maxTouchPoints', 0);
-            getter(Screen.prototype, 'availWidth', screen.width);
-            getter(Screen.prototype, 'availHeight', screen.height);
+            // The whole screen, read as asked: captured once, it was the display the page opened on, wrong after
+            // the window moved to another (and a mismatch with screen.width is itself a tell).
+            var sizeOf = function (name) {
+              var d = Object.getOwnPropertyDescriptor(Screen.prototype, name);
+              return d && d.get ? d.get : null;
+            };
+            var widthGet = sizeOf('width'), heightGet = sizeOf('height');
+            if (widthGet && heightGet) {
+              liveGetter(Screen.prototype, 'availWidth', widthGet);
+              liveGetter(Screen.prototype, 'availHeight', heightGet);
+            } else {
+              getter(Screen.prototype, 'availWidth', screen.width);
+              getter(Screen.prototype, 'availHeight', screen.height);
+            }
             getter(Screen.prototype, 'colorDepth', 24);
             getter(Screen.prototype, 'pixelDepth', 24);
             // Font measuring: a hair of noise in text widths, which fingerprinters use to list your fonts.

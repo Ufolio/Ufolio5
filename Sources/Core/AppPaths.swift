@@ -37,7 +37,8 @@ enum AppPaths {
         for attempt in 0..<3 {
             if let read = try? Data(contentsOf: file) { data = read; break }
             guard FileManager.default.fileExists(atPath: file.path) else { return .none }
-            if attempt < 2 { Thread.sleep(forTimeInterval: 0.05) }
+            // Waited for only away from the main thread: there it held every window up.
+            if attempt < 2, !Thread.isMainThread { Thread.sleep(forTimeInterval: 0.05) }
         }
         guard let data else {
             NSLog("Ufolio: \(file.lastPathComponent) is there but couldn't be opened; it won't be written over")

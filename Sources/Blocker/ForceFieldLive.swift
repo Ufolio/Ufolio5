@@ -25,7 +25,10 @@ struct LiveCard: View {
     // MARK: On: the page's count, live
 
     private var live: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        // Grouped by company once per redraw (up to four a second while a page loads): it was done twice.
+        let rows = byCompany
+        let companies = rows.count, top = Array(rows.prefix(3))
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 LiveBadge()
                 Text("This page").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
@@ -49,7 +52,7 @@ struct LiveCard: View {
             .accessibilityLabel(page.count == 1 ? "1 ad or tracker blocked on this page" : "\(page.count.formatted()) ads and trackers blocked on this page")
             if page.count > 0 {
                 split
-                if !top.isEmpty { topCompanies }
+                if !top.isEmpty { topCompanies(top) }
             } else {
                 Text("Nothing to block yet. Ads and trackers show up here the moment this page tries to load one.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -63,8 +66,6 @@ struct LiveCard: View {
     private var byCompany: [BlockedCompany] {
         BlockedCompany.rows(blocked.entries, allowed: []).filter { $0.count > 0 }.sorted { $0.count > $1.count }
     }
-    private var companies: Int { byCompany.count }
-    private var top: [BlockedCompany] { Array(byCompany.prefix(3)) }
 
     /// Ads against trackers: one bar, split at their shares, with a key under it.
     private var split: some View {
@@ -98,7 +99,7 @@ struct LiveCard: View {
     }
 
     /// The three companies stopped most, each with a bar for its share of the page's blocking.
-    private var topCompanies: some View {
+    private func topCompanies(_ top: [BlockedCompany]) -> some View {
         let peak = max(1, top.first?.count ?? 1)
         return VStack(spacing: 7) {
             ForEach(top) { entry in

@@ -134,9 +134,10 @@ final class LivePack: @unchecked Sendable {
         return URL(string: template.replacingOccurrences(of: "{query}", with: q))
     }
 
+    private static let placeholder = try! NSRegularExpression(pattern: #"\{([A-Za-z]+)\}"#)   // made once
+
     static func placeholders(in text: String) -> [String] {
-        let regex = try! NSRegularExpression(pattern: #"\{([A-Za-z]+)\}"#)
-        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+        placeholder.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
             Range($0.range(at: 1), in: text).map { String(text[$0]) }
         }
     }
@@ -200,16 +201,9 @@ final class LivePack: @unchecked Sendable {
     private static func fetch(_ file: String) async -> Data? {
         var request = URLRequest(url: url(file), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
-        // Read as it arrives and given up past 200 KB, rather than held in full first.
-        guard let (bytes, response) = try? await URLSession.shared.bytes(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength < 200_000 else { return nil }
-        var data = Data()
-        do {
-            for try await byte in bytes {
-                data.append(byte)
-                if data.count >= 200_000 { return nil }
-            }
-        } catch { return nil }
+        // A small file: read whole (byte by byte it was slow), and refused past 200 KB.
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 200_000 else { return nil }
         return data
     }
 }

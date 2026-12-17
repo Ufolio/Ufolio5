@@ -471,6 +471,9 @@ final class ContentBlocker: ObservableObject {
         // your defaults apply, with any of the site's own settings on top.
         // Lowered for this visit: off in this tab alone, until it leaves the site.
         let shieldsOn = !(host.map { isShieldsDown($0, privately: privately) } ?? false) && !lowered.contains(controller)
+        // Wherever Force Field is, off or lowered too: the page before tagged window.name with its site as it left,
+        // and only this script takes the tag off, so a site with Force Field off read where you'd come from.
+        if Prefs.bool(Prefs.sessionTrackingGuard) { controller.addUserScript(Fingerprinting.windowNameGuard) }
         if shieldsOn {
             let shields = ShieldSettings.shared.effective(for: host, privately: privately)
             switch shields.fingerprinting {
@@ -478,7 +481,6 @@ final class ContentBlocker: ObservableObject {
             case .strict: controller.addUserScript(Fingerprinting.strict)
             case .off: break
             }
-            if Prefs.bool(Prefs.sessionTrackingGuard) { controller.addUserScript(Fingerprinting.windowNameGuard) }
             for id in identifiers(for: shields) {
                 // A site that lets some companies through gets copies of the lists that let them (AllowRules).
                 if let list = AllowRules.shared.list(replacing: id, host: host, privately: privately) ?? compiled[id] { controller.add(list) }
@@ -674,6 +676,12 @@ final class ContentBlocker: ObservableObject {
                 let limit = 60_000_000
                 let tooLarge = NSError(domain: "Ufolio", code: 413, userInfo: [NSLocalizedDescriptionKey: "That list is too large."])
                 let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                // An error page isn't read at all (it was downloaded in full first, then turned away).
+                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                    throw NSError(domain: "Ufolio", code: http.statusCode, userInfo: [
+                        NSLocalizedDescriptionKey: "The server answered with error \(http.statusCode).",
+                    ])
+                }
                 if response.expectedContentLength > Int64(limit) { throw tooLarge }
                 var data = Data()
                 var chunk = [UInt8](); chunk.reserveCapacity(65_536)
@@ -686,11 +694,6 @@ final class ContentBlocker: ObservableObject {
                 }
                 data.append(contentsOf: chunk)
                 if data.count > limit { throw tooLarge }
-                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-                    throw NSError(domain: "Ufolio", code: http.statusCode, userInfo: [
-                        NSLocalizedDescriptionKey: "The server answered with error \(http.statusCode).",
-                    ])
-                }
                 await importList(data: data, name: name ?? url.host ?? "Filter list", source: url)
             } catch {
                 await report("Couldn’t download the list: \(error.localizedDescription)", error: true)
@@ -786,9 +789,26 @@ final class ContentBlocker: ObservableObject {
             // Through counted(): a one-rule list said "Compiling 1 rules…".
             await MainActor.run { self.status = "Compiling \(counted(output.ruleCount, "rule"))…" }
             var compiledParts: [(String, WKContentRuleList)] = []
-            for (part, json) in ([output.json] + output.extraParts).enumerated() {
-                let id = list.identifiers[part]
-                compiledParts.append((id, try await compile(id, json: json)))
+            let jsons = [output.json] + output.extraParts
+            do {
+                for (part, json) in jsons.enumerated() {
+                    let id = list.identifiers[part]
+                    compiledParts.append((id, try await compile(id, json: json)))
+                }
+            } catch {
+                // A split list whose later part failed: the parts already compiled are put back as they were, from
+                // the list's own rule files (kept untouched until every part had compiled). It was left with the new
+                // first part and the old second, or none, from the next launch on.
+                for (part, (id, _)) in compiledParts.enumerated() {
+                    if oldIdentifiers.contains(id), let old = try? String(contentsOf: jsonFile(for: list, part: part), encoding: .utf8) {
+                        _ = try? await compile(id, json: old)
+                    } else {
+                        await MainActor.run { self.store.removeContentRuleList(forIdentifier: id) { _ in } }
+                    }
+                }
+                throw error
+            }
+            for (part, json) in jsons.enumerated() {
                 try json.write(to: jsonFile(for: list, part: part), atomically: true, encoding: .utf8)
             }
 
@@ -1175,8 +1195,18 @@ enum UserScripts {
         return bg && bg !== 'none' && bg.indexOf('url(') >= 0 && !isAdNamed(el);
       }
       // textContent, not innerText: innerText makes the page lay itself out again.
+      // Read only as far as it's needed (past 160 letters is real content either way): the whole text of each
+      // candidate and its wrappers was read every time, over and over on a long page.
       function ownText(el) {
-        return (el.textContent || '').replace(/\s+/g, ' ').trim();
+        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), text = '', letters = 0;
+        while (walker.nextNode()) {
+          var value = walker.currentNode.nodeValue;
+          text += value;
+          letters += value.replace(/\s+/g, '').length;
+          if (letters > 170) break;
+        }
+        text = text.replace(/\s+/g, ' ').trim();
+        return text.length > 170 ? text.slice(0, 170) : text;
       }
       // "Real content": visible text that isn't just an ad label, or a loaded image/video.
       function hasRealContent(el) {
@@ -1269,14 +1299,29 @@ enum UserScripts {
         schedule();
       }
 
-      function sweep() {
+      // Only names where "ad" starts a word, as AD_NAME needs: "ad" anywhere matched nearly every element on a
+      // page ("header", "shadow", "loading").
+      var CANDIDATES = ['class', 'id'].map(function (a) {
+        return '[' + a + '^="ad" i], [' + a + '*=" ad" i], [' + a + '*="-ad" i], [' + a + '*="_ad" i]';
+      }).join(', ') + ', [data-ad], [data-ad-slot], [data-adunit], [data-google-query-id]';
+      // In slices of idle time, as sweepDeadSlots: a long page's candidates were all looked at in one go.
+      function sweep(deadline, then) {
         // 1. Containers named as ads that now hold nothing real (blocked or never filled).
-        var candidates = document.querySelectorAll('[class*="ad" i], [id*="ad" i], [data-ad], [data-ad-slot], [data-adunit], [data-google-query-id]');
-        for (var i = 0; i < candidates.length; i++) {
-          var el = candidates[i];
-          if (el.dataset.hushCollapsed || !isAdNamed(el)) continue;
-          if (!hasRealContent(el)) hide(el);
-        }
+        var candidates = document.querySelectorAll(CANDIDATES), i = 0;
+        (function slice(d) {
+          var until = Date.now() + 6;
+          var left = function () { return d && d.timeRemaining ? d.timeRemaining() > 1 : Date.now() < until; };
+          for (; i < candidates.length && left(); i++) {
+            var el = candidates[i];
+            if (el.dataset.hushCollapsed || !isAdNamed(el)) continue;
+            if (!hasRealContent(el)) hide(el);
+          }
+          if (i < candidates.length) { idle(slice); return; }
+          captions();
+          if (then) then();
+        })(deadline);
+      }
+      function captions() {
         // 2. Lone "Advertisement" captions, plus the empty wrapper around them. Walking every
         // text node is the costly part, so only on the first few sweeps (captions arrive early).
         if (sweeps > 6) return;
@@ -1312,7 +1357,7 @@ enum UserScripts {
           if (Date.now() - lastScroll < 400) { timer = setTimeout(run, 400); return; }
           timer = null; sweeps++;
           var dead = deadToo; deadToo = false;
-          idle(function (d) { sweep(); if (dead) sweepDeadSlots(d); });
+          idle(function (d) { sweep(d, dead ? function () { sweepDeadSlots(); } : null); });
         }, 800);
       }
       document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(); });
@@ -1437,14 +1482,34 @@ enum UserScripts {
             root.appendChild(s); return true;
           }
           if (!inject()) document.addEventListener('readystatechange', inject, {once:true});
+          // A banner that would have shown: there, not hidden by the site, and with something in it. An empty or
+          // already-answered container (OneTrust and Cookiebot leave theirs in the page) locks nothing.
+          function showing(){
+            var all = document.querySelectorAll(sel);
+            for (var i = 0; i < all.length; i++) {
+              var el = all[i];
+              if (el.hidden || el.getAttribute('aria-hidden') === 'true' || el.style.display === 'none') continue;
+              if (el.firstElementChild || (el.textContent || '').trim()) return true;
+            }
+            return false;
+          }
+          // Only what was unlocked here, and only while the banner is there: left on for good, it broke the site's
+          // own scroll lock behind its menus and pop-ups.
+          var unlocked = [];
           function unlock(){
-            if (!document.querySelector(sel)) return;
+            if (unlocked.length || !showing()) return;
             [document.documentElement, document.body].forEach(function(el){
-              if (el && getComputedStyle(el).overflow === 'hidden') el.style.setProperty('overflow','auto','important');
+              if (el && getComputedStyle(el).overflow === 'hidden') { el.style.setProperty('overflow','auto','important'); unlocked.push(el); }
             });
           }
+          function release(){
+            if (!unlocked.length || showing()) return;
+            unlocked.forEach(function(el){ el.style.removeProperty('overflow'); });
+            unlocked = [];
+          }
           document.addEventListener('DOMContentLoaded', unlock);
-          setTimeout(unlock, 1500); setTimeout(unlock, 4000);
+          setTimeout(unlock, 1500); setTimeout(unlock, 4000); setTimeout(release, 10000);
+          document.addEventListener('click', release, true);
         })();
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)

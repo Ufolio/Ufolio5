@@ -40,6 +40,9 @@ enum VideoCodecs {
           if (window.top === window) document.addEventListener('error', function (e) {
             var v = e.target;
             if (!v || v.tagName !== 'VIDEO' || !v.error || v.error.code !== 4 || v.currentTime > 1) return;
+            // The main player only, before it has played: a hover preview's or an ad's failed video reloaded the page.
+            if (!v.closest || !v.closest('#movie_player, .html5-video-player') || v.closest('#inline-preview-player, ytd-video-preview')) return;
+            if (v.played && v.played.length) return;
             try { sessionStorage.setItem('__ufolioCodecsOff', JSON.stringify({ until: Date.now() + 1800000 })); } catch (err) { return; }
             location.reload();
           }, true);
