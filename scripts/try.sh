@@ -1,0 +1,58 @@
+#!/bin/bash
+# A test copy for this Mac, fast: ./scripts/try.sh builds and opens build/try/Ufolio Browser.app.
+#
+# Only the files that changed since the last try are compiled again (the first try compiles them all), and without
+# optimisation, so a small change is ready in well under a minute. It runs a little slower than a real build: for
+# trying features and design, never for measuring speed, and never for releases (those use build-app.sh).
+#
+#   ./scripts/try.sh            → build and open
+#   ./scripts/try.sh --no-open  → just build
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+VERSION="$(cat VERSION)"
+TRY="build/try"
+OBJ="$TRY/obj"
+APP="$TRY/Ufolio Browser.app"
+SDK="$(xcrun --show-sdk-path)"
+mkdir -p "$OBJ"
+
+# Each source file's own compiled piece, kept between tries: the map tells swiftc where they are.
+SOURCES=()
+while IFS= read -r f; do SOURCES+=("$f"); done < <(find Sources -name "*.swift" | sort)
+MAP="$TRY/output-file-map.json"
+{
+  printf '{\n  "": { "swift-dependencies": "%s/master.swiftdeps" }' "$PWD/$OBJ"
+  for f in "${SOURCES[@]}"; do
+    name="$(echo "$f" | tr '/' '_' | sed 's/\.swift$//')"
+    printf ',\n  "%s": { "object": "%s/%s.o", "swift-dependencies": "%s/%s.swiftdeps" }' \
+      "$PWD/$f" "$PWD/$OBJ" "$name" "$PWD/$OBJ" "$name"
+  done
+  printf '\n}\n'
+} > "$MAP.new"
+# A file added or removed means a fresh map; otherwise the old one stays, so nothing looks changed.
+if ! cmp -s "$MAP.new" "$MAP"; then mv "$MAP.new" "$MAP"; else rm "$MAP.new"; fi
+
+ABS=()
+for f in "${SOURCES[@]}"; do ABS+=("$PWD/$f"); done
+
+echo "→ Trying Ufolio $VERSION (only what changed is compiled)"
+START=$(date +%s)
+swiftc -Onone -g -incremental -enable-batch-mode -j "$(sysctl -n hw.ncpu)" \
+  -output-file-map "$MAP" -module-name Hush -parse-as-library \
+  -sdk "$SDK" -target "$(uname -m)-apple-macos15.0" \
+  "${ABS[@]}" -o "$TRY/Hush"
+echo "  compiled in $(( $(date +%s) - START ))s"
+
+# The bundle, as build-app.sh makes it (no zip, no installer, symbols kept for crash logs).
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$TRY/Hush" "$APP/Contents/MacOS/Hush"
+sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/${VERSION%%-*}/g" Resources/Info.plist > "$APP/Contents/Info.plist"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp rules/youtube-ads.js rules/youtube-shield.js rules/forcefield.json "$APP/Contents/Resources/"
+printf 'APPL????' > "$APP/Contents/PkgInfo"
+codesign --force --deep --sign - "$APP" 2>/dev/null
+echo "✓ $APP"
+
+if [ "${1:-}" != "--no-open" ]; then open -n "$APP"; fi
