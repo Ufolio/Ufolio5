@@ -1,18 +1,18 @@
 import AppKit
-import SwiftUI
 
-/// Ufolio's own box for a question or a message, in place of the Mac's alert: who's asking (the
-/// site's icon, or a symbol) beside a short heading, one plain line, and capsule buttons, the one
-/// to go ahead on the right in Ufolio's violet (red when it deletes or can't be undone). Liquid
-/// Glass on macOS 26 (the owner's choice for these boxes, as for notices); flat frosted glass
-/// before it. Over a window it pops in above a soft dim, and the window waits for the answer, as
-/// a sheet's does; with no window it's a box of its own in the middle of the screen.
+/// Ufolio's own box for a question or a message, in place of the Mac's alert: who's asking (the site's icon, or a
+/// symbol) beside a short heading, a plain line, and the buttons, the one to go ahead in Ufolio's violet (red when it
+/// deletes or can't be undone). Liquid Glass on macOS 26, frosted glass before it. Over a window it comes up at once
+/// above a soft dim, and the window waits for the answer, as a sheet's does; with no window it's a box of its own in
+/// the middle of the screen.
 ///
-/// It reads as NSAlert does (messageText, informativeText, addButton, accessoryView,
-/// beginSheetModal, runModal), so each box only changed its type. Answers are NSAlert's: the first
-/// button added is `.alertFirstButtonReturn`, and the next ones count on from there.
+/// Plain AppKit throughout (the Mac's own buttons, text, glass and window shadow), so it's up the moment it's asked
+/// for and gone the moment it's answered: what the answer does runs after the box has gone.
+///
+/// It reads as NSAlert does (messageText, informativeText, addButton, accessoryView, beginSheetModal, runModal), and
+/// answers as it does: the first button added is `.alertFirstButtonReturn`, and the next ones count on from there.
 @MainActor
-final class UfolioAlert {
+final class UfolioAlert: NSObject {
     var messageText = ""
     var informativeText = ""
     /// Who's asking, under the heading (a site's name, say).
@@ -27,9 +27,11 @@ final class UfolioAlert {
     var accessoryView: NSView?
     var showsSuppressionButton = false
     let suppressionButton: NSButton? = NSButton(checkboxWithTitle: "Don’t ask again", target: nil, action: nil)
-    /// The buttons, in the order they were added (the first is the one to go ahead). Only their
-    /// title, key and `hasDestructiveAction` are read: the box draws its own.
+    /// The buttons, in the order they were added (the first is the one to go ahead), shown as they are.
     private(set) var buttons: [NSButton] = []
+    /// The first button is the safe way out as well as the one Return presses (a warning's Go Back): Esc presses it
+    /// too, never the last button (on a look-alike site's warning, Esc went on to the site).
+    var escapeGoesAhead = false
     /// The box's window: its `initialFirstResponder` takes the typing when it opens.
     let window: NSPanel = AlertPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
 
@@ -37,14 +39,14 @@ final class UfolioAlert {
     private var dim: NSView?
     private var answer: ((NSApplication.ModalResponse) -> Void)?
     private var isModal = false
-    private var keyMonitor: Any?
-    private var closeWatch: NSObjectProtocol?
-    private var resizeWatch: NSObjectProtocol?
+    private var watches: [NSObjectProtocol] = []
     private var finished = false
     /// Keeps each box alive until it's answered (a sheet's caller often lets go of it).
     private static var showing: [UfolioAlert] = []
+    /// Boxes for a window that already has one: each comes up as the one before is answered, as sheets queue.
+    private static var waiting: [UfolioAlert] = []
 
-    init() {}
+    override init() { super.init() }
 
     /// A failure to report (a file that couldn't be saved): its description and what to do.
     convenience init(error: Error) {
@@ -55,16 +57,11 @@ final class UfolioAlert {
         alertStyle = .warning
     }
 
-    /// The first button is the safe way out as well as the one Return presses (a warning's Go Back): Esc presses it
-    /// too, never the last button (on a look-alike site's warning, Esc went on to the site).
-    var escapeGoesAhead = false
-
     @discardableResult
     func addButton(withTitle title: String) -> NSButton {
-        let button = NSButton(title: title, target: nil, action: nil)
-        // As NSAlert: Return goes ahead; Esc is Cancel (or Don't…, the way out).
-        if buttons.isEmpty { button.keyEquivalent = "\r" }
-        else if title == "Cancel" { button.keyEquivalent = "\u{1b}" }
+        let button = NSButton(title: title, target: self, action: #selector(pressed))
+        // As NSAlert: Return goes ahead; Esc is Cancel (or the way out, below).
+        if buttons.isEmpty { button.keyEquivalent = "\r" } else if title == "Cancel" { button.keyEquivalent = "\u{1b}" }
         buttons.append(button)
         return button
     }
@@ -75,35 +72,32 @@ final class UfolioAlert {
     static func isShowing(over window: NSWindow) -> Bool {
         showing.contains { $0.parent === window } || waiting.contains { $0.parent === window }
     }
-    /// Boxes for a window that already has one: each comes up as the one before is answered, as
-    /// sheets queue.
-    private static var waiting: [UfolioAlert] = []
 
     /// Over `window`, which waits for the answer (its menus and clicks), as a sheet's would.
     func beginSheetModal(for window: NSWindow, completionHandler: ((NSApplication.ModalResponse) -> Void)? = nil) {
         answer = completionHandler
         parent = window
-        // Answered once, even if the window goes first (a page waits for its answer).
-        closeWatch = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finish(.abort) }
-        }
-        resizeWatch = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.centre() }
-        }
-        if Self.showing.contains(where: { $0.parent === window }) {
-            Self.waiting.append(self)
-            return
-        }
+        let center = NotificationCenter.default
+        watches = [
+            // Answered once, even if the window goes first (a page waits for its answer).
+            center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.finish(.abort) }
+            },
+            center.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.centre() }
+            },
+        ]
+        if Self.showing.contains(where: { $0.parent === window }) { Self.waiting.append(self); return }
         present(over: window)
     }
 
     /// A box of its own (over the window in front, if there is one), waiting here for the answer.
     func runModal() -> NSApplication.ModalResponse {
         isModal = true
-        let over = NSApp.keyWindow?.sheetParent ?? NSApp.mainWindow ?? NSApp.keyWindow
-        present(over: over?.isVisible == true && !(over is AlertPanel) ? over : nil)
         var response = NSApplication.ModalResponse.abort
         answer = { response = $0 }
+        let over = NSApp.keyWindow?.sheetParent ?? NSApp.mainWindow ?? NSApp.keyWindow
+        present(over: over?.isVisible == true && !(over is AlertPanel) ? over : nil)
         _ = NSApp.runModal(for: window)
         return response
     }
@@ -111,23 +105,22 @@ final class UfolioAlert {
     private func present(over parent: NSWindow?) {
         Self.showing.append(self)
         if buttons.isEmpty { addButton(withTitle: "OK") }
-        if !escapeGoesAhead, !buttons.contains(where: { $0.keyEquivalent == "\u{1b}" }), buttons.count > 1 {
-            buttons.last?.keyEquivalent = "\u{1b}"   // two or more: the last is the way out
-        } else if buttons.count == 1 {
+        if buttons.count == 1 {
             buttons[0].keyEquivalent = "\r"
+        } else if !escapeGoesAhead, !buttons.contains(where: { $0.keyEquivalent == "\u{1b}" }) {
+            buttons.last?.keyEquivalent = "\u{1b}"   // two or more: the last is the way out
+        }
+        (window as? AlertPanel)?.onCancel = { [weak self] in
+            guard let self else { return }
+            if self.escapeGoesAhead { self.finish(.alertFirstButtonReturn) }
+            else if let way = self.buttons.firstIndex(where: { $0.keyEquivalent == "\u{1b}" }) { self.finish(Self.response(way)) }
         }
         self.parent = parent
-        let host = NSHostingView(rootView: AlertBox(alert: self) { [weak self] index in
-            self?.finish(NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index))
-        }.brandTint())
-        // Measured at its own size (with no sizing options a hosting view measures 0 × 0, and the
-        // box was invisible over its dim), then fixed there.
-        let size = host.fittingSize
-        host.sizingOptions = []
-        host.frame = NSRect(origin: .zero, size: size)
-        window.contentView = host
-        window.setContentSize(size)
         window.appearance = parent?.effectiveAppearance
+        let content = AlertContent.make(for: self)
+        let size = content.frame.size   // taken first: a window's new content view is resized to the window
+        window.contentView = content
+        window.setContentSize(size)
         window.setAccessibilityLabel(messageText)
         if let parent {
             coverParent(parent)
@@ -136,10 +129,8 @@ final class UfolioAlert {
         } else {
             window.center()
         }
-        window.alphaValue = 1
         window.makeKeyAndOrderFront(nil)
         if let first = window.initialFirstResponder { window.makeFirstResponder(first) }
-        watchKeys()
     }
 
     /// In the middle of the window, a little above centre (where the eye goes), on whole points.
@@ -155,85 +146,79 @@ final class UfolioAlert {
         guard let frame = parent.contentView?.superview ?? parent.contentView else { return }
         let dim = AlertDim(frame: frame.bounds)
         dim.autoresizingMask = [.width, .height]
-        dim.alphaValue = 0
         frame.addSubview(dim, positioned: .above, relativeTo: nil)
         self.dim = dim
-        Motion.animate(Motion.standard) { dim.animator().alphaValue = 1 }
     }
 
-    /// Return goes ahead (Enter too); Esc takes the way out. Only while this box has the keyboard.
-    private func watchKeys() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let code = event.keyCode, window = event.window
-            let used = MainActor.assumeIsolated { () -> Bool in
-                guard let self, window === self.window else { return false }
-                // Mid-word in an input method (Japanese, Chinese…), Return confirms the word and Esc drops it: theirs.
-                if let editor = self.window.firstResponder as? NSTextView, editor.hasMarkedText() { return false }
-                let key: String
-                switch code {
-                case 36, 76: key = "\r"
-                case 53: key = self.escapeGoesAhead ? "\r" : "\u{1b}"
-                default: return false
-                }
-                guard let index = self.buttons.firstIndex(where: { $0.keyEquivalent == key }) else { return false }
-                self.finish(NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index))
-                return true
-            }
-            return used ? nil : event
-        }
+    private static func response(_ index: Int) -> NSApplication.ModalResponse {
+        NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index)
     }
 
+    @objc private func pressed(_ sender: NSButton) {
+        if let index = buttons.firstIndex(of: sender) { finish(Self.response(index)) }
+    }
+
+    /// Gone at once; then the answer, so whatever it does (unlocking The Vault, saving) never holds the box up.
     private func finish(_ response: NSApplication.ModalResponse) {
         guard !finished else { return }
         finished = true
         Self.waiting.removeAll { $0 === self }
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        for watch in [closeWatch, resizeWatch].compactMap({ $0 }) { NotificationCenter.default.removeObserver(watch) }
-        keyMonitor = nil
-        let window = window, dim = dim, parent = parent
-        if isModal { NSApp.stopModal() }
-        answer?(response)
-        answer = nil
-        Motion.animate(Motion.quick) { dim?.animator().alphaValue = 0 }
-        Motion.fadeOut(window) {
-            parent?.removeChildWindow(window)
-            window.orderOut(nil)
-            // Its view holds the box, and the box holds this alert: let go, or every box stayed in memory.
-            window.contentView = nil
-            dim?.removeFromSuperview()
-            Self.showing.removeAll { $0 === self }
-            // The next box waiting for this window, if any; otherwise the window has the keyboard
-            // again (unless it closed under the box: brought back, it was a dead window).
-            if let parent, parent.isVisible, let next = Self.waiting.firstIndex(where: { $0.parent === parent }) {
-                Self.waiting.remove(at: next).present(over: parent)
-            } else if let parent, parent.isVisible {
-                parent.makeKeyAndOrderFront(nil)
-            }
+        watches.forEach(NotificationCenter.default.removeObserver)
+        watches = []
+        let parent = parent
+        parent?.removeChildWindow(window)
+        window.orderOut(nil)
+        window.contentView = nil   // the content holds this alert's buttons: let go, or every box stayed in memory
+        dim?.removeFromSuperview()
+        Self.showing.removeAll { $0 === self }
+        // The next box waiting for this window, if any; otherwise the window has the keyboard again (unless it
+        // closed under the box: brought back, it was a dead window).
+        if let parent, parent.isVisible, let next = Self.waiting.firstIndex(where: { $0.parent === parent }) {
+            Self.waiting.remove(at: next).present(over: parent)
+        } else if let parent, parent.isVisible {
+            parent.makeKeyAndOrderFront(nil)
+        }
+        let answer = answer
+        self.answer = nil
+        if isModal {
+            NSApp.stopModal()
+            answer?(response)
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { answer?(response) } }
         }
     }
 
     /// The picture beside the heading when the box has none of its own.
     fileprivate var fallbackSymbol: String? {
-        if icon == nil, symbol == nil, alertStyle != .informational { return "exclamationmark.triangle.fill" }
-        return nil
+        icon == nil && symbol == nil && alertStyle != .informational ? "exclamationmark.triangle.fill" : nil
+    }
+
+    /// The symbol's colour: violet, orange for a warning, red when the box deletes something.
+    fileprivate var tint: NSColor {
+        if buttons.first?.hasDestructiveAction == true { return .systemRed }
+        return alertStyle == .informational ? AlertContent.violet : .systemOrange
     }
 }
 
-/// The box's window: borderless and clear (the box draws its own glass and shadow), takes the
-/// keyboard, and never becomes the main window, so the browser behind keeps its colour.
+/// The box's window: borderless and clear round the glass, with the Mac's own shadow; takes the keyboard, and never
+/// becomes the main window, so the browser behind keeps its colour. Esc goes to `onCancel`.
 private final class AlertPanel: NSPanel {
+    var onCancel: () -> Void = {}
+
     override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
         super.init(contentRect: contentRect, styleMask: style, backing: backing, defer: flag)
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = false
+        hasShadow = true
         isReleasedWhenClosed = false
         isMovable = false
+        animationBehavior = .none
         level = .modalPanel
         setAccessibilitySubrole(.dialog)
     }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    override func cancelOperation(_ sender: Any?) { onCancel() }
 }
 
 /// The dim behind a box: a soft shade that takes every click and scroll, so the window waits.
@@ -255,210 +240,219 @@ private final class AlertDim: NSView {
 
 // MARK: The box
 
-private struct AlertBox: View {
-    let alert: UfolioAlert
-    let answer: (Int) -> Void
-    @State private var shown = false
-    private static let width: CGFloat = 340
-    /// Room round the box for its shadow (the window is clear there).
-    private static let margin: CGFloat = 36
+@MainActor
+private enum AlertContent {
+    static let violet = NSColor(srgbRed: 0.55, green: 0.42, blue: 1.0, alpha: 1)
+    static let radius: CGFloat = 24
+    static let inset: CGFloat = 20
 
-    private var stacked: Bool {
-        alert.buttons.count > 2 || alert.buttons.contains { $0.title.count > 16 }
+    /// The glass, with the heading, text, fields and buttons on it.
+    static func make(for alert: UfolioAlert) -> NSView {
+        let width = max(340, (alert.accessoryView?.frame.width ?? 0) + inset * 2) - inset * 2
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        stack.edgeInsets = NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.widthAnchor.constraint(equalToConstant: width + inset * 2).isActive = true
+        stack.setHuggingPriority(.defaultHigh, for: .vertical)
+
+        stack.addArrangedSubview(heading(alert, width: width))
+        if !alert.informativeText.isEmpty { add(message(alert.informativeText, width: width), to: stack, gap: 10) }
+        if let accessory = alert.accessoryView {
+            if accessory.frame.size == .zero { accessory.setFrameSize(accessory.fittingSize) }
+            accessory.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([accessory.widthAnchor.constraint(equalToConstant: accessory.frame.width),
+                                         accessory.heightAnchor.constraint(equalToConstant: accessory.frame.height)])
+            add(accessory, to: stack, gap: 14)
+        }
+        if alert.showsSuppressionButton, let check = alert.suppressionButton { add(check, to: stack, gap: 12) }
+        let row = buttonRow(alert)
+        add(row, to: stack, gap: 18)
+        row.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        // Measured from the content itself, then laid in the glass at that size.
+        let size = stack.fittingSize
+        stack.translatesAutoresizingMaskIntoConstraints = true
+        stack.frame = NSRect(origin: .zero, size: size)
+        stack.autoresizingMask = [.width, .height]
+        let glass: NSView
+        if #available(macOS 26.0, *) {
+            let view = NSGlassEffectView(frame: stack.frame)
+            view.cornerRadius = radius
+            view.contentView = stack
+            glass = view
+        } else {
+            let view = NSVisualEffectView()
+            view.material = .popover
+            view.blendingMode = .behindWindow
+            view.state = .active
+            view.wantsLayer = true
+            view.layer?.cornerRadius = radius
+            view.layer?.cornerCurve = .continuous
+            view.layer?.masksToBounds = true
+            view.layer?.borderWidth = 0.5
+            view.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
+            view.frame = stack.frame
+            view.addSubview(stack)
+            glass = view
+        }
+        glass.setAccessibilityElement(false)
+        return glass
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            heading
-            if !alert.informativeText.isEmpty { message.padding(.top, 10) }
-            if let accessory = alert.accessoryView {
-                let size = accessory.frame.size == .zero ? accessory.fittingSize : accessory.frame.size
-                Accessory(view: accessory)
-                    .frame(width: size.width, height: size.height)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 14)
-            }
-            if alert.showsSuppressionButton, let check = alert.suppressionButton {
-                Accessory(view: check)
-                    .fixedSize()
-                    .padding(.top, 12)
-            }
-            buttonRow.padding(.top, 18)
-        }
-        .padding(20)
-        .frame(width: max(Self.width, (alert.accessoryView?.frame.width ?? 0) + 40))
-        .modifier(AlertGlass())
-        .shadow(color: .black.opacity(0.28), radius: 24, y: 10)
-        .scaleEffect(shown || Motion.reduced ? 1 : 0.94)
-        .padding(Self.margin)
-        .onAppear { withAnimation(Motion.spring) { shown = true } }
-        .accessibilityElement(children: .contain)
+    private static func add(_ view: NSView, to stack: NSStackView, gap: CGFloat) {
+        if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(gap, after: last) }
+        stack.addArrangedSubview(view)
     }
 
-    private var heading: some View {
-        HStack(alignment: .center, spacing: 12) {
-            AlertTile(icon: alert.icon, symbol: alert.symbol ?? alert.fallbackSymbol,
-                      tint: alert.buttons.first?.hasDestructiveAction == true ? Color(nsColor: .systemRed)
-                          : alert.alertStyle != .informational ? Color(nsColor: .systemOrange) : GuardPalette.violet)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(alert.messageText)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                if let subtitle = alert.subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            Spacer(minLength: 0)
+    private static func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, colour: NSColor = .labelColor,
+                              width: CGFloat) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.font = .systemFont(ofSize: size, weight: weight)
+        field.textColor = colour
+        field.isSelectable = false
+        field.preferredMaxLayoutWidth = width
+        return field
+    }
+
+    /// Who's asking, beside the heading and the site's name.
+    private static func heading(_ alert: UfolioAlert, width: CGFloat) -> NSView {
+        let title = label(alert.messageText, size: 15, weight: .semibold, width: width - 50)
+        title.setAccessibilityRole(.staticText)
+        let words = NSStackView(views: [title])
+        words.orientation = .vertical
+        words.alignment = .leading
+        words.spacing = 2
+        if let subtitle = alert.subtitle, !subtitle.isEmpty {
+            let line = NSTextField(labelWithString: subtitle)
+            line.font = .systemFont(ofSize: 12)
+            line.textColor = .secondaryLabelColor
+            line.lineBreakMode = .byTruncatingMiddle
+            line.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            words.addArrangedSubview(line)
         }
+        let row = NSStackView(views: [AlertTile(alert), words])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 12
+        return row
     }
 
     /// The line under the heading. A page's long message scrolls rather than filling the screen.
-    @ViewBuilder private var message: some View {
-        let text = Text(alert.informativeText)
-            .font(.system(size: 13))
-            .foregroundStyle(.secondary)
-            .lineSpacing(2)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        if alert.informativeText.count > 420 {
-            ScrollView { text }.frame(height: 200)
-        } else {
-            text
+    private static func message(_ text: String, width: CGFloat) -> NSView {
+        guard text.count > 420 else {
+            let field = label(text, size: 13, colour: .secondaryLabelColor, width: width)
+            field.isSelectable = true
+            return field
         }
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        if let view = scroll.documentView as? NSTextView {
+            view.string = text
+            view.font = .systemFont(ofSize: 13)
+            view.textColor = .secondaryLabelColor
+            view.drawsBackground = false
+            view.isEditable = false
+            view.textContainerInset = .zero
+            view.textContainer?.lineFragmentPadding = 0
+        }
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([scroll.widthAnchor.constraint(equalToConstant: width),
+                                     scroll.heightAnchor.constraint(equalToConstant: 200)])
+        return scroll
     }
 
-    @ViewBuilder private var buttonRow: some View {
-        let indices = Array(alert.buttons.indices)
+    /// Side by side with the one to go ahead on the right, as the Mac's own; one above another when there are three
+    /// or a title is long.
+    private static func buttonRow(_ alert: UfolioAlert) -> NSStackView {
+        let stacked = alert.buttons.count > 2 || alert.buttons.contains { $0.title.count > 16 }
+        for (index, button) in alert.buttons.enumerated() {
+            button.bezelStyle = .push
+            button.controlSize = .large
+            let font = NSFont.systemFont(ofSize: 13, weight: index == 0 ? .semibold : .regular)
+            button.font = font
+            if index == 0 || button.hasDestructiveAction {
+                button.bezelColor = button.hasDestructiveAction ? .systemRed : violet
+                button.attributedTitle = NSAttributedString(string: button.title, attributes: [.font: font, .foregroundColor: NSColor.white])
+            }
+            button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            if button.keyEquivalent == "\r" { button.setAccessibilityHelp("Return") }
+            else if button.keyEquivalent == "\u{1b}" { button.setAccessibilityHelp("Escape") }
+        }
+        let row = NSStackView(views: stacked ? alert.buttons : alert.buttons.reversed())
+        row.orientation = stacked ? .vertical : .horizontal
+        row.distribution = .fillEqually
+        row.alignment = stacked ? .width : .centerY
+        row.spacing = 8
         if stacked {
-            VStack(spacing: 8) {
-                ForEach(indices, id: \.self) { button($0) }
-            }
+            for button in alert.buttons { button.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true }
+        }
+        return row
+    }
+}
+
+/// Who's asking: the site's icon in a rounded tile, with a small badge saying what for; or a symbol of its own; or
+/// Ufolio's icon.
+private final class AlertTile: NSView {
+    private let tile = CALayer()
+
+    init(_ alert: UfolioAlert) {
+        super.init(frame: NSRect(x: 0, y: 0, width: 38, height: 38))
+        wantsLayer = true
+        tile.cornerRadius = 10
+        tile.cornerCurve = .continuous
+        tile.frame = bounds
+        layer?.addSublayer(tile)
+        layer?.masksToBounds = false
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 38), heightAnchor.constraint(equalToConstant: 38)])
+        setAccessibilityElement(false)
+
+        let symbol = alert.symbol ?? alert.fallbackSymbol
+        let picture = NSImageView()
+        picture.imageScaling = .scaleProportionallyUpOrDown
+        if let icon = alert.icon {
+            picture.image = icon
+            picture.frame = NSRect(x: 7, y: 7, width: 24, height: 24)
+            picture.wantsLayer = true
+            picture.layer?.cornerRadius = 5
+            picture.layer?.cornerCurve = .continuous
+            picture.layer?.masksToBounds = true
+        } else if let symbol {
+            picture.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 17, weight: .semibold))
+            picture.contentTintColor = alert.tint
+            picture.frame = bounds.insetBy(dx: 8, dy: 8)
         } else {
-            // Side by side, the one to go ahead on the right (as the Mac's own).
-            HStack(spacing: 8) {
-                ForEach(indices.reversed(), id: \.self) { button($0) }
-            }
+            picture.image = NSApp.applicationIconImage
+            picture.frame = bounds.insetBy(dx: 4, dy: 4)
+        }
+        addSubview(picture)
+
+        if alert.icon != nil, let symbol {
+            let badge = NSImageView(frame: NSRect(x: 25, y: -5, width: 18, height: 18))
+            badge.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 9, weight: .bold))
+            badge.contentTintColor = .white
+            badge.imageScaling = .scaleNone
+            badge.wantsLayer = true
+            badge.layer?.backgroundColor = alert.tint.cgColor
+            badge.layer?.cornerRadius = 9
+            badge.layer?.borderWidth = 0.5
+            badge.layer?.borderColor = NSColor.black.withAlphaComponent(0.18).cgColor
+            addSubview(badge)
         }
     }
 
-    private func button(_ index: Int) -> some View {
-        let model = alert.buttons[index]
-        let role: AlertButtonStyle.Role = index == 0 ? (model.hasDestructiveAction ? .destructive : .primary)
-                                                     : (model.hasDestructiveAction ? .destructive : .secondary)
-        return Button(model.title) { answer(index) }
-            .buttonStyle(AlertButtonStyle(role: role))
-            .accessibilityHint(model.keyEquivalent == "\r" ? "Return" : model.keyEquivalent == "\u{1b}" ? "Escape" : "")
-    }
-}
-
-/// Who's asking: the site's icon in a rounded tile, with a small violet badge saying what for;
-/// or a symbol of its own; or Ufolio's icon.
-private struct AlertTile: View {
-    let icon: NSImage?
-    let symbol: String?
-    /// The symbol's colour: violet, orange for a warning, red when the box deletes something.
-    let tint: Color
-
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.primary.opacity(0.08))
-                .frame(width: 38, height: 38)
-                .overlay {
-                    if let icon {
-                        Image(nsImage: icon).resizable().interpolation(.high).scaledToFit()
-                            .frame(width: 24, height: 24)
-                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    } else if let symbol {
-                        Image(systemName: symbol)
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(tint)
-                    } else {
-                        Image(nsImage: NSApp.applicationIconImage).resizable().scaledToFit().frame(width: 30, height: 30)
-                    }
-                }
-            if icon != nil, let symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
-                    .background(Circle().fill(tint))
-                    .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 0.5))
-                    .offset(x: 5, y: 5)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// Capsule buttons: the one to go ahead in violet (red when it deletes), the others soft glass.
-private struct AlertButtonStyle: ButtonStyle {
-    enum Role { case primary, secondary, destructive }
-    let role: Role
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: role == .secondary ? .regular : .semibold))
-            .foregroundStyle(role == .secondary ? Color.primary : Color.white)
-            .lineLimit(1)
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity)
-            .frame(height: 34)
-            .background(Capsule().fill(fill))
-            .brightness(role != .secondary && hovering ? 0.05 : 0)
-            .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.96 : 1)
-            .opacity(configuration.isPressed && Motion.reduced ? 0.8 : 1)
-            .animation(Motion.hover, value: configuration.isPressed)
-            .animation(Motion.hover, value: hovering)
-            .onHover { hovering = $0 }
-    }
-
-    private var fill: Color {
-        switch role {
-        case .primary: GuardPalette.violet
-        case .destructive: Color(nsColor: .systemRed)
-        case .secondary: Color.primary.opacity(hovering ? 0.13 : 0.08)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { false }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            tile.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor
         }
     }
-}
-
-/// Liquid Glass on macOS 26; before it, the Mac's frosted glass of what's behind the window.
-private struct AlertGlass: ViewModifier {
-    private let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: shape)
-        } else {
-            content
-                .background(FrostBehind().clipShape(shape))
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-        }
-    }
-}
-
-private struct FrostBehind: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .popover
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
-/// A box's own AppKit fields (a name, a password, a tick box), as they are.
-private struct Accessory: NSViewRepresentable {
-    let view: NSView
-    func makeNSView(context: Context) -> NSView { view }
-    func updateNSView(_ view: NSView, context: Context) {}
 }
