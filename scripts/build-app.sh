@@ -43,10 +43,17 @@ cp "$BUILD/Hush" "$BUILD/Hush-symbols"
 strip -x "$BUILD/Hush"
 
 if [ ! -f Resources/AppIcon.icns ]; then
-  echo "  drawing app icon"
-  swiftc -parse-as-library -sdk "$SDK" -target "$(uname -m)-apple-macos15.0" scripts/make-icon.swift \
-    Sources/Window/UfolioMark.swift -o "$BUILD/make-icon"
-  "$BUILD/make-icon" "$PWD" >/dev/null
+  # Made from the icon's masters: AppIcon-1024.png (from AppIcon.svg) and the small sizes.
+  echo "  making app icon"
+  rm -rf "$BUILD/AppIcon.iconset"; mkdir -p "$BUILD/AppIcon.iconset"
+  for n in 16 32 128 256 512; do
+    sips -z $n $n Resources/AppIcon-1024.png --out "$BUILD/AppIcon.iconset/icon_${n}x${n}.png" >/dev/null
+    sips -z $((n*2)) $((n*2)) Resources/AppIcon-1024.png --out "$BUILD/AppIcon.iconset/icon_${n}x${n}@2x.png" >/dev/null
+  done
+  # 16 and 32 pixels use the simpler small drawing (AppIcon-small.svg): the full one blurs that small.
+  cp Resources/AppIcon-16.png "$BUILD/AppIcon.iconset/icon_16x16.png"
+  cp Resources/AppIcon-32.png "$BUILD/AppIcon.iconset/icon_16x16@2x.png"
+  cp Resources/AppIcon-32.png "$BUILD/AppIcon.iconset/icon_32x32.png"
   iconutil -c icns "$BUILD/AppIcon.iconset" -o Resources/AppIcon.icns
 fi
 
