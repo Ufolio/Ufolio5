@@ -33,14 +33,16 @@ enum LocalSuggestions {
     static func matchRank(_ query: String, title: String, url: URL) -> Int? {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         guard q.count >= 2 else { return nil }
-        let host = (url.host ?? "").lowercased().strippingWWW
+        // As it's read, not as it travels: an international site ("bücher.de") is kept as "xn--bcher-kva.de",
+        // and typing its name never found it.
+        let host = Punycode.decodeHost((url.host ?? "").lowercased().strippingWWW).lowercased()
         let name = title.lowercased()
         if host.hasPrefix(q) { return 0 }
         if name.hasPrefix(q) { return 1 }
         let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) + host.split(separator: ".")
         if words.contains(where: { $0.hasPrefix(q) }) { return 2 }
         // The address without "https://www.": typing "ht" or "ww" matched every tab and bookmark.
-        if name.contains(q) || key(url).lowercased().contains(q) { return 3 }
+        if name.contains(q) || key(url).lowercased().contains(q) || host.contains(q) { return 3 }
         return nil
     }
 

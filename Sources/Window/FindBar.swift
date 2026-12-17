@@ -114,7 +114,10 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     func useSelection() {
         webView()?.evaluateJavaScript("window.getSelection().toString()", in: nil, in: .defaultClient) { [weak self] result in
             MainActor.assumeIsolated {
-                guard let self, let text = try? result.get() as? String, !text.isEmpty else { return }
+                // On one line: a selection across lines carried its line breaks into the field, and was never found.
+                guard let self, let raw = try? result.get() as? String else { return }
+                let text = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                guard !text.isEmpty else { NSSound.beep(); return }
                 self.field.stringValue = String(text.prefix(200))
                 self.find()
             }
@@ -123,7 +126,13 @@ final class FindBar: NSView, NSSearchFieldDelegate {
 
     @objc private func search() { find() }
     @objc private func arrowClicked() { find(backwards: arrows.selectedSegment == 0) }
-    @objc func close() { countWork?.cancel(); count.stringValue = ""; onClose() }
+    @objc func close() {
+        countWork?.cancel()
+        count.stringValue = ""
+        webKitFound = nil
+        findSelected = false
+        onClose()
+    }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {

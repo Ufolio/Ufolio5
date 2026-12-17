@@ -21,7 +21,8 @@ struct RadarCard: View {
         let all = companies
         let shown = Array(all.prefix(Self.slots.count))
         let blips = shown.enumerated().map { i, c in
-            Blip(name: c.name, count: c.count, ad: c.ads > c.count / 2, angle: Self.slots[i].angle, reach: Self.slots[i].reach)
+            // Ads when at least half are, as Blocked on This Page decides (one ad in two used to show as a tracker here).
+            Blip(name: c.name, count: c.count, ad: c.ads * 2 >= c.count, angle: Self.slots[i].angle, reach: Self.slots[i].reach)
         }
         ZStack(alignment: .bottom) {
             // Still: no sweep, no pulse (Force Field has no animations).

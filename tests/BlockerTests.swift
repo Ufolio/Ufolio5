@@ -26,6 +26,24 @@ func registerBlockerTests() {
         expect(out.ruleCount == 2 && out.skipped == 2, "2 rules, 2 skipped (got \(out.ruleCount), \(out.skipped))")
         expect(!out.json.contains("shop.a.example") && !out.json.contains(".ad\""), "neither mixed rule half-kept: \(out.json)")
     }
+    test("block lists naming international sites are kept, in their punycode form") {
+        expect(Punycode.encodeHost("bücher.de") == "xn--bcher-kva.de", "bücher.de")
+        expect(Punycode.encodeHost("München.example") == "xn--mnchen-3ya.example", "lower-cased first")
+        expect(Punycode.decodeHost(Punycode.encodeHost("пример.рф") ?? "") == "пример.рф", "round trip")
+        let out = try FilterConverter.convert("||bücher.de^\n0.0.0.0 tëst.example\nbücher.de##.ad\n")
+        expect(out.ruleCount == 3 && out.skipped == 0, "3 rules, none skipped (got \(out.ruleCount), \(out.skipped))")
+        expect(out.json.contains("xn--bcher-kva") && out.json.contains("xn--tst-jma"), out.json)
+    }
+    test("converter reads a hosts file's names written with their final dot") {
+        let out = try FilterConverter.convert("0.0.0.0 ads.example.com.\n0.0.0.0 track.example.org")
+        expect(out.ruleCount == 2 && out.json.contains("ads\\\\.example\\\\.com"), "both blocked (got \(out.ruleCount)): \(out.json)")
+    }
+    test("converter keeps $important blocks after the list's exceptions, so they still block") {
+        let out = try FilterConverter.convert("||ads.example^$important\n@@||ads.example^\n||other.example^")
+        let actions = (json(Substring(out.json)) as? [[String: Any]] ?? []).compactMap { ($0["action"] as? [String: Any])?["type"] as? String }
+        expect(actions == ["block", "ignore-previous-rules", "block"], "block, exception, then the important block (got \(actions))")
+        expect(out.ruleCount == 3 && out.skipped == 0, "3 rules (got \(out.ruleCount), \(out.skipped))")
+    }
     test("converter blocks a bare file name anywhere, not as a site") {
         let out = try FilterConverter.convert("adframe.js")
         expect(out.json.contains("adframe\\\\.js") && !out.json.contains("[\\/:]\""), out.json)
@@ -76,6 +94,7 @@ func registerBlockerTests() {
     }
     test("shields down covers subdomains") {
         expect(ContentBlocker.normalize("WWW.Example.com") == "example.com", "normalize")
+        expect(ContentBlocker.normalize("www.example.com.") == "example.com", "the final dot of a name typed in full")
     }
     test("Clean Links skips tracking redirects, never a site's own safety warning") {
         UserDefaults.standard.register(defaults: [Prefs.debounceLinks: true])

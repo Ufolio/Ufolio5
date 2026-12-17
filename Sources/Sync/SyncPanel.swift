@@ -156,7 +156,8 @@ struct SyncPanel: View {
                     .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 9, style: .continuous), lit: true))
                     .onSubmit { if canPair { pair() } }
                     .onChange(of: typedCode) { wrongCode = false }   // not still saying a code you've since fixed was wrong
-                Button("Pair", action: pair)
+                // Says it's working while iCloud is slow (it was only greyed).
+                Button(pairingNow ? "Pairing…" : "Pair", action: pair)
                     .buttonStyle(PanelButtonStyle(prominent: true))
                     .disabled(!canPair)
             }

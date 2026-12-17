@@ -292,6 +292,65 @@ enum Punycode {
         }.joined(separator: ".")
     }
 
+    /// The ASCII form of an international host ("bücher.de" → "xn--bcher-kva.de"), as WebKit
+    /// sees it in a page's address. Hosts that are already ASCII come back unchanged; a label
+    /// that can't be encoded leaves the result nil.
+    static func encodeHost(_ host: String) -> String? {
+        if host.allSatisfy(\.isASCII) { return host }
+        var labels: [String] = []
+        for part in host.lowercased().split(separator: ".", omittingEmptySubsequences: false) {
+            if part.allSatisfy(\.isASCII) { labels.append(String(part)); continue }
+            // No real name has a label over 63 characters; a huge one in a list would take ages to encode.
+            guard part.unicodeScalars.count <= 63, let encoded = encode(String(part)) else { return nil }
+            labels.append("xn--" + encoded)
+        }
+        return labels.joined(separator: ".")
+    }
+
+    /// RFC 3492 encoding of one label, without the "xn--" prefix.
+    static func encode(_ input: String) -> String? {
+        let base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700
+        let scalars = input.unicodeScalars.map { Int($0.value) }
+        var output = String(String.UnicodeScalarView(input.unicodeScalars.filter(\.isASCII)))
+        let basicCount = output.unicodeScalars.count
+        var handled = basicCount
+        if basicCount > 0 { output += "-" }
+        func digit(_ d: Int) -> Character { Character(Unicode.Scalar(UInt8(d < 26 ? d + 97 : d + 22))) }
+        func adapt(_ delta: Int, _ numPoints: Int, _ first: Bool) -> Int {
+            var delta = first ? delta / damp : delta / 2
+            delta += delta / numPoints
+            var k = 0
+            while delta > ((base - tMin) * tMax) / 2 { delta /= base - tMin; k += base }
+            return k + (base - tMin + 1) * delta / (delta + skew)
+        }
+        var n = 128, delta = 0, bias = 72
+        while handled < scalars.count {
+            guard let m = scalars.filter({ $0 >= n }).min() else { return nil }
+            delta += (m - n) * (handled + 1)
+            n = m
+            for c in scalars {
+                if c < n { delta += 1 }
+                if c == n {
+                    var q = delta, k = base
+                    while true {
+                        let t = k <= bias ? tMin : (k >= bias + tMax ? tMax : k - bias)
+                        if q < t { break }
+                        output.append(digit(t + (q - t) % (base - t)))
+                        q = (q - t) / (base - t)
+                        k += base
+                    }
+                    output.append(digit(q))
+                    bias = adapt(delta, handled + 1, handled == basicCount)
+                    delta = 0
+                    handled += 1
+                }
+            }
+            delta += 1
+            n += 1
+        }
+        return output
+    }
+
     static func decode(_ input: String) -> String? {
         let base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700
         var n = 128, i = 0, bias = 72

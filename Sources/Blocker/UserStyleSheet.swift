@@ -22,15 +22,17 @@ enum UserStyleSheet {
     /// own sites ask for), instead of the heavier "font smoothing" stroke. One CSS property set
     /// once as the page starts, inherited by everything: nothing runs afterwards, so it costs
     /// nothing while you scroll. A site that sets its own smoothing keeps it (its rules come later).
+    /// A frame with no document element yet (one being written by its page) is left alone: the script threw there,
+    /// an error in the page's own console.
     static let smoothText = WKUserScript(
-        source: "(()=>{const s=document.createElement('style');s.id='ufolio-smooth-text';s.textContent='html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}';document.documentElement.appendChild(s)})()",
+        source: "(()=>{const r=document.documentElement;if(!r)return;const s=document.createElement('style');s.id='ufolio-smooth-text';s.textContent='html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}';r.appendChild(s)})()",
         injectionTime: .atDocumentStart, forMainFrameOnly: false)
 
     private static func makeStyleSheet(_ path: String) -> WKUserScript? {
         guard let css = try? String(contentsOfFile: path, encoding: .utf8),
               let json = try? JSONSerialization.data(withJSONObject: [css]),
               let literal = String(data: json, encoding: .utf8) else { return nil }
-        let source = "(()=>{const s=document.createElement('style');s.textContent=\(literal)[0];(document.head||document.documentElement).appendChild(s)})()"
+        let source = "(()=>{const r=document.head||document.documentElement;if(!r)return;const s=document.createElement('style');s.textContent=\(literal)[0];r.appendChild(s)})()"
         return WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
     }
 }

@@ -437,7 +437,8 @@ final class DownloadsButton: NSButton {
         guard let fraction else { liftAway(); return }
         if !showingSaucer { arrive() }
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.3)
+        // No easing with Ufolio still (only the setup guide moves): the bar and file slid for a third of a second on every update.
+        if still { CATransaction.setDisableActions(true) } else { CATransaction.setAnimationDuration(0.3) }
         progress = spinning ? 0 : CGFloat(min(1, max(0.02, fraction)))
         track.opacity = spinning ? 0 : 1
         bar.opacity = spinning ? 0 : 1

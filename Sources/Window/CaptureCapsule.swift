@@ -46,6 +46,7 @@ final class CaptureCapsule: NSView {
         shown = live
         setAccessibilityElement(live != .none)
         guard live != .none else {
+            hovering = false   // shut under the pointer, it never heard it leave: the next time it showed lit
             Motion.animate(Motion.quick, timing: Motion.glide) { [self] in
                 animator().alphaValue = 0
                 width.animator().constant = 0
@@ -94,7 +95,11 @@ final class CaptureCapsule: NSView {
     }
 
     private func updateFill() {
-        layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(hovering ? 0.22 : 0.15).cgColor
+        // In the view's own Light or Dark: read outside it, the red was the app's, not the window's (a dark window in
+        // a light app kept the light red).
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(hovering ? 0.22 : 0.15).cgColor
+        }
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateFill() }
 

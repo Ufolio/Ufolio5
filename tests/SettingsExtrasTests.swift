@@ -70,6 +70,12 @@ func registerSettingsExtrasTests() {
         expect(LocalSuggestions.matchRank("news", title: "Example", url: page) == 3, "the path still matches")
     }
 
+    test("An international site is found by its name as you'd type it") {
+        let page = URL(string: "https://xn--bcher-kva.de/m%C3%BCller")!
+        expect(LocalSuggestions.matchRank("büch", title: "Books", url: page) == 0, "its own name, not its punycode")
+        expect(HistoryStore.readable(page).contains("bücher.de/müller"), "History reads it as written: \(HistoryStore.readable(page))")
+    }
+
     test("Download location and removal read their settings, with today's defaults") {
         expect(DownloadLocation(stored: "") == .downloads, "Downloads by default")
         expect(DownloadLocation(stored: "ask") == .ask, "ask each time")

@@ -182,12 +182,20 @@ final class HistoryStore: ObservableObject {
         let snapshot = entries
         return await Task.detached(priority: .userInitiated) {
             snapshot.values
-                .filter { $0.title.lowercased().contains(q) || $0.url.absoluteString.lowercased().contains(q) }
+                .filter { $0.title.lowercased().contains(q) || Self.readable($0.url).contains(q) }
                 .map { (entry: $0, score: $0.score) }
                 .sorted { $0.score > $1.score }
                 .prefix(limit)
                 .map(\.entry)
         }.value
+    }
+
+    /// The address as it reads, lower-cased: an international site's name and the words in its path as written
+    /// ("bücher.de/müller"), not as they travel ("xn--bcher-kva.de/m%C3%BCller"), where typing them never found the page.
+    static func readable(_ url: URL) -> String {
+        var text = url.absoluteString
+        if let host = url.host, host.contains("xn--") { text = text.replacingOccurrences(of: host, with: Punycode.decodeHost(host)) }
+        return (text.removingPercentEncoding ?? text).lowercased()
     }
 
     // MARK: Removing (noted for Sync, so a page removed here goes from your other Macs too)

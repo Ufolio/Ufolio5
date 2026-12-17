@@ -175,9 +175,17 @@ struct ForceFieldPanel: View {
                      sparkline: Array(stats.hourly.suffix(12)))
             StatTile(title: "This week", symbol: "calendar", tint: .blue, value: stats.week.formatted())
             StatTile(title: "All time", symbol: "shield.lefthalf.filled", tint: .green, value: stats.total.formatted(),
-                     detail: "since \(stats.since.formatted(.dateTime.month(.abbreviated).day()))")
+                     detail: "since \(Self.since(stats.since))")
         }
         .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    /// "3 Mar", or "3 Mar 2025" from an earlier year: without the year, a count kept since last March read as
+    /// one started this March.
+    static func since(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        calendar.isDate(date, equalTo: now, toGranularity: .year)
+            ? date.formatted(.dateTime.month(.abbreviated).day())
+            : date.formatted(.dateTime.month(.abbreviated).day().year())
     }
 
     private var dayChart: some View {

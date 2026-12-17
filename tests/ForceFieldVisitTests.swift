@@ -96,6 +96,9 @@ func registerForceFieldVisitTests() {
         expect(rows.last?.allowed == true && rows.last?.count == 0, "one let through stays listed, to block again")
         let partly = BlockedCompany.rows(PageBlockedDomains.sorted(table), allowed: ["doubleclick.net"])
         expect(partly.first?.allowed == false, "a company is allowed only once all its sites are")
+        let withAdService = PageBlockedDomains.adding("adservice.google.com", by: ads, to: table)
+        let google = BlockedCompany.rows(PageBlockedDomains.sorted(withAdService), allowed: []).filter { $0.domains.contains("google.com") }
+        expect(google.count == 1 && google.first?.name == "Google", "adservice.google.com is Google's too, in the one row")
     }
 
     test("letting a company through: an exception after the list's own rules") {

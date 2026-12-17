@@ -41,6 +41,8 @@ struct ExtensionsPane: View {
                     .contextMenu {
                         Button("Remove “\(ext.name)”…", role: .destructive) { removing = ext }.disabled(store.isWorking)
                     }
+                    // Within reach of VoiceOver and the keyboard too: only a right-click offered it.
+                    .accessibilityAction(named: "Remove") { if !store.isWorking { removing = ext } }
                 }
                 HStack {
                     Button("Add from Chrome Web Store…") { askingLink = true }
@@ -64,6 +66,7 @@ struct ExtensionsPane: View {
                     ForEach(available) { info in
                         LabeledContent {
                             Button("Add") { Task { await store.install(safari: info) } }.disabled(store.isWorking)
+                                .accessibilityLabel("Add \(info.name)")   // every row's button was read as a bare "Add"
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(info.name)
@@ -77,6 +80,12 @@ struct ExtensionsPane: View {
             }
         }
         .task { safari = await Task.detached { SafariExtensionFinder.find() }.value }
+        // Looked for again when you come back to Ufolio: an app installed meanwhile (from the App Store,
+        // say) didn't show its Safari extension here until Settings was opened afresh.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard SettingsWindow.model.isOpen else { return }   // the pane stays alive behind a closed Settings
+            Task { safari = await Task.detached { SafariExtensionFinder.find() }.value }
+        }
         .confirmationDialog("Remove “\(removing?.name ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             presenting: removing) { ext in
             Button("Remove", role: .destructive) { store.remove(ext) }

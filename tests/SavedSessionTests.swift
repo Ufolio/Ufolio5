@@ -26,6 +26,18 @@ func registerSavedSessionTests() {
         try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
         if case .unreadable = SavedSession.read(from: file) {} else { expect(false, "there but locked: unreadable") }
     }
+    test("A damaged file that can't be copied aside isn't offered up to be written over") {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("damaged-\(UUID())", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path); try? fm.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("Session.json")
+        try Data("not json".utf8).write(to: file)
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)   // no room for the copy
+        if case .unreadable = SavedSession.read(from: file) {} else { expect(false, "no copy kept: unreadable, not damaged") }
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        if case .damaged = SavedSession.read(from: file) {} else { expect(false, "copied aside: damaged") }
+    }
     test("Orbits: a tab keeps its Orbit and pinned page, and older session files still load") {
         let orbit = UUID(), page = UUID()
         let w = SavedSession.window(profile: Profiles.personalID, tabs: [(a, "Apple", orbit, page)], selected: 0, frame: "")

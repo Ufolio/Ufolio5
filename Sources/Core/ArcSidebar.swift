@@ -132,7 +132,11 @@ struct ArcImportSummary: Equatable {
         func count(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many)" }
         let parts = [count(orbits, "Orbit", "Orbits"), count(pinned, "pinned tab", "pinned tabs"),
                      count(folders, "folder", "folders"), count(favourites, "Favourite", "Favourites")].compactMap { $0 }
-        guard !parts.isEmpty else { return "You have everything from Arc already." }
+        // Only tabs past an Orbit's 24 brought over: they're new bookmarks, but this said there was nothing new.
+        guard !parts.isEmpty else {
+            return overflow == 0 ? "You have everything from Arc already."
+                : "\(overflow) pinned \(overflow == 1 ? "tab from Arc is" : "tabs from Arc are") in a bookmark folder, as an Orbit holds 24."
+        }
         let list = parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
         let extra = overflow == 0 ? "" : " \(overflow) more pinned \(overflow == 1 ? "tab is" : "tabs are") in a bookmark folder, as an Orbit holds 24."
         return "Brought over \(list) from Arc.\(extra)"

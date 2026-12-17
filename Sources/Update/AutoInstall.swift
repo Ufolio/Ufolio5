@@ -15,6 +15,18 @@ final class AutoInstall {
     private var watch: AnyCancellable?
     private var deadline: Timer?
     private var installing = false
+    /// The restart at the end of the 10-second countdown, until it happens.
+    private var countdown: DispatchWorkItem?
+
+    /// The countdown is called off: "Install updates automatically" was switched off during it (Ufolio
+    /// still restarted 10 seconds later), or the update it was for went away.
+    private func stopCountdown() {
+        guard let countdown else { return }
+        countdown.cancel()
+        self.countdown = nil
+        installing = false
+        NoticeBoard.shared.installingIn = nil
+    }
 
     /// Before the notice board is first read: a clock (or a mute) left from the version before
     /// is let go.
@@ -33,7 +45,7 @@ final class AutoInstall {
         deadline?.invalidate()
         deadline = nil
         let board = NoticeBoard.shared
-        guard case .ready = Updater.shared.state else { board.installsOn = nil; return }
+        guard case .ready = Updater.shared.state else { board.installsOn = nil; stopCountdown(); return }
         let defaults = UserDefaults.standard
         let first = UpdatePolicy.firstReady(stored: defaults.object(forKey: Self.firstReadyKey) as? Date, now: Date())
         if defaults.object(forKey: Self.firstReadyKey) == nil {
@@ -53,12 +65,14 @@ final class AutoInstall {
             }
             installSoon()
         case .wait(let until):
+            stopCountdown()
             board.installsOn = until
             let timer = Timer(fire: until, interval: 0, repeats: false) { _ in MainActor.assumeIsolated { AutoInstall.shared.review() } }
             timer.tolerance = 60
             RunLoop.main.add(timer, forMode: .common)
             deadline = timer
         case .whenYouChoose:
+            stopCountdown()
             board.installsOn = nil
         }
     }
@@ -68,7 +82,8 @@ final class AutoInstall {
         guard !installing else { return }
         installing = true
         NoticeBoard.shared.installingIn = 10
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+        let restart = DispatchWorkItem { [weak self] in
+            self?.countdown = nil
             // A download started during the countdown: restarting stopped it. Put off, looked at again in a minute.
             if DownloadCenter.shared.items.contains(where: { $0.state == .running }) {
                 self?.installing = false
@@ -78,6 +93,8 @@ final class AutoInstall {
             }
             Updater.shared.restartToUpdate()
         }
+        countdown = restart
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: restart)
         // Still open well after that: the quit was cancelled, or the update had gone from the
         // temporary folder and is being fetched again. Let go, so it can install once it's ready
         // again (the state changing looks again; looking now would restart again and again).

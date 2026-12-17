@@ -421,7 +421,9 @@ private struct SuggestionCard: View {
         let calendar = Calendar.current
         if calendar.isDateInToday(date) { return "Today" }
         if calendar.isDateInYesterday(date) { return "Yesterday" }
-        if let days = calendar.dateComponents([.day], from: date, to: Date()).day, days < 7 {
+        // Counted in calendar days: by the clock, last Thursday at 10 was "6 days ago" on Thursday at 9, and read "Thursday",
+        // as if today.
+        if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: Date())).day, days < 7 {
             return date.formatted(.dateTime.weekday(.wide))
         }
         return date.formatted(.dateTime.day().month(.abbreviated))

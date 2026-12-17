@@ -45,6 +45,15 @@ extension BrowserWindowController {
     @objc func actualSize(_ sender: Any?) { changeZoom(by: 0) }
 
     private func changeZoom(by direction: Int) {
+        // In Reader, its text size, as Safari's: ⌘+ zoomed the page hidden under it instead.
+        if let style = readerStyleShown {
+            switch direction {
+            case 1: style.bigger()
+            case -1: style.smaller()
+            default: style.size = 19
+            }
+            return
+        }
         guard let webView = selectedWebView else { return }
         let zoom = direction == 0 ? normalZoom : SiteZoom.step(webView.pageZoom, by: direction)
         webView.pageZoom = zoom
@@ -61,6 +70,12 @@ extension BrowserWindowController {
     }
     /// Zoom chosen in private windows, by site, until Ufolio quits (never on disk).
     static var privateZooms: [String: Double] = [:]
+
+    /// Reader's choices, while the tab in front shows Reader.
+    private var readerStyleShown: ReaderStyle? {
+        guard let id = tabs.selectedID, readers[id] != nil else { return nil }
+        return ReaderStyle.shared
+    }
 
     private var normalZoom: Double { Prefs.double(Prefs.defaultZoom) > 0 ? Prefs.double(Prefs.defaultZoom) : 1 }
 
@@ -143,7 +158,8 @@ extension BrowserWindowController {
         panel.beginSheetModal(for: window) { [weak self] response in
             MainActor.assumeIsolated {
                 guard response == .OK, let url = panel.url, let self else { return }
-                let id = self.openTab(nil, select: true)
+                // Into an empty New Tab rather than beside it (one was left behind, empty).
+                let id = self.selectedTabIsEmpty ? (self.tabs.selectedID ?? self.openTab(nil, select: true)) : self.openTab(nil, select: true)
                 // A page downloaded from the web can read only itself: given its folder (usually Downloads), it could
                 // read every other file there and send them anywhere. One made on this Mac keeps its folder, for its
                 // pictures and styles.
@@ -217,6 +233,8 @@ extension BrowserWindowController {
         // In the new window the tab stays in its Orbit (it took whichever Orbit another window last showed).
         if let app = AppDelegate.shared, let orbit = tab(id)?.orbit {
             let fresh = app.openWindow([url], isPrivate: isPrivate, profile: space.id)
+            // With its Back and Forward, as Safari moves a tab (it arrived with no history).
+            if let history = webView(for: id)?.interactionState, let moved = fresh.selectedWebView { moved.interactionState = history }
             if let moved = fresh.tabs.selectedID, fresh.orbitStore.orbit(orbit) != nil, orbit != fresh.currentOrbit {
                 fresh.tabs.update(moved) { $0.orbit = orbit }
                 fresh.switchOrbit(to: orbit, force: true)
@@ -294,7 +312,9 @@ extension BrowserWindowController {
         guard !isPrivate, let window else { return nil }
         let pages = tabs.tabs.map { tab -> SavedSession.Page in
             let live = webView(for: tab.id)
-            return (live?.url ?? tab.url, live?.title ?? tab.title, tab.orbit.raw, tab.pinnedPage)
+            // Not the title of Ufolio's "can't open this page" page: the tab came back asleep, named after the error.
+            let title = live.map { PageError.isShowing($0) ? "" : ($0.title ?? tab.title) } ?? tab.title
+            return (live?.url ?? tab.url, title, tab.orbit.raw, tab.pinnedPage)
         }
         let selected = tabs.selectedID.flatMap(tabs.index(of:)) ?? 0
         let seen = tabs.tabs.map { (lastSelected: $0.lastSelected, scrollY: $0.isSuspended ? $0.scrollY : 0) }
@@ -337,6 +357,9 @@ extension BrowserWindowController {
         case #selector(performFindAction(_:)), #selector(printPage(_:)), #selector(exportPDF(_:)), #selector(savePage(_:)),
              #selector(duplicateTab(_:)):
             return hasPage
+        case #selector(zoomIn(_:)) where readerStyleShown != nil: return readerStyleShown!.size < ReaderStyle.sizes.last!
+        case #selector(zoomOut(_:)) where readerStyleShown != nil: return readerStyleShown!.size > ReaderStyle.sizes.first!
+        case #selector(actualSize(_:)) where readerStyleShown != nil: return readerStyleShown!.size != 19
         case #selector(zoomIn(_:)): return hasPage && (selectedWebView?.pageZoom ?? 3) < SiteZoom.levels.last! - 0.001
         case #selector(zoomOut(_:)): return hasPage && (selectedWebView?.pageZoom ?? 0) > SiteZoom.levels.first! + 0.001
         case #selector(actualSize(_:)): return hasPage && abs((selectedWebView.map { Double($0.pageZoom) } ?? normalZoom) - normalZoom) > 0.001
@@ -344,6 +367,10 @@ extension BrowserWindowController {
         case #selector(goBack(_:)): return selectedWebView?.canGoBack == true
         case #selector(goForward(_:)): return selectedWebView?.canGoForward == true
         case #selector(selectTabByNumber(_:)): return Prefs.bool(Prefs.commandNumberTabs) && !visibleTabs.isEmpty
+        // Off with nowhere to go, as Safari's: with one tab, Next and Previous Tab looked available; with none closed,
+        // Reopen Last Closed Tab only beeped.
+        case #selector(nextTab(_:)), #selector(previousTab(_:)): return visibleTabs.count > 1
+        case #selector(reopenClosedTab(_:)): return !recentlyClosedTabs.isEmpty
         case #selector(openFavouriteByNumber(_:)):
             return Prefs.bool(Prefs.commandOptionNumberFavourites) && space.bookmarks.favourites.indices.contains(item.tag - 1)
         case #selector(moveTabToNewWindow(_:)): return hasPage && visibleTabs.count > 1

@@ -117,7 +117,7 @@ enum PageTranslator {
     private static func run(_ texts: [String], title: String?, from source: Locale.Language, to target: Locale.Language,
                             page: WKWebView, window: NSWindow, notify: @escaping (Notice) -> Void) {
         let key = ObjectIdentifier(window)
-        weak var weakPage = page
+        weak let weakPage = page
         let started = page.url
         /// You went to another page (or closed the tab) partway: it doesn't then say the page was translated.
         final class Left { var yes = false }

@@ -75,8 +75,12 @@ struct SidebarLibraryView: View {
         } else if store.items.isEmpty {
             Text("No Bookmarks").foregroundStyle(.secondary)
         } else {
-            Section("Favourites") {
-                ForEach(store.favourites) { row($0.title, $0.url) }
+            // Only with something in it: with every bookmark in folders, an empty "Favourites" heading sat on top.
+            let favourites = store.favourites
+            if !favourites.isEmpty {
+                Section("Favourites") {
+                    ForEach(favourites) { row($0.title, $0.url) }
+                }
             }
             ForEach(store.otherFolders, id: \.self) { folder in
                 Section(folder) {
@@ -110,7 +114,8 @@ struct SidebarLibraryView: View {
     }
 
     @ViewBuilder private var history: some View {
-        if model.days.isEmpty && !model.sortingHistory { Text(model.search.isEmpty ? "No History" : "No Results").foregroundStyle(.secondary) }
+        // Spaces alone aren't a search (the list ignores them): an empty History said "No Results".
+        if model.days.isEmpty && !model.sortingHistory { Text(model.searchIsEmpty ? "No History" : "No Results").foregroundStyle(.secondary) }
         ForEach(model.days.prefix(14)) { day in
             Section(day.title) {
                 ForEach(day.entries.prefix(300)) { row($0.title, $0.url) }

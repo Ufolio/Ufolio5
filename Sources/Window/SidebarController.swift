@@ -271,6 +271,7 @@ final class TabRow: NSTableCellView {
         close.isBordered = false
         close.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
         close.target = self; close.action = #selector(closeTab)
+        close.toolTip = "Close Tab"   // it said nothing under the pointer
         close.isHidden = true
         speaker.isBordered = false
         speaker.symbolConfiguration = .init(pointSize: 10, weight: .medium)
@@ -351,6 +352,8 @@ final class TabRow: NSTableCellView {
         close.isHidden = !(hovering || isSelectedTab)
         setAccessibilityHelp(isAsleep ? "Asleep to save memory" : nil)
         title.font = Design.Font.row(selected: isSelectedTab)
+        // A sleeping tab's name fades back, as it does in the tab bar (here it looked awake).
+        title.textColor = isAsleep && !isSelectedTab ? .secondaryLabelColor : .labelColor
     }
     override func mouseEntered(with event: NSEvent) {
         hovering = true; update()
@@ -373,6 +376,19 @@ final class TabRow: NSTableCellView {
         if capture == .none { onMute(id) } else { onSelect(id) }
     }
     override func menu(for event: NSEvent) -> NSMenu? { id.flatMap(menuFor) }
+
+    /// The middle button closes the tab, as it does in the tab bar (here it did nothing). Only when pressed and let
+    /// go on this row.
+    private var middlePressed = false
+    override func otherMouseDown(with event: NSEvent) {
+        if event.buttonNumber == 2 { middlePressed = true } else { super.otherMouseDown(with: event) }
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+        let pressed = middlePressed
+        middlePressed = false
+        if pressed, let id, bounds.contains(convert(event.locationInWindow, from: nil)) { onClose(id) }
+    }
 }
 
 /// A tab's row: a soft rounded highlight when selected (a fainter one under the pointer), never

@@ -15,6 +15,9 @@ enum FilterConverter {
     /// Bumped whenever a conversion bug is fixed; lists converted by an older version are redone.
     /// 2: element-hiding rules were mistaken for hosts entries and blocked whole sites.
     /// 3: a rule with no resource types blocked whole pages, not only what they load.
+    /// (Not bumped for international sites and "$important", whose rules were only left out or let through:
+    /// a bump turns every list imported from a file off until it's imported again. They come in at each list's
+    /// next update instead.)
     static let version = 3
 
     /// WebKit's limit for one compiled list.
@@ -64,6 +67,9 @@ enum FilterConverter {
 
         var blocks: [[String: Any]] = []
         var exceptions: [[String: Any]] = []
+        /// "$important" blocks: they win over the list's exceptions, so they go after them. Put with the other
+        /// blocks, a "@@" exception for the same site let through what the list said must be blocked.
+        var importantBlocks: [[String: Any]] = []
         var genericSelectors: [String] = []
         /// "example.com#@#.ad-banner": sites where an everywhere-hidden selector is to show after all (it was dropped,
         /// and the selector stayed hidden there, breaking what EasyList's exceptions exist to put right).
@@ -128,8 +134,8 @@ enum FilterConverter {
                 continue
             }
 
-            if let (rules, isException) = networkRule(line) {
-                if isException { exceptions += rules } else { blocks += rules }
+            if let (rules, isException, important) = networkRule(line) {
+                if isException { exceptions += rules } else if important { importantBlocks += rules } else { blocks += rules }
             } else {
                 skipped += 1
             }
@@ -173,20 +179,23 @@ enum FilterConverter {
         let rules = blocks + cosmetic
         let kept = Array(exceptions.prefix(maxRules / 10))
         skipped += exceptions.count - kept.count   // counted, not dropped without a word
-        let room = maxRules - kept.count
+        let keptImportant = Array(importantBlocks.prefix(maxRules / 10))
+        skipped += importantBlocks.count - keptImportant.count
+        let tail = kept + keptImportant   // in every part, after its other rules
+        let room = maxRules - tail.count
         var parts: [[[String: Any]]] = []
         var next = 0
         while next < rules.count && parts.count < maxParts {
-            parts.append(Array(rules[next..<min(next + room, rules.count)]) + kept)
+            parts.append(Array(rules[next..<min(next + room, rules.count)]) + tail)
             next += room
         }
         skipped += max(0, rules.count - next)
-        if parts.isEmpty && !kept.isEmpty { parts = [kept] }
+        if parts.isEmpty && !tail.isEmpty { parts = [tail] }
 
         guard !parts.isEmpty else { throw ConversionError.noUsableRules(skipped: skipped) }
         let json = try parts.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
         let format = hostLines > abpLines ? "Hosts file" : "Ad-block filter list"
-        return Output(json: json[0], extraParts: Array(json.dropFirst()), ruleCount: min(next, rules.count) + kept.count,
+        return Output(json: json[0], extraParts: Array(json.dropFirst()), ruleCount: min(next, rules.count) + tail.count,
                       skipped: skipped, format: format, title: title)
     }
 
@@ -234,11 +243,17 @@ enum FilterConverter {
         let parts = withoutComment.split(whereSeparator: { $0 == " " || $0 == "\t" })
         if parts.count >= 2, ["0.0.0.0", "127.0.0.1", "::", "::1", "0"].contains(String(parts[0])) {
             // Every name on the line ("0.0.0.0 ads.example.com tracker.example.com"): only the first was blocked.
-            let domains = parts.dropFirst().map { $0.lowercased() }.filter { isValidDomain($0) && !localNames.contains($0) }
+            // A name written in full with its final dot ("ads.example.com."), as some hosts files do, is the same
+            // site: it failed the domain check, and the line was dropped without being counted as skipped.
+            let domains = parts.dropFirst().map { part -> String in
+                var name = part.lowercased()
+                if name.hasSuffix("."), name.count > 1 { name.removeLast() }
+                return asciiHost(name)
+            }.filter { isValidDomain($0) && !localNames.contains($0) }
             return domains.isEmpty ? .ignore : .domains(domains)
         }
         if parts.count == 1 && !line.hasPrefix("#") {
-            let candidate = parts[0].lowercased()
+            let candidate = asciiHost(parts[0].lowercased())
             // Not a file name from an ad-block list ("-ad-loader.js"): no real host starts or ends a label with - or _.
             let labelsOK = candidate.split(separator: ".").allSatisfy { !$0.hasPrefix("-") && !$0.hasSuffix("-") && !$0.hasPrefix("_") }
             // Nor a file ("adframe.js", "banner.gif"): read as a site that doesn't exist, it never blocked the file.
@@ -254,6 +269,12 @@ enum FilterConverter {
     private static let fileEndings: Set<String> = ["js", "css", "gif", "jpg", "jpeg", "png", "webp", "svg", "swf", "php", "html", "htm", "aspx", "asp", "cgi", "json", "mp4"]
 
     private static let domainCharacters = Set("abcdefghijklmnopqrstuvwxyz0123456789.-_")
+
+    /// An international site name in the ASCII form WebKit matches against ("bücher.de" →
+    /// "xn--bcher-kva.de"). Such names used to fail the domain check, so their rules were skipped.
+    static func asciiHost(_ s: String) -> String {
+        Punycode.encodeHost(s) ?? s
+    }
 
     static func isValidDomain(_ s: String) -> Bool {
         !s.isEmpty && s.count < 254 && !s.hasPrefix(".") && !s.hasSuffix(".") && s.allSatisfy(domainCharacters.contains)
@@ -281,9 +302,10 @@ enum FilterConverter {
 
     /// Options that don't change what's blocked in WebKit, so they can be ignored.
     /// (Not ~image, ~font or ~media: "everything but images" isn't harmless, and kept as nothing it blocked the images too.)
-    private static let harmlessOptions: Set<String> = ["important", "all"]
+    private static let harmlessOptions: Set<String> = ["all"]
 
-    private static func networkRule(_ line: String) -> ([[String: Any]], Bool)? {
+    /// The rules for one line, whether it's an exception, and whether it's "$important".
+    private static func networkRule(_ line: String) -> ([[String: Any]], Bool, Bool)? {
         var text = Substring(line)
         let isException = text.hasPrefix("@@")
         if isException { text = text.dropFirst(2) }
@@ -307,9 +329,12 @@ enum FilterConverter {
         /// $subdocument: frames, which need a rule of their own (a frame-only rule kept scripts and images named
         /// beside it, "$script,subdocument", from being blocked in the page itself).
         var frames = false
+        var important = false
 
         for option in options {
             switch option {
+            case "important":
+                important = true
             case "third-party", "3p":
                 trigger["load-type"] = ["third-party"]
             case "~third-party", "first-party", "1p":
@@ -340,14 +365,14 @@ enum FilterConverter {
             frameTrigger["resource-type"] = ["document"]
             frameTrigger["load-context"] = ["child-frame"]
             rules.append(["trigger": frameTrigger, "action": action])
-            if types.isEmpty { return (rules, isException) }
+            if types.isEmpty { return (rules, isException, important) }
         }
         if !types.isEmpty { trigger["resource-type"] = types.sorted() }
         // No types named: everything a page loads, but not the page itself, as other blockers do.
         // (Left open, a rule meant for an ad's script blocked any page whose address matched.)
         else if !isException { trigger["resource-type"] = loadedTypes }
         rules.append(["trigger": trigger, "action": action])
-        return (rules, isException)
+        return (rules, isException, important)
     }
 
     /// Turns an Adblock Plus address pattern into the limited regex WebKit accepts.
@@ -360,6 +385,17 @@ enum FilterConverter {
         } else if body.hasPrefix("|") {
             out = "^"
             body = body.dropFirst()
+        }
+        // An international site name ("||bücher.de^", "|https://bücher.de/"): WebKit sees its punycode,
+        // so that's what the rule must name. Any non-ASCII used to skip the whole rule.
+        if !body.allSatisfy(\.isASCII) {
+            var start = body.startIndex
+            if out.hasPrefix("^"), let scheme = body.range(of: "://") { start = scheme.upperBound }
+            if out.hasPrefix("^[^:]") || start != body.startIndex {
+                let end = body[start...].firstIndex { "/^*:|?$".contains($0) } ?? body.endIndex
+                let host = String(body[start..<end])
+                if let ascii = Punycode.encodeHost(host) { body = body[..<start] + Substring(ascii) + body[end...] }
+            }
         }
         var anchoredEnd = false
         if body.hasSuffix("|") {
@@ -401,6 +437,7 @@ enum FilterConverter {
             var domain = part.lowercased().trimmingCharacters(in: .whitespaces)
             let negated = domain.hasPrefix("~")
             if negated { domain.removeFirst() }
+            domain = asciiHost(domain)
             // Entries like "example.*" (any TLD) have no WebKit equivalent.
             guard isValidDomain(domain) else { return nil }
             if negated { exclude.append("*" + domain) } else { include.append("*" + domain) }

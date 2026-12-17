@@ -184,6 +184,10 @@ struct SettingsRoot: View {
                     .padding(.top, 6)   // clear of the window's buttons, as System Settings
                 List(selection: $model.pane) {
                     AppRow()
+                    // A search that matches no pane says so: the sidebar went blank beside the pane last shown.
+                    if !SettingsPane.allCases.contains(where: { $0.matches(model.search) }) {
+                        Text("No Results").foregroundStyle(.secondary).selectionDisabled()
+                    }
                     ForEach(SettingsPane.groups, id: \.self) { group in
                         let panes = SettingsPane.allCases.filter { $0.group == group && $0.matches(model.search) }
                         if group.isEmpty {
@@ -405,8 +409,11 @@ struct EmptyNote: View {
 }
 
 /// "Showing your Work profile." under panes that follow the front window's profile, once there's more than one.
+/// Not with Profiles switched off and Personal in front: the panes still said "Showing your Personal profile."
+/// for profiles you'd stopped using. (A window of another profile still open says whose it is.)
 @MainActor func profileNote(_ space: ProfileSpace) -> String? {
-    Profiles.all().count > 1 ? "Showing your \(space.profile.name) profile." : nil
+    guard Profiles.all().count > 1, Prefs.bool(Prefs.profilesEnabled) || !space.profile.isPersonal else { return nil }
+    return "Showing your \(space.profile.name) profile."
 }
 
 /// A large choice with a tile, a title and a line (blocking modes).

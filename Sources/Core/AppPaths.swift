@@ -45,7 +45,14 @@ enum AppPaths {
         }
         if let value = try? decoder.decode(type, from: data) { return .found(value) }
         let backup = file.deletingPathExtension().appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970)).json")
-        try? FileManager.default.copyItem(at: file, to: backup)
+        // No copy, no writing over it: when the copy couldn't be made (a full disk, say), the file was still
+        // reported safe to replace, and the next save threw away the only copy there was.
+        do { try FileManager.default.copyItem(at: file, to: backup) } catch {
+            guard FileManager.default.fileExists(atPath: backup.path) else {
+                NSLog("Ufolio: \(file.lastPathComponent) couldn't be read, nor a copy of it kept; it won't be written over")
+                return .unreadable
+            }
+        }
         NSLog("Ufolio: \(file.lastPathComponent) couldn't be read; a copy was kept at \(backup.path)")
         return .damaged
     }

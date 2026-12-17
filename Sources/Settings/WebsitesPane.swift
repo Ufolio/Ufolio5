@@ -52,6 +52,8 @@ private struct WebsitesSections: View {
                         .contextMenu {
                             Button("Remove") { withAnimation(Motion.smooth) { store.set(.ask, kind, for: row.requester) } }
                         }
+                        // Within reach of VoiceOver too: only a right-click offered it.
+                        .accessibilityAction(named: "Remove") { store.set(.ask, kind, for: row.requester) }
                     }
                 }
             }

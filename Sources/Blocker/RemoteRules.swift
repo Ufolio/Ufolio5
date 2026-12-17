@@ -111,6 +111,7 @@ final class RemoteRules {
         guard let json = ruleJSON else {
             let had = ruleListID != nil
             ruleListID = nil
+            ContentBlocker.shared.removeRemoteRules()   // an earlier pack's, from this run or one before
             if changed || had { ContentBlocker.shared.refresh() }
             return
         }

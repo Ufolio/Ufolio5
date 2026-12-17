@@ -40,6 +40,10 @@ final class UpdateGatePresenter {
             screen.autoresizingMask = [.width, .height]
             content.addSubview(screen)   // on top of the pages: they can't be seen or used
             cover = screen
+            // Nor typed into: the page under the screen kept the keyboard, so what you typed still reached it.
+            if let responder = window.firstResponder as? NSView, responder.isDescendant(of: content), !responder.isDescendant(of: screen) {
+                window.makeFirstResponder(nil)
+            }
         } else if state != .blocked {
             cover?.removeFromSuperview()
             cover = nil
@@ -67,7 +71,8 @@ private struct UpdateGateBanner: View {
             }
             Spacer(minLength: 12)
             if gate.updating {
-                ProgressView().controlSize(.small)
+                // Said aloud: VoiceOver met an unnamed "progress indicator" where Update Now had been.
+                ProgressView().controlSize(.small).accessibilityLabel("Updating Ufolio")
             } else {
                 Button("Update Now") { Task { await gate.updateNow() } }
             }

@@ -29,7 +29,7 @@ struct UpdatesPane: View {
             if let notes = updater.releaseNotes, showsRelease {
                 Section {
                     ScrollView {
-                        Text(notes)
+                        Text(Self.readable(notes))
                             .font(.system(size: 12))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
@@ -50,6 +50,9 @@ struct UpdatesPane: View {
                     guard wanted != usesBeta else { return }
                     beta = wanted
                     Task { await Updater.shared.check(userInitiated: false) }
+                    // Each channel has its own minimum version: the warning (or the screen over your windows)
+                    // stayed as it was for the old channel until the next check, up to 6 hours later.
+                    Task { await UpdateGate.shared.check() }
                 })) {
                     ForEach(Updater.Channel.allCases) { Text($0.title).tag($0 == .beta) }
                 }
@@ -58,6 +61,19 @@ struct UpdatesPane: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Release notes as GitHub writes them, in Markdown: headings, bullets, bold and links. Shown as
+    /// they came, the "## " and "**" were printed in the text.
+    static func readable(_ notes: String) -> AttributedString {
+        let lines = notes.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let trimmed = line.drop { $0 == " " }
+            if trimmed.hasPrefix("#") { return String(trimmed.drop { $0 == "#" }.drop { $0 == " " }) }
+            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") { return "• " + trimmed.dropFirst(2) }
+            return String(line)
+        }
+        let text = lines.joined(separator: "\n")
+        return (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 
     private var usesBeta: Bool { _ = beta; return Updater.channel == .beta }

@@ -158,7 +158,7 @@ extension BrowserWindowController {
             if let window { alert.beginSheetModal(for: window) } else { _ = alert.runModal() }
             return
         }
-        OrbitLook.askName(title: "New Orbit", button: "Create", in: window) { [weak self] name in
+        OrbitLook.askName(title: "New Orbit", button: "Create", placeholder: "Orbit \(orbitStore.orbits.count + 1)", in: window) { [weak self] name in
             guard let self, let orbit = self.orbitStore.add(name: name) else { return }
             self.switchOrbit(to: orbit.id)
         }
@@ -172,7 +172,7 @@ extension BrowserWindowController {
         let name = orbitStore.orbit(id)?.name ?? "Orbit"
         menu.addItem(ActionMenuItem(title: "Rename…") { [weak self] in
             guard let self else { return }
-            OrbitLook.askName(title: "Rename “\(name)”", button: "Rename", initial: name, in: self.window) { self.orbitStore.rename(id, to: $0) }
+            OrbitLook.askName(title: "Rename “\(name)”", button: "Rename", initial: name, placeholder: name, in: self.window) { self.orbitStore.rename(id, to: $0) }
         })
         menu.addItem(ActionMenuItem(title: "Edit Orbits…") { SettingsWindow.show(.tabs) })
         menu.addItem(.separator())
@@ -180,6 +180,12 @@ extension BrowserWindowController {
         delete.isEnabled = orbitStore.inUse
         menu.addItem(delete)
         return menu
+    }
+
+    /// A pinned page's name: never the title of Ufolio's "can't open this page", nor blank (its tile and tooltip were).
+    private func pinTitle(_ id: TabID, _ state: TabState) -> String {
+        let live = webView(for: id).flatMap { PageError.isShowing($0) ? "" : $0.title } ?? state.title
+        return live.isEmpty ? (pageURL(id).map(TileIcons.host) ?? "") : live
     }
 
     func confirmDeleteOrbit(_ id: OrbitID) {
@@ -209,7 +215,7 @@ extension BrowserWindowController {
             tabs.update(id) { $0.pinnedPage = nil }
             orbitStore.unpin(page)
         } else {
-            guard let url = pageURL(id), let page = orbitStore.pin(url, title: webView(for: id)?.title ?? state.title, to: state.orbit) else {
+            guard let url = pageURL(id), let page = orbitStore.pin(url, title: pinTitle(id, state), to: state.orbit) else {
                 NSSound.beep(); return
             }
             tabs.update(id) { $0.pinnedPage = page.id }

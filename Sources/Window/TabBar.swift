@@ -445,6 +445,7 @@ final class OverflowButton: NSView {
         addSubview(label)
         setAccessibilityElement(true)
         setAccessibilityRole(.menuButton)
+        toolTip = "Show the tabs that don’t fit"   // it said nothing under the pointer
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -765,6 +766,11 @@ final class TabButton: NSView {
 
     /// Selected as the button goes down, as Safari's tabs; dragging past a few points moves it.
     override func mouseDown(with event: NSEvent) {
+        // Control-click is a right-click on the Mac: the tab's menu, as a right-click gives (it only selected the tab).
+        if event.modifierFlags.contains(.control), let menu = menuFor(id) {
+            NSMenu.popUpContextMenu(menu, with: event, for: self)
+            return
+        }
         pressAt = event.locationInWindow
         if !isSelected { onSelect(id) }
     }
@@ -830,6 +836,7 @@ final class HoverIconButton: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(label)
+        toolTip = label   // only a changed symbol had one: a tab's close and mute buttons said nothing under the pointer
     }
     required init?(coder: NSCoder) { fatalError() }
 

@@ -36,6 +36,8 @@ struct ForceFieldPane: View {
     @AppStorage("hagezi.popupAds") private var popupAds = false
     @State private var webAddress = ""
     @State private var askingAddress = false
+    /// A filter list waiting for "Remove" to be confirmed.
+    @State private var removingList: FilterList?
 
     var body: some View {
         SettingsPage(pane: .forceField) {
@@ -109,7 +111,9 @@ struct ForceFieldPane: View {
                         }
                     }
                     .controlSize(.small)
-                    .contextMenu { Button("Remove List", role: .destructive) { blocker.remove(list) } }
+                    // Asked first: a right-click deleted the list and its rules at once, with no way back.
+                    .contextMenu { Button("Remove List…", role: .destructive) { removingList = list } }
+                    .accessibilityAction(named: "Remove List") { removingList = list }   // the right-click menu alone was hard to reach
                 }
                 HStack {
                     Button("Import from File…") { importFile() }
@@ -163,6 +167,7 @@ struct ForceFieldPane: View {
                     LabeledContent(site) {
                         Button("Don’t Keep") { KeptSites.set(site, kept: false); kept = KeptSites.all().sorted() }
                             .buttonStyle(.link)
+                            .accessibilityLabel("Don’t keep \(site)")   // every row's button was read alike
                     }
                 }
                 LabeledContent("Cookies and data saved by websites") {
@@ -185,6 +190,7 @@ struct ForceFieldPane: View {
                             ForEach(hidden.selectors(for: site), id: \.self) { selector in
                                 LabeledContent {
                                     Button("Show") { hidden.remove(selector, site: site) }.buttonStyle(.link)
+                                        .accessibilityLabel("Show \(selector) on \(site) again")   // read as a bare "Show" on every row
                                 } label: {
                                     Text(selector).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                                 }
@@ -205,6 +211,14 @@ struct ForceFieldPane: View {
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
             let now = KeptSites.all().sorted()
             if now != kept { kept = now }
+        }
+        .confirmationDialog("Remove “\(removingList?.name ?? "")”?", isPresented: Binding(get: { removingList != nil }, set: { if !$0 { removingList = nil } }),
+                            presenting: removingList) { list in
+            Button("Remove", role: .destructive) { blocker.remove(list) }
+            Button("Cancel", role: .cancel) {}
+        } message: { list in
+            Text(list.sourceURL == nil ? "Its rules stop blocking. To use it again, import the file again."
+                                       : "Its rules stop blocking. You can add it again from its web address.")
         }
         .alert("Add a filter list from the web", isPresented: $askingAddress) {
             TextField("https://…", text: $webAddress)

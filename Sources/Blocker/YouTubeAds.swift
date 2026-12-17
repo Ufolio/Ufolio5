@@ -35,7 +35,7 @@ final class YouTubeAds {
     /// True for YouTube's own pages (not other sites with a YouTube video on them).
     static func applies(to host: String?) -> Bool {
         guard let host else { return false }
-        return hosts.contains(host.lowercased().strippingWWW)
+        return hosts.contains(ContentBlocker.normalize(host))   // "youtube.com." too, typed with its final dot
     }
 
     private(set) var script: WKUserScript?

@@ -45,7 +45,8 @@ struct LiveCard: View {
                     .font(.title3.weight(.medium)).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(page.count) ads and trackers blocked on this page")
+            // Counted for VoiceOver too: one block read out as "1 ads and trackers blocked".
+            .accessibilityLabel(page.count == 1 ? "1 ad or tracker blocked on this page" : "\(page.count.formatted()) ads and trackers blocked on this page")
             if page.count > 0 {
                 split
                 if !top.isEmpty { topCompanies }
@@ -84,7 +85,7 @@ struct LiveCard: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(page.ads) ads, \(trackers) trackers")
+        .accessibilityLabel("\(counted(page.ads, "ad")), \(counted(trackers, "tracker"))")   // "1 ads, 1 trackers" before
     }
 
     private func key(_ colour: Color, _ n: Int, _ one: String, _ many: String) -> some View {
@@ -108,7 +109,9 @@ struct LiveCard: View {
                     GeometryReader { geo in
                         Capsule().fill(Color.primary.opacity(0.08))
                             .overlay(alignment: .leading) {
-                                Capsule().fill((entry.ads > entry.count / 2 ? Self.adColour : Self.trackerColour).opacity(0.75))
+                                // Ads when at least half are, as Blocked on This Page decides: with whole-number halves a
+                                // company with one ad in two showed as ads there and as trackers here.
+                                Capsule().fill((entry.ads * 2 >= entry.count ? Self.adColour : Self.trackerColour).opacity(0.75))
                                     .frame(width: max(5, geo.size.width * CGFloat(entry.count) / CGFloat(peak)))
                             }
                     }

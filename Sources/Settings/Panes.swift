@@ -49,9 +49,9 @@ struct GeneralPane: View {
                 }
                 TextField("Homepage", text: $homepageDraft, prompt: Text("apple.com"))
                     .focused($homepageFocused)
-                    .onSubmit { homepage = homepageDraft }
-                    .onChange(of: homepageFocused) { _, focused in if !focused { homepage = homepageDraft } }
-                    .onDisappear { if homepage != homepageDraft { homepage = homepageDraft } }   // typed, then Settings closed
+                    .onSubmit { saveHomepage() }
+                    .onChange(of: homepageFocused) { _, focused in if !focused { saveHomepage() } }
+                    .onDisappear { saveHomepage() }   // typed, then Settings closed
                 LabeledContent("") {
                     HStack {
                         Button("Set to Current Page") {
@@ -84,6 +84,14 @@ struct GeneralPane: View {
     private func setHomepage(_ address: String) {
         homepage = address
         homepageDraft = address
+    }
+
+    /// What's typed, without the spaces around it: a pasted " apple.com" was kept as it was, and new
+    /// windows searched for it instead of opening the site.
+    private func saveHomepage() {
+        let typed = homepageDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if homepage != typed { homepage = typed }
+        if homepageDraft != typed, !homepageFocused { homepageDraft = typed }
     }
 }
 
@@ -329,7 +337,9 @@ struct SearchPane: View {
     @AppStorage(Prefs.privateSearchSame) private var privateSame = true
     @AppStorage(Prefs.privateSearchEngine) private var privateEngine = SearchEngine.google.rawValue
     @AppStorage(Prefs.performanceMode) private var performanceMode = PerformanceMode.cruise.rawValue
-    private var gliding: Bool { PerformanceMode.effective(chosen: performanceMode, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) == .glide }
+    /// Low Power Mode as it is now, followed while the pane shows (see PerformancePane).
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    private var gliding: Bool { PerformanceMode.effective(chosen: performanceMode, lowPower: lowPower) == .glide }
 
     /// Turning it off when Private Browsing's engine was never chosen: the picker showed Google
     /// while searches went to your main engine, so it starts as that engine.
@@ -371,6 +381,9 @@ struct SearchPane: View {
                     .foregroundStyle(.secondary)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
     }
 }
 
@@ -400,6 +413,9 @@ struct PerformancePane: View {
     @AppStorage(Prefs.clearCacheOnQuit) private var clearCache = true
     /// Measured by the task below, not each time Settings redraws the pane (every key typed in its search).
     @State private var usage = MemoryUsage(bytes: 0, liveTabs: 0)
+    /// Low Power Mode, followed while the pane shows: switched on or off with Settings open, the pane kept
+    /// saying what it said before (Glide's notes and greyed switches, or none).
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private static func color(_ mode: PerformanceMode) -> Color {
         switch mode {
         case .warp: .orange
@@ -408,7 +424,7 @@ struct PerformancePane: View {
         }
     }
     /// The mode in force, as the rest of Ufolio reads it (Glide in Low Power Mode).
-    private var effectiveMode: PerformanceMode { PerformanceMode.effective(chosen: mode, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) }
+    private var effectiveMode: PerformanceMode { PerformanceMode.effective(chosen: mode, lowPower: lowPower) }
     private var gliding: Bool { effectiveMode == .glide }
 
     var body: some View {
@@ -427,7 +443,7 @@ struct PerformancePane: View {
             } header: {
                 Text("Performance mode")
             } footer: {
-                if ProcessInfo.processInfo.isLowPowerModeEnabled {
+                if lowPower {
                     Text("Your Mac is in Low Power Mode, so Ufolio glides until it’s off.").foregroundStyle(.secondary)
                 }
             }
@@ -498,6 +514,9 @@ struct PerformancePane: View {
                               detail: "Sites open faster with their saved copies kept. When those pass 1 GB, they’re cleared as Ufolio quits. Web apps’ offline copies, sign-ins, cookies, passwords and AutoFill are never touched.",
                               symbol: "internaldrive.fill", color: .blue, isOn: $clearCache)
             } header: { Text("Disk") }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
         // The figure stays current while the pane is showing, and stops when Settings closes.
         .task(id: SettingsWindow.model.isOpen) {
@@ -629,13 +648,18 @@ private struct WebsiteDataSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Website Data").font(.headline)
-            Text((Profiles.all().count > 1 ? "In your \(space.profile.name) profile, these" : "These")
+            Text((profileNote(space) != nil ? "In your \(space.profile.name) profile, these" : "These")
                  + " websites have stored data that can be used to track your browsing. Removing it may sign you out of them.")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             // A field of its own: .searchable in a sheet has no toolbar to sit in, so there was no way to search.
             SidebarSearchField(text: $filter)
             List(shown, id: \.displayName, selection: $selection) { record in
                 Text(record.displayName)
+            }
+            // Delete removes what's selected, as in Safari's list (only the Remove button did).
+            .onDeleteCommand {
+                let chosen = shown.filter { selection.contains($0.displayName) }
+                if !chosen.isEmpty { remove(chosen) }
             }
             .overlay { if loading { ProgressView() } }
             .overlay(alignment: .topLeading) { if !loading && shown.isEmpty { EmptyNote("No website data.").padding(10) } }
@@ -652,6 +676,10 @@ private struct WebsiteDataSheet: View {
         }
         .padding(20)
         .frame(width: 480, height: 440)
+        // Esc closes it, as it does the other sheets (only Done did).
+        .background {
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
+        }
         .task { await load() }
         .confirmationDialog(filter.isEmpty ? "Remove all data stored by websites?"
                                 : shown.count == 1 ? "Remove the data stored by this website?" : "Remove the data stored by these \(shown.count) websites?",

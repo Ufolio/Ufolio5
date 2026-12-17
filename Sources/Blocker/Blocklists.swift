@@ -66,8 +66,11 @@ enum HaGeZi {
         let blocker = ContentBlocker.shared
         if on {
             if !blocker.lists.contains(where: { $0.sourceURL == popupAds.url }) { blocker.importFromWeb(popupAds.url, name: "HaGeZi Pop-Up Ads") }
-        } else if let list = blocker.lists.first(where: { $0.sourceURL == popupAds.url }) {
-            blocker.remove(list)
+        } else {
+            // Switched off while still waiting to download: taken out of the queue too. It used to be
+            // downloaded and built anyway, only to be removed once it was done.
+            blocker.cancelWaiting { $0 == popupAds.url }
+            if let list = blocker.lists.first(where: { $0.sourceURL == popupAds.url }) { blocker.remove(list) }
         }
     }
 

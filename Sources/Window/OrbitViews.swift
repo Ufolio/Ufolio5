@@ -49,7 +49,8 @@ enum OrbitLook {
     }
 
     /// Asks for a new Orbit's name (as a sheet on the window). nil: cancelled.
-    static func askName(title: String, button: String, initial: String = "", in window: NSWindow?, done: @escaping (String) -> Void) {
+    /// `placeholder`: the name it gets if the field is left empty (it said "Study", and an empty field made "Orbit 3").
+    static func askName(title: String, button: String, initial: String = "", placeholder: String, in window: NSWindow?, done: @escaping (String) -> Void) {
         let alert = UfolioAlert()
         alert.symbol = "circle.grid.2x2.fill"
         alert.messageText = title
@@ -57,7 +58,7 @@ enum OrbitLook {
         alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(string: initial)
-        field.placeholderString = "Study"
+        field.placeholderString = placeholder
         field.frame = NSRect(x: 0, y: 0, width: 240, height: 22)
         alert.accessoryView = field
         alert.window.initialFirstResponder = field

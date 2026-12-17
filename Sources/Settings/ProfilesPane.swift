@@ -31,6 +31,8 @@ struct ProfilesPane: View {
                             }
                             Spacer()
                             Button("New Window") { AppDelegate.shared?.openWindow([BrowserWindowController.newPage(Prefs.newWindowPage)], profile: profile.id) }
+                                // Named for its profile: VoiceOver read "New Window" on every row alike.
+                                .accessibilityLabel("New Window in \(profile.name)")
                             Button("Edit…") { editing = profile }
                                 .accessibilityLabel("Edit \(profile.name)")
                             if !profile.isPersonal {
@@ -53,6 +55,9 @@ struct ProfilesPane: View {
             }
         }
         .onAppear { profiles = Profiles.all() }
+        // File › New Window in Profile shows or hides as the switch moves. It used to wait for a browser
+        // window's toolbar to notice, so with only Settings open the menu stayed as it was.
+        .onChange(of: enabled) { MainMenu.refreshProfileItem() }
         .sheet(item: $editing) { profile in
             ProfileEditor(title: "Edit Profile", profile: profile) { changed in
                 Profiles.update(changed)

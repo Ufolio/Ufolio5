@@ -29,6 +29,9 @@ enum AbductionMilestones {
     static func check(total: Int, store: UserDefaults = .standard) -> Int? {
         let reached = all.last { total >= $0 } ?? 0
         guard let shown = store.object(forKey: key) as? Int else { store.set(reached, forKey: key); return nil }
+        // After the blocked count is reset, the record drops back with it. It used to stay at the
+        // old high mark, so the milestones never came round again on the fresh count.
+        if reached < shown { store.set(reached, forKey: key); return nil }
         guard reached > shown else { return nil }
         store.set(reached, forKey: key)
         return reached

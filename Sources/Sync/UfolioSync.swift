@@ -160,6 +160,9 @@ final class UfolioSync: ObservableObject {
     }
 
     func turnOn() async {
+        // Already on: Settings › Sync's Turn On clicked twice set up its watchers again and queued a
+        // second round straight after the first.
+        guard !isOn else { return }
         UserDefaults.standard.set(true, forKey: Key.on)
         objectWillChange.send()
         localChanged = true

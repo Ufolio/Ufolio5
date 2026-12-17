@@ -112,7 +112,8 @@ final class WebContainer: NSView {
         if TestHooks.value("UFOLIO_SCROLL_VARIANT") == "nocorner" { whole = false }   // scripts/measure-scroll.sh
         frameView.layer?.cornerRadius = whole ? cardRadius : 0
         frameView.layer?.borderWidth = whole ? 1 : 0
-        frameView.layer?.borderColor = Design.divider.cgColor
+        // In the window's own Light or Dark, wherever it's called from (a split opening or closing took the app's).
+        effectiveAppearance.performAsCurrentDrawingAppearance { frameView.layer?.borderColor = Design.divider.cgColor }
         // In Split View each side is its own rounded card, whatever the layout: two pages side by
         // side, a gap between, the one you're in edged with the accent. Nothing else.
         for side in sides { side.setCard(split != nil, radius: cardRadius) }

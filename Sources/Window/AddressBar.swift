@@ -419,7 +419,13 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let rows = table.rect(ofRow: items.count - 1).maxY + table.rect(ofRow: 0).minY
         let height = ceil(rows) + 8
         // At least wide enough to read (the field in the sidebar is narrow).
-        let frame = NSRect(x: rect.minX, y: rect.minY - height - 6, width: max(rect.width, 460), height: height)
+        var frame = NSRect(x: rect.minX, y: rect.minY - height - 6, width: max(rect.width, 460), height: height)
+        // Kept on the screen: widened past a field near the screen's right edge (a narrow window there), the end of
+        // every suggestion was off the screen.
+        if let screen = (window.screen ?? NSScreen.main)?.visibleFrame {
+            frame.size.width = min(frame.width, screen.width - 8)
+            frame.origin.x = max(screen.minX + 4, min(frame.minX, screen.maxX - frame.width - 4))
+        }
         if panel.frame != frame { panel.setFrame(frame, display: false) }
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
         let appearing = !isShown

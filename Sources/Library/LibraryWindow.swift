@@ -12,6 +12,9 @@ enum LibraryWindow {
     static let model = LibraryModel()
 
     static func show(_ place: LibraryModel.Place? = nil) {
+        // Opened afresh, it starts with no search: ⌘Y showed "Search Results" for whatever was typed
+        // the last time the window was open, with History seemingly gone.
+        if let window = controller?.window, !window.isVisible, !window.isMiniaturized { model.search = "" }
         if let place { model.place = place }
         if controller == nil {
             let hosting = NSHostingController(rootView: LibraryRoot(model: model).brandTint())
@@ -40,8 +43,12 @@ enum LibraryWindow {
 
     /// Opens a page in the front browser window (a new one if there's none).
     static func open(_ url: URL, newTab: Bool) {
-        if AppDelegate.shared?.frontNormalWindow == nil { AppDelegate.shared?.newWindow(nil) }   // none, or only private ones
-        guard let browser = AppDelegate.shared?.frontNormalWindow else { return }
+        // None, or only private ones: a window opens with the page itself. A new window first, then the page,
+        // left the homepage (when new windows open with it) in a tab of its own beside it.
+        guard let browser = AppDelegate.shared?.frontNormalWindow else {
+            AppDelegate.shared?.openWindow([url]).window?.makeKeyAndOrderFront(nil)
+            return
+        }
         // Into an empty New Tab rather than beside it (a window opened just for this was left with one).
         if newTab, !browser.selectedTabIsEmpty { browser.openTab(url, select: true) } else { browser.go(to: url.absoluteString) }
         browser.window?.makeKeyAndOrderFront(nil)
@@ -261,7 +268,8 @@ final class LibraryModel: ObservableObject {
         return day.formatted(.dateTime.weekday(.wide).day().month(.wide).year())
     }
 
-    var canReorder: Bool { search.isEmpty && place.isBookmarks }
+    /// Spaces alone aren't a search: a stray space in the field stopped bookmarks being dragged into order.
+    var canReorder: Bool { searchIsEmpty && place.isBookmarks }
     var currentFolder: String? { if case .folder(let name) = place { name } else { nil } }
 
     // MARK: Changes you can undo (⌘Z, and Edit › Redo)
@@ -875,7 +883,9 @@ private struct EditBookmark: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
-                    if let url { model.changeBookmarks("Edit Bookmark", undo: undo) { model.bookmarkStore.update(bookmark.id, title: title, url: url) } }
+                    // Without the spaces around it: " News " was saved as typed, and listed out of line.
+                    let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let url { model.changeBookmarks("Edit Bookmark", undo: undo) { model.bookmarkStore.update(bookmark.id, title: name, url: url) } }
                     dismiss()
                 }
                 .disabled(url == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -930,6 +940,10 @@ private struct TidyUp: View {
         }
         .padding(20)
         .frame(width: 460)
+        // Esc puts it away, as it does every other sheet here (only Done did).
+        .background {
+            Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
+        }
         // Closed mid-check, it stopped: it went on visiting every bookmarked site unseen.
         .onDisappear { checker?.cancel() }
     }
@@ -1111,6 +1125,9 @@ private struct HistoryList: View {
                 // Nothing before it can be undone either: ⌘Z after it brought back a page deleted earlier, and Sync
                 // put it back on your other Macs.
                 undo?.removeAllActions(withTarget: model)
+                // Closed tabs taken off the list before register their Undo with the list itself: ⌘Z after
+                // this brought them back, though All History can't be undone.
+                undo?.removeAllActions(withTarget: model.closedStore)
                 model.historyStore.clear(); model.closedStore.clear()
                 TileIcons.shared.removeAll()   // the icons kept for sites listed where you'd been
                 if model.historyStore === HistoryStore.shared { PrivacyLog.shared.clear() }   // the Privacy Report is Personal's
@@ -1348,12 +1365,21 @@ private struct RecentlyClosedList: View {
     /// Out of the list, with Edit › Undo to bring them back (there was none).
     private func remove(_ list: [RecentlyClosed.Tab]) {
         guard !list.isEmpty else { return }
+        Self.take(list, from: closed, undo: undoManager)
+    }
+
+    /// Takes tabs off the list; Undo puts them back, and Redo takes them off again (Edit › Redo stayed
+    /// greyed after an Undo here, as it wasn't in the rest of this window).
+    private static func take(_ list: [RecentlyClosed.Tab], from closed: RecentlyClosed, undo: UndoManager?) {
         list.forEach(closed.remove)
+        let name = list.count > 1 ? "Remove Closed Tabs" : "Remove Closed Tab"
         // Put back among any closed since, newest first, rather than the list as it was (which lost those).
-        undoManager?.registerUndo(withTarget: closed) { store in
+        undo?.registerUndo(withTarget: closed) { store in
             store.restore((store.tabs + list.filter { !store.tabs.contains($0) }).sorted { $0.closed > $1.closed })
+            undo?.registerUndo(withTarget: store) { Self.take(list, from: $0, undo: undo) }   // Redo
+            undo?.setActionName(name)
         }
-        undoManager?.setActionName(list.count > 1 ? "Remove Closed Tabs" : "Remove Closed Tab")
+        undo?.setActionName(name)
     }
 
     /// Opens them in the front window, and they leave the list (as ⇧⌘T's do).

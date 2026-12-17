@@ -14,4 +14,9 @@ func registerForceFieldStatsTests() {
         expect(BlockStats.week(daily, now: day(11)) == 9, "week (\(BlockStats.week(daily, now: day(11))))")
         expect(daily.count == 2, "old days pruned (\(daily))")
     }
+    test("force field: the All Time tile names the year when counting began in another one") {
+        let earlier = cal.date(from: DateComponents(year: 2025, month: 3, day: 3, hour: 12))!
+        expect(ForceFieldPanel.since(earlier, now: day(11), calendar: cal).contains("2025"), "last year's date has its year")
+        expect(!ForceFieldPanel.since(day(1), now: day(11), calendar: cal).contains("2026"), "this year's doesn't")
+    }
 }

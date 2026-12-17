@@ -43,6 +43,8 @@ struct SyncPane: View {
                     HStack {
                         if wrongCode { Text("That code didn’t match. Check it on your other Mac.").foregroundStyle(.red) }
                         Spacer()
+                        // iCloud can be slow: Pair was simply greyed, with no sign anything was happening.
+                        if pairingNow { ProgressView().controlSize(.small).accessibilityLabel("Pairing") }
                         Button("Pair This Mac", action: pair).disabled(!canPair)
                     }
                 } header: {
@@ -74,7 +76,8 @@ struct SyncPane: View {
                     ForEach(sync.devices) { device in
                         DisclosureGroup {
                             if device.tabs.isEmpty {
-                                Text(device.isThisMac ? "This Mac" : "No open tabs").foregroundStyle(.secondary)
+                                // This Mac's own tabs are never listed here: opened, its row said just "This Mac".
+                                Text(device.isThisMac ? "This Mac’s own tabs aren’t listed here." : "No open tabs").foregroundStyle(.secondary)
                             }
                             ForEach(device.tabs, id: \.self) { tab in
                                 // A new window if none is open (it did nothing then).

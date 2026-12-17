@@ -89,6 +89,9 @@ enum TrackerCompanies {
         "doubleclick.net": "Google", "googlesyndication.com": "Google", "googleadservices.com": "Google",
         "googletagservices.com": "Google", "google-analytics.com": "Google", "googletagmanager.com": "Google",
         "googleoptimize.com": "Google", "googleapis.com": "Google", "admob.com": "Google",
+        // adservice.google.com, blocked by Force Field's own ad list: without it Google showed twice, once by name
+        // and once as "google.com", and allowing Google left that half blocked.
+        "google.com": "Google",
         "facebook.net": "Meta", "facebook.com": "Meta",
         "bing.com": "Microsoft", "clarity.ms": "Microsoft", "adnxs.com": "Microsoft (Xandr)",
         "amazon-adsystem.com": "Amazon",

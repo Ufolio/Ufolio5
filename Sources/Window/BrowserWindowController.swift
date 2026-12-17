@@ -243,7 +243,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let madeFindAccessory { return madeFindAccessory }
         let accessory = NSTitlebarAccessoryViewController()
         let bar = FindBar()
-        bar.webView = { [weak self] in self?.selectedWebView }
+        // Reader's article while it shows: Find searched the page hidden under it.
+        bar.webView = { [weak self] in
+            guard let self else { return nil }
+            return self.tabs.selectedID.flatMap { self.readers[$0]?.web } ?? self.selectedWebView
+        }
         bar.onClose = { [weak self] in self?.hideFindBar() }
         accessory.view = bar
         accessory.layoutAttribute = .bottom
@@ -526,7 +530,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let other = tabs.shownSplit?.partner(of: id) { wake(other) }   // never asleep while on screen
         showPages()
         reloadTabBar()
-        if let warning = pendingWarnings.removeValue(forKey: id) { DispatchQueue.main.async(execute: warning) }
+        // Shown a moment later, and only if this tab is still the one in front (switching straight on showed it over the next).
+        if pendingWarnings[id] != nil {
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.tabs.selectedID == id else { return }
+                    self.pendingWarnings.removeValue(forKey: id)?()
+                }
+            }
+        }
         refreshChrome()
         if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
         showPermissionBar(for: id)   // a request waiting on this tab comes back with it
@@ -944,6 +956,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             return onWebPage
         }
         if item.action == #selector(addToSave4Later(_:)) { return onWebPage && !isPrivate }
+        // Only on a web page, where they do something: on the start page or an empty tab they were on, and beeped.
+        if [#selector(addBookmark(_:)), #selector(sharePage(_:)), #selector(hideElement(_:))].contains(item.action) { return onWebPage }
         return validatePageCommand(item) ?? true
     }
 

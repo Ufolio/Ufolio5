@@ -83,6 +83,30 @@ enum Fingerprinting {
               });
             });
           }
+          // OffscreenCanvas too, read the same two ways: drawn off screen, a fingerprint came back
+          // without any noise at all.
+          if (window.OffscreenCanvasRenderingContext2D) {
+            wrap(OffscreenCanvasRenderingContext2D.prototype, 'getImageData', function (target, self, args) {
+              var image = Reflect.apply(target, self, args);
+              try { noise(image.data); } catch (e) {}
+              return image;
+            });
+          }
+          if (window.OffscreenCanvas) {
+            wrap(OffscreenCanvas.prototype, 'convertToBlob', function (target, self, args) {
+              var source = self;
+              try {
+                var w = self.width, h = self.height;
+                if (w && h && w * h <= 160000) {
+                  var copy = new OffscreenCanvas(w, h), ctx = copy.getContext('2d');
+                  ctx.drawImage(self, 0, 0);
+                  ctx.putImageData(ctx.getImageData(0, 0, w, h), 0, 0);   // noised by the wrapper above
+                  source = copy;
+                }
+              } catch (e) { source = self; }
+              return Reflect.apply(target, source, args);
+            });
+          }
 
           // WebGL: noise in read-backs, and a generic graphics card name.
           [window.WebGLRenderingContext, window.WebGL2RenderingContext].forEach(function (GL) {
@@ -111,6 +135,12 @@ enum Fingerprinting {
                 }
               } catch (e) {}
               return data;
+            });
+            // Read with copyFromChannel instead, the sound came back without its noise: the channel is noised first,
+            // once, as above, so both ways read the same.
+            wrap(AudioBuffer.prototype, 'copyFromChannel', function (target, self, args) {
+              try { self.getChannelData(args[1]); } catch (e) {}
+              return Reflect.apply(target, self, args);
             });
           }
           if (window.AnalyserNode) {

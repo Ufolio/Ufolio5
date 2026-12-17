@@ -210,6 +210,11 @@ func registerArcImportTests() {
         expect(again.isEmpty, "nothing new the second time: \(again)")
         expect(again.message == "You have everything from Arc already.", again.message)
     }
+    test("arc: tabs past an Orbit's 24 alone aren't reported as nothing new") {
+        let only = ArcImportSummary(overflow: 3)
+        expect(only.message == "3 pinned tabs from Arc are in a bookmark folder, as an Orbit holds 24.", only.message)
+        expect(ArcImportSummary(overflow: 1).message.hasPrefix("1 pinned tab from Arc is"), "one")
+    }
     test("arc: a folder inside itself, or two inside each other, doesn't loop forever") {
         // "top" is its own parent; "x" sits in "top" and in "y", which sits in "x".
         let json = """

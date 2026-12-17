@@ -104,7 +104,8 @@ final class ReaderStyle: ObservableObject {
 @MainActor
 final class ReaderView: NSView, WKNavigationDelegate {
     let pageURL: URL
-    private let web: WKWebView
+    /// The article's page (Find searches it while Reader shows).
+    let web: WKWebView
     private var styleWatch: Any?
     var onOpenLink: (URL, _ newTab: Bool) -> Void = { _, _ in }
     var onClose: () -> Void = {}
@@ -352,7 +353,8 @@ extension BrowserWindowController {
     /// Bookmarks › Add to Save4Later (⇧⌘D): this page, with a line of what it's about. Not from a private window.
     @objc func addToSave4Later(_ sender: Any?) {
         guard !isPrivate, let page = selectedWebView, let url = shownURL(page), let scheme = url.scheme, scheme == "http" || scheme == "https" else { return }
-        let title = page.title ?? ""
+        // Never blank, nor the title of Ufolio's "can't open this page": the list showed an empty or misleading row.
+        let title = page.title.flatMap { $0.isEmpty || PageError.isShowing(page) ? nil : $0 } ?? (url.host ?? url.absoluteString)
         let about = "(document.querySelector('meta[name=description]')||document.querySelector('meta[property=\"og:description\"]')||{}).content||''"
         page.evaluateJavaScript(about, in: nil, in: .defaultClient) { [weak self] result in
             let summary = (try? result.get()) as? String

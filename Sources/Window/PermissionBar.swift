@@ -110,7 +110,7 @@ enum PermissionWording {
     static func sentence(for request: PermissionBarHost.Request) -> Sentence {
         if !request.systemDenied.isEmpty {
             return Sentence(site: "Ufolio",
-                            rest: " isn't allowed to use your \(things(request.systemDenied)). Turn it on in System Settings › Privacy & Security.")
+                            rest: " isn’t allowed to use your \(things(request.systemDenied)). Turn it on in System Settings › Privacy & Security.")
         }
         let embedded = request.requester.topName.map { " (in \($0))" } ?? ""
         return Sentence(site: request.requester.frameName,
@@ -207,7 +207,7 @@ private struct PermissionBarCard: View {
                     .fixedSize()
                     .padding(.trailing, Design.Space.xs)
             }
-            Button("Don't Allow") { answer(allow: false, remember: remember && !denied) }
+            Button("Don’t Allow") { answer(allow: false, remember: remember && !denied) }
                 .fixedSize()
             if denied {
                 Button("Open System Settings") { guarded { onOpenSettings(request.systemDenied) } }

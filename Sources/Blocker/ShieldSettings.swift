@@ -139,9 +139,13 @@ final class ShieldSettings: ObservableObject {
 
     /// Back to Settings for this site; from a private window, only what was changed there.
     func reset(_ host: String, privately: Bool = false) {
-        sessionSites[Self.key(for: host)] = nil
+        let key = Self.key(for: host)
+        // From a private window, a site with saved settings gets an empty set standing in front of them, as
+        // update() keeps one. Dropping the private set let the saved ones show through, so Use Settings for This
+        // Site did nothing there and stayed on screen.
+        sessionSites[key] = privately && sites[key] != nil ? SiteOverrides() : nil
         guard !privately else { ContentBlocker.shared.refresh(); return }
-        sites[Self.key(for: host)] = nil
+        sites[key] = nil
         save()
     }
 

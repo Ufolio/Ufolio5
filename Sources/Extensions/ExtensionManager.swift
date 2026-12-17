@@ -300,10 +300,12 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
                                 in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping (Set<WKWebExtension.MatchPattern>, Date?) -> Void) {
         let name = extensionContext.webExtension.displayName ?? "An extension"
-        let all = matchPatterns.contains { $0.matchesAllHosts }
-        let sites = matchPatterns.compactMap(\.host).filter { !$0.isEmpty }.sorted().prefix(5).joined(separator: ", ")
+        // In the same words as adding it. Patterns with no plain host (file pages, say) left the
+        // question ending "access to:" and nothing after it.
+        var lines = accessLines(permissions: [], patterns: matchPatterns)
+        if lines.isEmpty { lines = ["Read and change your data on " + matchPatterns.map(\.string).sorted().prefix(4).joined(separator: ", ")] }
         let yes = ask(title: "“\(name)” wants access to more sites",
-                      message: all ? "It’s asking to read and change your data on all websites." : "It’s asking for access to: \(sites)",
+                      message: "It’s asking to:\n" + lines.map { "• " + $0 }.joined(separator: "\n"),
                       yes: "Allow", icon: extensionContext.webExtension.icon(for: CGSize(width: 64, height: 64)))
         // Kept, so it's still allowed after a relaunch.
         if yes { let id = extensionContext.uniqueIdentifier
@@ -316,8 +318,11 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
                                 in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping (Set<WKWebExtension.Permission>, Date?) -> Void) {
         let name = extensionContext.webExtension.displayName ?? "An extension"
+        // In words, as when it was added: it listed WebKit's own names ("webNavigation, clipboardRead").
+        let described = permissions.filter { !accessLines(permissions: [$0], patterns: []).isEmpty }
+        let lines = accessLines(permissions: described, patterns: []) + permissions.subtracting(described).map { "Use “\($0.rawValue)”" }.sorted()
         let yes = ask(title: "“\(name)” wants more access",
-                      message: "It’s asking for: " + permissions.map(\.rawValue).sorted().joined(separator: ", "),
+                      message: "It’s asking to:\n" + lines.map { "• " + $0 }.joined(separator: "\n"),
                       yes: "Allow", icon: extensionContext.webExtension.icon(for: CGSize(width: 64, height: 64)))
         if yes { let id = extensionContext.uniqueIdentifier
             ExtensionStore.shared.addGrantedAccess(for: id, permissions: permissions.map(\.rawValue), patterns: [])

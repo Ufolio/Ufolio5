@@ -146,9 +146,12 @@ final class ContentBlocker: ObservableObject {
         for list in lists {
             if list.isOutdated {
                 // Converted by an older, buggy converter: never load those rules.
+                // A web list you've switched off waits until it's switched on again (setEnabled): every one used
+                // to be downloaded again at launch, tens of megabytes each, for rules nothing used.
                 if let source = list.sourceURL {
-                    importFromWeb(source, name: list.name)
-                } else if let i = lists.firstIndex(where: { $0.id == list.id }) {
+                    if list.enabled { importFromWeb(source, name: list.name) }
+                } else if let i = lists.firstIndex(where: { $0.id == list.id }), lists[i].enabled {
+                    // Only as it's turned off: once off, this said so again at every launch.
                     lists[i].enabled = false
                     saveLists()
                     status = "“\(list.name)” was turned off because an older version of Ufolio converted it incorrectly. Please import it again."
@@ -290,6 +293,17 @@ final class ContentBlocker: ObservableObject {
             self?.store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, error in
                 if let error { NSLog("Ufolio: Force Field rules pack didn't compile: \(error)") }
                 finish(list)
+            }
+        }
+    }
+
+    /// The rules pack no longer has rules of its own: its compiled lists go. They stayed in WebKit's store
+    /// (and in memory) for good, until a later pack with rules happened to clear them.
+    func removeRemoteRules() {
+        for old in compiled.keys where old.hasPrefix("ufolio-remote-") { compiled[old] = nil }
+        store.getAvailableContentRuleListIdentifiers { [weak self] ids in
+            for old in ids ?? [] where old.hasPrefix("ufolio-remote-") {
+                self?.store.removeContentRuleList(forIdentifier: old) { _ in }
             }
         }
     }
@@ -512,7 +526,11 @@ final class ContentBlocker: ObservableObject {
     // MARK: Per-site shields
 
     static func normalize(_ host: String) -> String {
-        host.lowercased().strippingWWW
+        // "example.com." (typed with its final dot) is example.com: Force Field stayed on there after being switched
+        // off for the site, as site settings and PushQuick's fixes already read it.
+        var bare = host.lowercased().strippingWWW
+        while bare.hasSuffix(".") { bare.removeLast() }
+        return bare
     }
 
     /// Tabs with Force Field lowered for this visit (see VisitLowering): their own pages only.
@@ -691,8 +709,10 @@ final class ContentBlocker: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 45) { [weak self] in
                 // Not skipped while another list is being set up: importFromWeb queues it (a big
                 // list taking longer than the 45 seconds between them left the rest a day old).
+                // Removed while it waited: it stays removed. Switched off while it waited: it isn't
+                // fetched (it used to be downloaded once more anyway).
                 guard let self, Prefs.bool(Prefs.autoUpdateLists),
-                      self.lists.contains(where: { $0.id == list.id }) else { return }   // removed while it waited: it stays removed
+                      self.lists.contains(where: { $0.id == list.id && $0.enabled }) else { return }
                 self.update(list)
             }
         }
@@ -761,7 +781,8 @@ final class ContentBlocker: ObservableObject {
             let oldIdentifiers = existing?.identifiers ?? []
             list.extraParts = output.extraParts.isEmpty ? nil : output.extraParts.count
 
-            await MainActor.run { self.status = "Compiling \(output.ruleCount.formatted()) rules…" }
+            // Through counted(): a one-rule list said "Compiling 1 rules…".
+            await MainActor.run { self.status = "Compiling \(counted(output.ruleCount, "rule"))…" }
             var compiledParts: [(String, WKContentRuleList)] = []
             for (part, json) in ([output.json] + output.extraParts).enumerated() {
                 let id = list.identifiers[part]
@@ -864,8 +885,12 @@ final class ContentBlocker: ObservableObject {
     func setEnabled(_ list: FilterList, _ enabled: Bool) {
         guard let i = lists.firstIndex(where: { $0.id == list.id }) else { return }
         lists[i].enabled = enabled
+        // Switched off while queued for its refresh: taken out of the queue, or it was still downloaded once.
+        if !enabled, let url = list.sourceURL { waiting.removeAll { $0.url == url } }
         saveLists()
         refresh()
+        // Left unconverted while it was off (see prepare): fetched again now, so it blocks once more.
+        if enabled, lists[i].isOutdated, let source = lists[i].sourceURL { importFromWeb(source, name: lists[i].name) }
     }
 
     func remove(_ list: FilterList) {
@@ -1575,5 +1600,5 @@ extension Notification.Name {
     static let ufolioLivePreferencesChanged = Notification.Name("ufolioLivePreferencesChanged")
 }
 
-/// "1 rule", "3 rules".
-func counted(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+/// "1 rule", "70,000 rules". Grouped as the Mac shows numbers: "Updated EasyList — 70000 rules" had none.
+func counted(_ n: Int, _ noun: String) -> String { "\(n.formatted()) \(noun)\(n == 1 ? "" : "s")" }
