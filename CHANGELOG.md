@@ -29,6 +29,14 @@
 - WINDOWS: come back in the order you left them, and a link opened into a new window shows its address while it loads
 - ADDRESS SUGGESTIONS: a long title stays on one line, cut off with "…"
 - SAFER: a sandboxed page can no longer close Ufolio by asking for your location; frames no longer borrow the camera or location you allowed their page; the padlock no longer says "Secure connection" while a certificate warning loads; look-alike warnings catch any accented letter (pāypal); a password in a tab's address isn't saved with your session
+- DOWNLOADS: with Ask where to save on, a download from a tab behind waits in Downloads for you to choose where it goes (it vanished); Replace never bins a file another download is writing; quitting puts half-finished downloads in the Bin instead of leaving them looking whole
+- STEALTH WINDOWS: a tab moved to a new window stays signed in to its Stealth session, and "Visit anyway" on a look-alike site counts only in Stealth windows
+- CLEAR HISTORY: Reopen Last Closed Window forgets the windows you'd closed, and no site icon comes back to disk afterwards
+- HIDE AN ELEMENT: switching tabs stops the picker, so a later click can't hide something by accident. Closing Find leaves text you selected yourself alone
+- SMOOTHER WINDOWS: resizing or moving a window no longer makes every window redo its toolbar and tab bar; switching tabs no longer redraws every tab's icon
+- NEW WINDOWS step down from the one in front instead of opening exactly on top of it; Merge All Windows keeps each tab's Back and Forward; Split View's hidden buttons no longer catch clicks
+- ADDRESS BAR: "nas:5000" and other local devices open instead of being searched for
+- FORCE FIELD: turning a site's switches off and on again goes back to your Settings; more tracking tags are stripped from links, on every Amazon store; your own style sheet applies before the page draws
 - AND ABOUT 50 SMALLER FIXES: Sync asks for this Mac's ID only once, a restarted install countdown keeps its notice, and more
 
 ## 5.0.0-beta.10
