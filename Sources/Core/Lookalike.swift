@@ -107,11 +107,37 @@ enum Lookalike {
         }
         let site = Domains.site(host)
         guard !site.isEmpty, !knownSet.contains(site), !allowedAnyway(site, isPrivate: isPrivate) else { return nil }
-        if let verdict = verdicts[site] { return verdict }
-        let verdict = compare(site)
-        if verdicts.count >= 2_000 { verdicts.removeAll() }   // a long session's worth, at most
-        verdicts[site] = verdict
-        return verdict
+        let verdict: Match?
+        if let cached = verdicts[site] { verdict = cached } else {
+            verdict = compare(site)
+            if verdicts.count >= 2_000 { verdicts.removeAll() }   // a long session's worth, at most
+            verdicts[site] = verdict
+        }
+        return verdict ?? brandElsewhere(in: host, site: site)
+    }
+
+    /// A big brand's name somewhere other than its own site's name: in front of another site
+    /// (paypal.com.secure-login.net, www-paypal-com.evil.net) or joined to a word by a hyphen
+    /// (paypal-login.com, apple-id-verify.net). Only the popular brands, whole words only, and never
+    /// on the brand's own sites. The brand's name alone on a free host (paypal.github.io) isn't
+    /// flagged here, as the brands keep real pages there.
+    private static func brandElsewhere(in host: String, site: String) -> Match? {
+        guard !brandsOwn.contains(site) else { return nil }
+        let decodedHost = Punycode.decodeHost(host.lowercased())
+        let decodedSite = Punycode.decodeHost(site)
+        // The labels in front of the site, then the site's own name when it's hyphenated.
+        var labels = decodedHost.hasSuffix("." + decodedSite)
+            ? decodedHost.dropLast(decodedSite.count + 1).split(separator: ".").map(String.init) : []
+        let siteName = String(decodedSite.split(separator: ".").first ?? "")
+        if siteName.contains("-") { labels.append(siteName) }
+        let words = Set(labels.flatMap { $0.split(separator: "-").map { skeleton(String($0)) } }.filter { $0.count >= 5 })
+        guard !words.isEmpty else { return nil }
+        for real in known where real.popular && real.label.count >= 5 && words.contains(real.label) {
+            let name = label(of: real.site)
+            guard !ordinaryWords.contains(name), !everydayBrandWords.contains(name) else { continue }
+            return Match(visited: decodedHost.hasPrefix("www.") ? String(decodedHost.dropFirst(4)) : decodedHost, real: real.site)
+        }
+        return nil
     }
 
     /// `site` against every site you use.
@@ -181,12 +207,17 @@ enum Lookalike {
     private static let restricted: Set<String> = ["gov", "edu", "mil", "int"]
     /// Popular sites' names that are everyday words, used by many unrelated sites.
     private static let ordinaryWords: Set<String> = ["live", "office"]
+    /// Brand names that are also ordinary words in other addresses (chase-the-sun.com): not looked for there.
+    private static let everydayBrandWords: Set<String> = ["chase"]
     /// The brands' own sites under other endings.
     private static let brandsOwn: Set<String> = ["google.org", "google.dev", "github.dev", "facebook.net", "whatsapp.net",
                                                   "netflix.net", "apple.news", "amazon.jobs", "dropbox.tech",
                                                   // Their short links, blogs and the like.
                                                   "apple.co", "github.blog", "spotify.link", "amazon.science",
-                                                  "discord.gift", "discord.new"]
+                                                  "discord.gift", "discord.new",
+                                                  // Theirs, with the name and a word.
+                                                  "google-analytics.com", "youtube-nocookie.com", "paypal-objects.com",
+                                                  "paypal-community.com", "amazon-adsystem.com"]
 
     /// Characters that look alike, mapped to the letter they imitate.
     private static let confusables: [Character: String] = [

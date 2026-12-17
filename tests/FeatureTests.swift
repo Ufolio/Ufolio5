@@ -39,6 +39,16 @@ func registerFeatureTests() {
                      "spotify.link", "amazon.science", "discord.gift", "discord.new"] {
             expect(Lookalike.check(host: real) == nil, "\(real) not flagged")
         }
+        // A brand's name elsewhere in the address.
+        for fake in ["paypal.com.secure-login.net", "www-paypal-com.example.net", "paypal-login.com", "apple-id-verify.net",
+                     "signin.amazon.co.uk.account-check.info", "g00gle-security.com", "paypal-login.github.io"] {
+            expect(Lookalike.check(host: fake) != nil, "\(fake) flagged")
+        }
+        expect(Lookalike.check(host: "paypal.com.secure-login.net")?.real == "paypal.com", "names the brand it copies")
+        for real in ["accounts.google.com", "www.paypal.com", "google-analytics.com", "youtube-nocookie.com",
+                     "chase-the-sun.com", "pineapple.com", "applesauce-recipes.com", "my-app.dev", "netflixfans.org"] {
+            expect(Lookalike.check(host: real) == nil, "\(real) not flagged")
+        }
         // Look-alike letters from other scripts.
         for fake in ["g\u{0585}\u{0585}gle.com", "yo\u{057D}tube.com", "\u{13AA}pple.com", "\u{AB7A}pple.com",
                      "\u{A4D1}aypal.com", "\u{13DA}potify.com"] {
