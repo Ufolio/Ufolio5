@@ -344,7 +344,12 @@ enum SlideOut {
 private struct CornerSaucer: View, Equatable {
     let on: Bool
     var body: some View {
-        CornerStamp(lit: on) { SleekSaucer(beam: on).frame(width: 178, height: 178).offset(x: -26, y: 4) }   // clear of the card's edge
+        // On, its dome and rim lights glow in the halo's colours over the stamp; off, it's grey.
+        CornerStamp(lit: on, glow: on ? AnyView(saucer(.lights)) : nil) { saucer(.hull) }
+    }
+
+    private func saucer(_ part: SleekSaucer.Part) -> some View {
+        SleekSaucer(beam: on, part: part).frame(width: 178, height: 178).offset(x: -26, y: 4)   // clear of the card's edge
     }
 }
 
@@ -353,6 +358,10 @@ private struct CornerSaucer: View, Equatable {
 /// while it's guarding, a soft beam fading down beneath it. No outlines: shading alone. Still.
 struct SleekSaucer: View {
     var beam = true
+    /// The saucer itself, or only what lights up on it (its dome and rim lights, in the halo's colours), drawn over it
+    /// at full strength while Force Field is on.
+    enum Part { case hull, lights }
+    var part: Part = .hull
 
     var body: some View {
         Canvas { context, size in
@@ -361,6 +370,30 @@ struct SleekSaucer: View {
             let hull = CGRect(x: cx - w * 0.33, y: hullY - h * 0.075, width: w * 0.66, height: h * 0.15)
             let deck = CGRect(x: cx - w * 0.22, y: hullY - h * 0.12, width: w * 0.44, height: h * 0.1)
             let dome = CGRect(x: cx - w * 0.13, y: hullY - h * 0.27, width: w * 0.26, height: h * 0.26)
+
+            if part == .lights {
+                // The dome lit from inside: the halo's cyan, brightest low down where it meets the deck.
+                let centre = CGPoint(x: dome.midX, y: dome.midY + dome.height * 0.12)
+                var glass = Path()
+                glass.addArc(center: centre, radius: dome.width / 2, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+                glass.closeSubpath()
+                let cyan = SlideOut.colours[5]
+                context.fill(glass, with: .radialGradient(Gradient(colors: [cyan.opacity(0.75), cyan.opacity(0.2)]),
+                                                          center: centre, startRadius: 0, endRadius: dome.width / 2))
+                // The rim lights, each in one of the halo's colours, with a soft glow of it round a white-hot centre.
+                let tints = [SlideOut.colours[1], SlideOut.colours[2], SlideOut.colours[4], SlideOut.colours[5], SlideOut.colours[0]]
+                for i in 0..<5 {
+                    let t = (Double(i) - 2) / 2.6
+                    let x = cx + CGFloat(t) * hull.width * 0.36
+                    let y = hullY + hull.height * 0.18 * CGFloat(1 - t * t * 0.6)
+                    context.fill(Path(ellipseIn: CGRect(x: x - 7, y: y - 7, width: 14, height: 14)),
+                                 with: .radialGradient(Gradient(colors: [tints[i].opacity(0.8), tints[i].opacity(0)]),
+                                                       center: CGPoint(x: x, y: y), startRadius: 0, endRadius: 7))
+                    context.fill(Path(ellipseIn: CGRect(x: x - 2.6, y: y - 2.6, width: 5.2, height: 5.2)), with: .color(tints[i]))
+                    context.fill(Path(ellipseIn: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2)), with: .color(.white))
+                }
+                return
+            }
 
             // The beam: from under the hull, widening and fading down.
             if beam {
@@ -415,6 +448,8 @@ struct SleekSaucer: View {
 /// and faded out in a circle so it has no edge anywhere. `art` is drawn in its own grey. Still, and never clickable.
 struct CornerStamp<Art: View>: View {
     var lit = true
+    /// Drawn over the stamped art at full strength while lit: what lights up on it.
+    var glow: AnyView? = nil
     @ViewBuilder let art: () -> Art
     @Environment(\.colorScheme) private var scheme
 
@@ -432,6 +467,7 @@ struct CornerStamp<Art: View>: View {
                 Color.white.mask(art()).offset(y: 1.2).opacity(dark ? 0.16 : 0.85)
                 Color.black.mask(art()).offset(y: -1).opacity(dark ? 0.4 : 0.1)
                 art().opacity(dark ? 0.5 : 0.38)
+                if lit, let glow { glow }
             }
             .rotationEffect(.degrees(-10))
         }
