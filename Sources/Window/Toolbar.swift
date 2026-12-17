@@ -12,7 +12,6 @@ extension NSToolbarItem.Identifier {
     /// The ⋯ button: a menu of Ufolio's features (it took the Share button's place; Share is in it).
     static let more = Self("more")
     static let downloads = Self("downloads")
-    static let sync = Self("sync")
     /// The window's profile, when Profiles is on: its icon and name, with a menu of new windows.
     static let profile = Self("profile")
     /// The window's Orbit, with tabs along the top and more than one Orbit: a menu of Orbits.
@@ -52,8 +51,8 @@ extension BrowserWindowController: NSToolbarDelegate {
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        // Force Field and Sync side by side in one capsule; a space starts the next group.
-        [.profile, .orbit, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .sync, .space, .extensions, .downloads, .newTab, .more]
+        // Force Field on its own, then a space starts the next group. (Sync is in Settings, not here.)
+        [.profile, .orbit, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .space, .extensions, .downloads, .newTab, .more]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .library, .tabSidebarSeparator]
@@ -195,15 +194,6 @@ extension BrowserWindowController: NSToolbarDelegate {
             orbitSignature = ""
             updateOrbitItem()
             return item
-        case .sync:
-            let item = symbolItem(id.rawValue, Self.syncSymbol(UfolioSync.shared.status), "Sync", #selector(showSync(_:)))
-            item.toolTip = "Ufolio Sync"
-            // The cloud says how Sync is doing: arrows while it syncs, a mark when it needs you.
-            syncWatch = UfolioSync.shared.$status.receive(on: DispatchQueue.main)
-                .sink { [weak item] status in
-                    item?.image = NSImage(systemSymbolName: Self.syncSymbol(status), accessibilityDescription: "Sync")
-                }
-            return item
         case .downloads:
             let item = NSToolbarItem(itemIdentifier: id)
             let data = websiteData
@@ -320,31 +310,6 @@ extension BrowserWindowController {
             ProfileLook.newWindowItems().forEach(menu.addItem)
         }
         showToolbarMenu(menu, for: item)
-    }
-
-    static func syncSymbol(_ status: UfolioSync.Status) -> String {
-        switch status {
-        case .off, .upToDate: "arrow.triangle.2.circlepath.icloud"
-        case .syncing: "arrow.triangle.2.circlepath.icloud.fill"
-        default: "exclamationmark.icloud"
-        }
-    }
-
-    /// The Sync pop-up, under its button beside Force Field.
-    @objc func showSync(_ sender: Any?) {
-        guard let item = window?.toolbar?.items.first(where: { $0.itemIdentifier == .sync }) else { return }
-        if syncPopover.closeIfOpen() { return }
-        prepareSyncPanel()
-        syncPopover.show(relativeTo: item)
-    }
-
-    /// The Sync pop-up's views, made once (it follows Sync by itself from then on).
-    func prepareSyncPanel() {
-        guard syncPopover.contentViewController == nil else { return }
-        syncPopover.setSwiftUI(SyncPanel(onSettings: { [weak self] in
-            self?.syncPopover.performClose(nil)
-            SettingsWindow.show(.sync)
-        }))
     }
 
     /// The downloads pop-up, under the toolbar's downloads button.

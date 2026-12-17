@@ -14,7 +14,7 @@ struct SyncPane: View {
     var body: some View {
         SettingsPage(pane: .sync) {
             Section {
-                // Ticks while it's showing, as the Sync pop-up does: "Up to date · 1 minute ago" stayed as it was.
+                // Ticks while it's showing: "Up to date · 1 minute ago" stayed as it was.
                 TimelineView(.periodic(from: .now, by: 30)) { _ in
                     SettingRow(symbol: sync.status.symbol, color: sync.status.color, title: "Ufolio Sync",
                                detail: sync.isOn ? sync.statusText : "Nothing leaves your Macs except through your own iCloud Drive, sealed with a code only your Macs have.") {
@@ -48,7 +48,7 @@ struct SyncPane: View {
                         if pairingNow { ProgressView().controlSize(.small).accessibilityLabel("Pairing") }
                         Button("Pair This Mac", action: pair).disabled(!canPair)
                     }
-                    // As the Sync pop-up offers: without it, a Mac whose other Macs are gone could only turn Sync off.
+                    // Without it, a Mac whose other Macs are gone could only turn Sync off.
                     HStack {
                         Spacer()
                         Button("Set Up New Sync…") { confirmingStartOver = true }

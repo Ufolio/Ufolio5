@@ -267,8 +267,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         return card
     }
     lazy var downloadsPopover = ToolbarPopover()
-    lazy var syncPopover = ToolbarPopover()
-    var syncWatch: AnyCancellable?
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
     private let favouritesAccessory = NSTitlebarAccessoryViewController()
     /// Edit › Find's bar, under the tabs (made the first time you find).
@@ -374,7 +372,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window.setFrame(placed, display: false)   // setting the controller shrank it to the empty view's size
 
         setUpSplitView()
-        tabBar.onSelect = { [weak self] in self?.select($0) }
+        tabBar.onSelect = { [weak self] in self?.clickedTab($0) }
         tabBar.onClose = { [weak self] in self?.closeTabByUser($0) }
         tabBar.onMute = { [weak self] in self?.toggleMute($0) }
         tabBar.menuFor = { [weak self] in self?.tabMenu($0) }
@@ -387,7 +385,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             self.moveShown(id, to: index, among: self.visibleTabs.map(\.id))
         }
-        sidebar.onSelect = { [weak self] in self?.select($0) }
+        sidebar.onSelect = { [weak self] in self?.clickedTab($0) }
         sidebar.onClose = { [weak self] in self?.closeTabByUser($0) }
         sidebar.onMute = { [weak self] in self?.toggleMute($0) }
         sidebar.menuFor = { [weak self] in self?.tabMenu($0) }
@@ -567,6 +565,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         ExtensionEvents.tabOpened(id, in: self)
         if select { self.select(id) } else { reloadTabBar() }
         return webView
+    }
+
+    /// A click on a tab (the tab bar, the sidebar, a pinned tile). On the tab already in front and
+    /// awake, only the keyboard moves there: it used to lay the pages out and rebuild the whole tab
+    /// bar for nothing. Everything else goes through select(), which always redraws.
+    func clickedTab(_ id: TabID) {
+        if tabs.selectedID == id, floatingTab != id, tab(id)?.orbit == currentOrbit, let webView = container.webView(for: id) {
+            if selectedTabIsEmpty { focusAddressField() } else { window?.makeFirstResponder(webView) }
+            return
+        }
+        select(id)
     }
 
     func select(_ id: TabID) {
@@ -2187,11 +2196,10 @@ extension BrowserWindowController {
     }
 
     /// A few seconds after the window opens, while it's idle: the toolbar's pop-ups are made
-    /// ahead, so even the first click on Force Field or Sync opens at once.
+    /// ahead, so even the first click on Force Field opens at once.
     func prepareToolbarPanels() {
         guard window?.isVisible == true else { return }
         if madeForceFieldCard == nil { prepareForceField() }
-        prepareSyncPanel()
         // Downloads too: its first click used to build the whole list before the pop-up could open.
         if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList(data: websiteData)) }
     }

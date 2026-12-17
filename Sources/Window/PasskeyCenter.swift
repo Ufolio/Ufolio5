@@ -36,11 +36,8 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         let origin = message.frameInfo.securityOrigin
-        var parts = URLComponents()
-        parts.scheme = origin.protocol
-        parts.host = origin.host
-        if origin.port != 0 { parts.port = origin.port }
-        guard let originURL = parts.url, !origin.host.isEmpty else { replyHandler(["error": "SecurityError"], nil); return }
+        // A sandboxed page (CSP sandbox) has no scheme: setting an empty one stopped Ufolio with a fatal error.
+        guard let originURL = origin.address else { replyHandler(["error": "SecurityError"], nil); return }
         let rpID = (body["rpId"] as? String).flatMap { $0.isEmpty ? nil : $0.lowercased() } ?? origin.host.lowercased()
         guard PasskeyAuthenticator.mayUse(rpID: rpID, origin: originURL) else { replyHandler(["error": "SecurityError"], nil); return }
         guard !busy.contains(webView) else { replyHandler(["error": "NotAllowedError"], nil); return }

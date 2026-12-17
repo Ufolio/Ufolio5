@@ -18,7 +18,7 @@ extension BrowserWindowController {
             let last = UserDefaults.standard.string(forKey: lastOrbitKey).flatMap(UUID.init(uuidString:)).map(OrbitID.init)
             currentOrbit = orbitStore.resolve(last).id
         }
-        orbitModel.onSelectTab = { [weak self] in self?.select($0) }
+        orbitModel.onSelectTab = { [weak self] in self?.clickedTab($0) }
         orbitModel.onMovePinned = { [weak self] id, index in
             guard let self, let page = self.tab(id)?.pinnedPage else { return }
             self.orbitStore.movePinned(page, to: index)   // every window showing this Orbit follows
