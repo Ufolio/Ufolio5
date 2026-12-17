@@ -15,7 +15,7 @@
 - QUICKER QUESTIONS: Ufolio's boxes (save this password, downloads and the rest) appear instantly and close the moment you answer
 - SETTINGS: frosted glass edge to edge again
 - SYNC MOVES TO SETTINGS: the toolbar's Sync button and pop-up are gone. Settings › Sync has everything they did: turn it on, Sync Now, the pairing code, what syncs and your Macs
-- SMOOTHER: clicking the tab you're already on no longer rebuilds the tab bar. Force Field's ad-space tidying works in short slices, so long pages don't stall
+- SMOOTHER: new windows and tabs open about 33 ms sooner: pages get the Mac's own fonts, not ones you've installed (as in Safari, which also keeps that list from sites as a fingerprint). Clicking the tab you're already on no longer rebuilds the tab bar. Force Field's ad-space tidying works in short slices, so long pages don't stall
 - FREQUENTLY VISITED: one tile per site, and none for a site that's already a favourite (accounts.google.com showed up as another Google beside your Google favourite)
 - FILTER LISTS: a list that fails to load leaves the one you had working; $badfilter turns its rule off; exceptions no longer undo a list's element hiding on the page; rules WebKit can't run are counted as skipped. A list download that fails is noticed rather than read as the list
 - FORCE FIELD: cookie banners no longer leave the page stuck so it won't scroll. Allowing a site keeps its "recommended for you" widgets hidden. Strict fingerprinting protection reports the screen's real size. YouTube reloads to fix its video only for the main player, before it plays
@@ -28,7 +28,7 @@
 - HEAD START: its notice comes every time you visit a site it has learned you use often, however you get there
 - WINDOWS: come back in the order you left them, and a link opened into a new window shows its address while it loads
 - ADDRESS SUGGESTIONS: a long title stays on one line, cut off with "…"
-- SAFER: a sandboxed page can no longer close Ufolio by asking for your location; frames no longer borrow the camera or location you allowed their page; the padlock no longer says "Secure connection" while a certificate warning loads; look-alike warnings catch any accented letter (pāypal); a password in a tab's address isn't saved with your session
+- SAFER: a sandboxed page can no longer close Ufolio by asking for your location; frames no longer borrow the camera or location you allowed their page; the padlock no longer says "Secure connection" while a certificate warning loads; look-alike warnings catch any accented letter (pāypal) and a big brand's name anywhere in an address (paypal.com.secure-login.net, paypal-login.com); a password in a tab's address isn't saved with your session
 - DOWNLOADS: with Ask where to save on, a download from a tab behind waits in Downloads for you to choose where it goes (it vanished); Replace never bins a file another download is writing; quitting puts half-finished downloads in the Bin instead of leaving them looking whole
 - STEALTH WINDOWS: a tab moved to a new window stays signed in to its Stealth session, and "Visit anyway" on a look-alike site counts only in Stealth windows
 - CLEAR HISTORY: Reopen Last Closed Window forgets the windows you'd closed, and no site icon comes back to disk afterwards
