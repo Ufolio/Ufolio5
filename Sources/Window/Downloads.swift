@@ -119,7 +119,8 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         // Settings › General › Save downloads to (DownloadsFolder.swift): a folder, or a save panel (nil: cancelled).
         let page = download.webView
         // Resume in Downloads is you asking: its save box comes over the window in front, whichever tab it came from.
-        let shown = item.resumedByYou || (page.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.width > 0 } ?? false)
+        // A minimised window’s page isn’t on screen either: its save box came up over the window you were using.
+        let shown = item.resumedByYou || (page.map { $0.window?.isVisible == true && !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.width > 0 } ?? false)
         let window = item.resumedByYou ? (NSApp.keyWindow ?? page?.window) : page?.window
         item.resumedByYou = false
         if !shown, DownloadsFolder.location == .ask {
