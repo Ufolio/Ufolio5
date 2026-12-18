@@ -103,7 +103,9 @@ struct ForceFieldPane: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                ForEach(blocker.lists.filter { !HaGeZi.isHaGeZi($0) }) { list in
+                // Only the lists Extra Block List looks after are left out: another HaGeZi list you added yourself
+                // (tif.txt, say) was in force but listed nowhere, so it couldn't be switched off or removed.
+                ForEach(blocker.lists.filter { !HaGeZi.isManaged($0) }) { list in
                     Toggle(isOn: Binding(get: { list.enabled }, set: { blocker.setEnabled(list, $0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(list.name)
