@@ -102,7 +102,7 @@ final class ExtensionStore: ObservableObject {
             let ids = Set(installed.map(\.id))
             for item in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
             where (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && !ids.contains(item.lastPathComponent) {
-                try? FileManager.default.removeItem(at: item)
+                Self.discard(item)   // away from the main thread: one left half-deleted at quit is thousands of files
             }
         }
     }
@@ -391,7 +391,7 @@ final class ExtensionStore: ObservableObject {
 
     @MainActor
     func remove(_ ext: InstalledExtension) {
-        if #available(macOS 15.4, *) { ExtensionManager.shared.unload(ext.id) }
+        if #available(macOS 15.4, *) { ExtensionManager.shared.unload(ext.id); ExtensionManager.shared.forgetData(of: ext.id) }
         installed.removeAll { $0.id == ext.id }
         save()
         // Safari extensions live inside their own app: never delete that.

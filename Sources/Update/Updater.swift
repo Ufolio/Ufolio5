@@ -567,7 +567,9 @@ final class Updater: ObservableObject {
     /// macOS clears old files from the temporary folder, a downloaded update included. If that
     /// happened, forgets it and goes back to idle so it's downloaded again. True if it was gone.
     private func dropVanishedUpdate() -> Bool {
-        guard let pending, !FileManager.default.fileExists(atPath: pending.newApp.path) else { return false }
+        // Its executable, not only its folder: macOS clears files unused for days from the temporary folder and can
+        // leave the folders, so a gutted copy looked ready, failed the installer's check and reopened the old version.
+        guard let pending, !Self.intact(pending.newApp) else { return false }
         NSLog("Ufolio: the downloaded update \(pending.version) was cleared from the temporary folder; it will be downloaded again")
         self.pending = nil
         Self.discard(pending.workDir)
@@ -576,6 +578,12 @@ final class Updater: ObservableObject {
     }
 
     private var currentBundle: URL { Bundle.main.bundleURL }
+
+    private static func intact(_ app: URL) -> Bool {
+        guard let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")),
+              let exe = info["CFBundleExecutable"] as? String else { return false }
+        return FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/\(exe)").path)
+    }
 
     /// GitHub, or a local test server (HUSH_UPDATE_API, accepted only on this Mac).
     private static var apiBase: String {

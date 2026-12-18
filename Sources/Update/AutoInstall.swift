@@ -102,6 +102,12 @@ final class AutoInstall {
                 return
             }
             Updater.shared.restartToUpdate()
+            // Not restarting after all (the update had gone and is fetched again): let go, or the notice stayed at
+            // "Restarting in 1…" and the fresh download was refused for being mid-install.
+            if !Updater.shared.hasPendingUpdate {
+                self?.installing = false
+                NoticeBoard.shared.installingIn = nil
+            }
         }
         countdown = restart
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: restart)

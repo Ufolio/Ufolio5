@@ -166,6 +166,15 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
         try? controller.unload(context)
     }
 
+    /// An extension removed: what it saved goes too (kept by its id, it came back if the extension was added again).
+    func forgetData(of id: String) {
+        let types: Set<WKWebExtension.DataType> = [.local, .session, .synchronized]
+        controller.fetchDataRecords(ofTypes: types) { [controller] records in
+            let mine = records.filter { $0.uniqueIdentifier == id }
+            if !mine.isEmpty { controller.removeData(ofTypes: types, from: mine) {} }
+        }
+    }
+
     /// Shows what an extension wants before it's added, as Safari and Chrome do.
     func confirmInstall(_ ext: WKWebExtension, name: String) async -> Bool {
         let lines = accessLines(permissions: ext.requestedPermissions, patterns: ext.allRequestedMatchPatterns)
