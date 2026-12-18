@@ -47,11 +47,13 @@ final class AutoInstall {
         let board = NoticeBoard.shared
         let defaults = UserDefaults.standard
         guard case .ready = Updater.shared.state else {
-            board.installsOn = nil
+            // Looked at for every step of a download (each percent): only what's changed is written, as each settings
+            // write wakes every window, Force Field and Sync, a hundred times a download.
+            if board.installsOn != nil { board.installsOn = nil }
             stopCountdown()
             // Nothing waiting any more (let go, or cleared from the temporary folder): the 7-day clock
             // stops too. It kept running, and the next update installed 10 seconds after it downloaded.
-            if !Updater.shared.hasPendingUpdate {
+            if !Updater.shared.hasPendingUpdate, defaults.object(forKey: Self.firstReadyKey) != nil || defaults.object(forKey: Self.firstReadyFromKey) != nil {
                 defaults.removeObject(forKey: Self.firstReadyKey)
                 defaults.removeObject(forKey: Self.firstReadyFromKey)
             }

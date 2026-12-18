@@ -77,6 +77,8 @@ final class AutoOptimiser: ObservableObject {
         watches.append(centre.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { AutoOptimiser.shared.backgroundSince = nil }
         })
+        // Opened in the background (a link from another app): it's been in the background from the start.
+        if !NSApp.isActive { backgroundSince = Date() }
         // A first look once launch has settled.
         DispatchQueue.main.asyncAfter(deadline: .now() + 45) { AutoOptimiser.shared.tick() }
     }
@@ -97,8 +99,11 @@ final class AutoOptimiser: ObservableObject {
     private func run(full: Bool, byHand: Bool) {
         guard Self.isOn || byHand, !checking else { return }
         let windows = AppDelegate.shared?.allWindows ?? []
-        restBusyPages(in: windows)
-        if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue { coolDown(windows) }
+        // Optimise Now acts even with the optimiser off (it only measured, so the button did nothing but say all was well).
+        let rested = restBusyPages(in: windows, acting: Self.isOn || byHand)
+        let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        let cooled = hot && coolDown(windows, acting: Self.isOn || byHand)
+        let acted = rested || cooled
         purgeMemoryInBackground(windows)
         var health = self.health
         let usage = MemoryUsage.now()
@@ -119,8 +124,10 @@ final class AutoOptimiser: ObservableObject {
                     let optimiser = AutoOptimiser.shared
                     optimiser.checking = false
                     optimiser.health.cache = bytes
-                    optimiser.trimCache(bytes: bytes, byHand: byHand)
-                    if byHand && optimiser.actions.first.map({ Date().timeIntervalSince($0.date) > 2 }) ?? true {
+                    let clearing = optimiser.trimCache(bytes: bytes, byHand: byHand)
+                    // Not when something was just done: those are told a moment later (tabs once they've gone to sleep, the
+                    // cache once it's cleared), so "all in good shape" came first, followed by what it had done.
+                    if byHand, !acted, !clearing, optimiser.actions.first.map({ Date().timeIntervalSince($0.date) > 2 }) ?? true {
                         optimiser.note("Checked everything: all in good shape", symbol: "checkmark.seal.fill")
                     }
                 }
@@ -129,16 +136,21 @@ final class AutoOptimiser: ObservableObject {
     }
 
     /// Background pages keeping a core busy for two checks running go to sleep.
-    private func restBusyPages(in windows: [BrowserWindowController]) {
+    /// True if any were sent to sleep.
+    @discardableResult
+    private func restBusyPages(in windows: [BrowserWindowController], acting: Bool) -> Bool {
         var info = mach_timebase_info_data_t()
         mach_timebase_info(&info)
         let now = mach_absolute_time()
         var stillSeen: [pid_t: (time: UInt64, at: UInt64)] = [:]
         var busyNow: Set<pid_t> = []
-        // A process shared with a tab on screen (or the one you're using) is never judged: it's busy for you.
+        var carried: Set<pid_t> = []
+        // A process shared with a tab on screen (or the one you're using) is never judged: it's busy for you. Nor one
+        // still loading a page (links opened in the background, a heavy web app starting): loading is busy by nature,
+        // and such tabs were put to sleep before they'd finished, as Busy tab notices never are.
         var shownPids: Set<pid_t> = []
         for window in windows {
-            for (id, webView) in window.container.webViews where window.tabs.isOnScreen(id) || window.tabs.selectedID == id {
+            for (id, webView) in window.container.webViews where window.tabs.isOnScreen(id) || window.tabs.selectedID == id || webView.isLoading {
                 shownPids.insert(WebKitExtras.processID(webView))
             }
         }
@@ -154,29 +166,52 @@ final class AutoOptimiser: ObservableObject {
             if let before = cpuSeen[pid], now > before.at, time >= before.time {
                 let used = Double(time - before.time) * Double(info.numer) / Double(info.denom)   // nanoseconds
                 let elapsed = Double(now - before.at) * Double(info.numer) / Double(info.denom)
+                // Under half a minute since the last look (launch's first check, Optimise Now pressed twice) says
+                // nothing about "all minute long": a page loading for a few seconds counted as a busy check, and two
+                // quick presses rested it. The earlier reading and its count stand until a full interval has passed.
+                if elapsed < 30_000_000_000 {
+                    stillSeen[pid] = before
+                    if busyRuns[pid] != nil { carried.insert(pid) }
+                    continue
+                }
                 if used / elapsed > 0.6 { busyNow.insert(pid) }   // more than 60% of a core, all minute long
             }
         }
         cpuSeen = stillSeen
         var runs: [pid_t: Int] = [:]
         for pid in busyNow { runs[pid] = (busyRuns[pid] ?? 0) + 1 }
+        for pid in carried { runs[pid] = busyRuns[pid] }
         busyRuns = runs
-        guard Self.isOn else { return }
+        guard acting else { return false }
+        var acted = false
         for pid in busyNow where (runs[pid] ?? 0) >= 2 {
-            for candidate in candidates where candidate.pid == pid {
-                let host = candidate.window.tabs.tabs.first { $0.id == candidate.id }?.url?.host.map(Domains.site) ?? "A page"
-                candidate.window.sleepNow([candidate.id])
-                tabsRested += 1
-                note("Rested \(host), which was keeping your Mac busy in the background", symbol: "moon.zzz.fill")
-            }
+            acted = true
+            let tabs = candidates.filter { $0.pid == pid }
+            for candidate in tabs { candidate.window.sleepNow([candidate.id]) }
             busyRuns[pid] = nil
             cpuSeen[pid] = nil
+            // Sleep checks each tab for unsent typing first (and leaves it awake if there is), so only the tabs
+            // that did go to sleep are counted and told, a moment later: every one was counted and named, asleep or not.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                let rested = tabs.filter { $0.window.webView(for: $0.id) == nil }
+                guard let first = rested.first else { return }
+                let host = first.window.tabs.tabs.first { $0.id == first.id }?.url?.host.map(Domains.site) ?? "A page"
+                let optimiser = AutoOptimiser.shared
+                optimiser.tabsRested += rested.count
+                optimiser.note(rested.count == 1 ? "Rested \(host), which was keeping your Mac busy in the background"
+                                                 : "Rested \(host) and \(rested.count - 1) more tab\(rested.count == 2 ? "" : "s") sharing its process, which kept your Mac busy in the background",
+                               symbol: "moon.zzz.fill")
+            }
         }
+        return acted
     }
 
     /// The Mac is hot: pages loaded ahead go, and tabs left alone a few minutes sleep.
-    private func coolDown(_ windows: [BrowserWindowController]) {
-        guard Self.isOn, Date().timeIntervalSince(lastThermalAction) > 300 else { return }
+    /// True if it acted (not within 5 minutes of the last time).
+    @discardableResult
+    private func coolDown(_ windows: [BrowserWindowController], acting: Bool) -> Bool {
+        // No windows: nothing to cool down (it said pages loaded ahead were let go, every 5 minutes, with none open).
+        guard acting, !windows.isEmpty, Date().timeIntervalSince(lastThermalAction) > 300 else { return false }
         lastThermalAction = Date()
         let before = windows.reduce(0) { $0 + $1.container.webViews.count }
         for window in windows {
@@ -191,11 +226,12 @@ final class AutoOptimiser: ObservableObject {
             AutoOptimiser.shared.note(rested > 0 ? "Your Mac was running hot: \(rested) tab\(rested == 1 ? "" : "s") rested to cool it down"
                                              : "Your Mac was running hot: pages loaded ahead were let go", symbol: "thermometer.medium")
         }
+        return true
     }
 
     private func thermalChanged() {
         health.thermal = ProcessInfo.processInfo.thermalState
-        if health.thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue { coolDown(AppDelegate.shared?.allWindows ?? []) }
+        if health.thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue { coolDown(AppDelegate.shared?.allWindows ?? [], acting: Self.isOn) }
     }
 
     /// Ten minutes in the background: WebKit's in-memory copies of pictures and files go, once each time.
@@ -217,9 +253,12 @@ final class AutoOptimiser: ObservableObject {
     }
 
     /// The page cache over 1 GB: cleared while Ufolio is in the background (or when you ask), never mid-browse.
-    private func trimCache(bytes: Int64, byHand: Bool) {
-        guard PageCache.needsClearing(bytes: bytes), byHand || (Self.isOn && backgroundSince != nil) else { return }
+    /// True if it's clearing.
+    @discardableResult
+    private func trimCache(bytes: Int64, byHand: Bool) -> Bool {
+        guard PageCache.needsClearing(bytes: bytes), byHand || (Self.isOn && backgroundSince != nil) else { return false }
         let stores = ProfileSpace.allDataStores()
+        guard !stores.isEmpty else { return false }
         var left = stores.count
         for store in stores {
             store.removeData(ofTypes: PageCache.types, modifiedSince: .distantPast) {
@@ -233,6 +272,7 @@ final class AutoOptimiser: ObservableObject {
                 }
             }
         }
+        return true
     }
 
     private func note(_ text: String, symbol: String) {

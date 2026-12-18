@@ -284,6 +284,9 @@ final class Updater: ObservableObject {
         config.httpCookieAcceptPolicy = .never
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        // Each request's 20 seconds is between bytes: an answer that dripped in held the check (and every check after
+        // it, one at a time) for days. Two minutes for the whole of any answer.
+        config.timeoutIntervalForResource = 120
         return URLSession(configuration: config)
     }()
 
@@ -780,7 +783,11 @@ private final class FileDownload: NSObject, URLSessionDownloadDelegate {
 
     static func fetch(_ url: URL, to destination: URL, progress: @escaping (Double) -> Void) async throws {
         let delegate = FileDownload(destination: destination, onProgress: progress)
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        // A download that drips in a byte at a time gives up after an hour: with no limit it went on for days, and every
+        // check meanwhile ("already downloading") and the install waited on it.
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 3600
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             delegate.continuation = continuation

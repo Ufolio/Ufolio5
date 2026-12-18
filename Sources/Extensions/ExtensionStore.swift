@@ -225,7 +225,10 @@ final class ExtensionStore: ObservableObject {
             // To disk, then its size checked: read into memory, the whole download was held before the check.
             // With no cookies kept: through URLSession.shared, Google's were kept in a jar of Ufolio's own that no
             // Shred, Forget or Reset clears, and sent with every extension added after.
-            let session = URLSession(configuration: .ephemeral)
+            // Given 10 minutes at most: one that dripped in left "Downloading…" up, and every other Add refused, for days.
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForResource = 600
+            let session = URLSession(configuration: config)
             defer { session.finishTasksAndInvalidate() }
             let (file, response) = try await session.download(from: components.url!)
             defer { try? FileManager.default.removeItem(at: file) }
@@ -378,7 +381,11 @@ final class ExtensionStore: ObservableObject {
             // The new files are copied in beside the old ones first: if that fails, the old copy
             // is still there and still works (it used to be deleted first, leaving it broken).
             let incoming = folder.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
-            try await Task.detached(priority: .userInitiated) { try FileManager.default.copyItem(at: staging, to: incoming) }.value
+            // A copy that stops part way (the disk full) is deleted, not left in the extensions folder until the next launch.
+            try await Task.detached(priority: .userInitiated) {
+                do { try FileManager.default.copyItem(at: staging, to: incoming) }
+                catch { try? FileManager.default.removeItem(at: incoming); throw error }
+            }.value
             // Updating one that's running: stop the old copy first (it used to keep running from
             // files that had just been deleted, and broke until Ufolio restarted).
             ExtensionManager.shared.unload(id)
