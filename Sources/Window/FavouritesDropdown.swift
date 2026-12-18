@@ -9,9 +9,6 @@ import SwiftUI
 @MainActor
 final class FavouritesDropdown {
     private let panel: NSPanel
-    /// The glow round the sheet's edge, in a window of its own that clicks go straight through (it overlaps the
-    /// address field above the sheet).
-    private let glow: NSPanel
     private let model: StartPageModel
     private weak var field: AddressField?
     private(set) var isShown = false
@@ -24,8 +21,7 @@ final class FavouritesDropdown {
     /// on every click into the address field).
     private var stale = true
     private var changes: AnyCancellable?
-    /// What measures the sheet's height for a width (see place()), and the heights it has given.
-    private lazy var measurer = NSHostingController(rootView: FavouritesDropdownView(model: model))
+    /// The sheet's heights as measured (see place()), by what was in it and its width.
     private var heights: [String: CGFloat] = [:]
     /// The field it's lined up under, watched for moving (the sidebar shown or hidden) as well as the window resizing.
     private var anchorWatch: NSObjectProtocol?
@@ -50,15 +46,6 @@ final class FavouritesDropdown {
         let host = FirstClickHostingView(rootView: FavouritesDropdownView(model: model))
         host.sizingOptions = []
         panel.contentView = host
-        glow = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-        glow.isOpaque = false
-        glow.backgroundColor = .clear
-        glow.hasShadow = false
-        glow.ignoresMouseEvents = true
-        glow.isReleasedWhenClosed = false
-        let glowHost = NSHostingView(rootView: AuroraGlow(shape: FavouritesDropdownView.shape))
-        glowHost.sizingOptions = []   // the panel's size is the glow's, not the other way round (it could show cut off)
-        glow.contentView = glowHost
         model.onOpen = { [weak self] url, newTab in
             self?.hide()
             open(url, newTab)
@@ -96,13 +83,13 @@ final class FavouritesDropdown {
         // never resizes the panel by itself), and asking it opened the panel 0 points tall: there, but invisible.
         // Measured afresh each time: a kept measurement came out short, and the sheet cut off its top and bottom.
         var view = FavouritesDropdownView(model: model)
-        // One measuring view, kept (a new one was built for every try, up to four each time it came out: the lag
-        // as it appeared), and each answer kept for exactly what was measured: the sites, their names, the width.
+        // Each answer kept for exactly what was measured (the sites, their names, the width): it was measured afresh,
+        // up to four times, every time it came out.
         func measured() -> CGFloat {
             let key = "\(width)|\(view.rows)|\(view.showsFrequent)|" + (model.favourites + model.frequent).map { $0.url.absoluteString + $0.title }.joined(separator: "|")
             if let known = heights[key] { return known }
-            measurer.rootView = view
-            let height = ceil(measurer.sizeThatFits(in: NSSize(width: width, height: screen.height)).height)
+            // A new view each time it's measured: a kept one came out short, and the sheet was cut off top and bottom.
+            let height = ceil(NSHostingController(rootView: view).sizeThatFits(in: NSSize(width: width, height: screen.height)).height)
             if heights.count > 20 { heights.removeAll() }
             heights[key] = height
             return height
@@ -121,12 +108,6 @@ final class FavouritesDropdown {
         x = min(max(x, screen.minX + 16), screen.maxX - 16 - width)
         let frame = NSRect(x: x, y: fieldRect.minY - height - 6, width: width, height: height)
         if panel.frame != frame { panel.setFrame(frame, display: false) }
-        // The glow first, so the sheet is above it.
-        let glowFrame = frame.insetBy(dx: -AuroraGlow.reach, dy: -AuroraGlow.reach)
-        if glow.frame != glowFrame { glow.setFrame(glowFrame, display: false) }
-        if glow.parent == nil { window.addChildWindow(glow, ordered: .above) }
-        glow.orderFront(nil)
-        glow.contentView?.displayIfNeeded()   // drawn now, with the sheet, not a moment after it (or not at all)
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
         watchMoves(of: shape)
         let appearing = !isShown
@@ -134,7 +115,6 @@ final class FavouritesDropdown {
         closing += 1
         panel.orderFront(nil)
         if appearing { Motion.popIn(panel) } else { panel.alphaValue = 1 }
-        glow.alphaValue = 1
     }
 
     /// The window was resized while it's open: it stays under the field, at the field's width.
@@ -165,8 +145,6 @@ final class FavouritesDropdown {
             guard let self, self.closing == this else { return }
             self.panel.parent?.removeChildWindow(self.panel)
             self.panel.orderOut(nil)
-            self.glow.parent?.removeChildWindow(self.glow)
-            self.glow.orderOut(nil)
         }
     }
 }
@@ -227,35 +205,14 @@ private struct DropdownGlass: ViewModifier {
     }
 }
 
-/// The website's download box's edge (ufoliobrowser.com): a fine lit rim in reds, violets and blues on the sheet, and a
-/// soft glow of the same colours round it, reaching less far than the website's and still (Ufolio doesn't animate).
-/// The glow is only outside the sheet, so the glass isn't tinted; it's drawn `reach` beyond the sheet on every side.
-struct AuroraGlow: View {
-    let shape: RoundedRectangle
-    static let reach: CGFloat = 42
+/// The sheet's edge: a fine lit rim in reds, violets and blues, as the website's download box has. (Its glow round
+/// the outside, in a window of its own, went: slow to draw as the sheet came out, and at times not there at all.)
+enum AuroraGlow {
     /// The colours, round a circle (kept in SlideOut, so the slide-out cards' halos glow with the same ones).
     private static var aurora: AngularGradient { SlideOut.aurora }
 
     /// The lit rim, laid on the sheet's own edge.
     static func rim(_ shape: RoundedRectangle) -> some View {
         shape.strokeBorder(aurora, lineWidth: 1).opacity(0.75).allowsHitTesting(false)
-    }
-
-    /// One wide ring of the colours just outside the edge, blurred into a glow and drawn once into a single picture
-    /// (`drawingGroup`). It was 17 rings, each blurred and masked: slow to draw as the sheet came out (a stutter), and
-    /// at times not drawn by the time the sheet showed, so the glow came and went. A blurred ring, unlike a blurred
-    /// sheet, lights the rounded corners as brightly as the straight edges.
-    var body: some View {
-        shape.inset(by: -7).stroke(Self.aurora, lineWidth: 14)
-            .blur(radius: 14)
-            .saturation(1.3)
-            .opacity(0.5)
-            .mask {
-                Rectangle().padding(-Self.reach)
-                    .overlay(shape.blendMode(.destinationOut))
-                    .compositingGroup()
-            }
-            .padding(Self.reach)
-            .drawingGroup()
     }
 }
