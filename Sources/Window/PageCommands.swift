@@ -283,7 +283,9 @@ extension BrowserWindowController {
         add("Close Tab") { [weak self] in self?.closeTabByUser(id) }
         // Only when there's another tab it would close (pinned tabs stay): it was on with only pinned ones, and did nothing.
         add("Close Other Tabs", enabled: shown.contains { $0.id != id && $0.pinnedPage == nil }) { [weak self] in
-            guard let self else { return }
+            // The tab gone while its menu was open (its page closed itself): there's no tab to keep, and every
+            // other tab of the Orbit closed (the window too, with no pinned tabs or other Orbits).
+            guard let self, self.tabs.index(of: id) != nil else { return }
             if self.tabs.selectedID != id { self.select(id) }
             // This Orbit's other tabs; pinned tabs stay.
             self.closeTabs(self.visibleTabs.filter { $0.id != id && $0.pinnedPage == nil }.map(\.id))
