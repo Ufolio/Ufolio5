@@ -659,14 +659,14 @@ final class ContentBlocker: ObservableObject {
         // Others wait their turn (several old lists can be refreshed one after another at launch).
         // The same list already downloading: a second click (or hushlist.online asking again)
         // used to queue a second full download and rebuild of all its rules.
-        if url == downloading { return }
+        if url == downloading { removedWhileDownloading = nil; return }   // removed, then added again: it's wanted after all
         guard !isWorking else {
             if !waiting.contains(where: { $0.url == url }) { waiting.append((url, name)) }
             status = "Waiting for another filter list to finish…"
             statusIsError = false
             return
         }
-        isWorking = true; downloading = url; statusIsError = false; status = "Downloading…"   // straight away, so a second click can't slip in
+        isWorking = true; downloading = url; removedWhileDownloading = nil; statusIsError = false; status = "Downloading…"   // straight away, so a second click can't slip in
         Task {
             do {
                 var request = URLRequest(url: url)
@@ -814,8 +814,11 @@ final class ContentBlocker: ObservableObject {
 
             let finished = list
             let parts = compiledParts
-            // Removed while it was updating: leave it removed (it used to come straight back).
-            let removedMeanwhile = await MainActor.run { existing != nil && !self.lists.contains { $0.id == finished.id } }
+            // Removed while it was updating: leave it removed (it used to come straight back). Removed while it was
+            // still downloading too: no list had its address by then, so it came back as a new one.
+            let removedMeanwhile = await MainActor.run {
+                (existing != nil && !self.lists.contains { $0.id == finished.id }) || (source != nil && self.removedWhileDownloading == source)
+            }
             if removedMeanwhile {
                 let ids = parts.map(\.0)
                 await MainActor.run { for id in ids { self.store.removeContentRuleList(forIdentifier: id) { _ in } } }
@@ -887,6 +890,8 @@ final class ContentBlocker: ObservableObject {
     func cancelWaiting(where unwanted: (URL) -> Bool) { waiting.removeAll { unwanted($0.url) } }
     /// The web list being set up right now, if any.
     private var downloading: URL?
+    /// `downloading`'s list was removed before it finished: it isn't added back.
+    private var removedWhileDownloading: URL?
 
     private func report(_ message: String, error: Bool) async {
         await MainActor.run {
@@ -918,6 +923,7 @@ final class ContentBlocker: ObservableObject {
     func remove(_ list: FilterList) {
         lists.removeAll { $0.id == list.id }
         if let url = list.sourceURL { waiting.removeAll { $0.url == url } }   // nor fetched again from the queue
+        if let url = list.sourceURL, url == downloading { removedWhileDownloading = url }   // nor added back as it arrives
         for id in list.identifiers { compiled[id] = nil }
         saveLists()
         refresh()
