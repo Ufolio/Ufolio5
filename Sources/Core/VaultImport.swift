@@ -81,7 +81,8 @@ enum VaultImport {
         if trimmed.hasPrefix("{") {
             plan = try bitwardenJSON(trimmed)
         } else {
-            plan = try csv(trimmed)
+            // Only line breaks off the end: the last row's password could end with a space.
+            plan = try csv(text.trimmingCharacters(in: .newlines))
         }
         return merge(plan, into: existing)
     }
@@ -90,11 +91,20 @@ enum VaultImport {
     static func merge(_ read: Plan, into existing: Vault.Contents) -> Plan {
         var plan = read
         plan.logins = []
-        var seen = Set<String>()
+        // The same login twice in one file (Chrome exports www and non-www separately): once, with the newer password
+        // where the file has dates (the first was taken, even when it was the old one).
+        var order: [String] = [], newest: [String: Vault.Login] = [:]
         for login in read.logins {
             let key = login.host + "\u{0}" + login.account
-            // The same login twice in one file (Chrome exports www and non-www separately): once.
-            guard seen.insert(key).inserted else { plan.alreadySaved += 1; continue }
+            if let earlier = newest[key] {
+                plan.alreadySaved += 1
+                if login.modified > earlier.modified { newest[key] = login }
+            } else {
+                order.append(key)
+                newest[key] = login
+            }
+        }
+        for login in order.compactMap({ newest[$0] }) {
             if let saved = existing.logins.first(where: { $0.host == login.host && $0.account == login.account }) {
                 // Changed only when the export says its password is newer: Chrome, Safari and 1Password exports carry
                 // no dates, and counting those as "updated" promised changes that were never made.
@@ -110,10 +120,11 @@ enum VaultImport {
         // Notes and details already here (the same export brought in again) aren't added twice.
         let savedItems = (existing.items ?? []).map { Self.sameness($0) }
         plan.items = read.items.filter { !savedItems.contains(Self.sameness($0)) }
-        let savedCards = Set(existing.cards.map(\.digits))
-        plan.cards = read.cards.filter { !savedCards.contains($0.digits) }
-        let savedSecrets = Set((existing.oneTimeCodes ?? []).map(\.secret))
-        plan.codes = read.codes.filter { !savedSecrets.contains($0.secret) }
+        // Nor the same card or code twice in the file itself (a login's two entries each bring its code).
+        var cards = Set(existing.cards.map(\.digits))
+        plan.cards = read.cards.filter { cards.insert($0.digits).inserted }
+        var secrets = Set((existing.oneTimeCodes ?? []).map(\.secret))
+        plan.codes = read.codes.filter { secrets.insert($0.secret).inserted }
         return plan
     }
 
@@ -183,8 +194,9 @@ enum VaultImport {
                 plan.items.append(item)
                 continue
             }
-            let password = cell(pw)
-            guard !password.isEmpty, let host = host(from: cell(url).isEmpty ? cell(title) : cell(url)) else { plan.skipped += 1; continue }
+            // Exactly as exported: a space at either end is part of the password.
+            let password = pw < row.count ? row[pw] : ""
+            guard !cell(pw).isEmpty, let host = host(from: cell(url).isEmpty ? cell(title) : cell(url)) else { plan.skipped += 1; continue }
             let account = cell(user)
             let modified = date(cell(changed)) ?? .distantPast
             plan.logins.append(Vault.Login(host: host, account: account, password: password, modified: modified))
@@ -240,8 +252,6 @@ enum VaultImport {
         }
         guard let entries = object["items"] as? [[String: Any]] else { throw Problem.noPasswords }
         var plan = Plan(source: .bitwardenJSON)
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         for entry in entries {
             let name = entry["name"] as? String ?? ""
             let notes = entry["notes"] as? String ?? ""
@@ -251,7 +261,7 @@ enum VaultImport {
                       let host = ((login["uris"] as? [[String: Any]])?.compactMap { $0["uri"] as? String }.compactMap(host(from:)).first ?? host(from: name))
                 else { plan.skipped += 1; continue }
                 let account = login["username"] as? String ?? ""
-                let modified = (login["passwordRevisionDate"] as? String ?? entry["revisionDate"] as? String).flatMap { iso.date(from: $0) } ?? .distantPast
+                let modified = (login["passwordRevisionDate"] as? String ?? entry["revisionDate"] as? String).flatMap { date($0) } ?? .distantPast
                 plan.logins.append(Vault.Login(host: host, account: account, password: password, modified: modified))
                 if let totp = login["totp"] as? String, !totp.isEmpty, let code = try? OneTimeCodes.parse(totp, host: host, account: account) {
                     plan.codes.append(code)
@@ -263,9 +273,11 @@ enum VaultImport {
             case 3:
                 guard let card = entry["card"] as? [String: Any], let number = (card["number"] as? String)?.filter(\.isNumber),
                       SavedCard.isValidNumber(number) else { plan.skipped += 1; continue }
-                let month = Int(card["expMonth"] as? String ?? "") ?? 1
+                // No expiry in the export: none here (0), rather than one made up, "01/00".
+                var month = Int(card["expMonth"] as? String ?? "") ?? 0
                 var year = Int(card["expYear"] as? String ?? "") ?? 0
-                if year < 100 { year += 2000 }
+                if (1...99).contains(year) { year += 2000 }
+                if !(1...12).contains(month) || year < 2000 { month = 0; year = 0 }
                 plan.cards.append(SavedCard(name: card["cardholderName"] as? String ?? "", number: number, expMonth: month, expYear: year))
             case 4:
                 guard let id = entry["identity"] as? [String: Any] else { continue }

@@ -221,7 +221,7 @@ enum SyncEngine {
         var records = mine.history ?? [:]
         if let cleared = clearedAt, cleared > (mine.historyCleared ?? .distantPast) {
             mine.historyCleared = cleared
-            records = records.filter { $0.value.deleted != nil || $0.value.last > cleared }
+            records = records.filter { $0.value.deleted != nil || $0.value.changed > cleared }
         }
         for (id, entry) in local {
             let last = SyncFile.repaired(entry.lastVisit, now: now)
@@ -319,7 +319,8 @@ enum SyncEngine {
             }
         }
         if let cleared = mine.historyCleared, let records = mine.history {
-            mine.history = records.filter { $0.value.deleted != nil || $0.value.last > cleared }
+            // Put back with Undo since counts as a visit since: by its last visit alone, the next round took it away again.
+            mine.history = records.filter { $0.value.deleted != nil || $0.value.changed > cleared }
         }
     }
 

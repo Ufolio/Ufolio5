@@ -12,7 +12,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
     static let shared = PasskeyCenter()
     private let registered = NSHashTable<WKUserContentController>.weakObjects()
     /// One request at a time per tab: a page asking over and over gets "not allowed", not a pile of boxes.
-    private let busy = NSHashTable<WKWebView>.weakObjects()
+    private let turns = NSMapTable<WKWebView, Turn>.weakToStrongObjects()
+    /// One request, and whether the page has given up on it.
+    private final class Turn { var over = false }
     /// The Save or Sign In box up for each tab, so the page cancelling its request can take it down.
     private let boxes = NSMapTable<WKWebView, UfolioAlert>.weakToStrongObjects()
 
@@ -31,7 +33,13 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
               let body = message.body as? [String: Any], let type = body["type"] as? String else { replyHandler(fallback, nil); return }
         // The page gave up waiting (its AbortController): its box goes, answering Cancel, so the tab can ask again.
         if type == "abort" {
-            boxes.object(forKey: webView)?.cancel()
+            // One still waiting for The Vault to open shows nothing once it has (its box came up for a request long
+            // given up on, and the page's next try was refused meanwhile).
+            turns.object(forKey: webView)?.over = true
+            turns.removeObject(forKey: webView)
+            let box = boxes.object(forKey: webView)
+            boxes.removeObject(forKey: webView)
+            box?.cancel()
             replyHandler(fallback, nil)
             return
         }
@@ -40,18 +48,19 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         guard let originURL = origin.address else { replyHandler(["error": "SecurityError"], nil); return }
         let rpID = (body["rpId"] as? String).flatMap { $0.isEmpty ? nil : $0.lowercased() } ?? origin.host.lowercased()
         guard PasskeyAuthenticator.mayUse(rpID: rpID, origin: originURL) else { replyHandler(["error": "SecurityError"], nil); return }
-        guard !busy.contains(webView) else { replyHandler(["error": "NotAllowedError"], nil); return }
+        guard turns.object(forKey: webView) == nil else { replyHandler(["error": "NotAllowedError"], nil); return }
 
+        let turn = Turn()
         let reply: @MainActor ([String: Any]) -> Void = { [weak self, weak webView] answer in
-            if let webView { self?.busy.remove(webView) }
+            if let self, let webView, self.turns.object(forKey: webView) === turn { self.turns.removeObject(forKey: webView) }
             replyHandler(answer, nil)
         }
-        busy.add(webView)
+        turns.setObject(turn, forKey: webView)
 
         // Passkeys live in The Vault: not set up yet (pages loaded before it was), the page carries on without Ufolio.
         // Nor is one made in a private window, whose passkey would outlive it.
         guard Vault.isSetUp, type != "create" || webView.configuration.websiteDataStore.isPersistent else { reply(fallback); return }
-        let request = Request(body: body, origin: originURL, rpID: rpID)
+        let request = Request(body: body, origin: originURL, rpID: rpID, turn: turn)
         // Unlocking The Vault for this request proves it's you; an open Vault doesn't, so a site that requires it gets
         // Touch ID or your Mac's password first.
         let unlocksNow = TheVault.shared.state != .open
@@ -59,7 +68,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let reason = type == "create" ? "save a passkey for \(rpID)" : "sign in to \(rpID) with your passkey"
         // Cancelled (the prompt, or The Vault's window closed): the page is told, and the tab can ask again.
         TheVault.shared.whenOpenForFill(reason: reason, onCancel: { reply(["error": "NotAllowedError"]) }) { [weak self, weak webView] in
-            guard let self, let webView, self.stillOn(originURL, webView) else { reply(["error": "NotAllowedError"]); return }
+            guard let self, let webView, !turn.over, self.stillOn(originURL, webView) else { reply(["error": "NotAllowedError"]); return }
             let go = { (verified: Bool) in
                 switch type {
                 case "create": self.create(request, verified: verified, in: webView, reply: reply)
@@ -78,6 +87,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let body: [String: Any]
         let origin: URL
         let rpID: String
+        let turn: Turn
         func string(_ key: String) -> String { String((body[key] as? String ?? "").prefix(256)) }
         func data(_ key: String) -> Data? { (body[key] as? String).flatMap(PasskeyAuthenticator.fromBase64url) }
         func ids(_ key: String) -> [Data] { (body[key] as? [String] ?? []).prefix(64).compactMap(PasskeyAuthenticator.fromBase64url) }
@@ -93,7 +103,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let shownUser = PasswordVault.shownName(userName), shownDisplay = PasswordVault.shownName(displayName)
         let algorithms = (request.body["algorithms"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
         AutofillWork.run({ PasskeyAuthenticator.all() }) { [weak webView] saved in
-            guard let webView, let window = webView.window else { reply(["error": "NotAllowedError"]); return }
+            guard let webView, let window = webView.window, !request.turn.over else { reply(["error": "NotAllowedError"]); return }
             let made: (Passkey, PasskeyAuthenticator.Registration)
             do {
                 made = try PasskeyAuthenticator.register(origin: request.origin, rpID: request.rpID, rpName: request.string("rpName"),
@@ -121,12 +131,14 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             self.boxes.setObject(alert, forKey: webView)
             alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                 MainActor.assumeIsolated {
-                    if let webView { self?.boxes.removeObject(forKey: webView) }
+                    if let webView { self?.answered(alert, in: webView) }
                     guard response == .alertFirstButtonReturn else { reply(["error": "NotAllowedError"]); return }
                     let (passkey, registration) = made
                     AutofillWork.run({ () -> Bool in
+                        // The old one goes only once the new one is safely kept: gone first, a save that failed left neither.
+                        guard PasskeyAuthenticator.save(passkey) else { return false }
                         if let replacing { PasskeyAuthenticator.delete(replacing.id) }
-                        return PasskeyAuthenticator.save(passkey)
+                        return true
                     }) { savedOK in
                         guard savedOK else { reply(["error": "NotAllowedError"]); return }
                         TheVault.shared.changed()
@@ -147,7 +159,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let allowed = request.ids("allow")
         AutofillWork.run({ PasskeyAuthenticator.candidates(rpID: request.rpID, origin: request.origin, allowed: allowed, in: PasskeyAuthenticator.all()) }) {
             [weak webView] found in
-            guard let webView, let window = webView.window else { reply(["error": "NotAllowedError"]); return }
+            guard let webView, let window = webView.window, !request.turn.over else { reply(["error": "NotAllowedError"]); return }
             // None for this site: the page carries on as if Ufolio weren't there (a security key, say).
             guard !found.isEmpty else { reply(["fallback": true]); return }
             let alert = UfolioAlert()
@@ -177,7 +189,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             self.boxes.setObject(alert, forKey: webView)
             alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                 MainActor.assumeIsolated {
-                    if let webView { self?.boxes.removeObject(forKey: webView) }
+                    if let webView { self?.answered(alert, in: webView) }
                     guard response == .alertFirstButtonReturn else { reply(["error": "NotAllowedError"]); return }
                     var passkey = found[max(0, min(picker?.selectedTag() ?? 0, found.count - 1))]
                     guard let assertion = try? PasskeyAuthenticator.assert(with: passkey, origin: request.origin, rpID: request.rpID,
@@ -196,6 +208,11 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     // MARK: Helpers
+
+    /// A box was answered: it's no longer the tab's (unless a newer one has taken its place).
+    private func answered(_ box: UfolioAlert, in webView: WKWebView) {
+        if boxes.object(forKey: webView) === box { boxes.removeObject(forKey: webView) }
+    }
 
     /// Still the same site in the tab (it may have moved on while The Vault was being unlocked).
     private func stillOn(_ origin: URL, _ webView: WKWebView) -> Bool {

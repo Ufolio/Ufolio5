@@ -76,6 +76,14 @@ func registerPasswordTests() {
             expect(Vault.read().logins.map(\.account) == ["you@example.com"], "the old one is gone")
             expect(Vault.read().hiddenKeychain == ["example.com\u{0}me@example.com"], "an older keychain copy under the old name stays hidden")
 
+            // Only its username corrected: the password is as old as it was (Password Health goes by that).
+            let aged = Date(timeIntervalSinceNow: -500 * 86_400)
+            Vault.update { $0.logins[0].modified = aged }
+            expect(PasswordVault.replace(SavedLogin(host: "example.com", account: "you@example.com"), host: "example.com", account: "us@example.com", password: "newer"), "renamed")
+            expect(abs(Vault.read().logins[0].modified.timeIntervalSince(aged)) < 1, "still its old date")
+            expect(PasswordVault.replace(SavedLogin(host: "example.com", account: "us@example.com"), host: "example.com", account: "you@example.com", password: "newest"), "changed")
+            expect(Vault.read().logins[0].modified > Date(timeIntervalSinceNow: -60), "a new password is new")
+
             expect(PasswordVault.delete(SavedLogin(host: "example.com", account: "you@example.com")), "deleted")
             expect(CardVault.delete(card.id), "card deleted")
             Vault.useFolder(folder)

@@ -68,10 +68,10 @@ final class UfolioAlert: NSObject {
 
     // MARK: Showing it
 
-    /// Whether a box is up over `window` (or waiting its turn there).
     /// Taken down as if its way out were pressed (the last button): for a box whose question no longer stands.
     func cancel() { finish(Self.response(max(0, buttons.count - 1))) }
 
+    /// Whether a box is up over `window` (or waiting its turn there).
     static func isShowing(over window: NSWindow) -> Bool {
         showing.contains { $0.parent === window } || waiting.contains { $0.parent === window }
     }
@@ -175,11 +175,14 @@ final class UfolioAlert: NSObject {
         dim?.removeFromSuperview()
         Self.showing.removeAll { $0 === self }
         // The next box waiting for this window, if any; otherwise the window has the keyboard again (unless it
-        // closed under the box: brought back, it was a dead window).
-        if let parent, parent.isVisible, let next = Self.waiting.firstIndex(where: { $0.parent === parent }) {
-            Self.waiting.remove(at: next).present(over: parent)
-        } else if let parent, parent.isVisible {
-            parent.makeKeyAndOrderFront(nil)
+        // closed under the box: brought back, it was a dead window). Not while another box is up over it: one
+        // withdrawn while waiting its turn put the next on top of that one, or took the keyboard from it.
+        if let parent, parent.isVisible, !Self.showing.contains(where: { $0.parent === parent }) {
+            if let next = Self.waiting.firstIndex(where: { $0.parent === parent }) {
+                Self.waiting.remove(at: next).present(over: parent)
+            } else {
+                parent.makeKeyAndOrderFront(nil)
+            }
         }
         let answer = answer
         self.answer = nil

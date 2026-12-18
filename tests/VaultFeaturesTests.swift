@@ -271,6 +271,24 @@ func registerVaultFeaturesTests() {
         expect((try? VaultImport.plan(data: Data("a,b\n1,2".utf8), existing: Vault.Contents())) == nil, "no password column")
     }
 
+    test("Import: passwords kept exactly, the newer of two kept, and no made-up dates") {
+        let csv = "name,url,username,password\nA,https://a.com/,me, ends with a space \n"
+        expect(try VaultImport.plan(data: Data(csv.utf8), existing: Vault.Contents()).logins.first?.password == " ends with a space ", "spaces are part of a password")
+        let json = """
+        {"encrypted":false,"items":[
+          {"type":1,"name":"Old","login":{"username":"me","password":"old-one-123","passwordRevisionDate":"2021-03-03T12:34:56Z","totp":"JBSWY3DPEHPK3PXP","uris":[{"uri":"https://www.site.com/"}]}},
+          {"type":1,"name":"New","login":{"username":"me","password":"new-one-456","passwordRevisionDate":"2024-03-03T12:34:56.789Z","totp":"JBSWY3DPEHPK3PXP","uris":[{"uri":"https://site.com/"}]}},
+          {"type":3,"name":"Card","card":{"cardholderName":"D H","number":"4111111111111111"}},
+          {"type":3,"name":"Card again","card":{"cardholderName":"D H","number":"4111 1111 1111 1111"}}
+        ]}
+        """
+        let plan = try VaultImport.plan(data: Data(json.utf8), existing: Vault.Contents())
+        expect(plan.logins.map(\.password) == ["new-one-456"], "the newer password, not the first one")
+        expect((plan.logins.first?.modified ?? .distantPast) > Date(timeIntervalSince1970: 1_700_000_000), "with its date")
+        expect(plan.codes.count == 1 && plan.cards.count == 1, "the same code and card once: \(plan.summary)")
+        expect(plan.cards.first?.expMonth == 0 && plan.cards.first?.expYear == 0, "no expiry in the file, none made up")
+    }
+
     test("Import: hosts from whatever the export wrote") {
         expect(VaultImport.host(from: "example.com") == "example.com", "bare host")
         expect(VaultImport.host(from: "HTTPS://www.Example.com/a?b") == "example.com", "full address, as AutoFill keeps it")
@@ -336,6 +354,34 @@ func registerVaultFeaturesTests() {
             _ = try VaultDocuments.add(secret, name: "b", type: "public.data")
             Vault.eraseEverything()
             expect(!fm.fileExists(atPath: folder.appendingPathComponent("TheVault.documents").path), "Erase Everything takes them too")
+        }
+    }
+
+    test("Documents: tidying up never touches them when The Vault's list can't be read") {
+        try withVault { folder in
+            let doc = try VaultDocuments.add(Data("PASSPORT".utf8), name: "passport.pdf", type: "com.adobe.pdf")
+            let documents = folder.appendingPathComponent("TheVault.documents"), file = documents.appendingPathComponent(doc.id.uuidString)
+            let stray = documents.appendingPathComponent(UUID().uuidString)
+            try Data("left by a crash".utf8).write(to: stray)
+            let old = Date(timeIntervalSinceNow: -7200)
+            for url in [file, stray] { try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path) }
+
+            Vault.lockNow()
+            Vault.tidyDocuments()
+            expect(fm.fileExists(atPath: file.path) && fm.fileExists(atPath: stray.path), "nothing goes while it's locked")
+
+            // Open, with its file gone for a moment (a disk that's slow to wake): the list read is empty, not the truth.
+            expect(Vault.unlock(pin: pin, password: password), "unlock")
+            let sealed = folder.appendingPathComponent("TheVault.sealed"), aside = folder.appendingPathComponent("aside")
+            expect(fm.fileExists(atPath: sealed.path), "the sealed file is where this test thinks")
+            try fm.moveItem(at: sealed, to: aside)
+            Vault.tidyDocuments()
+            expect(fm.fileExists(atPath: file.path), "kept while the list can't be read")
+            try fm.moveItem(at: aside, to: sealed)
+
+            Vault.tidyDocuments()
+            expect(fm.fileExists(atPath: file.path) && !fm.fileExists(atPath: stray.path), "only the stray one goes")
+            expect(VaultDocuments.contents(of: doc) == Data("PASSPORT".utf8), "and the document still opens")
         }
     }
 

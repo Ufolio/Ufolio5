@@ -192,7 +192,8 @@ private struct UnlockPanel: View {
     var body: some View {
         Group {
             if recovering {
-                RecoverPanel(back: { withAnimation(nil) { recovering = false } })
+                // "That recovery key isn't right" goes with it (it stayed up beside the code and password).
+                RecoverPanel(back: { vault.problem = nil; withAnimation(nil) { recovering = false } })
                     .transition(.opacity)
             } else {
                 VaultPanel {

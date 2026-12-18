@@ -88,13 +88,22 @@ final class FavouritesDropdown {
         let screen = window.screen?.visibleFrame ?? window.frame
         let width = min(screen.width - 32, max(fieldRect.width + 40,
                                                FavouritesDropdownView.width(for: max(model.favourites.count, model.frequent.count))))
-        host.rootView = FavouritesDropdownView(model: model)
         // Measured at its width: the panel's own view has no size of its own to give (sizingOptions are off, so it
         // never resizes the panel by itself), and asking it opened the panel 0 points tall: there, but invisible.
         // Measured afresh each time: a kept measurement came out short, and the sheet cut off its top and bottom.
-        let fits = NSHostingController(rootView: FavouritesDropdownView(model: model))
-            .sizeThatFits(in: NSSize(width: width, height: screen.height))
-        let height = min(screen.height * 0.7, ceil(fits.height))
+        var view = FavouritesDropdownView(model: model)
+        func measured() -> CGFloat {
+            ceil(NSHostingController(rootView: view).sizeThatFits(in: NSSize(width: width, height: screen.height)).height)
+        }
+        var fits = measured()
+        // Too tall for a small screen, or for a window low on it: fewer rows of Favourites, then Favourites alone. It
+        // was cut off at its top and bottom, or ran off the screen.
+        let room = min(screen.height * 0.7, fieldRect.minY - 6 - screen.minY - 8)
+        view.rows = min(view.rows, (model.favourites.count + FavouritesDropdownView.across - 1) / FavouritesDropdownView.across)
+        while fits > room, view.rows > 1 { view.rows -= 1; fits = measured() }
+        if fits > room, !model.favourites.isEmpty, !model.frequent.isEmpty { view.showsFrequent = false; fits = measured() }
+        host.rootView = view
+        let height = min(screen.height * 0.7, fits)
         guard height > 1 else { fadeAway(); return }
         var x = fieldRect.midX - width / 2
         x = min(max(x, screen.minX + 16), screen.maxX - 16 - width)
@@ -157,7 +166,10 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 struct FavouritesDropdownView: View {
     @ObservedObject var model: StartPageModel
     static let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-    static let tile: CGFloat = 92, gap: CGFloat = 14, padding: CGFloat = 34, across = 8, rows = 3
+    static let tile: CGFloat = 92, gap: CGFloat = 14, padding: CGFloat = 34, across = 8
+    /// Rows of Favourites, and whether Frequently Visited comes under them: less where there isn't the height.
+    var rows = 3
+    var showsFrequent = true
 
     static func width(for count: Int) -> CGFloat {
         let n = CGFloat(min(across, max(1, count)))
@@ -167,8 +179,8 @@ struct FavouritesDropdownView: View {
     var body: some View {
         let shape = Self.shape
         VStack(alignment: .leading, spacing: 26) {
-            if !model.favourites.isEmpty { section("Favourites", Array(model.favourites.prefix(Self.across * Self.rows))) }
-            if !model.frequent.isEmpty { section("Frequently Visited", Array(model.frequent.prefix(Self.across))) }
+            if !model.favourites.isEmpty { section("Favourites", Array(model.favourites.prefix(Self.across * rows))) }
+            if showsFrequent, !model.frequent.isEmpty { section("Frequently Visited", Array(model.frequent.prefix(Self.across))) }
         }
         .padding(Self.padding)
         .frame(maxWidth: .infinity, alignment: .leading)

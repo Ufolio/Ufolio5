@@ -249,7 +249,7 @@ private struct VaultHealthView: View {
 
     private func detail(_ r: PasswordHealth.Report) -> String {
         var parts: [String] = [r.account.isEmpty ? "(no username)" : r.account]
-        if r.timesBreached > 0 { parts.append("seen \(r.timesBreached.formatted()) times in breaches") }
+        if r.timesBreached > 0 { parts.append(r.timesBreached == 1 ? "seen once in breaches" : "seen \(r.timesBreached.formatted()) times in breaches") }
         if !r.sharedWith.isEmpty { parts.append("also used on " + r.sharedWith.prefix(3).joined(separator: ", ") + (r.sharedWith.count > 3 ? "…" : "")) }
         if r.issues.contains(.weak) { parts.append("weak") }
         return parts.joined(separator: " · ")
@@ -394,6 +394,8 @@ private struct AddCodeSheet: View {
     @State private var site = ""
     @State private var account = ""
     @State private var problem: String?
+    /// Being saved: Return pressed twice added the code twice.
+    @State private var saving = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -411,7 +413,7 @@ private struct AddCodeSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { done(false) }.keyboardShortcut(.cancelAction)
-                Button("Add") { add() }.keyboardShortcut(.defaultAction).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Add") { add() }.keyboardShortcut(.defaultAction).disabled(saving || text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(20)
@@ -419,7 +421,13 @@ private struct AddCodeSheet: View {
     }
 
     private func add() {
-        let host = VaultImport.host(from: site) ?? site.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !saving else { return }
+        let typed = site.trimmingCharacters(in: .whitespaces)
+        // A name, not an address ("GitHub"): kept as typed, it matched no site, and the code was never offered.
+        guard let host = typed.isEmpty ? "" : VaultImport.host(from: typed) else {
+            problem = "Type the website’s address, like github.com."
+            return
+        }
         do {
             var code = try OneTimeCodes.parse(text, host: host, account: account.trimmingCharacters(in: .whitespaces))
             // A setup link names the site only as its issuer: kept, and the website matched from it if none was typed.
@@ -430,7 +438,9 @@ private struct AddCodeSheet: View {
                 problem = "Type the website these codes are for, so AutoFill knows where to offer them."
                 return
             }
+            saving = true
             AutofillWork.run({ OneTimeCodes.save(code) }) { ok in
+                saving = false
                 if ok { done(true) } else { problem = "The Vault couldn’t save it. Is it still unlocked?" }
             }
         } catch OneTimeCodes.Problem.unsupported {
@@ -537,6 +547,9 @@ private struct VaultDocumentsView: View {
     @State private var selected: VaultDocument.ID?
     @State private var preview: NSImage?
     @State private var pdf: PDFDocument?
+    /// The picked one being unsealed, or couldn't be (both said "No preview for this kind of file").
+    @State private var opening = false
+    @State private var unopened = false
     @State private var problem: String?
     @State private var dropping = false
 
@@ -615,7 +628,7 @@ private struct VaultDocumentsView: View {
             VStack(spacing: 12) {
                 Image(nsImage: NSWorkspace.shared.icon(for: doc.utType ?? .data)).resizable().frame(width: 64, height: 64)
                 Text(doc.name).font(.system(size: 14, weight: .semibold))
-                Text("No preview for this kind of file.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                Text(opening ? "Opening…" : unopened ? "It couldn’t be opened just now." : "No preview for this kind of file.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
                 ToolButton(title: "Save a Copy…", symbol: "square.and.arrow.down") { saveCopy(doc) }
             }
         } else {
@@ -634,8 +647,12 @@ private struct VaultDocumentsView: View {
         selected = doc.id
         preview = nil
         pdf = nil
+        opening = true
+        unopened = false
         AutofillWork.run({ VaultDocuments.contents(of: doc) }) { data in
-            guard selected == doc.id, let data else { return }
+            guard selected == doc.id else { return }
+            opening = false
+            guard let data else { unopened = true; return }
             if doc.isPDF { pdf = PDFDocument(data: data) } else if doc.isImage { preview = NSImage(data: data) }
         }
     }
@@ -707,6 +724,8 @@ private struct VaultEmailView: View {
     @State private var messages: [AliasMessage] = []
     @State private var opened: AliasMessage?
     @State private var body_: String = ""
+    /// The open email is on its way: one with no words in it said "Opening…" for good.
+    @State private var opening = false
     /// The code and confirmation link found in the open email: looked for once when it arrives, not on every redraw.
     @State private var found: (code: String?, link: URL?) = (nil, nil)
     @State private var loadingInbox = false
@@ -817,7 +836,7 @@ private struct VaultEmailView: View {
                     }
                 }
             }
-            ScrollView { Text(body_.isEmpty ? "Opening…" : body_).font(.system(size: 12.5)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+            ScrollView { Text(opening ? "Opening…" : body_.isEmpty ? "This email has no text." : body_).font(.system(size: 12.5)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
         }
         .padding(18)
     }
@@ -839,7 +858,8 @@ private struct VaultEmailView: View {
     private func refresh(_ alias: EmailAlias) {
         loadingInbox = true
         Task { @MainActor in
-            defer { loadingInbox = false }
+            // Only its own: another address picked meanwhile is still being checked.
+            defer { if selected == alias.id || selected == nil { loadingInbox = false } }
             do {
                 let found = try await Task.detached { try await EmailAliases.messages(for: alias) }.value
                 if selected == alias.id { messages = found }
@@ -851,13 +871,15 @@ private struct VaultEmailView: View {
 
     private func open(_ m: AliasMessage, in alias: EmailAlias) {
         opened = m
+        opening = true
         body_ = ""
         found = (nil, nil)
         Task { @MainActor in
             do {
                 let text = try await Task.detached { try await EmailAliases.body(of: m, in: alias) }.value
-                if opened?.id == m.id { body_ = text; found = (EmailAliases.confirmationCode(in: text), EmailAliases.confirmLink(in: text)) }
+                if opened?.id == m.id { opening = false; body_ = text; found = (EmailAliases.confirmationCode(in: text), EmailAliases.confirmLink(in: text)) }
             } catch {
+                if opened?.id == m.id { opened = nil }   // back to the inbox, to try again
                 problem = AutofillCenter.aliasProblem(error)
             }
         }
@@ -871,6 +893,10 @@ private struct VaultEmailView: View {
                 let alias = try await Task.detached { try await EmailAliases.makeAlias(for: "") }.value
                 VaultClipboard.copy(alias.address)
                 TheVault.shared.changed()
+                // Its own, empty inbox: the last address's emails stayed under the new one's name.
+                opened = nil
+                messages = []
+                loadingInbox = false
                 selected = alias.id
             } catch {
                 problem = AutofillCenter.aliasProblem(error)
@@ -906,6 +932,8 @@ struct VaultImportSheet: View {
     @State private var plan: VaultImport.Plan?
     @State private var problem: String?
     @State private var imported = false
+    /// Being saved: Return pressed twice brought everything in twice.
+    @State private var saving = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -941,7 +969,7 @@ struct VaultImportSheet: View {
                     Button("Choose Another…") { choose() }
                     Spacer()
                     Button("Cancel") { done() }.keyboardShortcut(.cancelAction)
-                    Button("Import") { apply(plan) }.keyboardShortcut(.defaultAction).disabled(plan.isEmpty)
+                    Button("Import") { apply(plan) }.keyboardShortcut(.defaultAction).disabled(plan.isEmpty || saving)
                 }
             } else {
                 Text("Export your passwords from the other app, then choose the file here.")
@@ -991,7 +1019,10 @@ struct VaultImportSheet: View {
     }
 
     private func apply(_ plan: VaultImport.Plan) {
+        guard !saving else { return }
+        saving = true
         AutofillWork.run({ VaultImport.apply(plan) }) { ok in
+            saving = false
             if ok { imported = true; TheVault.shared.changed() } else { problem = "The Vault couldn’t save the import. Is it still unlocked?" }
         }
     }

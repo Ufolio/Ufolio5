@@ -46,6 +46,16 @@ enum AutofillScript {
                      'street-address':1,'address-line1':1,'address-line2':1,'address-level1':1,'address-level2':1,'postal-code':1,'country':1,'country-name':1};
       function isTextInput(el) { return el instanceof HTMLInputElement && /^(text|email|tel|search|url)?$/.test((el.getAttribute('type') || '').toLowerCase()); }
       function scopeOf(el) { return el.form || document; }
+      // Which part of a card's expiry a box takes. A box for one part is often named after the date too
+      // ("expiration_date_month"): taken for the whole date, it was given "12/27".
+      function expiryPart(a, w) {
+        if (a === 'cc-exp') return 'exp';
+        if (a === 'cc-exp-month') return 'month';
+        if (a === 'cc-exp-year') return 'year';
+        var month = /exp.*month|cc.?month/.test(w), year = /exp.*year|cc.?year/.test(w);
+        if (month !== year) return month ? 'month' : 'year';
+        return month || /exp(iry|iration)?.?date|mm.?\/?.?yy/.test(w) ? 'exp' : null;
+      }
       // A form for making an account: two password boxes (one to confirm), one marked new-password,
       // or a password box with sign-up words about it.
       function isSignUp(scope) {
@@ -197,12 +207,10 @@ enum AutofillScript {
         }).slice(0, 60).filter(function (el) { return el instanceof HTMLSelectElement ? visible(el) : onScreen(el); });
         var card = {}, details = {}, count = 0;
         list.forEach(function (el) {
-          var a = ac(el), w = words(el), v = String(el.value).slice(0, 200);
+          var a = ac(el), w = words(el), v = String(el.value).slice(0, 200), part = expiryPart(a, w);
           if (a === 'cc-number' || /card.?num|cc.?num|cardnumber|ccnumber/.test(w)) card.number = v.replace(/[^0-9]/g, '');
           else if (a === 'cc-name' || /name.?on.?card|card.?holder|cc.?name/.test(w)) card.name = v;
-          else if (a === 'cc-exp' || /exp(iry|iration)?.?date|mm.?\/?.?yy/.test(w)) card.exp = v;
-          else if (a === 'cc-exp-month' || /exp.*month|cc.?month/.test(w)) card.month = v;
-          else if (a === 'cc-exp-year' || /exp.*year|cc.?year/.test(w)) card.year = v;
+          else if (part) card[part] = v;
           else if (el.type !== 'password' && a.indexOf('cc-') !== 0) {
             var key = contactKey(el);
             if (key && !details[key]) { details[key] = el instanceof HTMLSelectElement ? (el.options[el.selectedIndex] || {}).text || v : v; count++; }
@@ -436,12 +444,13 @@ enum AutofillScript {
         list.forEach(function (el) {
           var values = null;
           if (kind === 'card') {
-            var a = ac(el), w = words(el);
+            var a = ac(el), w = words(el), part = expiryPart(a, w);
             if (a === 'cc-number' || /card.?num|cc.?num|cardnumber|ccnumber/.test(w)) values = data.number;
             else if (a === 'cc-name' || /name.?on.?card|card.?holder|cc.?name/.test(w)) values = data.name;
-            else if (a === 'cc-exp' || /exp(iry|iration)?.?date|mm.?\/?.?yy/.test(w)) values = data.exp;
-            else if (a === 'cc-exp-month' || /exp.*month|cc.?month/.test(w)) values = [data.month2, data.month, data.monthName];
-            else if (a === 'cc-exp-year' || /exp.*year|cc.?year/.test(w)) values = el.maxLength === 2 ? [data.year2] : [data.year, data.year2];
+            // A browser's own month box takes only "2027-12" (anything else leaves it empty).
+            else if (part === 'exp') values = el.type === 'month' ? (data.year && data.year + '-' + data.month2) : data.exp;
+            else if (part === 'month') values = [data.month2, data.month, data.monthName];
+            else if (part === 'year') values = el.maxLength === 2 ? [data.year2] : [data.year, data.year2];
           } else {
             var key = contactKey(el);
             if (key) values = key === 'country-name' ? [data['country-name'], data['country']] : data[key];

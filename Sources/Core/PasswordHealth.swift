@@ -118,7 +118,7 @@ enum PasswordHealth {
         var stripped = lower
         for part in [name, user] where part.count >= 3 { stripped = stripped.replacingOccurrences(of: part, with: "") }
         // Common words with numbers or symbols round them ("Password123!", "qwerty2024").
-        for word in common where word.count >= 5 { stripped = stripped.replacingOccurrences(of: word, with: "") }
+        for word in commonBases { stripped = stripped.replacingOccurrences(of: word, with: "") }
         stripped = collapseRuns(stripped)
         let bits = entropy(of: stripped, mixFrom: password)
         if bits < 36 { return .weak }
@@ -163,6 +163,10 @@ enum PasswordHealth {
         }
         return String(out)
     }
+
+    /// The common ones worth taking out of a longer password, longest first: in the set's own order, which changes each
+    /// time Ufolio opens, "password123" could go whole one day and leave "123" the next, and the rating changed with it.
+    private static let commonBases = common.filter { $0.count >= 5 }.sorted { ($0.count, $0) > ($1.count, $1) }
 
     /// The most common passwords and their bases, from the published breach top lists.
     static let common: Set<String> = [

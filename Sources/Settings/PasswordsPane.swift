@@ -160,7 +160,11 @@ struct PasswordsPane: View {
         .onAppear { vaultSetUp = Vault.isSetUp; load() }
         .onChange(of: TheVault.shared.revision) { _, _ in
             let now = Vault.isSetUp
-            if now != vaultSetUp { withAnimation(Motion.smooth) { vaultSetUp = now }; lock() }
+            guard now != vaultSetUp else { return }
+            withAnimation(Motion.smooth) { vaultSetUp = now }
+            lock()
+            // The Vault erased: the cards listed before it was set up came back, though they'd gone.
+            if now { cardList = [] } else { reloadCards() }
         }
         .onDisappear(perform: lock)
         // The pane outlives its closed window, so closing Settings locks too.

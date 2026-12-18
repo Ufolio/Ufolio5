@@ -128,12 +128,15 @@ enum PasswordVault {
     static func replace(_ old: SavedLogin, host: String, account: String, password: String) -> Bool {
         let moved = old.host != host || old.account != account
         let saved = Vault.update { contents in
+            // The date is the password's own: only the site or username edited, an old password no longer counted as old.
+            let before = contents.logins.first { $0.host == old.host && $0.account == old.account }
+            let changed = before?.password == password ? before?.modified ?? Date() : Date()
             if moved { contents.logins.removeAll { $0.host == old.host && $0.account == old.account } }
             if let i = contents.logins.firstIndex(where: { $0.host == host && $0.account == account }) {
                 contents.logins[i].password = password
-                contents.logins[i].modified = Date()
+                contents.logins[i].modified = changed
             } else {
-                contents.logins.append(Vault.Login(host: host, account: account, password: password, modified: Date()))
+                contents.logins.append(Vault.Login(host: host, account: account, password: password, modified: changed))
             }
         }
         // An older copy in the keychain under the old name stays there, but isn't shown again.
@@ -260,7 +263,8 @@ enum CardVault {
 
     /// The vault's cards, plus older ones still in the keychain (moved in when first used).
     static func list() -> [Summary] {
-        let own = Vault.read().cards.map { Summary(id: $0.id, label: "\($0.label) · \($0.expiry)") }
+        // A card kept without an expiry is listed without one (it said "00/00").
+        let own = Vault.read().cards.map { Summary(id: $0.id, label: $0.expMonth == 0 ? $0.label : "\($0.label) · \($0.expiry)") }
         let ownIDs = Set(own.map(\.id))
         return (own + Vault.keychainCards().filter { !ownIDs.contains($0.id) }).sorted { $0.label < $1.label }
     }

@@ -188,7 +188,13 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     private var generatedPasswords: [String] = []
     private var quietUntil = Date.distantPast
     /// The box you were in when you chose to unlock The Vault, to offer its suggestions once it's open.
-    private var pendingOffer: (kind: String, rect: [Double], host: String, webView: WKWebView?)?
+    private var pendingOffer: PendingOffer?
+    /// The tab's web view held weakly: held strongly, a tab closed without unlocking The Vault stayed in memory, page
+    /// and all.
+    private struct PendingOffer {
+        let kind: String, rect: [Double], host: String
+        weak var webView: WKWebView?
+    }
 
     /// At launch: the Contacts permission is worked out in the background (it takes macOS a
     /// moment), the vault is read ahead of the first sign-in form, and look-alike warnings learn
@@ -358,7 +364,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             let wanted = ((kind == "login" || kind == "onetimecode") && Prefs.bool(Prefs.autofillPasswords)) || (kind == "card" && Prefs.bool(Prefs.autofillCards))
                 || (kind == "contact" && Prefs.bool(Prefs.autofillContact))
             guard wanted else { return }
-            pendingOffer = (kind, rect, host, webView)
+            pendingOffer = PendingOffer(kind: kind, rect: rect, host: host, webView: webView)
             // Like Safari: your logins listed straight away when The Vault only locked itself for
             // being left alone (site and username, never a password); picking one asks the Mac.
             if kind == "login" {
@@ -672,9 +678,17 @@ extension AutofillCenter {
         var month = Int((raw["month"] as? String ?? "").filter(\.isNumber)) ?? 0
         var year = Int((raw["year"] as? String ?? "").filter(\.isNumber)) ?? 0
         if let exp = raw["exp"] as? String {
-            let parts = exp.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
-            if parts.count >= 2 { month = parts[0]; year = parts[1] }
-            else if let only = parts.first, String(only).count == 4 { month = only / 100; year = only % 100 }
+            let parts = exp.split(whereSeparator: { !($0.isASCII && $0.isNumber) }).map(String.init)
+            if parts.count >= 2 {
+                // "12/27", or "2027-12" from a browser's own month box.
+                let yearFirst = parts[0].count == 4
+                month = Int(parts[yearFirst ? 1 : 0]) ?? 0
+                year = Int(parts[yearFirst ? 0 : 1]) ?? 0
+            } else if let only = parts.first, only.count == 4 || only.count == 6 {
+                // "0327" or "032027", read as text: as a number, January to September lost their leading zero.
+                month = Int(only.prefix(2)) ?? 0
+                year = Int(only.dropFirst(2)) ?? 0
+            }
         }
         if year > 0, year < 100 { year += 2000 }
         guard (1...12).contains(month), (2000...2100).contains(year) else { return nil }

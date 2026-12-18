@@ -367,7 +367,7 @@ final class UfolioSync: ObservableObject {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 let lock = SyncLock.state(in: folder)
                 switch lock {
-                case .ready(let key): return (lock, [], Self.readOthers(in: folder, except: me, known: known, key: key))
+                case .ready(let key): return (lock, [], try Self.readOthers(in: folder, except: me, known: known, key: key))
                 case .needsCode: return (lock, SyncLock.macs(in: folder, except: me), nil)
                 case .waiting: return (lock, [], nil)
                 }
@@ -479,11 +479,13 @@ final class UfolioSync: ObservableObject {
         }
     }
 
-    /// The other Macs' files (only those changed since last read), away from the main thread.
-    nonisolated private static func readOthers(in folder: URL, except me: String, known: [String: Date], key: SymmetricKey)
+    /// The other Macs' files (only those changed since last read), away from the main thread. Throws if the folder can't
+    /// be listed: taken for "no other Macs", they all dropped off the list, and a Mac just paired sent them its
+    /// starter bookmarks.
+    nonisolated private static func readOthers(in folder: URL, except me: String, known: [String: Date], key: SymmetricKey) throws
         -> (changed: [String: (date: Date, file: SyncFile)], present: Set<String>, failed: [String: Date]) {
         let manager = FileManager.default
-        guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return ([:], [], [:]) }
+        let names = try manager.contentsOfDirectory(atPath: folder.path)
         var changed: [String: (date: Date, file: SyncFile)] = [:]
         var present: Set<String> = []
         var failed: [String: Date] = [:]

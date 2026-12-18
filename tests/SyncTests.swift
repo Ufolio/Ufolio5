@@ -68,6 +68,18 @@ func registerSyncTests() {
         SyncEngine.merge([a], into: &b, kinds: [.history])
         expect(SyncEngine.history(from: b, now: Date())[id] != nil, "back on B")
     }
+    test("a page put back with Undo after another Mac cleared its history stays; one put back before goes") {
+        let now = Date(), url = URL(string: "https://example.com/")!, id = url.absoluteString
+        let page = HistoryEntry(url: url, title: "T", visits: 1, lastVisit: now.addingTimeInterval(-3600))
+        var cleared = SyncFile()
+        SyncEngine.collectHistory([:], removals: [:], clearedAt: now.addingTimeInterval(-600), into: &cleared, now: now)
+        for (undone, stays) in [(now.addingTimeInterval(-60), true), (now.addingTimeInterval(-1200), false)] {
+            var mine = SyncFile()
+            SyncEngine.collectHistory([id: page], removals: [:], restorations: [id: undone], clearedAt: nil, into: &mine, now: now)
+            SyncEngine.merge([cleared], into: &mine, kinds: [.history], now: now)
+            expect((SyncEngine.history(from: mine, now: now)[id] != nil) == stays, "undone \(undone)")
+        }
+    }
     test("a setting you chose beats one never touched on a new Mac") {
         let one = UserDefaults(suiteName: "ufolio.test.sync1")!, two = UserDefaults(suiteName: "ufolio.test.sync2")!
         one.set("duckduckgo", forKey: Prefs.searchEngine); two.set("google", forKey: Prefs.searchEngine)

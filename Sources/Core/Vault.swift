@@ -86,7 +86,7 @@ enum Vault {
         guard VaultCrypto.isValidPIN(pin), VaultCrypto.passwordNeeds(password).isEmpty else { throw SetUpProblem.weakCodes }
         // What's saved so far, read the old way. A vault that's there but can't be read just now is
         // never left behind: setting up waits until it can be.
-        let existing = read()
+        _ = read()
         lock.lock()
         let readable = cache != nil || !FileManager.default.fileExists(atPath: dataFile.path)
         lock.unlock()
@@ -98,6 +98,9 @@ enum Vault {
 
         lock.lock(); defer { lock.unlock() }
         guard !isSetUp else { throw SetUpProblem.alreadySetUp }
+        // Taken again now: a password saved in the second or two the lock took to make would have gone with the old file.
+        let existing = loadLocked()
+        guard cache != nil || !FileManager.default.fileExists(atPath: dataFile.path) else { throw SetUpProblem.unreadable }
         let sealed: Data, lockData: Data
         do {
             sealed = try VaultCrypto.seal(try JSONEncoder().encode(existing), with: key)
@@ -769,10 +772,12 @@ enum Vault {
     /// Sealed files no document in The Vault lists (left by a crash mid-delete) are removed. Only ones over an hour
     /// old: a document being added has its file written just before it's listed.
     static func tidyDocuments() {
-        guard !isLocked else { return }
-        let listed = Set(read().documents?.map(\.id.uuidString) ?? [])
         let fm = FileManager.default
         lock.lock(); defer { lock.unlock() }
+        // Only against a list that was really read: The Vault locking just then, or its file not readable just now, gave
+        // an empty list, and every document in it would have been destroyed.
+        guard isSetUp, openKey != nil, fm.fileExists(atPath: sealedFile.path), loadedCleanly() else { return }
+        let listed = Set(cache?.documents?.map(\.id.uuidString) ?? [])
         for name in (try? fm.contentsOfDirectory(atPath: documentsFolder.path)) ?? [] where !listed.contains(name) && UUID(uuidString: name) != nil {
             let url = documentsFolder.appendingPathComponent(name)
             let modified = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? Date()

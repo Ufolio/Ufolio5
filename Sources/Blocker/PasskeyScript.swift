@@ -111,7 +111,9 @@ enum PasskeyScript {
 
       creds.create = function (options) {
         var pk = options && options.publicKey;
-        if (!pk) return nativeCreate(options);
+        // Nor one made quietly after a password sign-in (a "conditional" create): it mustn't show anything, and Ufolio
+        // always asks.
+        if (!pk || options.mediation === 'conditional') return nativeCreate(options);
         return run({
           type: 'create', rpId: (pk.rp && pk.rp.id) || '', rpName: (pk.rp && pk.rp.name) || '',
           userId: b64u(pk.user && pk.user.id), userName: (pk.user && pk.user.name) || '', displayName: (pk.user && pk.user.displayName) || '',
