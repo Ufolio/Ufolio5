@@ -31,11 +31,17 @@ enum AutofillScript {
             !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
         var cs = getComputedStyle(el);
         if (parseFloat(cs.opacity) < 0.1 || cs.visibility !== 'visible' || cs.clipPath && cs.clipPath !== 'none') return false;
+        // Nor faded out by what it's in: each faint (0.3 inside 0.3) passed on its own, and the box was all but invisible.
+        var seen = 1;
+        for (var up = el.parentElement, n = 0; up && n < 40; up = up.parentElement, n++) {
+          seen *= parseFloat(getComputedStyle(up).opacity);
+          if (seen < 0.1) return false;
+        }
         // Something on top of it (a box hidden under the page): the middle of it must be the field.
         var x = r.left + r.width / 2, y = r.top + r.height / 2;
         if (x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight) {
           var top = document.elementFromPoint(x, y);
-          if (top && top !== el && !el.contains(top) && top.control !== el && !(top.closest && top.closest('label')) &&
+          if (top && top !== el && !el.contains(top) && top.control !== el && !(top.closest && (function (l) { return l && (l.control === el || l.contains(el)); })(top.closest('label'))) &&
               !(top.parentElement && top.parentElement.contains(el) && smaller(top.getBoundingClientRect(), r))) return false;
         }
         return true;
