@@ -1955,8 +1955,12 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         alert.icon = NSWorkspace.shared.icon(forFile: app.path)
         alert.addButton(withTitle: "Open")
         alert.addButton(withTitle: "Cancel")
+        DialogGuard.track(alert, for: webView)   // taken down with its tab, answered Cancel
         alert.beginSheetModal(for: window) { response in
-            if response == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+            MainActor.assumeIsolated {
+                DialogGuard.untrack(alert, for: webView)
+                if response == .alertFirstButtonReturn { NSWorkspace.shared.open(url) }
+            }
         }
     }
 
