@@ -1030,6 +1030,43 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         return button
     }()
 
+    /// The star at the end of the address field: hollow, and a click bookmarks the page (into Favourites, as ⌘D);
+    /// filled yellow when it's a bookmark, and a click takes it out again. Kept in step with the bookmarks however
+    /// they change (the Library, Sync, another window).
+    lazy var starButton: HoverIconButton = {
+        let button = HoverIconButton(symbol: "star", label: "Bookmark This Page", pointSize: 12, weight: .semibold, size: 24)
+        button.toolTip = "Bookmark This Page"
+        button.action = { [weak self] in self?.toggleStar() }
+        starWatch = space.bookmarks.$items.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateStar() } }
+        return button
+    }()
+    private var starWatch: AnyCancellable?
+
+    /// The page in front, if it's one that can be bookmarked.
+    private var bookmarkablePage: URL? {
+        guard let url = shownURL(selectedWebView), ["http", "https"].contains(url.scheme ?? "") else { return nil }
+        return url
+    }
+
+    func updateStar() {
+        let page = bookmarkablePage
+        starButton.isHidden = page == nil || addressField.isEditing
+        let key = page.map(BookmarkStore.key)
+        let marked = key != nil && space.bookmarks.items.contains { BookmarkStore.key($0.url) == key }
+        starButton.setSymbol(marked ? "star.fill" : "star", label: marked ? "Remove Bookmark" : "Bookmark This Page")
+        starButton.tint = marked ? .systemYellow : .secondaryLabelColor
+        starButton.toolTip = marked ? "Remove Bookmark" : "Bookmark This Page"
+    }
+
+    private func toggleStar() {
+        guard let page = bookmarkablePage else { NSSound.beep(); return }
+        let key = BookmarkStore.key(page)
+        let marked = space.bookmarks.items.filter { BookmarkStore.key($0.url) == key }
+        if marked.isEmpty { addBookmark(nil) } else { space.bookmarks.remove(ids: Set(marked.map(\.id))) }
+        updateStar()
+    }
+
     /// At the start of the address field: a padlock on a secure page (open when parts of it came
     /// over plain http), a globe on one that isn't, and a magnifying glass while you type.
     lazy var securityIcon: NSImageView = {
@@ -1049,6 +1086,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let loadingShown = loading && shown != nil && shown == webView?.url
         reloadButton.setSymbol(loading ? "xmark" : "arrow.clockwise", label: loading ? "Stop Loading" : "Reload Page")
         reloadButton.isHidden = webView?.url == nil || addressField.isEditing
+        updateStar()
         let symbol: String, help: String?
         if addressField.isEditing || shown == nil || shown?.scheme == "about" {
             (symbol, help) = ("magnifyingglass", nil)

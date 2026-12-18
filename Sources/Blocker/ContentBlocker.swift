@@ -822,7 +822,8 @@ final class ContentBlocker: ObservableObject {
             // core each, and every tab set up afresh).
             if let existing, existing.converterVersion == FilterConverter.version, existing.identifiers == list.identifiers {
                 let files = jsons.indices.map { try? String(contentsOf: jsonFile(for: list, part: $0), encoding: .utf8) }
-                let ready = await MainActor.run { list.identifiers.allSatisfy { self.compiled[$0] != nil } }
+                let identifiers = list.identifiers   // a copy: the list itself is still being changed
+                let ready = await MainActor.run { identifiers.allSatisfy { self.compiled[$0] != nil } }
                 if ready, files == jsons.map(Optional.some) {
                     await MainActor.run {
                         if let i = self.lists.firstIndex(where: { $0.id == existing.id }) {

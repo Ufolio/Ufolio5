@@ -110,6 +110,9 @@ extension BrowserWindowController: NSToolbarDelegate {
                 reloadButton.removeFromSuperview()
                 reloadButton.translatesAutoresizingMaskIntoConstraints = false
                 holder.addSubview(reloadButton)
+                starButton.removeFromSuperview()
+                starButton.translatesAutoresizingMaskIntoConstraints = false
+                holder.addSubview(starButton)
                 captureCapsule.removeFromSuperview()
                 holder.addSubview(captureCapsule)
                 let glass = NSGlassEffectView()
@@ -121,7 +124,11 @@ extension BrowserWindowController: NSToolbarDelegate {
                     securityIcon.widthAnchor.constraint(equalToConstant: 14),
                     addressField.leadingAnchor.constraint(equalTo: securityIcon.trailingAnchor, constant: 6),
                     addressField.trailingAnchor.constraint(equalTo: captureCapsule.leadingAnchor, constant: -4),
-                    captureCapsule.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -2),
+                    captureCapsule.trailingAnchor.constraint(equalTo: starButton.leadingAnchor, constant: -2),
+                    starButton.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor),
+                    starButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+                    starButton.widthAnchor.constraint(equalToConstant: 24),
+                    starButton.heightAnchor.constraint(equalToConstant: 24),
                     captureCapsule.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
                     reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -Design.Space.s),
                     reloadButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
@@ -138,12 +145,19 @@ extension BrowserWindowController: NSToolbarDelegate {
                 holder.addSubview(addressField)
                 captureCapsule.removeFromSuperview()
                 holder.addSubview(captureCapsule)
+                starButton.removeFromSuperview()
+                starButton.translatesAutoresizingMaskIntoConstraints = false
+                holder.addSubview(starButton)
                 NSLayoutConstraint.activate([
                     addressField.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
                     addressField.topAnchor.constraint(equalTo: holder.topAnchor),
                     addressField.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
                     addressField.trailingAnchor.constraint(equalTo: captureCapsule.leadingAnchor, constant: -4),
-                    captureCapsule.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+                    captureCapsule.trailingAnchor.constraint(equalTo: starButton.leadingAnchor, constant: -2),
+                    starButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+                    starButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+                    starButton.widthAnchor.constraint(equalToConstant: 24),
+                    starButton.heightAnchor.constraint(equalToConstant: 24),
                     captureCapsule.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
                 ])
                 shape = holder
@@ -226,7 +240,8 @@ extension BrowserWindowController: NSToolbarDelegate {
         reloadButton.removeFromSuperview()
         securityIcon.removeFromSuperview()
         captureCapsule.removeFromSuperview()   // the camera and microphone, as in the toolbar's
-        for v in [securityIcon, addressField, captureCapsule, reloadButton] as [NSView] {
+        starButton.removeFromSuperview()
+        for v in [securityIcon, addressField, captureCapsule, starButton, reloadButton] as [NSView] {
             v.translatesAutoresizingMaskIntoConstraints = false
             holder.addSubview(v)
         }
@@ -242,7 +257,11 @@ extension BrowserWindowController: NSToolbarDelegate {
             securityIcon.widthAnchor.constraint(equalToConstant: 14),
             addressField.leadingAnchor.constraint(equalTo: securityIcon.trailingAnchor, constant: 6),
             addressField.trailingAnchor.constraint(equalTo: captureCapsule.leadingAnchor, constant: -4),
-            captureCapsule.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -2),
+            captureCapsule.trailingAnchor.constraint(equalTo: starButton.leadingAnchor, constant: -2),
+            starButton.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor),
+            starButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
+            starButton.widthAnchor.constraint(equalToConstant: 24),
+            starButton.heightAnchor.constraint(equalToConstant: 24),
             captureCapsule.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
             reloadButton.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -Design.Space.s),
             reloadButton.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
