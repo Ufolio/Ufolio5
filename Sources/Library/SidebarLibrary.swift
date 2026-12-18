@@ -197,8 +197,8 @@ struct SidebarLibraryView: View {
                 Image(systemName: "tray.and.arrow.down").font(.system(size: 26, weight: .light)).foregroundStyle(.tertiary)
                 Text(q.isEmpty ? "Nothing saved yet" : "No Results").font(.headline)
                 if q.isEmpty {
-                    Text(canSave ? "Press ⇧⌘D on any page, or drag a link or photo here, to keep it for later."
-                                 : "Press ⇧⌘D on any page to keep it here for later.")
+                    Text(canSave ? "Drag a link or photo here, or choose Bookmarks › Add to Save4Later on any page, to keep it for later."
+                                 : "Choose Bookmarks › Add to Save4Later on any page to keep it here for later.")
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         .lineLimit(3)   // a sidebar list keeps rows to one line unless told: it was cut short
                         .fixedSize(horizontal: false, vertical: true)

@@ -290,17 +290,13 @@ private struct LayoutCard: View {
 
 struct TabsPane: View {
     @AppStorage(Prefs.pagesInTabs) private var pagesInTabs = "automatic"
-    @AppStorage(Prefs.commandClickTabs) private var commandClick = true
     @AppStorage(Prefs.newTabsActive) private var newActive = false
-    @AppStorage(Prefs.commandNumberTabs) private var commandNumber = true
     @AppStorage(Prefs.autoCloseTabs) private var autoClose = "manually"
     @AppStorage(Prefs.newTabsNextToCurrent) private var nextToCurrent = true
     @AppStorage(Prefs.closeGoesToLastUsed) private var closeToLastUsed = false
     @AppStorage(Prefs.bookmarksInNewTabs) private var bookmarksInNewTabs = false
     @AppStorage(Prefs.confirmClosePinned) private var askPinned = false
     @AppStorage(Prefs.confirmClosePictureInPicture) private var askPiP = true
-    @AppStorage(Prefs.commandOptionNumberFavourites) private var optionNumber = true
-    @AppStorage(Prefs.commandZReopensTab) private var commandZ = true
     /// As Settings › Websites: the Orbits shown follow the profile of the window in front.
     @State private var frontChanges = 0
 
@@ -321,31 +317,11 @@ struct TabsPane: View {
                 Text("Automatically: a page that asks for a small window of its own (a sign-in pop-up, say) gets one; everything else opens in a tab. Tabs closed automatically are kept in Recently Closed.")
                     .foregroundStyle(.secondary)
             }
-            Section {
-                SettingToggle(title: "⌘-click opens a link in a new tab", isOn: $commandClick)
-                SettingToggle(title: "When a new tab or window opens, make it active", isOn: $newActive)
-                SettingToggle(title: "Use ⌘-1 to ⌘-9 to switch tabs", isOn: $commandNumber)
-                SettingToggle(title: "Use ⌥⌘-1 to ⌥⌘-9 to open favourites", detail: "In the order of the Favourites bar.", isOn: $optionNumber)
-                SettingToggle(title: "⌘Z reopens the last closed tab", detail: "When there’s nothing to undo. Typing still undoes as usual.", isOn: $commandZ)
-            } header: {
-                Text("Navigation")
-            } footer: {
-                // Shift swaps whether the new tab comes to the front, so the table follows that switch.
-                if commandClick {
-                    Grid(alignment: .leading, verticalSpacing: 3) {
-                        GridRow { Text("⌘-click").gridColumnAlignment(.trailing); Text(newActive ? Self.tabFront : Self.tabBehind) }
-                        GridRow { Text("⌘-Shift-click"); Text(newActive ? Self.tabBehind : Self.tabFront) }
-                        GridRow { Text("⌘-Option-click"); Text(newActive ? Self.windowFront : Self.windowBehind) }
-                        GridRow { Text("⌘-Option-Shift-click"); Text(newActive ? Self.windowBehind : Self.windowFront) }
-                    }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                }
-            }
             Section("Opening and closing") {
+                SettingToggle(title: "When a new tab or window opens, make it active", isOn: $newActive)
                 SettingToggle(title: "Open new tabs next to the current tab", detail: "Off: they open at the end.", isOn: $nextToCurrent)
                 SettingToggle(title: "When closing a tab, go back to the last tab you used", detail: "Off: the tab beside it is shown.", isOn: $closeToLastUsed)
-                SettingToggle(title: "Open bookmarks in new tabs", detail: "Favourites too. ⌘-click always opens a new tab.", isOn: $bookmarksInNewTabs)
+                SettingToggle(title: "Open bookmarks in new tabs", detail: "Favourites too.", isOn: $bookmarksInNewTabs)
                 SettingToggle(title: "Ask before closing a pinned tab", isOn: $askPinned)
                 SettingToggle(title: "Ask before closing a tab playing Picture in Picture", detail: "Or a window with one.", isOn: $askPiP)
             }
@@ -353,6 +329,48 @@ struct TabsPane: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in
             // Not with Settings closed (its panes stay alive): every window you clicked rebuilt it unseen.
             if SettingsWindow.model.isOpen { frontChanges += 1 }
+        }
+    }
+}
+
+// MARK: Shortcuts
+
+/// Every key and click shortcut in one place, at the foot of the sidebar: they were spread through Tabs and Orbits.
+struct ShortcutsPane: View {
+    @AppStorage(Prefs.commandClickTabs) private var commandClick = true
+    @AppStorage(Prefs.newTabsActive) private var newActive = false
+    @AppStorage(Prefs.commandNumberTabs) private var commandNumber = true
+    @AppStorage(Prefs.commandOptionNumberFavourites) private var optionNumber = true
+    @AppStorage(Prefs.commandZReopensTab) private var commandZ = true
+
+    var body: some View {
+        SettingsPage(pane: .shortcuts) {
+            Section {
+                SettingToggle(title: "⌘-click opens a link in a new tab", isOn: $commandClick)
+            } header: {
+                Text("Links")
+            } footer: {
+                // Shift swaps whether the new tab comes to the front, so the table follows Tabs' "make it active".
+                if commandClick {
+                    Grid(alignment: .leading, verticalSpacing: 3) {
+                        GridRow { Text("⌘-click").gridColumnAlignment(.trailing); Text(newActive ? TabsPane.tabFront : TabsPane.tabBehind) }
+                        GridRow { Text("⌘-Shift-click"); Text(newActive ? TabsPane.tabBehind : TabsPane.tabFront) }
+                        GridRow { Text("⌘-Option-click"); Text(newActive ? TabsPane.windowFront : TabsPane.windowBehind) }
+                        GridRow { Text("⌘-Option-Shift-click"); Text(newActive ? TabsPane.windowBehind : TabsPane.windowFront) }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
+            }
+            Section("Tabs and favourites") {
+                SettingToggle(title: "Use ⌘-1 to ⌘-9 to switch tabs", isOn: $commandNumber)
+                SettingToggle(title: "Use ⌥⌘-1 to ⌥⌘-9 to open favourites", detail: "In the order of the Favourites bar.", isOn: $optionNumber)
+                SettingToggle(title: "⌘Z reopens the last closed tab", detail: "When there’s nothing to undo. Typing still undoes as usual.", isOn: $commandZ)
+            }
+            Section("Orbits") {
+                LabeledContent("Switch to an Orbit") { Text("⌃1 to ⌃9").foregroundStyle(.secondary) }
+                LabeledContent("Next or previous Orbit") { Text("⌃⌘→ and ⌃⌘←").foregroundStyle(.secondary) }
+            }
         }
     }
 }

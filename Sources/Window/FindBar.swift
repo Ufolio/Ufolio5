@@ -36,8 +36,8 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         arrows.trackingMode = .momentary
         arrows.setImage(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Previous Match"), forSegment: 0)
         arrows.setImage(NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Next Match"), forSegment: 1)
-        arrows.setToolTip("Previous Match (⇧⌘G)", forSegment: 0)
-        arrows.setToolTip("Next Match (⌘G)", forSegment: 1)
+        arrows.setToolTip("Previous Match", forSegment: 0)
+        arrows.setToolTip("Next Match", forSegment: 1)
         arrows.target = self
         arrows.action = #selector(arrowClicked)
         let done = NSButton(title: "Done", target: self, action: #selector(close))

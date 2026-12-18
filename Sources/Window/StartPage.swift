@@ -199,7 +199,7 @@ struct StartPageView: View {
             }
             StartSection(title: "Favourites") {
                 if model.favourites.isEmpty {
-                    Text("Press ⌘D on a page to add it here.").foregroundStyle(.secondary)
+                    Text("Pages you add to Favourites show here.").foregroundStyle(.secondary)
                 } else {
                     LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.tileGap, alignment: .top), count: across),
                               alignment: .leading, spacing: 16) {

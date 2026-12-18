@@ -359,8 +359,8 @@ extension BrowserWindowController {
             Save4Later.shared.add(url, title: title, summary: summary)
             self?.notices.show(.feature("save4later", symbol: "tray.and.arrow.down.fill",
                                         title: again ? "Already in Save4Later" : "Saved to Save4Later",
-                                        detail: again ? "Moved back to the top, unread. Find it in Bookmarks › Show Save4Later (⌃⌘2)."
-                                                      : "Find it in Bookmarks › Show Save4Later (⌃⌘2) whenever you’re ready to read it."))
+                                        detail: again ? "Moved back to the top, unread. Find it in Bookmarks › Show Save4Later."
+                                                      : "Find it in Bookmarks › Show Save4Later whenever you’re ready to read it."))
         }
     }
 
@@ -390,7 +390,7 @@ extension BrowserWindowController {
         menu.insertItem(item, at: at)
     }
 
-    /// Bookmarks › Show Save4Later (⌃⌘2): the Library card, open at Save4Later.
+    /// Bookmarks › Show Save4Later: the Library card, open at Save4Later.
     @objc func showSave4Later(_ sender: Any?) {
         UserDefaults.standard.set(SidebarPlace.save4Later.rawValue, forKey: SidebarPlace.key)
         if container.libraryCard?.isOpen != true { toggleSidebarLibrary(sender) }
@@ -418,7 +418,7 @@ private final class Save4LaterMenuItem: NSMenuItem {
         window?.notices.show(.feature("save4later", symbol: "tray.and.arrow.down.fill",
                                       title: again ? "Already in Save4Later" : "Saved to Save4Later",
                                       detail: again ? "Moved back to the top, unread." :
-                                        "Find it in Bookmarks › Show Save4Later (⌃⌘2) whenever you’re ready."))
+                                        "Find it in Bookmarks › Show Save4Later whenever you’re ready."))
     }
 }
 

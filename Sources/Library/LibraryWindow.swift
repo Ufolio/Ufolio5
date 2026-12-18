@@ -733,7 +733,7 @@ private struct BookmarkList: View {
         Group {
             if model.bookmarks.isEmpty {
                 ContentUnavailableView(model.searchIsEmpty ? "No Bookmarks" : "No Results", systemImage: model.searchIsEmpty ? "star" : "magnifyingglass",
-                                       description: Text(model.searchIsEmpty ? "Bookmark a page with ⌘D, or drag bookmarks here." : "Try another word."))
+                                       description: Text(model.searchIsEmpty ? "Bookmark a page, or drag bookmarks here." : "Try another word."))
             } else if grid {
                 cards
             } else {

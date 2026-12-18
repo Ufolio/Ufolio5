@@ -61,7 +61,7 @@ private struct FavouritesRow: View {
             let marks = store.favourites
             let folders = store.otherFolders
             if marks.isEmpty && folders.isEmpty {
-                Text("Press ⌘D to add a page to Favourites")
+                Text("Pages you add to Favourites show here")
                     .font(.subheadline).foregroundStyle(.tertiary).padding(.horizontal, 8)
             }
             ForEach(marks) { mark in Chip(bookmark: mark, store: store, open: model.onOpen, rest: model.onRest) }

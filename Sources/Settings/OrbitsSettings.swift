@@ -54,7 +54,7 @@ struct OrbitsSection: View {
             Text("Orbits")
         } footer: {
             HStack(alignment: .top) {
-                Text("Each Orbit keeps its own tabs and pinned tabs, like Arc’s Spaces. Switch with ⌃1 to ⌃9, or ⌃⌘→ and ⌃⌘←. With one Orbit, nothing about Orbits shows in the window."
+                Text("Each Orbit keeps its own tabs and pinned tabs, like Arc’s Spaces. With one Orbit, nothing about Orbits shows in the window."
                      + (profileNote(space).map { " " + $0 } ?? ""))
                     .foregroundStyle(.secondary)
                 Spacer()

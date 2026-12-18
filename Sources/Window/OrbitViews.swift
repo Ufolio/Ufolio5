@@ -226,7 +226,7 @@ struct OrbitBarView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.pop)
-                .help("New Orbit (⌃⌘N)")
+                .help("New Orbit")
                 .accessibilityLabel("New Orbit")
             }
             .frame(maxWidth: .infinity)

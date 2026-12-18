@@ -59,7 +59,7 @@ final class SettingsModel {
 
 /// The panes, in sidebar order, with what each one is called and how it looks.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, tabs, search, profiles, sync, performance, extensions, forceField, privacy, passwords, websites, updates, advanced
+    case general, appearance, tabs, search, profiles, sync, performance, extensions, forceField, privacy, passwords, websites, updates, advanced, shortcuts
     var id: String { rawValue }
 
     var title: String {
@@ -78,6 +78,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .websites: "Websites"
         case .updates: "Software Update"
         case .advanced: "Advanced"
+        case .shortcuts: "Shortcuts"
         }
     }
     var symbol: String {
@@ -96,11 +97,12 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .websites: "globe"
         case .updates: "arrow.down.circle.fill"
         case .advanced: "slider.horizontal.3"
+        case .shortcuts: "command"
         }
     }
     var color: Color {
         switch self {
-        case .general, .updates, .advanced: .gray
+        case .general, .updates, .advanced, .shortcuts: .gray
         case .appearance: .indigo
         case .tabs: .teal
         case .search: .blue
@@ -119,14 +121,14 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general, .appearance, .tabs, .search, .profiles, .sync: ""
         case .performance, .extensions: "Browsing"
         case .forceField, .privacy, .passwords, .websites: "Protection"
-        case .updates, .advanced: "Ufolio"
+        case .updates, .advanced, .shortcuts: "Ufolio"
         }
     }
     var subtitle: String {
         switch self {
         case .general: "How Ufolio starts, and the pages new windows and tabs open with."
         case .appearance: "How tabs are laid out, and how the toolbar looks."
-        case .tabs: "Orbits, how links open, and the shortcuts for moving between tabs."
+        case .tabs: "Orbits, and how tabs open and close."
         case .search: "Where your searches go, and the suggestions as you type."
         case .profiles: "Keep work, school and personal browsing apart, each in its own windows."
         case .sync: "Your bookmarks, history, tabs and settings on every Mac, through your own iCloud Drive."
@@ -138,6 +140,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .websites: "Choose which websites can use your camera, microphone and location."
         case .updates: "Keep Ufolio up to date with the latest features and fixes."
         case .advanced: "Accessibility, style sheets, proxies and tools for web developers."
+        case .shortcuts: "Keys and clicks for links, tabs, favourites and Orbits."
         }
     }
     /// Words a search in the sidebar matches, beyond the title.
@@ -145,7 +148,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: "default browser homepage new window new tab opens with setup guide last tab downloads save folder remove download items"
         case .appearance: "layout vertical original sidebar full address picture in picture motion zoom compact accent colour color website colour sound arrival launch dark light mode theme system reduce"
-        case .tabs: "open pages windows command click switch tabs shortcuts active orbits close tabs automatically pop-up pinned next to current last used reopen undo favourites bookmarks picture"
+        case .tabs: "open pages windows tabs active orbits close tabs automatically pop-up pinned next to current last used favourites bookmarks picture"
         case .search: "engine google duckduckgo bing ecosia suggestions private head start preload history bookmarks open tabs"
         case .profiles: "profile work school personal separate cookies history favourites"
         case .sync: "icloud pairing code macs devices bookmarks history tabs settings"
@@ -156,6 +159,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save"
         case .websites: "camera microphone location permissions allow deny ask websites"
         case .updates: "update version beta channel automatic install download release notes"
+        case .shortcuts: "keyboard command click shift option control switch tabs favourites orbits reopen undo new tab new window keys"
         case .advanced: "font size tab highlight style sheet proxies developer inspector smooth text minimum font accessibility spelling grammar full screen escape esc proxy web"
         }
     }
@@ -237,6 +241,7 @@ struct SettingsRoot: View {
         case .websites: WebsitesPane()
         case .updates: UpdatesPane()
         case .advanced: AdvancedPane()
+        case .shortcuts: ShortcutsPane()
         }
     }
 }
