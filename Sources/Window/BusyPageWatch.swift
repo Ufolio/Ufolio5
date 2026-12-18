@@ -53,6 +53,8 @@ enum BusyPageWatch {
         let ids = Set(pages.map(\.id))
         watched = watched.filter { ids.contains($0.key) }
         warned = warned.filter { id, _ in windows.contains { $0.tabs.index(of: id) != nil } }
+        ignored = ignored.filter { id in windows.contains { $0.tabs.index(of: id) != nil } }   // closed tabs' piled up all session
+        ignored = ignored.filter { id in windows.contains { $0.tabs.index(of: id) != nil } }   // closed tabs' went with them
         guard !pages.isEmpty else { return }
 
         measuring = true
