@@ -545,7 +545,6 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var view: WKWebView?
     private var url: URL?
-    private var started = Date.distantPast
     private var expiry: DispatchWorkItem?
     /// Loads seen for the page at `url`, and those of the earlier page in a reused view, whose
     /// late callbacks (a cancelled load failing, say) mustn't count for the new address.
@@ -564,10 +563,6 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The tab whose history the page was given, and the page that tab was showing then: it can only take that tab's
     /// place while the tab is still there.
     private var seededFor: (tab: TabID, item: ObjectIdentifier)?
-    /// The page has finished loading ahead.
-    var onReady: (URL) -> Void = { _ in }
-    /// It was opened or let go.
-    var onGone: () -> Void = {}
 
     static var enabled: Bool { Prefs.bool(Prefs.preloadPages) && PerformanceMode.current.headStart && Live.isOn("headStart") }
 
@@ -593,7 +588,6 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
             // resting row and Favourites hover was most of Head Start's cost.
             expiry?.cancel()
             old.stopLoading()
-            onGone()   // the earlier page was let go
             WebViewFactory.apply(old.configuration.preferences)   // Settings may have changed since
             old.isInspectable = Prefs.bool(Prefs.developerFeatures)
             let zoom = Prefs.double(Prefs.defaultZoom)
@@ -627,7 +621,7 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         seen = webView.load(URLRequest(url: target)).map { [$0] } ?? []
         historyClean = seededFor != nil   // its history is the tab's now, not the earlier page's: nothing to clear
         isFinished = false
-        view = webView; url = target; started = Date(); isLongLived = lifetime > 30
+        view = webView; url = target; isLongLived = lifetime > 30
         let work = DispatchWorkItem { [weak self] in self?.discard() }
         expiry = work
         DispatchQueue.main.asyncAfter(deadline: .now() + lifetime, execute: work)
@@ -652,7 +646,6 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
             guard !reused || historyClean else { return nil }
         }
         self.view = nil; self.url = nil; seen = []; stale = []; seededFor = nil; expiry?.cancel()
-        onGone()
         view.navigationDelegate = nil
         view.uiDelegate = nil
         WebKitExtras.setMuted(false, view)
@@ -664,7 +657,6 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         expiry?.cancel()
         guard let view else { return }
         self.view = nil; url = nil; seen = []; stale = []; seededFor = nil
-        onGone()
         view.navigationDelegate = nil
         view.uiDelegate = nil
         view.stopLoading()
@@ -676,9 +668,8 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         // A page that moves on once loaded (a script or meta redirect) isn't ready until its last page is.
-        guard webView === view, !isStale(navigation), let url, !webView.isLoading else { return }
+        guard webView === view, !isStale(navigation), url != nil, !webView.isLoading else { return }
         isFinished = true
-        onReady(url)
     }
 
     // Once the new page is in, the earlier one (in a reused view) goes from its history and
@@ -717,6 +708,9 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
             && (scheme == "http" || Lookalike.check(host: action.request.url?.host ?? "") != nil)
         let ok = ["http", "https", "about", "blob", "data"].contains(scheme) && !unasked
         if !ok, mainFrame { discard() }
+        // Each page it moves on to has its own site's Force Field rules, as a tab's does: a redirect kept the first
+        // site's (one with Force Field off sent you on to another, loaded unprotected, and the tab took it over so).
+        if ok, mainFrame { ContentBlocker.shared.update(webView.configuration.userContentController, forHost: action.request.url?.host) }
         // The site's Force Field "Block all" scripts too, as the tab itself would: a page loaded ahead and handed over
         // had run its scripts on a site set to block them.
         let host = (action.targetFrame?.isMainFrame ?? true) ? action.request.url?.host : webView.url?.host

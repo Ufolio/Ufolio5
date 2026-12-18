@@ -901,9 +901,12 @@ final class HoverIconButton: NSView {
     }
     override func mouseDown(with event: NSEvent) { pressed = true; Motion.press(image, down: true) }
     override func mouseUp(with event: NSEvent) {
+        // Hidden mid-press (a tab's close button as its tab was left), it isn't pressed any more: letting go over
+        // where it had been closed the tab regardless.
+        let wasPressed = pressed
+        if pressed { Motion.press(image, down: false) }
         pressed = false
-        Motion.press(image, down: false)
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+        if wasPressed, !isHiddenOrHasHiddenAncestor, bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }
     override func accessibilityPerformPress() -> Bool { action(); return true }
 }

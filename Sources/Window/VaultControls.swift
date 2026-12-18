@@ -79,6 +79,9 @@ struct VaultSecureField: View {
             .textFieldStyle(.plain)
             .font(.system(size: 14))
             .foregroundStyle(.white)
+            // Shown, it's an ordinary field: the Mac's autocorrect changed what was typed (a new password saved
+            // as something you never typed).
+            .autocorrectionDisabled()
             .focused(focused, equals: field)
             .onSubmit(onSubmit)
             Button { shown.toggle(); focused.wrappedValue = field } label: {

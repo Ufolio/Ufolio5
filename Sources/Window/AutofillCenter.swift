@@ -404,8 +404,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             guard Prefs.bool(Prefs.autofillPasswords) else { return }
             lookUp { OneTimeCodes.codes(for: host).map(Option.oneTimeCode) }
         case "signupemail":
-            // A throwaway address first (it needs somewhere safe to keep its inbox's password: The
-            // Vault, unlocked), then your own details, as for any email box.
+            // A throwaway address first, then your own details, as for any email box.
             let throwaway: [Option] = [.throwawayEmail]   // kept outside The Vault: no unlocking for it
             guard Prefs.bool(Prefs.autofillContact) else {
                 if !throwaway.isEmpty { show(throwaway, at: rect, host: host, in: webView) }
@@ -471,7 +470,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                                             subtitle: code.issuer.isEmpty ? code.account : code.issuer)
                 case .throwawayEmail:
                     return AutofillMenu.Row(id: option.id, symbol: "envelope.badge.shield.half.filled.fill", title: "Use a Throwaway Email",
-                                            subtitle: "A new address; its inbox is in The Vault")
+                                            // Its inbox left The Vault for the ⋯ menu's slide-out: this still sent you to The Vault.
+                                            subtitle: "A new address; its inbox is in ⋯ › Throwaway Email")
                 case .login(let login):
                     return AutofillMenu.Row(id: option.id, symbol: "key.fill", title: login.account.isEmpty ? "(no username)" : login.account,
                                             subtitle: "Password for \(login.host)")

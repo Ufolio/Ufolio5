@@ -670,7 +670,9 @@ private struct DownloadRow: View {
         .contextMenu {
             if item.state == .done, !fileGone { Button("Open") { item.open() } }
             if item.file != nil, !fileGone { Button("Show in Finder") { item.reveal() } }
-            if let source = item.source {
+            // A web address only: a data: download's address is its whole file (megabytes of text on the clipboard), and
+            // a blob:'s leads nowhere once its page has gone.
+            if let source = item.source, ["http", "https"].contains(source.scheme?.lowercased() ?? "") {
                 Button("Copy Address") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(source.absoluteString, forType: .string)

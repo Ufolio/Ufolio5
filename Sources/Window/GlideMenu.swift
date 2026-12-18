@@ -229,7 +229,12 @@ final class GlideMenu: NSObject {
             }
         } else if child != nil {
             submenuTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.child?.close(); self?.child = nil; self?.panel.makeKey() }
+                MainActor.assumeIsolated {
+                    // The pointer only crossed this row on its way into the submenu: it stays open (it shut under the
+                    // pointer as you reached it, going there on a slant).
+                    guard let self, let child = self.child, !child.panel.body.contains(NSEvent.mouseLocation) else { return }
+                    child.close(); self.child = nil; self.panel.makeKey()
+                }
             }
         }
     }

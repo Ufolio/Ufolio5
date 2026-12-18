@@ -276,12 +276,12 @@ private struct LoginEditor: View {
         EditorFrame(title: original == nil ? "New Password" : "Edit Password", canSave: !website.isEmpty && !password.isEmpty && !loading,
                     saving: saving, problem: problem, save: save, cancel: { done(nil) }) {
             Form {
-                TextField("Website", text: $website, prompt: Text("example.com"))
-                TextField("Username", text: $username, prompt: Text("Optional"))
+                TextField("Website", text: $website, prompt: Text("example.com")).autocorrectionDisabled()
+                TextField("Username", text: $username, prompt: Text("Optional")).autocorrectionDisabled()
                 LabeledContent("Password") {
                     HStack(spacing: 6) {
                         Group {
-                            if showPassword { TextField("Password", text: $password).font(.body.monospaced()) }
+                            if showPassword { TextField("Password", text: $password).font(.body.monospaced()).autocorrectionDisabled() }   // never "corrected"
                             else { SecureField("Password", text: $password) }
                         }
                         .labelsHidden()
@@ -415,6 +415,7 @@ private struct ItemEditor: View {
                                 }
                             }
                             .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()   // account numbers, PINs and codes: autocorrect changed them as typed
                             if field.secret {
                                 Button {
                                     if shownSecrets.contains(field.id) { shownSecrets.remove(field.id) } else { shownSecrets.insert(field.id) }

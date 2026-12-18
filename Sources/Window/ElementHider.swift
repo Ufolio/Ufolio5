@@ -16,11 +16,20 @@ enum ElementHider {
         guard !css.isEmpty else { return }
         let js = """
         (function (css) {
-          var id = 'ufolio-hidden-elements', el = document.getElementById(id);
-          if (!el) { el = document.createElement('style'); el.id = id; (document.head || document.documentElement).appendChild(el); }
-          if (el.textContent !== css) el.textContent = css;
+          var id = 'ufolio-hidden-elements';
+          function put() {
+            var root = document.head || document.documentElement;
+            if (!root) return false;
+            var el = document.getElementById(id);
+            if (!el) { el = document.createElement('style'); el.id = id; root.appendChild(el); }
+            if (el.textContent !== css) el.textContent = css;
+            return true;
+          }
+          if (!put()) document.addEventListener('DOMContentLoaded', put, { once: true });
         })(\(jsonString(css)));
         """
+        // Asked as the page arrives, a slow page can have no document element yet: the style then waits for it (it
+        // threw, and what you'd hidden showed on that load).
         webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { _ in }
     }
 

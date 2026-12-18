@@ -138,7 +138,9 @@ extension BrowserWindowController {
             MainActor.assumeIsolated {
                 DialogGuard.untrack(alert, for: webView)
                 let yes = response == .alertFirstButtonReturn
-                if yes { self?.downloadSites.insert(site) }
+                // Not remembered for a page with no site (about:blank, a pop-up written by script): "" stood for every
+                // such page, so one yes let them all download freely.
+                if yes, !site.isEmpty { self?.downloadSites.insert(site) }
                 answer(yes)
             }
         }

@@ -4,8 +4,8 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Vault's tools, under its kinds in the sidebar: Password Health, Two-Factor Codes, Passkeys,
-/// Documents and Throwaway Email. Each takes the list and detail space when picked.
+/// The Vault's tools, under its kinds in the sidebar: Password Health, Two-Factor Codes, Passkeys and
+/// Documents. Each takes the list and detail space when picked. (Throwaway Email has its own slide-out.)
 enum VaultTool: String, CaseIterable, Identifiable {
     case health, codes, passkeys, documents
     var id: String { rawValue }
@@ -408,6 +408,7 @@ private struct AddCodeSheet: View {
             Text("Paste the setup link or the secret the site shows, or read the QR code from a screenshot or the clipboard.")
                 .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("otpauth://… or the secret", text: $text).textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()   // a secret typed in was "corrected", and its codes never matched
             HStack {
                 Button("Read QR Code from Clipboard") { readQR(from: NSImage(pasteboard: .general)) }
                 Button("Choose Picture…") { choosePicture() }

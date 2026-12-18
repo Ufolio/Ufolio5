@@ -119,6 +119,7 @@ final class ProfileSpace {
         UserDefaults.standard.removeObject(forKey: BookmarkStore.emptyFoldersDefaultsKey(folder(id).appendingPathComponent("bookmarks.json")))
         UserDefaults.standard.removeObject(forKey: "startPage.hiddenSuggestions.\(id.uuidString)")
         UserDefaults.standard.removeObject(forKey: "orbits.last.\(id.uuidString)")   // the Orbit its windows last showed (WindowOrbits)
+        HeadStartPicks.forget(profile: id)   // the sites Head Start had learned from its History, kept in memory
         WKWebsiteDataStore.remove(forIdentifier: id) { error in
             if let error { NSLog("Ufolio: a deleted profile's website data couldn't be removed yet: \(error.localizedDescription)") }
         }

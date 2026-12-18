@@ -1,4 +1,5 @@
 import AppKit
+@preconcurrency import LocalAuthentication
 import SwiftUI
 
 /// What's in The Vault, behind the door: a sidebar of kinds, a list, and the one you picked.
@@ -59,11 +60,7 @@ struct VaultInterior: View {
         }
         // Your old key stops working the moment a new one is made: asked first, as it was gone with one click.
         .confirmationDialog("Make a New Recovery Key?", isPresented: $confirmingNewKey) {
-            Button("Make New Key") {
-                AutofillWork.run({ Vault.newRecoveryKey() }) { key in
-                    if let key { vault.madeRecoveryKey = key } else { model.problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?" }
-                }
-            }
+            Button("Make New Key") { makeNewRecoveryKey() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Your current recovery key will stop working. Keep the new one somewhere safe.")
@@ -80,6 +77,27 @@ struct VaultInterior: View {
                 Button("Lock") { vault.lock() }.keyboardShortcut("l")
             }
             .opacity(0).accessibilityHidden(true)
+        }
+    }
+
+    /// The Mac checks it's you first (Touch ID or its password): anyone at a Mac left with The Vault open (for a day, now
+    /// that it can be) could make a key of their own with one click, opening it later whatever your codes, and yours
+    /// stopped working.
+    private func makeNewRecoveryKey() {
+        let model = model
+        let context = LAContext()
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "make a new recovery key for The Vault") { ok, error in
+            let code = (error as? LAError)?.code
+            let cancelled = code == .userCancel || code == .appCancel || code == .systemCancel
+            Task { @MainActor in
+                guard ok else {
+                    if !cancelled { model.problem = "Your Mac couldn’t check it’s you, so no new recovery key was made." }
+                    return
+                }
+                AutofillWork.run({ Vault.newRecoveryKey() }) { key in
+                    if let key { TheVault.shared.madeRecoveryKey = key } else { model.problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?" }
+                }
+            }
         }
     }
 

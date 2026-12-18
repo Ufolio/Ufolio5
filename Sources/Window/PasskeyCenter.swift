@@ -46,6 +46,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(fallback, nil)
             return
         }
+        // Only the two requests there are: any other word from the page still brought up The Vault's unlock prompt (for
+        // "sign in to" the site), and only then was it turned away.
+        guard type == "create" || type == "get" else { replyHandler(fallback, nil); return }
         let origin = message.frameInfo.securityOrigin
         // A sandboxed page (CSP sandbox) has no scheme: setting an empty one stopped Ufolio with a fatal error.
         guard let originURL = origin.address else { replyHandler(["error": "SecurityError"], nil); return }
@@ -80,11 +83,8 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         }) { [weak self, weak webView] in
             guard let self, let webView, !turn.over, self.stillOn(originURL, webView) else { reply(["error": "NotAllowedError"]); return }
             let go = { (verified: Bool) in
-                switch type {
-                case "create": self.create(request, verified: verified, in: webView, reply: reply)
-                case "get": self.signIn(request, verified: verified, in: webView, reply: reply)
-                default: reply(fallback)
-                }
+                if type == "create" { self.create(request, verified: verified, in: webView, reply: reply) }
+                else { self.signIn(request, verified: verified, in: webView, reply: reply) }
             }
             if unlocksNow || !requiresCheck { go(unlocksNow); return }
             LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in

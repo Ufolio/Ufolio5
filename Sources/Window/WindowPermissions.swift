@@ -166,6 +166,4 @@ extension BrowserWindowController {
         // Hangs just under the capsule (its view isn't flipped: y 0 is its bottom edge).
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: capsule)
     }
-
-    /// A security origin as a URL (WebKit gives the asking frame's origin, not its address).
 }

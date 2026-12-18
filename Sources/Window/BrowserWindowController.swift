@@ -872,7 +872,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         NSAnimationContext.runAnimationGroup({ _ in tabBarAccessory.animator().isHidden = !shown },
                                              completionHandler: { [weak self] in
-            MainActor.assumeIsolated { if let self, self.tabBarAccessory.isHidden { self.tabBar.isHidden = true } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.tabBarAccessory.isHidden { self.tabBar.isHidden = true }
+                // Compact Mode's backing takes the bar's new height once it has slid (only a bar shown or hidden at
+                // once did: one that slid in left the backing the toolbar's height, the tabs over the page).
+                self.refreshCompactBackdrop()
+            }
         })
     }
 
@@ -1167,8 +1173,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         if item.action == #selector(addToSave4Later(_:)) { return onWebPage && !isPrivate }
         // Nothing on the clipboard to open: off (Edit › Paste and Go, and the address field's own menu, were on and beeped).
+        // Only whether there's text, not the text itself: reading it here copied the whole clipboard (megabytes, at
+        // times) each time the Edit menu opened or a ⌘ key was checked, and reads the Mac counts as pasting.
         if item.action == #selector(pasteAndGo(_:)) {
-            return NSPasteboard.general.string(forType: .string)?.contains { !$0.isWhitespace } == true
+            return NSPasteboard.general.availableType(from: [.string]) != nil
         }
         // Only on a web page, where they do something: on the start page or an empty tab they were on, and beeped.
         if [#selector(addBookmark(_:)), #selector(sharePage(_:)), #selector(hideElement(_:))].contains(item.action) { return onWebPage }

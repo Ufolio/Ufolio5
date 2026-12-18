@@ -10,7 +10,10 @@ final class BrowserWindow: NSWindow {
     private(set) var lastInput = Date.distantPast
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown: lastInput = Date()
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: lastInput = Date()
+        // A key held down repeats some 30 times a second: each counted as a new press, holding the space bar or an arrow
+        // to scroll let a page's script open a new tab, a download or another app for every repeat.
+        case .keyDown where !event.isARepeat: lastInput = Date()
         default: break
         }
         super.sendEvent(event)

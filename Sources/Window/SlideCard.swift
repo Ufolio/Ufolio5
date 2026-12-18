@@ -152,7 +152,9 @@ final class SlideCard: NSView {
                 // `justClosedFromToolbar`, so the same click doesn't bring it straight back.
                 let inToolbar = point.y > window.contentLayoutRect.maxY
                 let outside = !inToolbar && !self.card.frame.contains(self.convert(point, from: nil))
-                if inToolbar {
+                // A press there, not a release: a drag begun on the card (selecting its text, say) let go over the
+                // toolbar put the card away under it.
+                if inToolbar, type != .leftMouseUp {
                     self.closedFromToolbar = Date()
                     self.close()
                     return

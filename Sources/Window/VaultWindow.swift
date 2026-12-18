@@ -322,6 +322,7 @@ private struct RecoverPanel: View {
                 .font(.system(size: 12.5, design: .monospaced))
                 .foregroundStyle(.white)
                 .focused($focus, equals: .recovery)
+                .autocorrectionDisabled()
                 .padding(.horizontal, 10)
                 .frame(height: 34)
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.07)))
@@ -431,7 +432,10 @@ private struct SetUpPanel: View {
             VStack(alignment: .leading, spacing: 7) {
                 bullet("key.fill", "Your saved passwords and cards move in.")
                 bullet("lock.fill", "Only your 4-digit code and your password open it.")
-                bullet("clock.fill", "It locks after 15 minutes away, or when your Mac sleeps.")
+                // As Settings › Passwords has it: with a set time chosen there first, it doesn't lock as the Mac sleeps.
+                bullet("clock.fill", VaultUnlockPeriod.current.duration == nil
+                       ? "It locks after 15 minutes away, or when your Mac sleeps."
+                       : "It stays unlocked \(VaultUnlockPeriod.current.label.lowercased()) after you unlock it, as set in Settings.")
                 bullet("doc.text.fill", "You’ll get a recovery key, in case you forget them.")
             }
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -69,13 +69,19 @@ final class StartPageModel: ObservableObject {
         // Only when they changed: the same list set again redrew the tiles, and the address drop-down placed itself again.
         if sites != favourites { favourites = sites }
         // The Privacy Report is Personal's: other profiles' start pages showed its numbers as their own.
-        if showsReport { report = space.profile.isPersonal ? PrivacyLog.shared.report() : PrivacyLog.Report() }
+        // Set only when it changed, as the Favourites are: the same numbers set again redrew the whole page (each
+        // Favourite added or history change).
+        if showsReport {
+            let fresh = space.profile.isPersonal ? PrivacyLog.shared.report() : PrivacyLog.Report()
+            if fresh != report { report = fresh }
+        }
         for site in favourites { TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() } }
         // Suggestions are learnt from you: the sites you've visited most over the last 30 days.
         // (None while History is still loading at launch, rather than from a half-read list.)
         // Scoring all of history takes a moment, so it's done off the main thread and the last
         // suggestions stay on screen until the new ones are ready.
-        guard suggests, space.history.isLoaded else { frequent = []; return }
+        // (Any scoring still on its way is dropped too: it put its suggestions back over the empty list.)
+        guard suggests, space.history.isLoaded else { suggesting?.cancel(); if !frequent.isEmpty { frequent = [] }; return }
         let entries = Array(space.history.entries.values)
         // Sites are grouped as a whole (accounts.google.com is Google), so a favourite's other
         // addresses don't come back as more tiles for it, and one site gets one tile.

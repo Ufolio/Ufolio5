@@ -19,12 +19,15 @@ enum HeadStartPicks {
 
     /// The sites CacheWarmer fetches when Ufolio opens (see HeadStartPlan).
     /// Worked out at most every 5 minutes for each profile: every window walked all of History for it every 4 minutes.
-    @MainActor private static var warmLists: [UUID: (made: Date, list: [URL])] = [:]
+    /// Made again sooner when pages have left History since (cleared, or a site removed): sites you'd just erased
+    /// went on being fetched ahead for up to 5 minutes.
+    @MainActor private static var warmLists: [UUID: (made: Date, pages: Int, list: [URL])] = [:]
 
     @MainActor static func warmList(space: ProfileSpace) -> [URL] {
-        if let kept = warmLists[space.id], Date().timeIntervalSince(kept.made) < 300 { return kept.list }
+        let pages = space.history.entries.count
+        if let kept = warmLists[space.id], Date().timeIntervalSince(kept.made) < 300, pages >= kept.pages { return kept.list }
         let list = makeWarmList(space: space)
-        warmLists[space.id] = (Date(), list)
+        warmLists[space.id] = (Date(), pages, list)
         return list
     }
 
@@ -43,26 +46,38 @@ enum HeadStartPicks {
     /// The sites Head Start has learned you visit often, worked out from History in one pass and kept a minute
     /// (asked on every page that arrives, so it mustn't walk all of History each time).
     @MainActor static func learned(_ url: URL, space: ProfileSpace) -> Bool {
-        let key = ObjectIdentifier(space)
-        if let cached = learnedSites[key], Date().timeIntervalSince(cached.at) < 60 { return cached.sites.contains(TileIcons.host(url)) }
+        // By the profile's id: an ObjectIdentifier can be given to the next profile's space once a deleted one's has gone.
+        let key = space.id, pages = space.history.entries.count
+        if let cached = learnedSites[key], Date().timeIntervalSince(cached.at) < 60, pages >= cached.pages {
+            return cached.sites.contains(TileIcons.host(url))
+        }
         let now = Date()
         var scores: [String: Double] = [:]
         for entry in space.history.entries.values where ["http", "https"].contains(entry.url.scheme ?? "") {
             scores[TileIcons.host(entry.url), default: 0] += entry.score(at: now)
         }
         let sites = Set(scores.filter { $0.value >= HeadStartPlan.minimumScore }.keys)
-        learnedSites[key] = (now, sites)
+        learnedSites[key] = (now, pages, sites)
         return sites.contains(TileIcons.host(url))
     }
-    @MainActor private static var learnedSites: [ObjectIdentifier: (at: Date, sites: Set<String>)] = [:]
+    @MainActor private static var learnedSites: [UUID: (at: Date, pages: Int, sites: Set<String>)] = [:]
+
+    /// A profile deleted: what was learned from its History goes with it.
+    @MainActor static func forget(profile id: UUID) {
+        warmLists[id] = nil
+        learnedSites[id] = nil
+    }
 
     @MainActor static func likely(limit: Int = 6, space given: ProfileSpace? = nil) -> [Pick] {
         let space = given ?? .personal
         var visits: [String: Double] = [:]
         let now = Date()
-        for entry in space.history.entries.values where ["http", "https"].contains(entry.url.scheme ?? "") {
-            visits[TileIcons.host(entry.url), default: 0] += entry.score(at: now)
+        // Each web page scored once, for both its site's visits and the best pages below (History was walked and
+        // scored twice).
+        let pages = space.history.entries.values.compactMap { entry -> (entry: HistoryEntry, score: Double)? in
+            ["http", "https"].contains(entry.url.scheme ?? "") ? (entry, entry.score(at: now)) : nil
         }
+        for page in pages { visits[TileIcons.host(page.entry.url), default: 0] += page.score }
         let marks = space.bookmarks.favourites
         var scored: [(Pick, Double)] = []
         var seen = Set<String>()
@@ -76,11 +91,7 @@ enum HeadStartPicks {
             scored.append((Pick(url: mark.url, title: StartPageModel.named(mark.title, or: host), frequent: used >= 3), used + 1.5 / Double(i + 1)))
         }
         // The 20 best pages, scored once each (as many pages of one site may be among them).
-        let frequent = space.history.entries.values
-            .filter { ["http", "https"].contains($0.url.scheme ?? "") }
-            .map { (entry: $0, score: $0.score(at: now)) }
-            .sorted { $0.score > $1.score }
-            .prefix(20).map(\.entry)
+        let frequent = pages.sorted { $0.score > $1.score }.prefix(20).map(\.entry)
         for entry in frequent {
             let host = TileIcons.host(entry.url)
             guard seen.insert(host).inserted, let used = visits[host], used >= 3 else { continue }

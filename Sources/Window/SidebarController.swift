@@ -184,7 +184,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         guard let row = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs[row] = tab
         (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow)?
-            .configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended, inSplit: split.contains(tab.id))
+            .configure(id: tab.id, title: Self.rowTitle(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended, inSplit: split.contains(tab.id))
     }
 
     /// `split`: Split View's two tabs, marked so the pair can be found.
@@ -209,12 +209,23 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         reloading = false
     }
 
+    /// A row's name: the page's title without the marks that turn text round (a page titled with them read as another
+    /// site's name, backwards from where it began) or control characters, else its site. A title of only spaces showed
+    /// a blank row.
+    private static func rowTitle(_ tab: TabState) -> String {
+        let turning: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: tab.title.unicodeScalars.filter { !turning.contains($0.value) && $0.properties.generalCategory != .control })
+        let title = String(scalars)
+        return title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (tab.url?.host ?? "New Tab") : title
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { tabs.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: .init("TabRow"), owner: nil) as? TabRow ?? TabRow()
         let tab = tabs[row]
-        cell.configure(id: tab.id, title: tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title, icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended, inSplit: split.contains(tab.id))
+        cell.configure(id: tab.id, title: Self.rowTitle(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended, inSplit: split.contains(tab.id))
         cell.onClose = { [weak self] in self?.onClose($0) }
         cell.onMute = { [weak self] in self?.onMute($0) }
         cell.onSelect = { [weak self] in self?.onSelect($0) }

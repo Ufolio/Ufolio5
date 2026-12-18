@@ -273,7 +273,8 @@ extension BrowserWindowController {
             menu.addItem(item)
         }
         add("Reload Tab", enabled: hasPage) { [weak self] in
-            guard let self else { return }
+            // The tab gone while its menu was open: nothing to reload (selecting it picked a tab that isn't there).
+            guard let self, self.tabs.index(of: id) != nil else { return }
             if let webView = self.webView(for: id) { webView.reload() } else { self.select(id) }   // a sleeping tab wakes
         }
         add("Duplicate Tab", enabled: hasPage) { [weak self] in self?.duplicate(id) }

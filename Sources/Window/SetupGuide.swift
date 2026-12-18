@@ -306,6 +306,9 @@ private struct SetupGuideView: View {
                         if let count = imported[source.browser] {
                             Label(count == 0 ? "Up to date" : "\(count) added", systemImage: "checkmark")
                                 .font(.callout).foregroundStyle(GuideHeadline.green)
+                        } else if importing == source.browser {
+                            // Being read: a big file takes a moment, and nothing showed it had started.
+                            ProgressView().controlSize(.small).accessibilityLabel("Importing")
                         }
                     }
                 }
@@ -548,6 +551,8 @@ private struct GuideButtonStyle: ButtonStyle {
         let configuration: Configuration
         let prominent: Bool
         @State private var hovering = false
+        /// Greyed when it can't be pressed (another browser's bookmarks being read): it looked ready, and did nothing.
+        @Environment(\.isEnabled) private var enabled
 
         var body: some View {
             configuration.label
@@ -556,7 +561,8 @@ private struct GuideButtonStyle: ButtonStyle {
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity)
                 .frame(height: 36)
-                .modifier(GuideGlass(shape: ControlShape(height: 36), lit: prominent || hovering))
+                .opacity(enabled ? 1 : 0.55)
+                .modifier(GuideGlass(shape: ControlShape(height: 36), lit: prominent || (hovering && enabled)))
                 .contentShape(ControlShape(height: 36))
                 .scaleEffect(configuration.isPressed && !Motion.guideStill ? 0.96 : 1)
                 .animation(Motion.guideHover, value: configuration.isPressed)

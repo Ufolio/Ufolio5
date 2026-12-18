@@ -550,6 +550,9 @@ final class ToolbarPopover: NSPopover {
                 MainActor.assumeIsolated {
                     self?.closedAt = Date()
                     self?.settle.set(false)
+                    // Timing log: closed before it said it was open (no didShow), its frame counter ran on for good.
+                    self?.frameLink?.invalidate()
+                    self?.frameLink = nil
                 }
             },
         ]

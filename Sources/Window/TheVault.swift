@@ -216,6 +216,7 @@ final class TheVault {
     /// ask). Used by AutoFill: picking a saved password while it's locked asks, then fills.
     /// `onCancel` runs instead if it isn't opened (the window closed, or it locked again).
     func whenOpen(reason: String? = nil, onCancel: @escaping @MainActor () -> Void = {}, _ action: @escaping @MainActor () -> Void) {
+        checkAway()   // its time may be up with the 30-second check not yet come round (held back by App Nap)
         switch state {
         case .open:
             action()
@@ -237,6 +238,7 @@ final class TheVault {
     /// `onCancel` runs instead when it isn't opened (a prompt cancelled, the window closed): a passkey's page was
     /// left waiting for ever, and every later passkey on that tab was refused.
     func whenOpenForFill(reason: String, onCancel: @escaping @MainActor () -> Void = {}, _ action: @escaping @MainActor () -> Void) {
+        checkAway()   // a time that's up locks it first, so it's reopened the quick way rather than filled from regardless
         guard state == .locked else { whenOpen(reason: reason, onCancel: onCancel, action); return }
         let waiting = Waiting(go: action, cancel: onCancel)
         // A prompt is already up (two boxes filled quickly): this waits on it; two prompts at once showed.
@@ -416,6 +418,14 @@ final class TheVault {
         ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: lockNow)
         DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.screenIsLocked"),
                                                             object: nil, queue: .main, using: lockNow)
+        // Back from sleep, the screen unlocked, or Ufolio brought forward: a set time that ran out meanwhile locks it now.
+        // The 30-second check doesn't count time asleep, and App Nap holds it back in the background, so The Vault stayed
+        // open (and AutoFill filled from it) for a while after its time was up.
+        let checkNow: @Sendable (Notification) -> Void = { _ in Task { @MainActor in TheVault.shared.checkAway() } }
+        ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: checkNow)
+        ws.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main, using: checkNow)
+        ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main, using: checkNow)
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main, using: checkNow)
     }
 
     /// Checked every 30 s, only while it's open (it ran all the time, locked or not, waking the Mac for nothing):
