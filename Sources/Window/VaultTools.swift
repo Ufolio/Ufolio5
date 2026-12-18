@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// The Vault's tools, under its kinds in the sidebar: Password Health, Two-Factor Codes, Passkeys,
 /// Documents and Throwaway Email. Each takes the list and detail space when picked.
 enum VaultTool: String, CaseIterable, Identifiable {
-    case health, codes, passkeys, documents, email
+    case health, codes, passkeys, documents
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -15,7 +15,6 @@ enum VaultTool: String, CaseIterable, Identifiable {
         case .codes: "Two-Factor Codes"
         case .passkeys: "Passkeys"
         case .documents: "Documents"
-        case .email: "Throwaway Email"
         }
     }
     var symbol: String {
@@ -24,7 +23,6 @@ enum VaultTool: String, CaseIterable, Identifiable {
         case .codes: "number.square.fill"
         case .passkeys: "person.badge.key.fill"
         case .documents: "doc.fill"
-        case .email: "envelope.badge.shield.half.filled.fill"
         }
     }
     var tint: Color {
@@ -33,7 +31,6 @@ enum VaultTool: String, CaseIterable, Identifiable {
         case .codes: Color(red: 0.45, green: 0.75, blue: 1.0)
         case .passkeys: Color(red: 0.55, green: 0.95, blue: 0.85)
         case .documents: Color(red: 0.95, green: 0.8, blue: 0.5)
-        case .email: Color(red: 0.8, green: 0.65, blue: 1.0)
         }
     }
 
@@ -43,7 +40,6 @@ enum VaultTool: String, CaseIterable, Identifiable {
         case .codes: VaultCodesView()
         case .passkeys: VaultPasskeysView()
         case .documents: VaultDocumentsView()
-        case .email: VaultEmailView()
         }
     }
 }
@@ -715,215 +711,6 @@ private struct PDFPreview: NSViewRepresentable {
         return view
     }
     func updateNSView(_ view: PDFView, context: Context) { if view.document !== document { view.document = document } }
-}
-
-// MARK: - Throwaway email
-
-private struct VaultEmailView: View {
-    private var vault: TheVault { TheVault.shared }
-    @State private var aliases: [EmailAlias] = []
-    @State private var selected: EmailAlias.ID?
-    @State private var messages: [AliasMessage] = []
-    @State private var opened: AliasMessage?
-    @State private var body_: String = ""
-    /// The open email is on its way: one with no words in it said "Opening…" for good.
-    @State private var opening = false
-    /// The code and confirmation link found in the open email: looked for once when it arrives, not on every redraw.
-    @State private var found: (code: String?, link: URL?) = (nil, nil)
-    @State private var loadingInbox = false
-    @State private var making = false
-    @State private var problem: String?
-
-    var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                ToolHeader(tool: .email, subtitle: "Addresses for sign-ups, so sites never get yours. From mail.tm.") {
-                    ToolButton(title: making ? "Making…" : "New", symbol: "plus") { make() }.disabled(making)
-                }
-                if aliases.isEmpty {
-                    ToolEmpty(symbol: "envelope.badge.shield.half.filled", title: "No Addresses Yet",
-                              text: "On a sign-up form, click the email box and choose Use a Throwaway Email. Its inbox shows here. mail.tm deletes inboxes left unused for a long time, so don’t use one for an account you’ll need to recover.")
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 6) {
-                            ForEach(aliases) { alias in
-                                ToolCard(selected: alias.id == selected) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(alias.address).font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                                        Text((alias.host.isEmpty ? "Made by you" : "For \(alias.host)") + " · " + relative.localizedString(for: alias.created, relativeTo: Date()))
-                                            .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5))
-                                    }
-                                }
-                                .onTapGesture { select(alias) }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(alias.id == selected ? [.isButton, .isSelected] : .isButton)
-                                .accessibilityAction { select(alias) }
-                                .contextMenu {
-                                    Button("Copy Address") { VaultClipboard.copy(alias.address) }
-                                    Divider()
-                                    Button("Delete Address…", role: .destructive) { confirmDelete(alias) }
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 22)
-                        .padding(.bottom, 22)
-                    }
-                }
-            }
-            .frame(width: 340)
-            Divider().overlay(Color.white.opacity(0.06))
-            inbox.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) { Button("OK", role: .cancel) {} }
-        .onAppear(perform: load)
-        .onChange(of: vault.revision) { _, _ in load() }
-        .onReceive(NotificationCenter.default.publisher(for: EmailAliases.changed)) { _ in load() }
-    }
-
-    @ViewBuilder private var inbox: some View {
-        if let alias = aliases.first(where: { $0.id == selected }) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(alias.address).font(.system(size: 13, weight: .semibold)).textSelection(.enabled)
-                    Spacer()
-                    Button { refresh(alias) } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.plain).foregroundStyle(.white.opacity(0.7)).disabled(loadingInbox)
-                        .help("Check for new email").accessibilityLabel("Check for new email")
-                }
-                .padding(.horizontal, 18).padding(.top, 44).padding(.bottom, 10)
-                Divider().overlay(Color.white.opacity(0.06))
-                if let opened { message(opened) }
-                else if messages.isEmpty {
-                    ToolEmpty(symbol: "tray", title: loadingInbox ? "Checking…" : "No Email Yet", text: "Emails sent to this address show here.")
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 4) {
-                            ForEach(messages) { m in
-                                Button { open(m, in: alias) } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack {
-                                            Text(m.fromName.isEmpty ? m.from : m.fromName).font(.system(size: 12.5, weight: m.seen ? .regular : .semibold))
-                                            Spacer()
-                                            Text(relative.localizedString(for: m.received, relativeTo: Date())).font(.system(size: 11)).foregroundStyle(.white.opacity(0.4))
-                                        }
-                                        Text(m.subject).font(.system(size: 12.5)).lineLimit(1)
-                                        Text(m.intro).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
-                                    }
-                                    .padding(10).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                Divider().overlay(Color.white.opacity(0.05))
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                    }
-                }
-            }
-        } else {
-            ToolEmpty(symbol: "tray", title: "Pick an Address", text: "Its inbox shows here.")
-        }
-    }
-
-    private func message(_ m: AliasMessage) -> some View {
-        let (code, link) = found
-        return VStack(alignment: .leading, spacing: 10) {
-            Button { opened = nil } label: { Label("Inbox", systemImage: "chevron.left") }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.7))
-            Text(m.subject).font(.system(size: 15, weight: .semibold))
-            Text("From \(m.fromName.isEmpty ? m.from : "\(m.fromName) <\(m.from)>")").font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5))
-            if code != nil || link != nil {
-                HStack(spacing: 8) {
-                    if let code { ToolButton(title: "Copy Code \(code)", symbol: "doc.on.doc", prominent: true) { VaultClipboard.copy(code) } }
-                    if let link {
-                        ToolButton(title: "Open Confirmation Link", symbol: "arrow.up.forward") { LibraryWindow.open(link, newTab: true) }
-                            .help(link.absoluteString)
-                    }
-                }
-            }
-            ScrollView { Text(opening ? "Opening…" : body_.isEmpty ? "This email has no text." : body_).font(.system(size: 12.5)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-        }
-        .padding(18)
-    }
-
-    private func load() {
-        AutofillWork.run({ EmailAliases.all() }) { found in
-            aliases = found
-            if let selected, !found.contains(where: { $0.id == selected }) { self.selected = nil; messages = []; opened = nil }
-        }
-    }
-
-    private func select(_ alias: EmailAlias) {
-        selected = alias.id
-        opened = nil
-        messages = []
-        refresh(alias)
-    }
-
-    private func refresh(_ alias: EmailAlias) {
-        loadingInbox = true
-        Task { @MainActor in
-            // Only its own: another address picked meanwhile is still being checked.
-            defer { if selected == alias.id || selected == nil { loadingInbox = false } }
-            do {
-                let found = try await Task.detached { try await EmailAliases.messages(for: alias) }.value
-                if selected == alias.id { messages = found }
-            } catch {
-                problem = AutofillCenter.aliasProblem(error)
-            }
-        }
-    }
-
-    private func open(_ m: AliasMessage, in alias: EmailAlias) {
-        opened = m
-        opening = true
-        body_ = ""
-        found = (nil, nil)
-        Task { @MainActor in
-            do {
-                let text = try await Task.detached { try await EmailAliases.body(of: m, in: alias) }.value
-                if opened?.id == m.id { opening = false; body_ = text; found = (EmailAliases.confirmationCode(in: text), EmailAliases.confirmLink(in: text)) }
-            } catch {
-                if opened?.id == m.id { opened = nil }   // back to the inbox, to try again
-                problem = AutofillCenter.aliasProblem(error)
-            }
-        }
-    }
-
-    private func make() {
-        making = true
-        Task { @MainActor in
-            defer { making = false }
-            do {
-                let alias = try await Task.detached { try await EmailAliases.makeAlias(for: "") }.value
-                VaultClipboard.copy(alias.address)
-                TheVault.shared.changed()
-                // Its own, empty inbox: the last address's emails stayed under the new one's name.
-                opened = nil
-                messages = []
-                loadingInbox = false
-                selected = alias.id
-            } catch {
-                problem = AutofillCenter.aliasProblem(error)
-            }
-        }
-    }
-
-    private func confirmDelete(_ alias: EmailAlias) {
-        guard let window = NSApp.keyWindow else { return }
-        let alert = UfolioAlert()
-        alert.symbol = "envelope.badge.shield.half.filled.fill"
-        alert.messageText = "Delete This Address?"
-        alert.informativeText = "\(alias.address) and its inbox are deleted at mail.tm. Any account that uses it won’t get email any more."
-        let delete = alert.addButton(withTitle: "Delete")
-        delete.hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { response in
-            guard response == .alertFirstButtonReturn else { return }
-            Task { @MainActor in
-                do { try await Task.detached { try await EmailAliases.remove(alias) }.value; TheVault.shared.changed() }
-                catch { problem = AutofillCenter.aliasProblem(error) }
-            }
-        }
-    }
 }
 
 // MARK: - Import

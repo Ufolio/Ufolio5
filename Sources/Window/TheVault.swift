@@ -148,7 +148,6 @@ final class TheVault {
 
     private func opened() {
         state = .open
-        AutofillWork.run({ EmailAliases.moveOutOfVault() }) { _ in }   // made before they moved out of it
         startAwayTimer()
         problem = nil
         wrongGuesses = 0

@@ -35,7 +35,7 @@ enum Vault {
         var passkeys: [Passkey]? = nil
         /// What's known about documents kept in The Vault (their contents are sealed in files of their own).
         var documents: [VaultDocument]? = nil
-        /// Throwaway email addresses made for sign-ups (mail.tm inboxes), with their passwords.
+        /// Throwaway email addresses from before they left The Vault; no longer read (kept so older vaults still open).
         var aliases: [EmailAlias]? = nil
         /// When each saved password was last checked against known breaches, and what was found.
         var breachChecks: [BreachCheck.Result]? = nil

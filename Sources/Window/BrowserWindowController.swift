@@ -297,7 +297,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var madeEmailCard: SlideCard?
     var emailCard: SlideCard {
         if let madeEmailCard { return madeEmailCard }
-        let card = SlideCard(width: SlideCard.width, label: VaultTool.email.title)
+        let card = SlideCard(width: SlideCard.width, label: ThrowawayEmailPanel.title)
         container.emailCard = card
         madeEmailCard = card
         return card

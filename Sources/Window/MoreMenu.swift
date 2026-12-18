@@ -77,7 +77,7 @@ extension BrowserWindowController {
         _ = add("Downloads", "arrow.down.circle", #selector(showDownloads(_:)), self, key: "l", modifiers: [.command, .option])
         _ = add("The Vault", "lock.shield", #selector(AppDelegate.showTheVault(_:)), app, key: "v", modifiers: [.command, .option])
         // Its own slide-out: its addresses and inboxes, with nothing to unlock.
-        _ = add(VaultTool.email.title, VaultTool.email.symbol, #selector(showThrowawayEmail(_:)), self)
+        _ = add(ThrowawayEmailPanel.title, ThrowawayEmailPanel.symbol, #selector(showThrowawayEmail(_:)), self)
 
         menu.addItem(.separator())
         let split = add(tabs.shownSplit != nil ? "Close Split View" : "Split View", "rectangle.split.2x1",

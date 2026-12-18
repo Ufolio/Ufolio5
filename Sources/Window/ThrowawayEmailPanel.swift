@@ -4,6 +4,7 @@ import SwiftUI
 /// Throwaway Email's slide-out, from the ⋯ menu: your throwaway addresses, each one's inbox, and its emails, with the
 /// code or confirmation link in one ready to copy or open. Kept outside The Vault, so nothing needs unlocking.
 struct ThrowawayEmailPanel: View {
+    static let title = "Throwaway Email", symbol = "envelope.badge.shield.half.filled.fill"
     @State private var aliases: [EmailAlias] = []
     @State private var loaded = false
     @State private var shown: EmailAlias?
@@ -48,8 +49,8 @@ struct ThrowawayEmailPanel: View {
     private var addresses: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center) {
-                Image(systemName: VaultTool.email.symbol).font(.system(size: 18)).foregroundStyle(.tint)
-                Text(VaultTool.email.title).font(.title3.weight(.semibold))
+                Image(systemName: Self.symbol).font(.system(size: 18)).foregroundStyle(.tint)
+                Text(Self.title).font(.title3.weight(.semibold))
                 Spacer()
                 Button { make() } label: { Label(making ? "Making…" : "New", systemImage: "plus") }
                     .buttonStyle(PanelButtonStyle(prominent: true)).disabled(making)
