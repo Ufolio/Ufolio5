@@ -166,7 +166,7 @@ final class SiteAllowances: ObservableObject {
             saved[site] = list.isEmpty ? nil : list
             UserDefaults.standard.set(saved, forKey: Self.key)
         }
-        applied(to: site)
+        applied(to: site, privately: privately)
     }
 
     /// The last Stealth window closed: what it let through goes with it.
@@ -183,11 +183,12 @@ final class SiteAllowances: ObservableObject {
         Set(saved.keys.map { domains(for: $0) } + session.keys.map { domains(for: $0, privately: true) })
     }
 
-    private func applied(to site: String) {
+    private func applied(to site: String, privately: Bool) {
         AllowRules.shared.prune(keeping: inUse)
         // The site's tabs get their rules again now; the page itself loads again once the
-        // pop-up closes (as with the site's other switches).
-        ContentBlocker.shared.reconfigure { $0.map(Domains.site) == site }
+        // pop-up closes (as with the site's other switches). From a private window, its own tabs only: a normal
+        // window never reads what it chose, and its tabs on the site were set up again for nothing.
+        ContentBlocker.shared.reconfigure { host, isPrivate in host.map(Domains.site) == site && (isPrivate || !privately) }
     }
 }
 

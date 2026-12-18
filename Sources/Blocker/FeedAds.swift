@@ -11,7 +11,8 @@ enum FeedAds {
     static let handlerName = "ufolioFeedAd"
 
     static func applies(to host: String?) -> Bool {
-        guard let host = host?.lowercased() else { return false }
+        // Its final dot off too ("x.com." is x.com), as YouTube's and the other site checks read it.
+        guard let host = host.map(ContentBlocker.normalize) else { return false }
         return ["facebook.com", "x.com", "twitter.com"].contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
@@ -22,7 +23,7 @@ enum FeedAds {
     (() => {
       if (window.__ufolioFeedAds) return;
       window.__ufolioFeedAds = true;
-      const host = location.hostname;
+      const host = location.hostname.replace(/\\.+$/, "");   // "x.com." too: the feed's ads stayed there
       const onX = /(^|\\.)(x|twitter)\\.com$/.test(host);
       const onFacebook = /(^|\\.)facebook\\.com$/.test(host);
       if (!onX && !onFacebook) return;

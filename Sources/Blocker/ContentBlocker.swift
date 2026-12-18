@@ -124,6 +124,11 @@ final class ContentBlocker: ObservableObject {
     /// The settings signature without its per-site part, taken with it.
     private var lastGlobal: String?
 
+    /// A site's own settings were changed and its tabs set up straight away (ShieldSettings): the saved setting's
+    /// change, heard a moment later, doesn't set the same tabs up a second time (every switch on the card rebuilt
+    /// the site's rules and scripts twice).
+    func siteSettingsApplied() { lastSites = ShieldSettings.shared.sites }
+
     /// `signature` without the per-site text. The signature ends with that text and then the
     /// style sheet; if that ever stops being so, this is nil and every tab is set up again, as before.
     private static func global(_ signature: String) -> String? {
@@ -384,7 +389,8 @@ final class ContentBlocker: ObservableObject {
         // From a Stealth window: Stealth's only, gone as it ends (it used to reach normal windows, and outlive Stealth).
         if privately { guard privatePlainHTTPHosts.insert(host).inserted else { return } }
         else { guard plainHTTPHosts.insert(host).inserted else { return } }
-        reconfigure { $0?.lowercased() == host }
+        // From Stealth, its own tabs only: normal tabs on the site were set up again for nothing.
+        reconfigure { h, isPrivate in h?.lowercased() == host && (isPrivate || !privately) }
     }
     private var privatePlainHTTPHosts: Set<String> = []
 
@@ -608,7 +614,8 @@ final class ContentBlocker: ObservableObject {
         guard !sessionShieldsDown.isEmpty || !sessionShieldsUp.isEmpty else { return }
         sessionShieldsDown = []
         sessionShieldsUp = []
-        refresh()
+        // Private tabs only (any still closing): a normal tab never reads these, and every one was set up again.
+        reconfigure { _, privately in privately }
     }
 
     func setShields(_ up: Bool, for host: String, privately: Bool = false) {
@@ -838,7 +845,7 @@ final class ContentBlocker: ObservableObject {
             list.extraParts = output.extraParts.isEmpty ? nil : output.extraParts.count
 
             let jsons = [output.json] + output.extraParts
-            // The weekly check found the list as it was: nothing compiled again (every list was, a few seconds of a
+            // The daily check found the list as it was: nothing compiled again (every list was, a few seconds of a
             // core each, and every tab set up afresh).
             if let existing, existing.converterVersion == FilterConverter.version, existing.identifiers == list.identifiers {
                 let files = jsons.indices.map { try? String(contentsOf: jsonFile(for: list, part: $0), encoding: .utf8) }
@@ -1413,7 +1420,8 @@ enum UserScripts {
       function captions() {
         // 2. Lone "Advertisement" captions, plus the empty wrapper around them. Walking every
         // text node is the costly part, so only on the first few sweeps (captions arrive early).
-        if (sweeps > 6) return;
+        // Nor on a page with no <body> (an SVG or XML file opened on its own): the walk threw there, every sweep.
+        if (sweeps > 6 || !document.body) return;
         var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
           acceptNode: function (n) { return LABEL.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP; }
         });
@@ -1637,8 +1645,10 @@ final class BlockStats: ObservableObject {
     static func adding(_ n: Int, to daily: [String: Int], on date: Date) -> [String: Int] {
         var d = daily
         d[key(date), default: 0] += n
-        let oldest = key(Calendar.current.date(byAdding: .day, value: -7, to: date) ?? date)
-        return d.filter { $0.key >= oldest }
+        let oldest = key(Calendar.current.date(byAdding: .day, value: -7, to: date) ?? date), newest = key(date)
+        // Days after this one go too: counted while the clock was set ahead, they were kept until that day came round,
+        // and showed as its Today and This Week.
+        return d.filter { $0.key >= oldest && $0.key <= newest }
     }
     static func today(_ daily: [String: Int], now: Date) -> Int { daily[key(now)] ?? 0 }
     /// The last seven days, today included.
@@ -1703,6 +1713,9 @@ final class BlockStats: ObservableObject {
     func rollHours() {
         let now = Int(Date().timeIntervalSince1970 / 3600)
         let shift = now - hourStamp
+        // The clock put back: stamped afresh. The chart stood still, every block piled into its last bar, until the
+        // clock caught up with the hour it had been stamped with (days or years later, after a clock set far ahead).
+        if shift < 0 { hourStamp = now; return }
         guard shift > 0 else { return }
         // Nothing to move (a fresh start): just the stamp, without publishing a change.
         if hourly.allSatisfy({ $0 == 0 }) { hourStamp = now; return }

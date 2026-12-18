@@ -392,8 +392,6 @@ private struct CornerSaucer: View, Equatable {
 /// and faded out in a circle, which looked hazy.) `art` brings its own colours. Still, and never clickable.
 struct CornerStamp<Art: View>: View {
     var lit = true
-    /// Drawn over the stamped art at full strength while lit: what lights up on it.
-    var glow: AnyView? = nil
     @ViewBuilder let art: () -> Art
     @Environment(\.colorScheme) private var scheme
 
@@ -407,13 +405,10 @@ struct CornerStamp<Art: View>: View {
                 .saturation(lit ? 1.2 : 0)
                 .opacity(lit ? (dark ? 0.42 : 0.3) : 0.12)
                 .offset(x: 6, y: -6)
-            ZStack {
-                art()
-                if lit, let glow { glow }
-            }
-            .shadow(color: .black.opacity(dark ? 0.5 : 0.16), radius: 5, y: 3)
-            .opacity(lit ? 1 : 0.6)
-            .rotationEffect(.degrees(-10))
+            art()
+                .shadow(color: .black.opacity(dark ? 0.5 : 0.16), radius: 5, y: 3)
+                .opacity(lit ? 1 : 0.6)
+                .rotationEffect(.degrees(-10))
         }
         .offset(x: 28, y: -8)
         // Room for the halo's blur on every side; the halo (not the art) fades out at the edge.
@@ -430,7 +425,7 @@ struct CornerStamp<Art: View>: View {
     }
 }
 
-/// A reading: a title, a big number, and a detail, sparkline or meter.
+/// A reading: a title, a big number, and a detail or sparkline.
 private struct StatTile: View {
     let title: String
     var symbol: String? = nil
@@ -438,7 +433,6 @@ private struct StatTile: View {
     let value: String
     var detail: String? = nil
     var sparkline: [Int]? = nil
-    var meter: Double? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -460,12 +454,6 @@ private struct StatTile: View {
                     }
                 }
                 .frame(height: 12, alignment: .bottom)
-            } else if let meter {
-                Capsule().fill(Color.primary.opacity(0.1)).frame(height: 4)
-                    .overlay(alignment: .leading) {
-                        GeometryReader { geo in Capsule().fill(Color.green).frame(width: max(4, geo.size.width * meter)) }
-                    }
-                    .padding(.vertical, 4)
             } else if let detail {
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
@@ -572,13 +560,12 @@ struct SymbolTile: View {
 final class PageBlockCount: ObservableObject {
     @Published private(set) var count = 0
     @Published private(set) var ads = 0
-    private(set) var trackers = 0
     private var pending = 0, pendingAds = 0
     private var flushScheduled = false
     /// Which companies, for Blocked on This Page (forgotten with the count).
     let blocked = PageBlockedDomains()
 
-    func reset() { pending = 0; pendingAds = 0; trackers = 0; if count != 0 { count = 0 }; if ads != 0 { ads = 0 }; blocked.reset() }
+    func reset() { pending = 0; pendingAds = 0; if count != 0 { count = 0 }; if ads != 0 { ads = 0 }; blocked.reset() }
 
     /// Returns the running total, counting the one just noted.
     @discardableResult
@@ -590,7 +577,6 @@ final class PageBlockCount: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 guard let self else { return }
                 self.flushScheduled = false
-                self.trackers += self.pending - self.pendingAds
                 if self.pendingAds > 0 { self.ads += self.pendingAds }
                 self.count += self.pending
                 self.pending = 0

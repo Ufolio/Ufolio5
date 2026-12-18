@@ -28,7 +28,8 @@ enum VideoCodecs {
         let pattern = hidden.joined(separator: "|")
         let source = """
         (function () {
-          if (!/(^|\\.)(youtube\\.com|youtube-nocookie\\.com)$/.test(location.hostname)) return;
+          // "youtube.com." (with its final dot) is YouTube too: the formats weren't hidden there.
+          if (!/(^|\\.)(youtube\\.com|youtube-nocookie\\.com)\\.*$/.test(location.hostname)) return;
           // A video that failed to start because of the hidden formats gets them all back (below).
           try {
             var off = JSON.parse(sessionStorage.getItem('__ufolioCodecsOff') || 'null');

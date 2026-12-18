@@ -54,7 +54,6 @@ final class UBlockOrigin: ObservableObject {
     private var made: [String: (signature: String, scripts: [WKUserScript])] = [:]
     /// The newest index being built (see use).
     private var indexGeneration = 0
-    @Published private(set) var scriptletCount = 0
     @Published private(set) var filterCount = 0
 
     private let folder = AppPaths.support.appendingPathComponent("uBlock Origin", isDirectory: true)
@@ -88,7 +87,6 @@ final class UBlockOrigin: ObservableObject {
             catalog = Dictionary(list.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
             aliases = [:]
             for s in list { for a in s.aliases { aliases[a] = s.name } }
-            scriptletCount = list.filter { !$0.name.hasSuffix(".fn") }.count
         }
         let aliases = aliases, listsFolder = listsFolder
         // Several of these at once (a list update each, the scriptlets): one started earlier could finish later and
@@ -164,8 +162,16 @@ final class UBlockOrigin: ObservableObject {
         }
         if !Self.isOn { blocker.cancelWaiting { Self.isUBlock($0) } }
         guard reconfiguring else { return }
+        // Only tabs whose scriptlets change: on sites that had some, or have some now. Every tab in every window was
+        // set up again (the lists' own change sets up the rule lists anyway).
+        let had = Set(made.filter { !$0.value.signature.isEmpty }.keys)
         made = [:]
-        ContentBlocker.shared.reconfigure { _ in true }
+        ContentBlocker.shared.reconfigure { host in
+            guard let host else { return false }
+            var key = host.lowercased()
+            while key.hasSuffix(".") { key.removeLast() }
+            return had.contains(key) || !self.signature(for: host).isEmpty
+        }
     }
 
     /// A list's text from GitHub with its "!#include" files put in (beside it, one level) and "!#if" lines worked out,
@@ -243,8 +249,10 @@ final class UBlockOrigin: ObservableObject {
     func updateUnbreak() async throws -> Bool {
         guard Self.isOn, let list = Self.lists.first(where: { !$0.blocks }) else { return false }
         let file = listsFolder.appendingPathComponent("\(list.id).txt")
-        let before = try? Data(contentsOf: file)
+        // Read away from the main thread, which this runs on: the list was read there twice, at every check.
+        func read() async -> Data? { await Task.detached(priority: .utility) { try? Data(contentsOf: file) }.value }
+        let before = await read()
         _ = try await fetchList(list.url)
-        return (try? Data(contentsOf: file)) != before
+        return await read() != before
     }
 }

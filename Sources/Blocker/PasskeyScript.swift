@@ -108,7 +108,9 @@ enum PasskeyScript {
             settled = true;
             if (!answer || answer.fallback) { fallback().then(resolve, reject); return; }
             if (answer.error) { reject(fail(answer.error)); return; }
-            resolve(credential(answer, registering, wantCredProps));
+            // An answer that won't read (a value that isn't base64) is refused: it threw here, and the site's
+            // sign-in waited on a promise that never settled.
+            try { resolve(credential(answer, registering, wantCredProps)); } catch (e) { reject(fail('NotAllowedError')); }
           }, function () { if (!settled) { settled = true; reject(fail('NotAllowedError')); } });
         });
       }

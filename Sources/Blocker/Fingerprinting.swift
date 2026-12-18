@@ -256,10 +256,15 @@ enum Fingerprinting {
               var end = name.indexOf('\\u2063', mark.length);
               var from = end > 0 ? name.slice(mark.length, end) : '';
               window.name = from === here && end > 0 ? name.slice(end + 1) : '';
-            } else if (name && document.referrer && !(window.opener && history.length <= 1)) {
+            } else if (name && !(window.opener && history.length <= 1)) {
               // (A pop-up's first page keeps the name its opener gave it: sign-in and payment
               // pop-ups opened with window.open(url, 'name') rely on it.)
-              try { if (site(new URL(document.referrer).hostname) !== here) window.name = ''; } catch (e) {}
+              // Untagged with no referrer is cleared too: a page that set its name as it left (after the tag
+              // above) and sent no referrer (its own no-referrer policy, or a noreferrer link) passed the name
+              // to the next site untouched.
+              var from = '';
+              try { from = document.referrer ? site(new URL(document.referrer).hostname) : ''; } catch (e) {}
+              if (from !== here) window.name = '';
             }
           } catch (e) {}
           addEventListener('pagehide', function () {

@@ -134,7 +134,10 @@ final class ShieldSettings: ObservableObject {
         // As SiteAllowances: a normal window changes what's saved, never a private window's
         // settings for the site (which win while it lasts, and were written down with it).
         var o = privately ? overrides(for: host, privately: true) : (sites[key] ?? SiteOverrides())
+        let before = o
         change(&o)
+        // Nothing changed (a switch set to what it was): nothing saved, and no tab set up again.
+        if o == before { return }
         if privately {
             // All back to Default: kept as such while there are saved settings to stand in front of (dropping it let
             // the saved "Off" come back, so the switch snapped back and the site couldn't be protected in Stealth).
@@ -169,6 +172,7 @@ final class ShieldSettings: ObservableObject {
     /// Sets up again the site's tabs now: the rules re-applied from the saved setting wait a moment, so closing the
     /// card and loading the page again at once got the old ones.
     private static func reconfigure(_ key: String) {
+        ContentBlocker.shared.siteSettingsApplied()
         ContentBlocker.shared.reconfigure { host, _ in host.map(Self.key) == key }
     }
 

@@ -84,7 +84,11 @@ enum UfolioArt {
 
     /// The saucer on its own in a 400 unit square, centred, or with `beam` higher up, its beam reaching to the foot:
     /// the beam and the saucer, apart, so the beam can fade.
-    static func saucer(beam: Bool) -> (beam: Sticker.Scene?, art: Sticker.Scene) {
+    static func saucer(beam: Bool) -> (beam: Sticker.Scene?, art: Sticker.Scene) { beam ? beaming : alone }
+    /// Made once each: StickerSaucer built its scene afresh every time it drew.
+    private static let beaming = makeSaucer(beam: true), alone = makeSaucer(beam: false)
+
+    private static func makeSaucer(beam: Bool) -> (beam: Sticker.Scene?, art: Sticker.Scene) {
         let craft = Sticker.Layer(id: "craft", p: pt(200, beam ? 140 : 203))
         let art = Sticker.Scene(frames: 1, layers: [craft, Sticker.Layer(parent: "craft", shapes: saucerBody)] + lights(on: "craft", chasing: false))
         let beamed = beam ? Sticker.Scene(frames: 1, layers: [craft, Sticker.Layer(parent: "craft", shapes: Self.beam(52, 150, 250))]) : nil

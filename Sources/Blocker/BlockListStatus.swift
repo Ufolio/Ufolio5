@@ -35,7 +35,7 @@ struct BlockListSummary: Equatable {
 
 extension ContentBlocker {
     /// Update Now: every web list in use is downloaded again, one after another (the same path as
-    /// the weekly refresh), and Force Field's rules pack is checked. Returns how many lists.
+    /// the daily refresh), and Force Field's rules pack is checked. Returns how many lists.
     @discardableResult
     func updateAllListsNow() -> Int {
         let lists = BlockListSummary.refreshable(self.lists)

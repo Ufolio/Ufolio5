@@ -5,9 +5,6 @@ import SwiftUI
 
 enum GuardPalette {
     static let violet = Color(red: 0.55, green: 0.42, blue: 1.0)
-    /// The animation's tile: a flat, deep night blue in Day and Night alike.
-    static let night = Color(red: 0.07, green: 0.07, blue: 0.13)
-
 }
 
 /// ufoliobrowser.com's mothership (with Force Field off it's grey and beamless). The setup guide plays it, up to 60

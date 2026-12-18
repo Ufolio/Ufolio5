@@ -118,8 +118,17 @@ enum Sticker {
 
     /// A drawn outline, with any creases its corners make once it's a slab.
     struct Outline {
-        var path: Path
+        var path: Path { didSet { key = path.description } }
         var creases: [Crease] = []
+        /// The path written out, once, for the slab cache: it was written out afresh for every slab on every frame
+        /// (the cookie's alone is a hundred curves), 60 times a second while the scene played.
+        private(set) var key: String
+
+        init(path: Path, creases: [Crease] = []) {
+            self.path = path
+            self.creases = creases
+            key = path.description
+        }
     }
 
     /// Ufolio's colours, by the roles wobli's palette gives them.
@@ -261,7 +270,7 @@ enum Sticker {
                     // The slab: the face swept along the extrusion, stroked at 2w then filled, leaving one w outline round it.
                     let v = CGVector(dx: extrude.dx * S.depth, dy: extrude.dy * S.depth)
                     let len = hypot(v.dx, v.dy)
-                    let sweep = slab(S.outline.path, m: m, along: v)
+                    let sweep = slab(S.outline.path, m: m, along: v, key: S.outline.key)
                     if w > 0.001 { stroke(sweep, w * 2) }
                     c.fill(sweep, with: paint)
                     // A crease down each corner where two side faces show: what makes a slab read solid.
@@ -290,10 +299,10 @@ enum Sticker {
     /// A face swept along `v` (in the parent's space) as ONE outline. (Stroking each copy's outline on its own piled up
     /// their soft edges into a hard, stepped ink line that crawled as the art moved.) Worked out in the face's own space
     /// and kept, so a craft that only moves reuses it every frame.
-    static func slab(_ face: Path, m: CGAffineTransform, along v: CGVector) -> Path {
+    static func slab(_ face: Path, m: CGAffineTransform, along v: CGVector, key faceKey: String? = nil) -> Path {
         let linear = CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: 0, ty: 0)
         let local = CGPoint(x: v.dx, y: v.dy).applying(linear.inverted())
-        let key = "\(face.description)|\((local.x * 100).rounded())|\((local.y * 100).rounded())" as NSString
+        let key = "\(faceKey ?? face.description)|\((local.x * 100).rounded())|\((local.y * 100).rounded())" as NSString
         if let kept = slabs.object(forKey: key) { return Path(kept).applying(m) }
         let union = swept(face.cgPath, by: local)
         slabs.setObject(union, forKey: key)

@@ -6,10 +6,17 @@ enum UserStyleSheet {
     /// Settings › Advanced › Style sheet: your own CSS file on every page.
     /// Read from the file once, and again only when you choose another or edit it.
     private static var sheetCache: (key: String, script: WKUserScript?)?
+    /// The file looked at for changes at most every 2 seconds: every tab is set up again at once now and then (a
+    /// setting changed, a list updated), and each one asked the disk for the file's date on the main thread (a file
+    /// on a network or iCloud drive can take seconds to answer).
+    private static var lookedAt: (path: String, at: TimeInterval)?
 
     static func script() -> WKUserScript? {
         let path = Prefs.string(Prefs.styleSheet)
         guard !path.isEmpty else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let sheetCache, let lookedAt, lookedAt.path == path, now - lookedAt.at < 2 { return sheetCache.script }
+        lookedAt = (path, now)
         let modified = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let key = "\(path)|\(modified)"
         if let sheetCache, sheetCache.key == key { return sheetCache.script }
