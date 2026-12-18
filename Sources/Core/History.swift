@@ -284,6 +284,14 @@ final class HistoryStore: ObservableObject {
             unreadable = false
             isLoaded = true
         }
+        // And the copies kept of it when it was once damaged (history.damaged-….json): every page in them stayed.
+        if let file {
+            let folder = file.deletingLastPathComponent()
+            let present = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            for name in ResetPlan.damagedCopies(of: [file.lastPathComponent], among: present) {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+            }
+        }
         save()
     }
 
