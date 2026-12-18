@@ -345,6 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Settings › Performance › Clear page cache when Ufolio quits (sign-ins and cookies stay).
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The window in front is the size Ufolio opens at next time.
+        (windows.first { $0.window?.isMainWindow == true } ?? windows.last)?.rememberSize()
         // A second copy handing over to the one already open: it read nothing and saves nothing,
         // or it would write over the other copy's history and session.
         guard otherCopy == nil else { return .terminateNow }

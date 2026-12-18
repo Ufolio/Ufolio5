@@ -334,6 +334,15 @@ extension BrowserWindowController {
     /// Puts back a window from last session: every tab asleep (no page loaded, so launch stays
     /// quick) but the one you were on.
     func restore(_ saved: SavedSession.Window) {
+        // Its size and place as you left it (saved with the session, but every window came back at one size, the
+        // first window's, stacked on the one before).
+        if !saved.frame.isEmpty, let window {
+            window.setFrame(from: saved.frame)
+            if let screen = window.screen ?? NSScreen.main {
+                window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: false)   // a screen since unplugged
+            }
+            rememberSize()
+        }
         var ids: [TabID] = []
         let first = orbitStore.orbits[0].id
         for page in saved.tabs {

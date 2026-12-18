@@ -1821,7 +1821,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Another window or app in front: the Favourites and suggestions under the field go, as Safari's do (they stayed over the page).
     func windowDidResignKey(_ notification: Notification) { madeDropdown?.hide(); suggestions.hide() }
 
+    /// The size and place new windows open at, and Ufolio's first window when it opens without its last session: the
+    /// window you last resized, moved or closed, whichever it was. (Only the first window opened kept it, so after
+    /// closing that one, the size you left the others at was forgotten.) Not while full screen, and private windows
+    /// keep their own.
+    func rememberSize() {
+        guard let window, !window.styleMask.contains(.fullScreen), !window.isMiniaturized else { return }
+        window.saveFrame(usingName: isPrivate ? "PrivateWindow" : "BrowserWindow")
+    }
+    func windowDidEndLiveResize(_ notification: Notification) { rememberSize() }
+    func windowDidMove(_ notification: Notification) { rememberSize() }
+
     func windowWillClose(_ notification: Notification) {
+        rememberSize()
         if !mergedAway { MenuFiller.shared.windowClosed(savedWindow) }   // History › Reopen Last Closed Window
         denyAllPendingPermissions()   // WebKit must hear back about every request, even as the window goes
         // The last window of this private session: windows a private page opened share it.
