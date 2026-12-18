@@ -267,9 +267,13 @@ final class ContentBlocker: ObservableObject {
     /// Force Field's rules pack from GitHub (RemoteRules): compiled under its version's name, older
     /// versions removed, and every tab set up again.
     func installRemoteRules(json: String, identifier: String, completion: @escaping (Bool) -> Void) {
+        // Waited for with the lists set up at launch (whenReady): the windows opened before the pack was in, and the
+        // pages they restored loaded what its rules block until it was.
+        loading += 1
         let finish: (WKContentRuleList?) -> Void = { [weak self] list in
             guard let self else { return }
             DispatchQueue.main.async {
+                defer { self.loaded() }   // after `completion`, which names the pack's rules for the tabs
                 // A pack WebKit won't compile leaves the working one exactly as it was.
                 guard list != nil else { completion(false); return }
                 for old in self.compiled.keys where old.hasPrefix("ufolio-remote-") && old != identifier {
