@@ -120,9 +120,11 @@ struct SidebarLibraryView: View {
         .background(alignment: .topTrailing) {
             // Up a little and smaller than Force Field's saucer: this heading is shorter, and the search sits under it.
             CornerStamp {
+                // Brushed silver, bright at the top: crisp on the glass, as Force Field's saucer.
                 Image(systemName: Self.emblem(shown))
-                    .font(.system(size: 60, weight: .regular))
-                    .foregroundStyle(Color(white: 0.55))
+                    .font(.system(size: 60, weight: .medium))
+                    .foregroundStyle(LinearGradient(colors: [Color(white: 0.96), Color(white: 0.68), Color(white: 0.52)],
+                                                    startPoint: .top, endPoint: .bottom))
                     .frame(width: 178, height: 178)
             }
             .offset(x: -4, y: -38)

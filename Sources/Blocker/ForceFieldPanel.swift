@@ -473,9 +473,10 @@ struct SleekSaucer: View {
     }
 }
 
-/// Art stamped into the frost at the head of a slide-out card (Force Field's saucer, Bookmarks' book): grey, lit
-/// along its top edge and shaded along its bottom, tilted a little, over a halo of the address sheet's glow colours,
-/// and faded out in a circle so it has no edge anywhere. `art` is drawn in its own grey. Still, and never clickable.
+/// Art set into the head of a slide-out card (Force Field's saucer, Bookmarks' book): solid and crisp, with a fine
+/// shadow under it so it sits on the glass, tilted a little, over a soft halo of the address sheet's glow colours.
+/// Only the halo fades away; the art keeps its edges. (It was drawn see-through, ghosted with lit and shaded copies,
+/// and faded out in a circle, which looked hazy.) `art` brings its own colours. Still, and never clickable.
 struct CornerStamp<Art: View>: View {
     var lit = true
     /// Drawn over the stamped art at full strength while lit: what lights up on it.
@@ -488,25 +489,25 @@ struct CornerStamp<Art: View>: View {
         ZStack {
             Circle()
                 .fill(SlideOut.aurora)
-                .frame(width: 150, height: 150)
-                .blur(radius: 38)
-                .saturation(lit ? 1.25 : 0)
-                .opacity(lit ? (dark ? 0.55 : 0.42) : 0.18)
+                .frame(width: 140, height: 140)
+                .blur(radius: 34)
+                .saturation(lit ? 1.2 : 0)
+                .opacity(lit ? (dark ? 0.42 : 0.3) : 0.12)
                 .offset(x: 6, y: -6)
             ZStack {
-                Color.white.mask(art()).offset(y: 1.2).opacity(dark ? 0.16 : 0.85)
-                Color.black.mask(art()).offset(y: -1).opacity(dark ? 0.4 : 0.1)
-                art().opacity(dark ? 0.5 : 0.38)
+                art()
                 if lit, let glow { glow }
             }
+            .shadow(color: .black.opacity(dark ? 0.5 : 0.16), radius: 5, y: 3)
+            .opacity(lit ? 1 : 0.6)
             .rotationEffect(.degrees(-10))
         }
         .offset(x: 28, y: -8)
-        // Room for the halo's blur on every side, faded out from the art in a circle.
+        // Room for the halo's blur on every side; the halo (not the art) fades out at the edge.
         .frame(width: 320, height: 250)
-        .mask(RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.45),
+        .mask(RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.75),
                                      .init(color: .clear, location: 1)],
-                             center: UnitPoint(x: 0.6, y: 0.36), startRadius: 0, endRadius: 150))
+                             center: UnitPoint(x: 0.6, y: 0.36), startRadius: 0, endRadius: 160))
         // Drawn into one picture: the blur, the three greys and the mask weren't redrawn as separate layers on
         // every change around them.
         .drawingGroup()
