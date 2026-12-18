@@ -190,7 +190,9 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     /// Location Services turned off).
     static var macDenied: Bool {
         let status = shared.manager.authorizationStatus
-        return status == .denied || status == .restricted || !CLLocationManager.locationServicesEnabled()
+        // (Location Services off for the whole Mac reads as .denied too. Asking locationServicesEnabled() here, on
+        // the main thread, could hold up the window: it's asked on every page that checks the permission.)
+        return status == .denied || status == .restricted
     }
 
     func locate(precise: Bool, _ done: @escaping (Result<CLLocation, LocationFailure>) -> Void) {
@@ -199,8 +201,10 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
             return done(.success(fix))
         }
         waiting.append(done)
-        manager.desiredAccuracy = precise || manager.desiredAccuracy == kCLLocationAccuracyBest
-            ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters
+        // Best only while a page waiting now asked for it: once any page had, every later request stayed at Best
+        // (slower, and more power) until Ufolio quit.
+        if precise { manager.desiredAccuracy = kCLLocationAccuracyBest }
+        else if waiting.count == 1 { manager.desiredAccuracy = kCLLocationAccuracyHundredMeters }
         guard waiting.count == 1 else { return }
         proceed()
     }

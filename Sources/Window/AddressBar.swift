@@ -310,9 +310,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     func handle(_ command: Selector) -> Bool {
         switch command {
         case #selector(NSResponder.insertNewline(_:)):
-            // "Switch to tab": the tab comes forward instead of the page opening again.
-            guard isShown, let ref = selected?.tab else { return false }
-            switchTo(ref)
+            // "Switch to tab": the tab comes forward instead of the page opening again. A search row searches: it was
+            // opened as an address, so "readme.md" chosen as a search went to https://readme.md.
+            guard isShown, let pick = selected, pick.tab != nil || pick.kind == .search else { return false }
+            open(pick)
         // With no list up, the keys are the field's own (to the start or end of the address).
         case #selector(NSResponder.moveDown(_:)): guard isShown, !items.isEmpty else { return false }; move(1)
         case #selector(NSResponder.moveUp(_:)): guard isShown, !items.isEmpty else { return false }; move(-1)
@@ -342,7 +343,13 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         // Loaded ahead once you rest on a row: holding an arrow down the list doesn't build a
         // page for every row it passes.
         preloadWork?.cancel()
-        let url = selected.flatMap { $0.kind == .openTab ? nil : AddressInput.resolve($0.text, search: searchURL) }   // already open
+        let url = selected.flatMap { pick -> URL? in
+            switch pick.kind {
+            case .openTab: nil   // already open
+            case .search: searchURL(pick.text)
+            default: AddressInput.resolve(pick.text, search: searchURL)
+            }
+        }
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.onPreload(url) } }
         preloadWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
@@ -351,9 +358,15 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     @objc private func clicked() {
         guard let pick = selected else { return }
-        if let ref = pick.tab { switchTo(ref); return }
+        open(pick)
+    }
+
+    /// A row chosen: its tab comes forward (or, gone since, its page opens), a search is searched, anything else
+    /// opens as typed.
+    private func open(_ pick: Suggestion) {
+        if let ref = pick.tab, switchTo(ref) { return }
         hide()
-        onPick(pick.text)
+        onPick(pick.kind == .search ? searchURL(pick.text).absoluteString : pick.text)
     }
 
     // MARK: Open tabs and bookmarks
@@ -390,15 +403,18 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     /// "Switch to tab": that window comes forward with the tab selected; the typing here ends and
     /// the field shows its page's address again.
-    private func switchTo(_ ref: OpenTabRef) {
+    /// False when that tab has gone since the list was made (Return did nothing at all).
+    @discardableResult
+    private func switchTo(_ ref: OpenTabRef) -> Bool {
         hide()
         onPreload(nil)
         guard let target = AppDelegate.shared?.allWindows.first(where: { $0.window?.windowNumber == ref.window }),
-              target.tabs.index(of: ref.tab) != nil else { return }
+              target.tabs.index(of: ref.tab) != nil else { return false }
         field?.window?.makeFirstResponder(nil)
         target.select(ref.tab)
         target.window?.makeKeyAndOrderFront(nil)
         if let page = target.webView(for: ref.tab) { target.window?.makeFirstResponder(page) }
+        return true
     }
 
     // MARK: Panel

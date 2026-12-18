@@ -358,6 +358,8 @@ extension BrowserWindowController {
 
 extension BrowserWindowController: NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
+        // Mid-composition (Japanese, Chinese): not searched, suggested or loaded ahead until the text is chosen.
+        if (obj.userInfo?["NSFieldEditor"] as? NSTextView)?.hasMarkedText() == true { return }
         suggestions.update(addressField.stringValue)
         // Typing takes the Favourites' place; emptying the field brings them back, as in Safari.
         if addressField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { showFavouritesDropdown() } else { madeDropdown?.hide() }

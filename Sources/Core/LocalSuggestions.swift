@@ -31,7 +31,10 @@ enum LocalSuggestions {
     /// How well a page matches what's typed: 0 is best, nil is no match. The site's name
     /// starting with it beats the title starting with it, then a word of either, then anywhere.
     static func matchRank(_ query: String, title: String, url: URL) -> Int? {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        // Typed with "www." or a scheme, as the address it's compared with is kept without them ("www.app" found no tab).
+        var q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        for scheme in ["https://", "http://"] where q.hasPrefix(scheme) { q.removeFirst(scheme.count) }
+        q = q.strippingWWW
         guard q.count >= 2 else { return nil }
         // As it's read, not as it travels: an international site ("bücher.de") is kept as "xn--bcher-kva.de",
         // and typing its name never found it.
