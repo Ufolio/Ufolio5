@@ -91,8 +91,15 @@ enum SetupGuide {
     }
 
     private static func centre(_ guide: NSWindow, on parent: NSWindow) {
-        guide.setFrameOrigin(NSPoint(x: (parent.frame.midX - guide.frame.width / 2).rounded(),
-                                     y: (parent.frame.midY - guide.frame.height / 2).rounded()))
+        var origin = NSPoint(x: (parent.frame.midX - guide.frame.width / 2).rounded(),
+                             y: (parent.frame.midY - guide.frame.height / 2).rounded())
+        // Kept on the screen, its top first: it can't be dragged, so centred on a small window in a corner (or one
+        // half off the screen) its title and buttons were out of reach.
+        if let screen = (parent.screen ?? NSScreen.main)?.visibleFrame {
+            origin.x = max(min(origin.x, screen.maxX - guide.frame.width), screen.minX)
+            origin.y = min(max(origin.y, screen.minY), screen.maxY - guide.frame.height)
+        }
+        guide.setFrameOrigin(origin)
     }
 
     /// Frosts a browser window over everything in it, toolbar included.
