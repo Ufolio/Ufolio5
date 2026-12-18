@@ -11,7 +11,8 @@ enum BrokenSiteReport {
         guard let parts = URLComponents(url: page, resolvingAgainstBaseURL: false),
               let scheme = parts.scheme?.lowercased(), let host = parts.host?.lowercased(), !host.isEmpty else { return nil }
         let port = parts.port.map { ":\($0)" } ?? ""
-        let shown = host.contains(":") ? "[\(host)]" : host   // an IPv6 address, readable back
+        // An IPv6 address, readable back. URLComponents already gives it in brackets: they were doubled ("[[::1]]").
+        let shown = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
         return "\(scheme)://\(shown)\(port)"
     }
 

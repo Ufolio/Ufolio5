@@ -49,6 +49,8 @@ func registerForceFieldVisitTests() {
 
     test("report a broken site: a port is kept, a page without a host has no report") {
         expect(BrokenSiteReport.origin(of: URL(string: "http://localhost:8080/a?b=c")!) == "http://localhost:8080", "port kept")
+        let v6 = BrokenSiteReport.origin(of: URL(string: "http://[::1]:8080/a")!)
+        expect(v6 == "http://[::1]:8080", "an IPv6 address in one pair of brackets (\(v6 ?? "-"))")
         expect(BrokenSiteReport.url(for: URL(string: "about:blank")!, version: "1") == nil, "no host, no report")
         let plus = BrokenSiteReport.url(for: URL(string: "https://a.com")!, version: "1+2")!
         let body = URLComponents(url: plus, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "body" }?.value ?? ""
