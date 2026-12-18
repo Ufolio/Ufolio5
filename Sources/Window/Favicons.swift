@@ -50,7 +50,9 @@ final class Favicons {
         const svg = l => (l.type || '').includes('svg') || /\\.svg(\\?|$)/.test(l.href);
         links.sort((a, b) => Math.abs(size(a) - 32) - Math.abs(size(b) - 32));
         const best = links.find(l => !svg(l)) || links[0];
-        return best ? best.href : null;
+        // Nothing longer than an icon written into the page can be: a page's tens of megabytes of "address" came
+        // across whole and were read on the main thread, holding up every window at each of its page loads.
+        return best && best.href.length < 400000 ? best.href : null;
         """
         webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
             MainActor.assumeIsolated {
