@@ -72,7 +72,7 @@ enum ResetUfolio {
             alert.messageText = "Saved passwords couldn’t be deleted just now"
             alert.informativeText = "Nothing was reset. Try again in a moment."
             alert.addButton(withTitle: "OK")
-            alert.runModal()
+            _ = alert.runModal()
             return
         }
         NSLog("Ufolio: resetting to how it was first opened")

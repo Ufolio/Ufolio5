@@ -74,7 +74,7 @@ struct ForceFieldPanel: View {
             if let host { BlockedHereDisclosure(host: host, page: page.blocked, isPrivate: isPrivate, blocking: liveState == .on, onChange: onSiteChange) }
             if host != nil { siteDisclosure }
             if host != nil { footer }
-            // Who's being stopped on this page, as a radar, at the foot of the card.
+            // Who’s being stopped on this page, company by company, at the foot of the card.
             if liveState == .on { RadarCard(page: page, blocked: page.blocked).padding(.top, 4) }
             // Settings, in the card's bottom corner under everything else (the card fills its whole height).
             Spacer(minLength: 0)
