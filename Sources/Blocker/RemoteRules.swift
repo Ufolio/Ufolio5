@@ -178,6 +178,8 @@ final class RemoteRules {
                 // GitHub caches each file on its own for a few minutes: just after a publish the new pack can come
                 // with the old signature. Tried again once the cache has caught up.
                 NSLog("Ufolio: a Force Field rules update didn't match its signature; trying again shortly")
+                // Said too: the Update Center showed "Checked" while the newer pack was turned away.
+                lastProblem = "the new rules didn’t match their signature yet, so they’ll be tried again shortly"
                 return retry(after: 10 * 60)
             }
             // Taken (and saved) only once its rules have compiled: a pack WebKit refuses leaves the working one in

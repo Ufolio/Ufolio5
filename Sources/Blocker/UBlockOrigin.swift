@@ -177,8 +177,10 @@ final class UBlockOrigin: ObservableObject {
             let included = try await Self.download(url.deletingLastPathComponent().appendingPathComponent(name), limit: 30_000_000)
             text += "\n" + UBlockCore.preprocess(included).text   // includes don't nest in uBlock's lists
         }
-        let id = url.deletingPathExtension().lastPathComponent
-        let file = AppPaths.support.appendingPathComponent("uBlock Origin/lists/\(id).txt")
+        // Kept (and read for scriptlets) for uBlock's own lists only: another of its files you added yourself, or the
+        // same name from another branch, was written over them, and every tab's scriptlets were worked out again.
+        guard let list = Self.lists.first(where: { $0.url == url }) else { return Data(text.utf8) }
+        let file = AppPaths.support.appendingPathComponent("uBlock Origin/lists/\(list.id).txt")
         let old = try? String(contentsOf: file, encoding: .utf8)
         if old != text {
             try? Data(text.utf8).write(to: file, options: .atomic)

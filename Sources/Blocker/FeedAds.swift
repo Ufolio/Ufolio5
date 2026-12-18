@@ -56,11 +56,17 @@ enum FeedAds {
         let n = 0;
         for (const article of document.querySelectorAll("article")) {
           const entry = xEntry(article);
-          if (isHidden(entry, article)) continue;
-          if (entry.querySelector('[data-testid="placementTracking"]')) { n += hide(entry, article); continue; }
+          // The entry's first post stands for it: an entry holding two (a thread) was hidden for one and shown again
+          // straight away for the other, which wasn't the post it was hidden with.
+          const post = (entry !== article && entry.querySelector("article")) || article;
+          if (isHidden(entry, post)) continue;
+          // X wraps its video players in the same tracking box, ads or not: one holding a video is left to its label,
+          // or every post with a video in it went as an ad.
+          const tracking = entry.querySelector('[data-testid="placementTracking"]');
+          if (tracking && !tracking.querySelector('[data-testid="videoPlayer"], video')) { n += hide(entry, post); continue; }
           for (const label of article.querySelectorAll("a, span")) {
             if (label.childElementCount || label.closest('[data-testid="tweetText"], div[lang]')) continue;
-            if (X_LABEL.test(bare(label))) { n += hide(entry, article); break; }
+            if (X_LABEL.test(bare(label))) { n += hide(entry, post); break; }
           }
         }
         return n;
@@ -71,6 +77,8 @@ enum FeedAds {
       function scanFacebook() {
         let n = 0;
         for (const unit of document.querySelectorAll('div[role="feed"] > div, [data-pagelet^="FeedUnit"]')) {
+          // A FeedUnit inside a feed entry is that entry: both were hidden, and the one ad counted twice.
+          if (unit.parentElement && unit.parentElement.closest('div[role="feed"] > div')) continue;
           const post = unit.firstElementChild;
           if (isHidden(unit, post)) continue;
           if (unit.querySelector('a[href*="/ads/about"], [aria-label="Sponsored"], a[href*="/ads/preferences"]')) { n += hide(unit, post); continue; }
@@ -82,14 +90,21 @@ enum FeedAds {
         return n;
       }
 
-      let queued = false;
+      let queued = false, missed = false;
       const sweep = () => {
         queued = false;
         const n = onX ? scanX() : scanFacebook();
-        if (n > 0) report(n);
+        if (n > 0) report(Math.min(n, 50));   // Ufolio takes up to 50 at a time (a bigger number was dropped whole)
       };
-      // At most a few times a second, however fast the feed changes.
-      const soon = () => { if (!queued) { queued = true; setTimeout(sweep, 250); } };
+      // At most a few times a second, however fast the feed changes. Not while the tab is in the background (the
+      // feed's videos and timestamps change on and on, and every post was looked through again): once, on its return.
+      const soon = () => {
+        if (queued) return;
+        if (document.hidden) { missed = true; return; }
+        queued = true;
+        setTimeout(sweep, 250);
+      };
+      document.addEventListener("visibilitychange", () => { if (!document.hidden && missed) { missed = false; soon(); } });
       const start = () => {
         sweep();
         new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });

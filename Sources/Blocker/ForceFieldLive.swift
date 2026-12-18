@@ -6,9 +6,7 @@ import SwiftUI
 struct LiveCard: View {
     enum State: Equatable { case on, lowered, offHere, offEverywhere }
 
-    /// Not observed: nothing here shows the counts, so it isn't redrawn each time a block is counted.
-    let page: PageBlockCount
-    let blocked: PageBlockedDomains
+    // No counts here (they were passed in and never read): it isn't redrawn each time a block is counted.
     let state: State
     /// Off here because Ufolio turned it off while it fixes a problem with the site (the switch can't turn it on).
     var fixing = false

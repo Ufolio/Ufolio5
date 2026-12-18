@@ -41,11 +41,12 @@ final class UpdateCenter: ObservableObject {
                detail: "The code that defuses YouTube’s and other sites’ newest ad tricks from inside the page",
                symbol: "curlybraces", every: 4 * 3_600) {
             guard UBlockOrigin.isOn else { return .skipped }
-            do {
-                let code = try await UBlockOrigin.shared.updateScriptlets()
-                let unbreak = try await UBlockOrigin.shared.updateUnbreak()
-                return code || unbreak ? .changed : .same
-            } catch { return .failed(error.localizedDescription) }
+            // Each on its own: a scriptlet download that failed left Unbreak's exceptions unchecked too.
+            var changed = false, problem: String?
+            do { changed = try await UBlockOrigin.shared.updateScriptlets() } catch { problem = error.localizedDescription }
+            do { if try await UBlockOrigin.shared.updateUnbreak() { changed = true } } catch { problem = problem ?? error.localizedDescription }
+            if let problem { return .failed(problem) }
+            return changed ? .changed : .same
         },
         Source(id: "filter-lists", name: "Filter lists",
                detail: "uBlock Origin’s, HaGeZi’s and yours: daily, and uBlock’s Quick fixes every 3 hours",

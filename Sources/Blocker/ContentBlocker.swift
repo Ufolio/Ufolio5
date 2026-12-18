@@ -705,7 +705,10 @@ final class ContentBlocker: ObservableObject {
             do {
                 // uBlock Origin's lists come in several files, put together (and kept for its scriptlets).
                 if UBlockOrigin.isUBlock(url) {
-                    let data = try await UBlockOrigin.shared.fetchList(url)
+                    // Fetched on the main thread: a list brought up to date at launch could reach here first, and set
+                    // UBlockOrigin up (its script world among it) on a background thread.
+                    let ublock = await MainActor.run { UBlockOrigin.shared }
+                    let data = try await ublock.fetchList(url)
                     await importList(data: data, name: name ?? url.lastPathComponent, source: url)
                     return
                 }
@@ -887,8 +890,10 @@ final class ContentBlocker: ObservableObject {
             let removedMeanwhile = await MainActor.run {
                 (existing != nil && !self.lists.contains { $0.id == finished.id }) || (source != nil && self.removedWhileDownloading == source)
                     // uBlock Origin switched off while its list was first downloading (not in the lists yet, so there
-                    // was nothing to remove): it was added anyway, and blocked with the switch off.
-                    || (UBlockOrigin.isUBlock(source) && !UBlockOrigin.isOn)
+                    // was nothing to remove): it was added anyway, and blocked with the switch off. Only a first
+                    // download: an update to a uBlock list you'd added yourself had its rules and files deleted while
+                    // it stayed in your lists, and it blocked nothing from the next launch.
+                    || (existing == nil && UBlockOrigin.isUBlock(source) && !UBlockOrigin.isOn)
             }
             if removedMeanwhile {
                 let ids = parts.map(\.0)
@@ -1066,7 +1071,6 @@ enum BuiltInRules: String, CaseIterable {
                 "action": ["type": "block-cookies"],
             ]]
         case .strict:
-            // Strict: social widgets, fingerprinting services, tracking pings and all third-party cookies.
             // Strict: social widgets, fingerprinting services and tracking pings.
             rules = Self.strictDomains.map(Self.blockThirdParty) + [
                 ["trigger": ["url-filter": ".*", "resource-type": ["ping"], "load-type": ["third-party"]] as [String: Any],

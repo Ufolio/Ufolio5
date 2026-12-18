@@ -8,7 +8,7 @@ import CryptoKit
 /// page can't see it or change it.
 ///
 /// YouTube changes how ads arrive every few weeks, so the script updates itself without waiting
-/// for an Ufolio release: a newer copy is fetched from Ufolio's GitHub repository every 4 hours. It's
+/// for an Ufolio release: a newer copy is fetched from Ufolio's GitHub repository every 2 hours (see UpdateCenter). It's
 /// only used if it carries Ufolio's own signature (the same key that signs updates) and is newer
 /// than the copy already in use. It runs on YouTube's pages only, nowhere else.
 final class YouTubeAds {
@@ -102,6 +102,8 @@ final class YouTubeAds {
                   let signature = String(data: sigData, encoding: .utf8),
                   isSigned(data, signature: signature) else {
                 NSLog("Ufolio: an update to \(name).js wasn't signed by Ufolio, so it was ignored")
+                // Said too: the Update Center showed "Checked" while the newer script was turned away.
+                lastProblem = "the new script wasn’t signed by Ufolio, so it was ignored"
                 return
             }
             try? data.write(to: savedFile, options: .atomic)

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Extra block lists from HaGeZi (github.com/hagezi/dns-blocklists): one level of the main list,
 /// chosen from a single dropdown, plus an optional pop-up ads list. They download in the
-/// background, become Force Field rules, and refresh themselves every week. (They replace
+/// background, become Force Field rules, and refresh themselves every day (see UpdateCenter). (They replace
 /// Hushlist, which has been retired.)
 enum HaGeZi {
     struct Level: Identifiable, Equatable {

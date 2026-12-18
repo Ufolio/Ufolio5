@@ -66,7 +66,7 @@ struct ForceFieldPanel: View {
             if liveState == .on {
                 PageCounts(page: page, blocked: page.blocked)
             } else {
-                LiveCard(page: page, blocked: page.blocked, state: liveState, fixing: fixing)
+                LiveCard(state: liveState, fixing: fixing)
             }
             scopePicker
             scopeContent
