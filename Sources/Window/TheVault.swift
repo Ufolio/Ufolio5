@@ -31,6 +31,8 @@ final class TheVault {
     /// A recovery key made from inside The Vault, kept until you've said you've kept it: held by the window, it went
     /// with it when The Vault locked, and the old key had already stopped working. Never stored.
     var madeRecoveryKey: String?
+    /// A tool to show once The Vault is open (the ⋯ menu's Throwaway Email): taken by the window, then cleared.
+    var openTool: VaultTool?
 
     /// What to do once you've unlocked (AutoFill asked for it): each runs once, then is forgotten.
     /// What's waiting for The Vault to open, and what to do if it doesn't (a passkey must answer its page either way).

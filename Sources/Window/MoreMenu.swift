@@ -76,6 +76,14 @@ extension BrowserWindowController {
         _ = add("History", "clock", #selector(AppDelegate.showAllHistory(_:)), app, key: "y")
         _ = add("Downloads", "arrow.down.circle", #selector(showDownloads(_:)), self, key: "l", modifiers: [.command, .option])
         _ = add("The Vault", "lock.shield", #selector(AppDelegate.showTheVault(_:)), app, key: "v", modifiers: [.command, .option])
+        // Straight to Throwaway Email's inboxes (it was only under The Vault's tools, or on a sign-up form's email box).
+        let email = ActionMenuItem(title: VaultTool.email.title) {
+            guard Vault.isSetUp else { SettingsWindow.show(.passwords); return }
+            TheVault.shared.openTool = .email
+            VaultWindow.show()
+        }
+        email.image = NSImage(systemSymbolName: VaultTool.email.symbol, accessibilityDescription: nil)
+        menu.addItem(email)
 
         menu.addItem(.separator())
         let split = add(tabs.shownSplit != nil ? "Close Split View" : "Split View", "rectangle.split.2x1",
