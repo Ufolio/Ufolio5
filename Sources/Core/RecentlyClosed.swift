@@ -56,6 +56,8 @@ final class RecentlyClosed: ObservableObject {
     func clear() { tabs = []; save() }
     /// Clear History: tabs closed since then go too (they'd still show the pages on the start page).
     func clear(since start: Date) { tabs.removeAll { $0.closed >= start }; save() }
+    /// Forget a site: its tabs (its subdomains' too) go, by site as History's pages do.
+    func clear(site: String) { tabs.removeAll { $0.url.host.map(Domains.site) == site }; save() }
     /// Undo of Clear History: the list as it was before.
     func restore(_ list: [Tab]) { tabs = Array(list.prefix(Self.limit)); save() }   // never past the list's length, put back with tabs closed since
 

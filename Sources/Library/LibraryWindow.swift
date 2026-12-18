@@ -357,6 +357,9 @@ final class LibraryModel: ObservableObject {
         let site = Domains.site(host)
         removeHistory(historyStore.ids(forSite: host), name: "Forget \(site)", undo: undo)
         forgetPermissions(site: site, undo: undo)
+        // Its closed tabs too: the start page and History › Recently Closed went on naming it (and reopening one put
+        // it back in History).
+        clearClosedTabs(undo: undo) { $0.clear(site: site) }
         TileIcons.shared.remove(site: site)   // its kept icons told where you'd been
         undo?.setActionName("Forget \(site)")   // a site with no History left Edit › Undo with no name
     }
@@ -378,21 +381,21 @@ final class LibraryModel: ObservableObject {
         for host in Set(cleared.map { TileIcons.host($0.url) }) where !host.isEmpty && !left.contains(host) {
             TileIcons.shared.remove(site: host)
         }
-        clearClosedTabs(since: start, undo: undo)
+        clearClosedTabs(undo: undo) { $0.clear(since: start) }
     }
 
     /// Undo brings the closed tabs back too (only the history came back, and they'd gone for good),
     /// and Redo clears them again. Tabs closed since stay at the top, and a page is listed once.
-    private func clearClosedTabs(since start: Date, undo: UndoManager?) {
+    private func clearClosedTabs(undo: UndoManager?, _ clear: @escaping (RecentlyClosed) -> Void) {
         let closed = closedStore.tabs
-        closedStore.clear(since: start)
+        clear(closedStore)
         guard closedStore.tabs != closed else { return }   // nothing cleared: no Undo that does nothing
         undo?.registerUndo(withTarget: historyStore) { [weak self] store in
             guard let self else { return }
             let since = self.closedStore.tabs.filter { !closed.contains($0) }
             let urls = Set(since.map(\.url))
             self.closedStore.restore(since + closed.filter { !urls.contains($0.url) })
-            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.clearClosedTabs(since: start, undo: undo) }   // Redo
+            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.clearClosedTabs(undo: undo, clear) }   // Redo
         }
     }
 }

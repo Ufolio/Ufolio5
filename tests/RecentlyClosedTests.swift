@@ -25,6 +25,14 @@ func registerRecentlyClosedTests() {
         r.clear(since: Date(timeIntervalSinceNow: -3600))
         expect(r.tabs.map(\.title) == ["Old"], "kept the older one (\(r.tabs.map(\.title)))")
     }
+    test("recently closed: forgetting a site takes its tabs and its subdomains', nothing else") {
+        let r = RecentlyClosed(file: nil)
+        for u in ["https://www.bbc.co.uk/news", "https://sport.bbc.co.uk/f1", "https://notbbc.co.uk/", "https://example.com/bbc.co.uk"] {
+            r.add(URL(string: u)!, title: u)
+        }
+        r.clear(site: "bbc.co.uk")
+        expect(r.tabs.map(\.title) == ["https://example.com/bbc.co.uk", "https://notbbc.co.uk/"], "others kept (\(r.tabs.map(\.title)))")
+    }
     test("recently closed and site permissions: a file that can't be opened is never saved over") {
         let fm = FileManager.default
         for name in ["recent", "permissions"] {
