@@ -313,7 +313,9 @@ enum Vault {
         let ephemeral = P256.KeyAgreement.PrivateKey()
         guard let shared = try? ephemeral.sharedSecretFromKeyAgreement(with: enclave.publicKey) else { return false }
         let wrapping = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("Ufolio Touch ID".utf8), outputByteCount: 32)
-        guard let sealed = try? VaultCrypto.seal(key.withUnsafeBytes { Data($0) }, with: wrapping),
+        var raw = key.withUnsafeBytes { Data($0) }
+        defer { raw.resetBytes(in: 0..<raw.count) }   // as VaultCrypto.wrap does: not left behind in freed memory
+        guard let sealed = try? VaultCrypto.seal(raw, with: wrapping),
               let data = try? JSONEncoder().encode(TouchIDSeal(enclaveKey: enclave.dataRepresentation,
                                                                ephemeralPublicKey: ephemeral.publicKey.rawRepresentation, sealedKey: sealed)) else { return false }
         defer { touchIDKnown.withLock { $0 = nil } }
@@ -346,7 +348,8 @@ enum Vault {
         }
         guard let shared = try? enclave.sharedSecretFromKeyAgreement(with: ephemeral) else { return .refused }
         let wrapping = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("Ufolio Touch ID".utf8), outputByteCount: 32)
-        guard let raw = try? VaultCrypto.open(seal.sealedKey, with: wrapping), raw.count == 32 else { return .noLongerValid }
+        guard var raw = try? VaultCrypto.open(seal.sealedKey, with: wrapping), raw.count == 32 else { return .noLongerValid }
+        defer { raw.resetBytes(in: 0..<raw.count) }   // the key's bytes aren't left in freed memory, as VaultCrypto's aren't
         lock.lock(); defer { lock.unlock() }
         openKey = SymmetricKey(data: raw)
         cache = nil
@@ -804,12 +807,20 @@ enum Vault {
     /// old: a document being added has its file written just before it's listed.
     static func tidyDocuments() {
         let fm = FileManager.default
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         // Only against a list that was really read: The Vault locking just then, or its file not readable just now, gave
         // an empty list, and every document in it would have been destroyed.
-        guard isSetUp, openKey != nil, fm.fileExists(atPath: sealedFile.path), loadedCleanly() else { return }
+        guard isSetUp, openKey != nil, fm.fileExists(atPath: sealedFile.path), loadedCleanly() else { lock.unlock(); return }
         let listed = Set(cache?.documents?.map(\.id.uuidString) ?? [])
-        for name in (try? fm.contentsOfDirectory(atPath: documentsFolder.path)) ?? [] where !listed.contains(name) && UUID(uuidString: name) != nil {
+        lock.unlock()
+        // Overwritten outside the lock, as destroyDocument's are: up to 50 MB each held up AutoFill and every other Vault
+        // read. (Nothing lists them, and a new document never takes an old one's name.)
+        // A half-written copy ("<id>.tmp", left by a crash mid-seal) goes too: only whole names were looked at, so up to
+        // 50 MB of it stayed in the folder for good.
+        func isDocumentFile(_ name: String) -> Bool {
+            UUID(uuidString: name) != nil || (name.hasSuffix(".tmp") && UUID(uuidString: String(name.dropLast(4))) != nil)
+        }
+        for name in (try? fm.contentsOfDirectory(atPath: documentsFolder.path)) ?? [] where !listed.contains(name) && isDocumentFile(name) {
             let url = documentsFolder.appendingPathComponent(name)
             let modified = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? Date()
             if Date().timeIntervalSince(modified) > 3600 { destroy(url) }

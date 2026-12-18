@@ -65,14 +65,24 @@ enum PasswordHealth {
     /// its password is still the one that was checked (changing it cleared nothing until the next check).
     static func reports(for logins: [Vault.Login], breaches: [BreachCheck.Result], breachKey: SymmetricKey? = nil,
                         now: Date = Date(), includeHealthy: Bool = false) -> [Report] {
-        func site(_ host: String) -> String { Domains.site(PasswordVault.withoutPort(host) ?? host) }
+        // Each host's site worked out once, and each login's breach looked up: both were redone for every pair of logins
+        // sharing a password (a password used on 300 sites was 90,000 site look-ups) and every login against every check.
+        var sites: [String: String] = [:]
+        func site(_ host: String) -> String {
+            if let known = sites[host] { return known }
+            let found = Domains.site(PasswordVault.withoutPort(host) ?? host)
+            sites[host] = found
+            return found
+        }
+        var checks: [String: BreachCheck.Result] = [:]
+        for check in breaches where checks[check.host + "\u{0}" + check.account] == nil { checks[check.host + "\u{0}" + check.account] = check }
         var byPassword: [String: [Vault.Login]] = [:]
         for login in logins where !login.password.isEmpty { byPassword[login.password, default: []].append(login) }
         let yearAgo = now.addingTimeInterval(-365 * 24 * 3600)
         var out: [Report] = []
         for login in logins where !login.password.isEmpty {
             var issues: [Issue] = []
-            let found = breaches.first { $0.host == login.host && $0.account == login.account }
+            let found = checks[login.host + "\u{0}" + login.account]
             let stillSame = breachKey.map { found?.fingerprint == BreachCheck.fingerprint(login.password, key: $0) } ?? true
             let seen = stillSame ? (found?.timesSeen ?? 0) : 0
             if seen > 0 { issues.append(.breached) }

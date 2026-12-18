@@ -114,8 +114,10 @@ enum PasswordVault {
     static func save(host: String, account: String, password: String) -> Bool {
         Vault.update { contents in
             if let i = contents.logins.firstIndex(where: { $0.host == host && $0.account == account }) {
+                // The date is the password's own, as `replace` keeps it: the same password saved again made an old one
+                // look new, and Password Health stopped saying so.
+                if contents.logins[i].password != password { contents.logins[i].modified = Date() }
                 contents.logins[i].password = password
-                contents.logins[i].modified = Date()
             } else {
                 contents.logins.append(Vault.Login(host: host, account: account, password: password, modified: Date()))
             }

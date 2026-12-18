@@ -46,7 +46,9 @@ final class Save4Later: ObservableObject {
     func add(_ url: URL, title: String, summary: String? = nil, photo: Bool = false, picture: Data? = nil) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         guard let clean = HistoryStore.key(url) else { return }
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A page's title is whatever its script set: kept to a line's worth, as the summary is (one of megabytes was
+        // written out whole with every change, and drawn in the list).
+        let name = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
         let about = summary?.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)
         let last = clean.lastPathComponent   // "/" for a picture at a site's root, not ""
         let fallback = photo ? (last.isEmpty || last == "/" ? "Photo" : last) : (clean.host ?? clean.absoluteString)
@@ -95,15 +97,14 @@ final class Save4Later: ObservableObject {
     func flush() { saveQueue.sync {} }
 
     private func save() {
-        guard !unreadable, let data = try? JSONEncoder.iso.encode(items) else { return }
-        let file = self.file
-        saveQueue.async { try? data.write(to: file, options: .atomic) }
+        guard !unreadable else { return }
+        // Encoded on the queue too: the whole list was still turned into pretty-printed JSON on the main thread.
+        let items = self.items, file = self.file
+        saveQueue.async { if let data = try? JSONEncoder.iso.encode(items) { try? data.write(to: file, options: .atomic) } }
     }
 
-    /// The same page: scheme, host (without www.), path and query, ignoring a trailing slash and the #fragment.
-    nonisolated static func same(_ a: URL, _ b: URL) -> Bool { key(a) == key(b) }
-
-    /// What `same` compares. Plain string work: two regular expressions per saved page ran as every page opened.
+    /// The same page has the same key: host (without www.), path and query, ignoring the scheme, a trailing slash and the
+    /// #fragment. Plain string work: two regular expressions per saved page ran as every page opened.
     nonisolated static func key(_ u: URL) -> String {
         var c = URLComponents(url: u, resolvingAgainstBaseURL: false)
         c?.fragment = nil

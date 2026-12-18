@@ -135,8 +135,13 @@ final class OrbitStore: ObservableObject {
 
     func move(_ id: OrbitID, to index: Int) {
         guard let from = self.index(of: id) else { return }
-        let orbit = orbits.remove(at: from)
-        orbits.insert(orbit, at: max(0, min(index, orbits.count)))
+        var list = orbits
+        let orbit = list.remove(at: from)
+        list.insert(orbit, at: max(0, min(index, list.count)))
+        // Moved past either end, it stays where it was: nothing to save or redraw (every window was told it had moved,
+        // and the remove and insert told them twice).
+        guard list != orbits else { return }
+        orbits = list
         save()
     }
 
@@ -146,7 +151,7 @@ final class OrbitStore: ObservableObject {
     @discardableResult
     func pin(_ url: URL, title: String, to id: OrbitID) -> PinnedPage? {
         guard let orbit = orbit(id), orbit.pinned.count < Self.pinnedLimit else { return nil }
-        let page = PinnedPage(url: url, title: title)
+        let page = PinnedPage(url: url, title: HistoryStore.keptTitle(title))   // a page's own title: kept in bounds
         change(id) { $0.pinned.append(page) }
         return page
     }

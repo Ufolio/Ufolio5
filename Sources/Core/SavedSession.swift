@@ -43,7 +43,9 @@ struct SavedSession: Codable, Equatable {
                     url = c.url ?? url
                 }
                 let extra = seen.indices.contains(i) ? seen[i] : nil
-                kept.append(Tab(url: url, title: page.title, orbit: page.orbit, pinnedPage: page.pinnedPage,
+                // A title is whatever the page's script set: kept to a line's worth, as Recently Closed keeps it (one of
+                // megabytes was encoded and written out with every save of the session).
+                kept.append(Tab(url: url, title: String(page.title.prefix(300)), orbit: page.orbit, pinnedPage: page.pinnedPage,
                                 lastSelected: extra?.lastSelected, scrollY: extra.map { $0.scrollY > 0 ? $0.scrollY : nil } ?? nil))
             }
         }

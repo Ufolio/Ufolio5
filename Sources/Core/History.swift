@@ -158,8 +158,13 @@ final class HistoryStore: ObservableObject {
         return components.url
     }
 
+    /// A page's title as kept: a page sets its own, and one a megabyte long was saved, synced and searched at every
+    /// keystroke in full.
+    static func keptTitle(_ title: String) -> String { title.utf8.count <= 1_000 ? title : String(title.prefix(1_000)) }
+
     func record(_ url: URL, title: String, at now: Date = Date()) {
         guard let url = Self.key(url) else { return }
+        let title = Self.keptTitle(title)
         if abs(now.timeIntervalSince(lastPrune)) > 3600 { prune() }   // (a clock put back held pruning off until it caught up)
         var entry = entries[url.absoluteString] ?? HistoryEntry(url: url, title: title, visits: 0, lastVisit: now)
         entry.visits += 1
@@ -172,6 +177,7 @@ final class HistoryStore: ObservableObject {
     /// Mail and chat sites change their title every few seconds ("(3) Inbox"): at most once a
     /// minute per page, unless it had no title yet.
     func updateTitle(_ url: URL, title: String) {
+        let title = Self.keptTitle(title)
         guard !title.isEmpty, let url = Self.key(url), let entry = entries[url.absoluteString], entry.title != title else { return }
         let key = url.absoluteString, now = Date()
         // Either way round: with the clock put back, a page's title stayed as it was until the clock caught up.

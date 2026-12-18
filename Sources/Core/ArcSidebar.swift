@@ -153,6 +153,8 @@ extension ArcSidebar {
         // became a Favourite.
         var marks: [ImportedBookmark] = favourites.map { ImportedBookmark(title: $0.title, url: $0.url, folder: nil) }
         var folderNames = Set<String>()
+        /// Which of `marks` are pinned tabs past an Orbit's 24.
+        var overflowed = Set<Int>()
         for space in spaces {
             let before = orbits.orbits.count
             let name = OrbitStore.clean(space.title) ?? space.title   // as merge compares it
@@ -162,15 +164,20 @@ extension ArcSidebar {
                                       pinned: space.pinned.map { PinnedPage(url: $0.url, title: $0.title) })
             if orbits.orbits.count > before { summary.orbits += 1 }
             if let id = result.orbit { summary.pinned += (orbits.orbit(id)?.pinned.count ?? 0) - pinnedBefore }
-            summary.overflow += result.overflow.count
-            for page in result.overflow { marks.append(ImportedBookmark(title: page.title, url: page.url, folder: space.title)) }
+            for page in result.overflow {
+                overflowed.insert(marks.count)
+                marks.append(ImportedBookmark(title: page.title, url: page.url, folder: space.title))
+            }
             for folder in space.folders {
                 let name = "\(space.title) › \(folder.name)"
                 for page in folder.pages { marks.append(ImportedBookmark(title: page.title, url: page.url, folder: name)) }
             }
         }
         var seen = Set(bookmarks.items.map { BookmarkStore.key($0.url) })
-        for mark in marks where seen.insert(BookmarkStore.key(mark.url)).inserted {
+        for (i, mark) in marks.enumerated() where seen.insert(BookmarkStore.key(mark.url)).inserted {
+            // Counted only when they're new bookmarks: importing again found the same tabs past 24 (still not pinned),
+            // and said they'd been put in a bookmark folder each time, where they already were.
+            if overflowed.contains(i) { summary.overflow += 1; continue }
             if let folder = mark.folder, folder.contains(" › ") { folderNames.insert(folder) }
             if mark.folder == nil { summary.favourites += 1 }
         }

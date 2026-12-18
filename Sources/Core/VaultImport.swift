@@ -68,6 +68,9 @@ enum VaultImport {
     static func plan(file: URL, existing: Vault.Contents) throws -> Plan {
         let ext = file.pathExtension.lowercased()
         if ext == "1pux" { throw Problem.unsupported("1Password’s .1pux files can’t be read yet. In 1Password, choose File › Export and pick CSV instead.") }
+        // Turned down before it's read: any file reads as Latin-1 text, so a film picked by mistake was read whole and
+        // gone through character by character as if it were a spreadsheet. (A big export is a few megabytes.)
+        if let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 64 * 1024 * 1024 { throw Problem.unreadable }
         guard let data = try? Data(contentsOf: file) else { throw Problem.unreadable }
         return try plan(data: data, existing: existing)
     }
@@ -124,8 +127,9 @@ enum VaultImport {
             }
         }
         // Notes and details already here (the same export brought in again) aren't added twice.
-        let savedItems = (existing.items ?? []).map { Self.sameness($0) }
-        plan.items = read.items.filter { !savedItems.contains(Self.sameness($0)) }
+        // Nor the same one twice in the file itself, and looked up rather than searched for each one.
+        var savedItems = Set((existing.items ?? []).map { Self.sameness($0) })
+        plan.items = read.items.filter { savedItems.insert(Self.sameness($0)).inserted }
         // Nor the same card or code twice in the file itself (a login's two entries each bring its code).
         var cards = Set(existing.cards.map(\.digits))
         plan.cards = read.cards.filter { cards.insert($0.digits).inserted }
@@ -159,7 +163,10 @@ enum VaultImport {
             }
             var cards = Set(contents.cards.map(\.digits))
             contents.cards.append(contentsOf: plan.cards.filter { cards.insert($0.digits).inserted })
-            if !plan.items.isEmpty { contents.items = (contents.items ?? []) + plan.items }
+            // As the logins: Import pressed twice, or notes saved since the preview, added every note a second time.
+            var notes = Set((contents.items ?? []).map { Self.sameness($0) })
+            let items = plan.items.filter { notes.insert(Self.sameness($0)).inserted }
+            if !items.isEmpty { contents.items = (contents.items ?? []) + items }
             var secrets = Set((contents.oneTimeCodes ?? []).map(\.secret))
             let codes = plan.codes.filter { secrets.insert($0.secret).inserted }
             if !codes.isEmpty { contents.oneTimeCodes = (contents.oneTimeCodes ?? []) + codes }

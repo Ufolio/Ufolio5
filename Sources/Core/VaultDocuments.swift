@@ -44,7 +44,8 @@ enum VaultDocuments {
         guard Vault.isSetUp, !Vault.isLocked else { throw Problem.locked }
         guard data.count <= largest else { throw Problem.tooLarge }
         let document = VaultDocument(name: name, type: type, size: data.count, notes: notes)
-        guard Vault.sealDocument(data, id: document.id) else { throw Problem.couldNotSave }
+        // The Vault locking while a big file was read or sealed was told as "couldn't be saved", not that it had locked.
+        guard Vault.sealDocument(data, id: document.id) else { throw Vault.isLocked ? Problem.locked : Problem.couldNotSave }
         let listed = Vault.update { contents in
             var list = contents.documents ?? []
             list.append(document)
@@ -52,22 +53,13 @@ enum VaultDocuments {
         }
         guard listed else {
             Vault.destroyDocument(document.id)
-            throw Problem.couldNotSave
+            throw Vault.isLocked ? Problem.locked : Problem.couldNotSave
         }
         return document
     }
 
     /// The document's contents (nil while The Vault is locked).
     static func contents(of document: VaultDocument) -> Data? { Vault.openDocument(document.id) }
-
-    /// Renames it or changes its notes (the contents stay as they are).
-    @discardableResult
-    static func update(_ document: VaultDocument) -> Bool {
-        Vault.update { contents in
-            guard let i = contents.documents?.firstIndex(where: { $0.id == document.id }) else { return }
-            contents.documents?[i] = document
-        }
-    }
 
     /// Removes it from the list first, then destroys its contents: a crash between the two leaves an
     /// unlisted sealed file (removed by Vault.tidyDocuments the next time The Vault opens), never a listed document that won't open.

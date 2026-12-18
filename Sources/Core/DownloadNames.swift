@@ -2,13 +2,14 @@ import Foundation
 
 /// Names for downloaded files.
 enum DownloadNames {
-    /// The site's name for the file, with nothing that could reach outside the Downloads folder
-    /// or hide it ("../", "/", ":", a leading dot), and never empty.
+    /// The marks that turn text round.
     private static let bidiMarks: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
 
     /// The joiners: kept, as they hold emoji (a family, a flag) and the letters of many scripts together.
     private static let joiners: Set<UInt32> = [0x200C, 0x200D]
 
+    /// The site's name for the file, with nothing that could reach outside the Downloads folder
+    /// or hide it ("../", "/", ":", a leading dot), and never empty.
     static func safe(_ suggested: String) -> String {
         var scalars = String.UnicodeScalarView()
         // Control and invisible format characters go, but not the joiners (they were taken out too, and split emoji

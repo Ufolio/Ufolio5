@@ -109,7 +109,9 @@ enum FilterConverter {
                 }
                 continue
             }
-            if line.hasPrefix("#") && !line.hasPrefix("##") && !line.hasPrefix("#@#") { continue }
+            // Not the rules for every site WebKit can't run ("#?#div:has(…)", "#$#…", "#@?#…"): taken for comments, they
+            // were left out without being counted, and the list's summary said more of it was used than was.
+            if line.hasPrefix("#"), !["##", "#@", "#?#", "#$#", "#%#", "#+js"].contains(where: line.hasPrefix) { continue }
 
             switch hostsEntry(line) {
             case .domains(let domains):

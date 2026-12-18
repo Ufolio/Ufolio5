@@ -96,7 +96,8 @@ enum EmailAliases {
     static func body(of message: AliasMessage, in alias: EmailAlias) async throws -> String {
         let token = try await signIn(alias)
         let full = try await call("GET", "messages/\(message.id)", token: token)
-        if let text = full["text"] as? String, !text.isEmpty { return text }
+        // As much as an HTML email is read (plainText): a plain one of megabytes was laid out whole in the panel.
+        if let text = full["text"] as? String, !text.isEmpty { return String(text.prefix(400_000)) }
         return plainText(fromHTML: (full["html"] as? [String])?.joined(separator: "\n") ?? "")
     }
 
@@ -105,6 +106,7 @@ enum EmailAliases {
     static func confirmLink(in text: String) -> URL? {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
         let words = ["verify", "verif", "confirm", "activate", "activation", "validate"]
+        let text = String(text.prefix(searchedLength))   // as the code: only the start of a huge email
         let links = detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url)
             .filter { ["http", "https"].contains($0.scheme?.lowercased() ?? "") }
         return links.first { url in words.contains { url.absoluteString.lowercased().contains($0) } }
@@ -171,9 +173,9 @@ enum EmailAliases {
         func replace(_ pattern: String, _ with: String) {
             text = text.replacingOccurrences(of: pattern, with: with, options: [.regularExpression, .caseInsensitive])
         }
-        for (entity, char) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&")] {
-            text = text.replacingOccurrences(of: entity, with: char, options: .caseInsensitive)
-        }
+        // Numbered character codes too, in one pass (BookmarkImport.decode): only a few named ones were turned back, so
+        // most emails read "We&#8217;re" and "&#169; 2026".
+        text = BookmarkImport.decode(text)
         replace("[ \\t\\r\\f]+", " ")
         replace("\\s*\n\\s*", "\n")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -215,16 +217,27 @@ enum EmailAliases {
     /// The most likely confirmation code in an email: 4 to 8 digits standing on their own, nearest to
     /// a word like "code". Shown with a Copy button; never filled anywhere without you.
     static func confirmationCode(in text: String) -> String? {
-        let ns = text as NSString
-        let matches = codePattern.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        // Only the start of a long email: run on the main thread as it opens, a sender's megabytes of numbers and
+        // "code"s were each measured against every other, and held Ufolio up.
+        let ns = String(text.prefix(searchedLength)) as NSString
+        let matches = codePattern.matches(in: ns as String, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return nil }
-        let hints = codeKeywords.matches(in: text, range: NSRange(location: 0, length: ns.length)).map(\.range.location)
+        let hints = codeKeywords.matches(in: ns as String, range: NSRange(location: 0, length: ns.length)).map(\.range.location)
         guard !hints.isEmpty else { return matches.count == 1 ? ns.substring(with: matches[0].range) : nil }
-        let best = matches.min { a, b in
-            hints.map { abs($0 - a.range.location) }.min()! < hints.map { abs($0 - b.range.location) }.min()!
-        }!
+        // Both lists are in the order they're found: each code's nearest hint is found walking along the hints once.
+        var h = 0, best = matches[0], bestGap = Int.max
+        for match in matches {
+            let at = match.range.location
+            while h + 1 < hints.count, hints[h + 1] <= at { h += 1 }
+            var gap = abs(hints[h] - at)
+            if h + 1 < hints.count { gap = min(gap, abs(hints[h + 1] - at)) }
+            if gap < bestGap { best = match; bestGap = gap }
+        }
         return ns.substring(with: best.range)
     }
+
+    /// How much of an email the code and link are looked for in.
+    private static let searchedLength = 200_000
 
     // Made once: they were compiled again for every email opened.
     private static let codePattern = try! NSRegularExpression(pattern: "(?<![\\d£$€.,:/-])\\d{4,8}(?![\\d,:/-]|\\.\\d|%)")

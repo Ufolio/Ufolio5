@@ -100,9 +100,17 @@ final class LivePack: @unchecked Sendable {
     func text(_ key: String, _ fallback: String, _ values: [String: String] = [:]) -> String {
         guard let template = pack.text?[key], !template.trimmingCharacters(in: .whitespaces).isEmpty,
               template.count < 600, Set(Self.placeholders(in: template)) == Set(values.keys) else { return fallback }
-        var result = template
-        for (name, value) in values { result = result.replacingOccurrences(of: "{\(name)}", with: value) }
-        return result
+        // Filled in one pass over the wording: name by name, a value that itself held "{site}" (an extension's name, a
+        // page's) had it filled in too, and which got filled depended on the dictionary's order.
+        var result = "", last = template.startIndex
+        for match in Self.placeholder.matches(in: template, range: NSRange(template.startIndex..., in: template)) {
+            guard let whole = Range(match.range, in: template), let name = Range(match.range(at: 1), in: template),
+                  let value = values[String(template[name])] else { continue }
+            result += String(template[last..<whole.lowerBound])
+            result += value
+            last = whole.upperBound
+        }
+        return result + String(template[last...])
     }
 
     /// Whether a feature is on: everywhere unless switched off, and on `host` unless a site fix

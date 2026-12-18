@@ -125,6 +125,9 @@ enum SyncLock {
         // A pairing is a few hundred bytes: a huge file put in its place is taken as a damaged one, not read in whole
         // every round.
         let huge = ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) > 65_536
+        // The wait for a missing pairing starts afresh each time it goes: a time left from an earlier gap made the next
+        // one count as over at once, and this Mac wrote its old pairing over another Mac's Set Up New Sync.
+        if FileManager.default.fileExists(atPath: url.path) { emptySince[folder.path] = nil }
         if let data = huge ? Data() : (try? Data(contentsOf: url)) {
             let pairing = try? JSONDecoder().decode(Pairing.self, from: data)
             if let pairing, let saved, let key = opens(pairing, with: saved) {

@@ -176,9 +176,11 @@ final class TabList {
         tabs.removeAll { gone($0) && $0.lastSelected == .distantPast && $0.isSuspended && $0.id != selectedID && split?.contains($0.id) != true }
         if let split, index(of: split.left) == nil || index(of: split.right) == nil { self.split = nil }
         for i in tabs.indices where gone(tabs[i]) { tabs[i].pinnedPage = nil }
-        let have = Set(tabs.compactMap(\.pinnedPage))
+        var have = Set(tabs.compactMap(\.pinnedPage))
         var made: [TabID] = []
-        for page in orbit.pinned where !have.contains(page.id) {
+        // Once per page, even if the Orbit lists one twice (a sync or an older file): two tabs were made for it, and
+        // `visible` showed both as its pinned tab.
+        for page in orbit.pinned where have.insert(page.id).inserted {
             let tab = TabState(id: TabID(), url: page.url, title: page.title, lastSelected: .distantPast,
                                isSuspended: true, orbit: orbit.id, pinnedPage: page.id)
             tabs.append(tab)

@@ -161,7 +161,9 @@ enum Lookalike {
             // to count, so real sites were stopped as fakes: games.com for names.co.uk,
             // switch.com for uswitch.com, monza.com for monzo.com.
             if realLabel.count >= 5, visitedLabel.count >= 5, abs(realLabel.count - visitedLabel.count) <= 1,
-               distance(visitedLabel, realLabel) == 1, isTypoSlip(visitedLabel, of: realLabel) {
+               // The slip check first: it's quick and rarely passes, while the full edit distance (a table for each)
+               // was worked out against every site you use, on the main thread, for each new site opened.
+               isTypoSlip(visitedLabel, of: realLabel), distance(visitedLabel, realLabel) == 1 {
                 return Match(visited: decoded, real: real.site)
             }
             // The same name under another ending (paypal.net, apple.support, paypal.co), or spelt

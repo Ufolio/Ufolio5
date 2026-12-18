@@ -65,6 +65,8 @@ enum DownloadAutoRemove: String, CaseIterable, Identifiable {
     /// Whether a download that ended at `ended` leaves the list now (After one day only; quitting
     /// is handled as Ufolio quits).
     func isDue(endedAt ended: Date, now: Date) -> Bool {
-        self == .day && now.timeIntervalSince(ended) >= 86_400
+        // Or "ended" over a day ahead of the clock: finished while the clock was set ahead, it stayed on the list until
+        // that date came round (months, perhaps), however long ago it really finished.
+        self == .day && (now.timeIntervalSince(ended) >= 86_400 || ended.timeIntervalSince(now) > 86_400)
     }
 }

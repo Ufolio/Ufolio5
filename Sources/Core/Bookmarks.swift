@@ -55,8 +55,11 @@ final class BookmarkStore: ObservableObject {
     func add(url: URL, title: String, folder: String? = nil) -> Bool {
         // Into a folder: only not twice in that folder. A page bookmarked elsewhere was left out of a new folder
         // (Add Bookmarks for Open Tabs made folders with pages missing).
-        guard !items.contains(where: { Self.key($0.url) == Self.key(url) && (folder == nil || $0.folder == folder) }) else { return false }
-        items.append(Bookmark(title: title, url: url, folder: folder))
+        // The page's own key worked out once, not again beside every bookmark (Add Bookmarks for Open Tabs, many times over).
+        let key = Self.key(url)
+        guard !items.contains(where: { (folder == nil || $0.folder == folder) && Self.key($0.url) == key }) else { return false }
+        // A page's own title, kept to a sensible length (as History keeps it): a page can make it a megabyte long.
+        items.append(Bookmark(title: HistoryStore.keptTitle(title), url: url, folder: folder))
         if let folder, emptyFolders.contains(folder) { emptyFolders.removeAll { $0 == folder } }   // not empty now
         save()
         return true
@@ -66,8 +69,9 @@ final class BookmarkStore: ObservableObject {
     /// folder was quietly not added, and the menu item did nothing.)
     @discardableResult
     func addFavourite(url: URL, title: String) -> Bool {
-        guard !favourites.contains(where: { Self.key($0.url) == Self.key(url) }) else { return false }
-        items.append(Bookmark(title: title, url: url, folder: nil))
+        let key = Self.key(url)
+        guard !favourites.contains(where: { Self.key($0.url) == key }) else { return false }
+        items.append(Bookmark(title: HistoryStore.keptTitle(title), url: url, folder: nil))
         save()
         return true
     }
@@ -93,15 +97,21 @@ final class BookmarkStore: ObservableObject {
 
     func update(_ id: UUID, title: String, url: URL) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }
-        items[i].title = title
-        items[i].url = url
+        // Changed on a copy and put back once: each change to `items` itself is told to everything watching it (the
+        // Library's duplicate check, the star, Sync), so a loop over them told them once per bookmark.
+        var list = items
+        list[i].title = title
+        list[i].url = url
+        items = list
         save()
     }
 
     func move(_ ids: Set<UUID>, toFolder folder: String?) {
         let was = Set(items.filter { ids.contains($0.id) }.compactMap(\.folder))
-        for i in items.indices where ids.contains(items[i].id) { items[i].folder = folder }
-        if let folder { emptyFolders.removeAll { $0 == folder } }
+        var list = items   // put back once (see update)
+        for i in list.indices where ids.contains(list[i].id) { list[i].folder = folder }
+        items = list
+        if let folder, emptyFolders.contains(folder) { emptyFolders.removeAll { $0 == folder } }   // (each write is announced)
         keepEmptied(was)
         save()
     }
@@ -119,7 +129,10 @@ final class BookmarkStore: ObservableObject {
         let before = source.filter { $0 < destination }.count
         for index in source.sorted(by: >) { group.remove(at: index) }
         group.insert(contentsOf: moving, at: min(destination - before, group.count))
-        for (slot, bookmark) in zip(slots, group) { items[slot] = bookmark }
+        var list = items   // put back once (see update)
+        for (slot, bookmark) in zip(slots, group) { list[slot] = bookmark }
+        guard list != items else { return }   // dropped where it was
+        items = list
         save()
     }
 
@@ -143,13 +156,21 @@ final class BookmarkStore: ObservableObject {
     /// Folders with nothing in them yet: the bookmarks file (Ufolio2's) only knows folders through
     /// the bookmarks in them, so these are kept beside it.
     private(set) var emptyFolders: [String] {
-        get { emptyFoldersKey.map { UserDefaults.standard.stringArray(forKey: $0) ?? [] } ?? memoryFolders }
+        get {
+            // Read from settings once, then kept: the Favourites bar and every folder list read it on each redraw, and
+            // each read copied the list out of settings again. Only this store writes its key.
+            if let cached = memoryFolders { return cached }
+            let read = emptyFoldersKey.map { UserDefaults.standard.stringArray(forKey: $0) ?? [] } ?? []
+            memoryFolders = read
+            return read
+        }
         set {
-            if let key = emptyFoldersKey { UserDefaults.standard.set(newValue, forKey: key) } else { memoryFolders = newValue }
+            if let key = emptyFoldersKey { UserDefaults.standard.set(newValue, forKey: key) }
+            memoryFolders = newValue
             objectWillChange.send()
         }
     }
-    private var memoryFolders: [String] = []
+    private var memoryFolders: [String]?
     /// Where the empty folders of the bookmarks in `file` are kept.
     static func emptyFoldersDefaultsKey(_ file: URL) -> String {
         let personal = AppPaths.support.appendingPathComponent("bookmarks.json")
@@ -171,7 +192,9 @@ final class BookmarkStore: ObservableObject {
     func renameFolder(_ old: String, to new: String) {
         let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !new.isEmpty, old != new else { return }
-        for i in items.indices where items[i].folder == old { items[i].folder = new }
+        var list = items   // put back once (see update)
+        for i in list.indices where list[i].folder == old { list[i].folder = new }
+        items = list
         var seen = Set<String>()
         emptyFolders = emptyFolders.map { $0 == old ? new : $0 }.filter { seen.insert($0).inserted }
         save()

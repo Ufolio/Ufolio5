@@ -39,6 +39,9 @@ final class RecentlyClosed: ObservableObject {
             url = c.url ?? url
         }
         var list = tabs.filter { $0.url != url }
+        // The page's title is whatever its script set: kept to a line's worth (one of megabytes was written to disk with
+        // each tab closed, and drawn on every start page).
+        let title = String(title.prefix(300))
         list.insert(Tab(url: url, title: title.isEmpty ? (url.host ?? url.absoluteString) : title, closed: closed, orbit: orbit), at: 0)
         tabs = Array(list.prefix(Self.limit))
         save()
@@ -52,12 +55,20 @@ final class RecentlyClosed: ObservableObject {
         return tab
     }
 
-    func remove(_ tab: Tab) { tabs.removeAll { $0 == tab }; save() }
-    func clear() { tabs = []; save() }
+    func remove(_ tab: Tab) { removeAll { $0 == tab } }
+    func clear() { removeAll { _ in true } }
     /// Clear History: tabs closed since then go too (they'd still show the pages on the start page).
-    func clear(since start: Date) { tabs.removeAll { $0.closed >= start }; save() }
+    func clear(since start: Date) { removeAll { $0.closed >= start } }
     /// Forget a site: its tabs (its subdomains' too) go, by site as History's pages do.
-    func clear(site: String) { tabs.removeAll { $0.url.host.map(Domains.site) == site }; save() }
+    func clear(site: String) { removeAll { $0.url.host.map(Domains.site) == site } }
+
+    /// Only when something goes: each of these published (redrawing every start page) and rewrote the file even when
+    /// none of the tabs matched, as Forget This Site and Clear History mostly find.
+    private func removeAll(where gone: (Tab) -> Bool) {
+        guard tabs.contains(where: gone) else { return }
+        tabs.removeAll(where: gone)
+        save()
+    }
     /// Undo of Clear History: the list as it was before.
     func restore(_ list: [Tab]) { tabs = Array(list.prefix(Self.limit)); save() }   // never past the list's length, put back with tabs closed since
 
