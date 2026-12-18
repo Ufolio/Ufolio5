@@ -44,6 +44,8 @@ final class WindowNotices {
     private let model = Model()
     private var standing: Model.Entry?
     private var passing: Model.Entry?
+    /// The notice last read out to VoiceOver, and when, in any window.
+    private static var lastTold: (id: String, at: Date)?
 
     init(in container: NSView) {
         self.container = container
@@ -78,7 +80,11 @@ final class WindowNotices {
             startCountdown(stays ?? notice.readingTime(buttons: buttons.count))
         }
         present(bump: again)
-        if !sameStanding {
+        // Once, not once a window: an update shows in every window at the same moment, and VoiceOver read it out
+        // again for each of them.
+        let toldJustNow = Self.lastTold.map { $0.id == notice.id && Date().timeIntervalSince($0.at) < 2 } ?? false
+        if !sameStanding, !toldJustNow {
+            Self.lastTold = (notice.id, Date())
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                  userInfo: [.announcement: "\(notice.title). \(notice.detail)", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         }
