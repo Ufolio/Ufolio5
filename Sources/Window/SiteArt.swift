@@ -62,7 +62,10 @@ enum SiteArt {
         // The most common colour wins; greys only when there's no colour to speak of.
         let coloured = sums[0..<12].max { $0.n < $1.n }
         let pick = if let coloured, coloured.n >= 3 { coloured } else { sums[12] }
-        let colour = pick.n > 0 ? NSColor(deviceRed: pick.r / pick.n, green: pick.g / pick.n, blue: pick.b / pick.n, alpha: 1) : NSColor(white: 0.5, alpha: 1)
+        let colour = pick.n > 0 ? NSColor(deviceRed: pick.r / pick.n, green: pick.g / pick.n, blue: pick.b / pick.n, alpha: 1)
+            // An RGB grey: a grey colour (NSColor(white:)) raised an exception in tone()'s getHue, crashing on an icon
+            // of only white or see-through pixels.
+            : NSColor(deviceRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
         colours.setObject(colour, forKey: image)
         return colour
     }

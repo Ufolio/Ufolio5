@@ -191,12 +191,8 @@ extension BrowserWindowController {
     @objc func pasteAndGo(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else { NSSound.beep(); return }
-        // An address broken over lines (as mail wraps a long link) is joined up, as Safari does; other text's line
-        // breaks become spaces (it was searched for, or opened, with the breaks in it).
-        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        let isAddress = (lines.first.map { $0.contains("://") || $0.lowercased().hasPrefix("www.") } ?? false) && !lines.contains { $0.contains(" ") }
-        let joined = isAddress ? lines.joined() : lines.joined(separator: " ")
-        go(to: String(joined.prefix(4000)))
+        // An address broken over lines is joined up, other text's line breaks become spaces (AddressInput.joiningLines).
+        go(to: String(AddressInput.joiningLines(text).prefix(4000)))
     }
 
     // MARK: Tabs

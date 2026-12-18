@@ -129,6 +129,7 @@ enum ResetUfolio {
         BookmarkStore.shared.saveNow(waiting: true)
         PrivacyLog.shared.saveNow(waiting: true)
         RecentlyClosed.shared.flush()   // its emptied list written after its file had gone, putting it back
+        Save4Later.shared.flush()   // likewise a write still on its way would put Save4Later.json back
 
         // Only names ResetPlan lists, only directly inside Ufolio's own folder.
         let support = AppPaths.support

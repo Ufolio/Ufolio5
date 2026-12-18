@@ -426,9 +426,7 @@ final class LibraryModel: ObservableObject {
         removeHistory(Set(cleared.map(\.id)), name: "Clear History", undo: undo)
         // The icons kept for sites no longer in History go too: the folder listed where you'd been.
         let left = Set(historyStore.entries.values.map { TileIcons.host($0.url) })
-        for host in Set(cleared.map { TileIcons.host($0.url) }) where !host.isEmpty && !left.contains(host) {
-            TileIcons.shared.remove(site: host)
-        }
+        TileIcons.shared.remove(hosts: Set(cleared.map { TileIcons.host($0.url) }).subtracting(left))
         clearClosedTabs(name: "Clear History", undo: undo) { $0.clear(since: start) }
     }
 

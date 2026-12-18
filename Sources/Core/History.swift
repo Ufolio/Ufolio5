@@ -182,6 +182,9 @@ final class HistoryStore: ObservableObject {
     }
 
     /// History matching what's typed, best first, worked out away from the main thread.
+    /// On the main actor: the store isn't an actor, so as a plain async function this ran on a background thread and
+    /// read `entries` there while the main thread could be changing it (a page arriving as you typed).
+    @MainActor
     func search(_ query: String, limit: Int) async -> [HistoryEntry] {
         let q = query.lowercased()
         guard q.count >= 2 else { return [] }

@@ -87,9 +87,17 @@ final class Save4Later: ObservableObject {
         save()
     }
 
+    /// One write at a time, in order, off the main thread (the whole file was written there with each page opened
+    /// that counted as read).
+    private let saveQueue = DispatchQueue(label: "Ufolio.save4Later.save", qos: .utility)
+
+    /// Quitting or resetting: waits for the last write to land.
+    func flush() { saveQueue.sync {} }
+
     private func save() {
         guard !unreadable, let data = try? JSONEncoder.iso.encode(items) else { return }
-        try? data.write(to: file, options: .atomic)
+        let file = self.file
+        saveQueue.async { try? data.write(to: file, options: .atomic) }
     }
 
     /// The same page: scheme, host (without www.), path and query, ignoring a trailing slash and the #fragment.

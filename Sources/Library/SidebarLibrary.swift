@@ -192,7 +192,8 @@ struct SidebarLibraryView: View {
     @ViewBuilder private var saved: some View {
         let q = model.search.trimmingCharacters(in: .whitespaces).lowercased()
         // The summary line each row shows, too (a word you could see didn't find its page).
-        let items = later.items.filter { q.isEmpty || $0.title.lowercased().contains(q) || $0.url.absoluteString.lowercased().contains(q)
+        // The address as it reads, as History's search has it: "bücher.de" never found a page kept at xn--bcher-kva.de.
+        let items = later.items.filter { q.isEmpty || $0.title.lowercased().contains(q) || HistoryStore.readable($0.url).contains(q)
             || ($0.summary?.lowercased().contains(q) ?? false) }
         if items.isEmpty {
             VStack(spacing: 8) {

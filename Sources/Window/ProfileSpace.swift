@@ -38,6 +38,7 @@ final class ProfileSpace {
             BookmarkStore.shared.saveNow(waiting: true)
             RecentlyClosed.shared.flush()
         }
+        Save4Later.shared.flush()   // written off the main thread: the last page kept before ⌘Q lands first
     }
 
     static func space(for id: UUID) -> ProfileSpace {

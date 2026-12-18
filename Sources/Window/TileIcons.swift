@@ -100,8 +100,11 @@ final class TileIcons {
         // Already being fetched: told as well once it's in (a second tile for the site never heard, and kept its letter).
         guard loading.insert(host).inserted else { fetchers[host, default: []].append(done); return }
         let none = folder.appendingPathComponent("\(host).noicon")
-        if let date = (try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date,
-           Date().timeIntervalSince(date) < 7 * 86_400 { loading.remove(host); return }
+        // A site with no icon is remembered: its mark was looked up on disk, on the main thread, for every tile of it on
+        // every new tab.
+        if let date = noIcon[host] ?? ((try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date),
+           Date().timeIntervalSince(date) < 7 * 86_400 { noIcon[host] = date; loading.remove(host); return }
+        noIcon[host] = nil
         let asked = generation
         Task { @MainActor in
             defer { loading.remove(host) }
@@ -111,7 +114,7 @@ final class TileIcons {
             guard let image = found else {
                 // Only a site that answered and has no icon is left alone for a week: offline,
                 // or a site that's down, it's tried again next time.
-                if answered, keep { FileManager.default.createFile(atPath: none.path, contents: nil) }
+                if answered, keep { FileManager.default.createFile(atPath: none.path, contents: nil); noIcon[host] = Date() }
                 return
             }
             cache.setObject(image, forKey: host as NSString, cost: Self.cost)
@@ -128,6 +131,8 @@ final class TileIcons {
             waiting.forEach { $0() }
         }
     }
+    /// Sites found to have no icon, and when (their .noicon marks, read once).
+    private var noIcon: [String: Date] = [:]
     /// Others asking for an icon already being fetched, by host.
     private var fetchers: [String: [@MainActor () -> Void]] = [:]
 
@@ -136,6 +141,7 @@ final class TileIcons {
         generation += 1
         cache.removeAllObjects()
         notOnDisk = []
+        noIcon = [:]
         let folder = self.folder
         Self.disk.async {
             let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
@@ -148,6 +154,7 @@ final class TileIcons {
         let site = site.lowercased()
         guard !site.isEmpty else { return }
         notOnDisk = notOnDisk.filter { $0 != site && !$0.hasSuffix("." + site) }
+        noIcon = noIcon.filter { $0.key != site && !$0.key.hasSuffix("." + site) }
         // The cache can't be listed for the site's subdomains: it's emptied (the rest come back from disk).
         generation += 1
         cache.removeAllObjects()
@@ -157,6 +164,25 @@ final class TileIcons {
             for file in files {
                 let host = file.deletingPathExtension().lastPathComponent
                 if host == site || host.hasSuffix("." + site) { try? FileManager.default.removeItem(at: file) }
+            }
+        }
+    }
+
+    /// Clear History for a time span: the icons of these hosts exactly (not their subdomains', which may still be in
+    /// History), in one pass. Each host went through remove(site:), which listed the whole folder and emptied the cache
+    /// once per host, and took the icons of subdomains still in History with it.
+    func remove(hosts: Set<String>) {
+        let hosts = Set(hosts.map { $0.lowercased() }.filter { !$0.isEmpty })
+        guard !hosts.isEmpty else { return }
+        notOnDisk.subtract(hosts)
+        noIcon = noIcon.filter { !hosts.contains($0.key) }
+        generation += 1   // an icon still being fetched for one of them isn't kept
+        for host in hosts { cache.removeObject(forKey: host as NSString) }
+        let folder = self.folder
+        Self.disk.async {
+            for host in hosts {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(host).png"))
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(host).noicon"))
             }
         }
     }

@@ -281,7 +281,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let looksLikeAddress = AddressInput.isAddress(q)
         var local = [Suggestion(kind: .search, text: q)]
         if looksLikeAddress { local.insert(Suggestion(kind: .website, text: q), at: 0) }
-        let earlier = items.filter { $0.kind == .search && $0.text.lowercased().hasPrefix(q.lowercased()) && $0.text != q }
+        // Not the typed words again in other capitals ("apple" under "Apple"): the remote list leaves those out too.
+        let earlier = items.filter { $0.kind == .search && $0.text.lowercased().hasPrefix(q.lowercased()) && $0.text.lowercased() != q.lowercased() }
         let pastBefore = items.filter { $0.isPage && ($0.title.lowercased().contains(q.lowercased()) || $0.text.lowercased().contains(q.lowercased())) }
         show(local + pastBefore + earlier.prefix(7))
         fetch = Task { [weak self] in

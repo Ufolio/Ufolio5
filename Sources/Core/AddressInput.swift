@@ -3,7 +3,9 @@ import Foundation
 /// What the address bar does with what was typed: open it as an address, or search for it.
 enum AddressInput {
     static func resolve(_ text: String, search: (String) -> URL) -> URL? {
-        let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Text typed or dropped with line breaks inside is joined as Paste and Go joins it (it was opened or searched
+        // for with the breaks in it).
+        let s = joiningLines(text.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !s.isEmpty else { return nil }
         // Spaces make it a search, except in an address written out in full
         // ("https://example.com/my file.pdf"), which opens with them encoded.
@@ -23,6 +25,15 @@ enum AddressInput {
         if parts.count == 2, let port = Int(parts[1]), (1...65535).contains(port), !name.isEmpty,
            name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }) { return URL(string: "http://" + s) ?? search(s) }
         return search(s)
+    }
+
+    /// An address broken over lines (as mail wraps a long link) joined up, as Safari does; other text's line breaks
+    /// become spaces.
+    static func joiningLines(_ text: String) -> String {
+        guard text.rangeOfCharacter(from: .newlines) != nil else { return text }
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let isAddress = (lines.first.map { $0.contains("://") || $0.lowercased().hasPrefix("www.") } ?? false) && !lines.contains { $0.contains(" ") }
+        return isAddress ? lines.joined() : lines.joined(separator: " ")
     }
 
     /// Typed text that would open as an address rather than a search.

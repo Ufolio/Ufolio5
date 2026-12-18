@@ -59,7 +59,8 @@ enum ReaderExtract {
       title = title.trim();
       // The article's own heading, when it opens the text, isn't shown twice.
       var first = html.match(/^\s*<h2>([\s\S]*?)<\/h2>/);
-      if (first && first[1].replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').trim() === title) html = html.slice(first[0].length);
+      // Every escape esc() makes is undone (only &amp; was: a title with a quote or < in it was shown twice).
+      if (first && first[1].replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim() === title) html = html.slice(first[0].length);
       var byline = meta('meta[name="author"]') || meta('[rel=author]') || meta('[itemprop=author] [itemprop=name]') || meta('[itemprop=author]') || meta('.byline');
       return JSON.stringify({
         title: title, byline: byline.slice(0, 120), site: meta('meta[property="og:site_name"]') || location.hostname.replace(/^www\./, ''),

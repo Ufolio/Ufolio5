@@ -76,7 +76,10 @@ final class UpdateCenter: ObservableObject {
         Source(id: "pushquick", name: "PushQuick",
                detail: "Wording and switches for Ufolio’s notices, signed by Ufolio",
                symbol: "bolt.horizontal", every: 4 * 3_600) {
-            await withCheckedContinuation { done in LivePack.shared.checkForUpdate { done.resume(returning: $0 ? .changed : .same) } }
+            // Like the rules pack: a check that didn't get through says so rather than "Checked".
+            await withCheckedContinuation { done in
+                LivePack.shared.checkForUpdate { done.resume(returning: $0 ? .changed : LivePack.shared.lastProblem.map(Outcome.failed) ?? .same) }
+            }
         },
     ]
 

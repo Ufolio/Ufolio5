@@ -48,6 +48,9 @@ final class LivePack: @unchecked Sendable {
     /// A check that didn't get through (offline, GitHub slow, or a pack and signature from two different publishes)
     /// is tried once more soon, rather than 4 hours later: a kill switch can't wait that long.
     private var retryPending = false
+    private var problem: String?
+    /// Why the last check didn't get through, else nil: the Update Center shows it rather than "Checked".
+    var lastProblem: String? { lock.withLock { problem } }
     private let folder: URL?
 
     private var savedFile: URL? { folder?.appendingPathComponent("live.json") }
@@ -158,10 +161,17 @@ final class LivePack: @unchecked Sendable {
                 let took = changed
                 Task { @MainActor in done(took) }
             }
-            guard let data = await Self.fetch("live.json") else { return retry(after: 15 * 60) }
+            lock.withLock { problem = nil }
+            guard let data = await Self.fetch("live.json") else {
+                lock.withLock { problem = "no answer from GitHub" }
+                return retry(after: 15 * 60)
+            }
             guard let next = try? JSONDecoder().decode(Pack.self, from: data), next.version > pack.version else { return }
             guard let sigData = await Self.fetch("live.json.sig"),
-                  let signature = String(data: sigData, encoding: .utf8) else { return retry(after: 15 * 60) }
+                  let signature = String(data: sigData, encoding: .utf8) else {
+                lock.withLock { problem = "no answer from GitHub" }
+                return retry(after: 15 * 60)
+            }
             guard accept(data, signature: signature) else {
                 // GitHub caches each file on its own for a few minutes: just after a publish the new pack can come
                 // with the old signature. Tried again once the cache has caught up.
