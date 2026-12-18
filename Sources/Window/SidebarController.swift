@@ -220,7 +220,11 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !reloading, tabs.indices.contains(table.selectedRow) else { return }
+        // Moved with the arrow keys: the keyboard stays in the list for the next tab (it went to the page, and the
+        // next arrow scrolled the page instead).
+        let byKeys = NSApp.currentEvent?.type == .keyDown && view.window?.firstResponder === table
         onSelect(tabs[table.selectedRow].id)
+        if byKeys { view.window?.makeFirstResponder(table) }
     }
 
     // Drag to reorder.
