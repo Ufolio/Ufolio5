@@ -162,17 +162,16 @@ final class TileIcons {
         var candidates: [URL] = []
         var manifestURL: URL?
         var answered = false
-        if let (data, response) = try? await session.data(from: home) {
+        // Only the first 400 KB of the page is read (all that's searched): read whole, a page that never ended
+        // filled memory until Ufolio closed.
+        if let (data, response) = await Favicons.smallFile(home, limit: 400_000, session: session, start: true) {
             answered = ((response as? HTTPURLResponse)?.statusCode ?? 0) < 500
-            if data.count < 3_000_000 {
-                // Decoding up to 400 KB of page and searching it happens off the main thread.
-                let base = response.url ?? home
-                (candidates, manifestURL) = await Task.detached(priority: .utility) { () -> ([URL], URL?) in
-                    guard let html = String(data: data.prefix(400_000), encoding: .utf8)
-                            ?? String(data: data.prefix(400_000), encoding: .isoLatin1) else { return ([], nil) }
-                    return (Self.iconLinks(in: html, base: base), Self.manifestLink(in: html, base: base))
-                }.value
-            }
+            // Decoding the page and searching it happens off the main thread.
+            let base = response.url ?? home
+            (candidates, manifestURL) = await Task.detached(priority: .utility) { () -> ([URL], URL?) in
+                guard let html = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else { return ([], nil) }
+                return (Self.iconLinks(in: html, base: base), Self.manifestLink(in: html, base: base))
+            }.value
         }
         // The web app manifest: where most sites keep their official logo, at 192 or 512 pixels.
         if let manifest = manifestURL, let icons = await manifestIcons(manifest) { candidates.insert(contentsOf: icons.prefix(2), at: 0) }
@@ -210,7 +209,7 @@ final class TileIcons {
     /// A manifest's icons, biggest first: full-bleed ("maskable") ones before the rest, as they
     /// fill a tile the way an iPhone's do. SVGs left out.
     private func manifestIcons(_ manifest: URL) async -> [URL]? {
-        guard let (data, response) = try? await session.data(from: manifest), data.count < 500_000,
+        guard let (data, response) = await Favicons.smallFile(manifest, limit: 500_000, session: session),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         let base = response.url ?? manifest
         return await Task.detached(priority: .utility) { Self.manifestIcons(in: data, base: base) }.value
@@ -262,7 +261,7 @@ final class TileIcons {
 
     /// Downloads one, and redraws it at 128×128 pixels (64 points at 2x), off the main thread.
     private func download(_ url: URL) async -> NSImage? {
-        guard let (data, response) = try? await session.data(from: url), data.count < 2_000_000,
+        guard let (data, response) = await Favicons.smallFile(url, limit: 2_000_000, session: session),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         guard let drawn = await Task.detached(priority: .utility, operation: { Self.redraw(data) }).value else { return nil }
         return NSImage(cgImage: drawn, size: NSSize(width: 64, height: 64))

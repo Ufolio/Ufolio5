@@ -94,10 +94,30 @@ final class Favicons {
     /// Downloads and shrinks it to 32×32 pixels (16 points at 2x), so hundreds of tabs cost almost
     /// nothing. Decoding and shrinking happen off the main thread.
     private func fetch(_ url: URL) async -> NSImage? {
-        guard let (data, response) = try? await session.data(from: url), data.count < 1_000_000,
+        guard let (data, response) = await Self.smallFile(url, limit: 1_000_000, session: session),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         guard let small = await Task.detached(priority: .utility, operation: { Self.shrink(data, side: 32) }).value else { return nil }
         return NSImage(cgImage: small, size: NSSize(width: 16, height: 16))
+    }
+
+    /// A small file from the web, read as it arrives: nil once it passes `limit` bytes, or with `start`, only its
+    /// first `limit` bytes. It used to be read whole before it was measured, and an icon a page names can be anything:
+    /// one that never stopped coming filled memory until Ufolio closed, every tab with it.
+    nonisolated static func smallFile(_ url: URL, limit: Int, session: URLSession, start: Bool = false) async -> (Data, URLResponse)? {
+        guard let (bytes, response) = try? await session.bytes(from: url) else { return nil }
+        defer { bytes.task.cancel() }
+        if !start, response.expectedContentLength > Int64(limit) { return nil }
+        var data = Data()
+        do {
+            for try await byte in bytes {
+                guard data.count < limit else {
+                    if start { break }
+                    return nil
+                }
+                data.append(byte)
+            }
+        } catch { return nil }
+        return (data, response)
     }
 
     /// The picture drawn into `side` × `side` pixels, or nil if it isn't one.
