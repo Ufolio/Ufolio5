@@ -245,7 +245,19 @@ enum FilterConverter {
             return passThroughActions.contains(type)
         }
         let skipped = array.count - rules.count + max(0, rules.count - maxRules)
-        rules = Array(rules.prefix(maxRules))
+        if rules.count > maxRules {
+            // Too many: the last blocking rules go, never the exceptions, which come at the end and undo blocks before
+            // them (cut from the end, they went first, and sites the list lets through were blocked).
+            func isException(_ rule: [String: Any]) -> Bool { (rule["action"] as? [String: Any])?["type"] as? String == "ignore-previous-rules" }
+            var blocksLeft = max(0, maxRules - rules.filter(isException).count)
+            rules = rules.filter { rule in
+                if isException(rule) { return true }
+                guard blocksLeft > 0 else { return false }
+                blocksLeft -= 1
+                return true
+            }
+            rules = Array(rules.prefix(maxRules))
+        }
         guard !rules.isEmpty else { throw ConversionError.badJSON }
         let out = try JSONSerialization.data(withJSONObject: rules)
         return Output(json: String(decoding: out, as: UTF8.self), ruleCount: rules.count,
@@ -367,6 +379,9 @@ enum FilterConverter {
         /// beside it, "$script,subdocument", from being blocked in the page itself).
         var frames = false
         var important = false
+        /// "@@…$elemhide": the page itself, so the element hiding before it is undone there (the rule was dropped, and
+        /// pages the list means to leave whole had parts hidden).
+        var pageOnly = false
 
         for option in options {
             switch option {
@@ -380,6 +395,9 @@ enum FilterConverter {
                 trigger["url-filter-is-case-sensitive"] = true
             case "subdocument", "frame":
                 frames = true
+            case "elemhide", "ehide":
+                guard isException else { return nil }
+                pageOnly = true
             default:
                 if let type = resourceTypes[option] {
                     types.insert(type)
@@ -396,6 +414,11 @@ enum FilterConverter {
         guard let filter = urlFilter(pattern, allowMatchAll: hasDomainScope || !types.isEmpty || frames) else { return nil }
         trigger["url-filter"] = filter
         let action = ["type": isException ? "ignore-previous-rules" : "block"]
+        if pageOnly {
+            guard types.isEmpty, !frames else { return nil }
+            trigger["resource-type"] = ["document"]
+            return ([["trigger": trigger, "action": action]], isException, important)
+        }
         var rules: [[String: Any]] = []
         if frames {
             var frameTrigger = trigger

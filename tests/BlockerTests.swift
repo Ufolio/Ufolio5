@@ -34,6 +34,15 @@ func registerBlockerTests() {
         expect(out.ruleCount == 3 && out.skipped == 0, "3 rules, none skipped (got \(out.ruleCount), \(out.skipped))")
         expect(out.json.contains("xn--bcher-kva") && out.json.contains("xn--tst-jma"), out.json)
     }
+    test("an $elemhide exception undoes element hiding on its pages; a big Safari list keeps its exceptions") {
+        let out = try FilterConverter.convert("##.ad\n@@||shop.example^$elemhide\n||x.example^$elemhide\n")
+        expect(out.ruleCount == 2 && out.skipped == 1, "hiding plus its exception; a blocking $elemhide skipped (got \(out.ruleCount), \(out.skipped))")
+        expect(out.json.contains("\"document\"") && out.json.contains("ignore-previous-rules"), out.json)
+        let block = #"{"trigger":{"url-filter":"ad"},"action":{"type":"block"}}"#
+        let allow = #"{"trigger":{"url-filter":"ok"},"action":{"type":"ignore-previous-rules"}}"#
+        let big = try FilterConverter.convert("[" + Array(repeating: block, count: 150_001).joined(separator: ",") + "," + allow + "]")
+        expect(big.json.contains("ignore-previous-rules") && big.ruleCount == 150_000 && big.skipped == 2, "the exception kept, two blocks cut (skipped \(big.skipped))")
+    }
     test("converter reads a hosts file's names written with their final dot") {
         let out = try FilterConverter.convert("0.0.0.0 ads.example.com.\n0.0.0.0 track.example.org")
         expect(out.ruleCount == 2 && out.json.contains("ads\\\\.example\\\\.com"), "both blocked (got \(out.ruleCount)): \(out.json)")
