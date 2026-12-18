@@ -8,6 +8,7 @@ import SwiftUI
 ///
 /// Unlocked, it stays open while you're using your Mac, and locks itself after 15 minutes away,
 /// when the Mac sleeps or its screen locks, and when Ufolio quits (its key is only ever in memory).
+/// Or, if you chose (Settings › Passwords › Keep The Vault unlocked), for a set time from unlocking: see VaultUnlockPeriod.
 @MainActor @Observable
 final class TheVault {
     static let shared = TheVault()
@@ -75,6 +76,7 @@ final class TheVault {
                 case .success(let recovery):
                     self.shownRecoveryKey = recovery
                     self.state = .open
+                    self.unlockedAt = Date()
                     self.revision += 1
                     self.startAwayTimer()
                     done(recovery)
@@ -148,6 +150,7 @@ final class TheVault {
 
     private func opened() {
         state = .open
+        unlockedAt = Date()
         startAwayTimer()
         problem = nil
         wrongGuesses = 0
@@ -397,11 +400,16 @@ final class TheVault {
     static let awayLimit: TimeInterval = 15 * 60
 
     private var awayTimer: Timer?
+    /// When it was last unlocked: a set time to stay open counts from here.
+    private var unlockedAt = Date()
 
     private func watchForAway() {
         // Asleep or the screen locked: The Vault locks, but AutoFill may reopen it after the Mac
         // checks it's you (Touch ID or its password), rather than asking for your codes again.
-        let lockNow: @Sendable (Notification) -> Void = { _ in Task { @MainActor in TheVault.shared.lock(keepForFilling: true) } }
+        // Not when you chose to keep it open for a set time: that's what it's for (Settings warns).
+        let lockNow: @Sendable (Notification) -> Void = { _ in
+            Task { @MainActor in if VaultUnlockPeriod.current.locksWithMac { TheVault.shared.lock(keepForFilling: true) } }
+        }
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: lockNow)
         ws.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main, using: lockNow)
@@ -428,6 +436,8 @@ final class TheVault {
     private func checkAway() {
         guard state == .open else { return }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-        if idle >= Self.awayLimit { lock(keepForFilling: true) }
+        if VaultUnlockPeriod.current.shouldLock(unlockedAt: unlockedAt, now: Date(), idle: idle, awayLimit: Self.awayLimit) {
+            lock(keepForFilling: true)
+        }
     }
 }

@@ -12,6 +12,7 @@ struct PasswordsPane: View {
     @AppStorage(Prefs.autofillCards) private var cards = true
     @AppStorage(Prefs.autofillContact) private var contact = true
     @AppStorage(Prefs.passwordFillLock) private var fillLock = UserAuth.FillLock.never.rawValue
+    @AppStorage(Prefs.vaultUnlockPeriod) private var vaultUnlock = VaultUnlockPeriod.away.rawValue
 
     @State private var unlocked = false
     @State private var lockCount = 0
@@ -62,6 +63,27 @@ struct PasswordsPane: View {
             } footer: {
                 if vaultSetUp {
                     Text(VaultCrypto.summary).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                }
+            }
+
+            if vaultSetUp {
+                Section {
+                    Picker("Keep The Vault unlocked", selection: $vaultUnlock) {
+                        ForEach(VaultUnlockPeriod.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                } footer: {
+                    if let period = VaultUnlockPeriod(rawValue: vaultUnlock), period.duration != nil {
+                        Label {
+                            Text("Not recommended. Once unlocked, The Vault stays open \(period == .day ? "for a day" : period.label.lowercased()), even while you’re away, your Mac sleeps or its screen locks: anyone using your Mac can see everything in it. It still locks when Ufolio quits, and you can lock it yourself at any time.")
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                        }
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                    } else {
+                        Text("The Vault locks after 15 minutes away, when your Mac sleeps or its screen locks, and when Ufolio quits.")
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
 
