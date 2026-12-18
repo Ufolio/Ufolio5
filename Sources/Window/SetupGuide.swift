@@ -172,6 +172,8 @@ private struct SetupGuideView: View {
     @AppStorage(Prefs.searchEngine) private var engine = SearchEngine.google.rawValue
     @AppStorage(Prefs.blockingMode) private var blocking = BlockingMode.strict.rawValue
     @AppStorage(Prefs.tabLayout) private var layout = TabLayout.top.rawValue
+    /// Compact is Settings' third layout: picking either here leaves it, as there (Original stayed Compact).
+    @AppStorage(Prefs.compactMode) private var compact = false
     @AppStorage(Prefs.autoInstallUpdates) private var autoInstall = true
     @State private var isDefault = DefaultBrowser.isDefault
     @State private var imported: [String: Int] = [:]
@@ -234,8 +236,10 @@ private struct SetupGuideView: View {
         case .look:
             StepPage(title: "Make it yours", detail: "Tabs along the top, as in Safari, or down the side, with room for many.", pictureHeight: 160) {
                 HStack(spacing: Design.Space.l) {
-                    LayoutPicture(side: false, chosen: layout == TabLayout.top.rawValue) { layout = TabLayout.top.rawValue }
-                    LayoutPicture(side: true, chosen: layout == TabLayout.side.rawValue) { layout = TabLayout.side.rawValue }
+                    LayoutPicture(side: false, chosen: layout == TabLayout.top.rawValue && !compact) {
+                        layout = TabLayout.top.rawValue; compact = false
+                    }
+                    LayoutPicture(side: true, chosen: layout == TabLayout.side.rawValue) { layout = TabLayout.side.rawValue; compact = false }
                 }
             } extra: {
                 EmptyView()
