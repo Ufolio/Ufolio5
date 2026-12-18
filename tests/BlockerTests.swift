@@ -82,6 +82,11 @@ func registerBlockerTests() {
         expect(!merged.contains("taboola-") && !merged.contains(".taboola") && !merged.contains("OUTBRAIN") && merged.contains(".ad-slot"), merged)
         expect(AllowRules.selectorParts("a[title='x, y'], .b:not(.c, .d), .e") == ["a[title='x, y']", ".b:not(.c, .d)", ".e"], "split at the top level only")
     }
+    test("converter turns away a web page downloaded instead of a list") {
+        let page = "<!DOCTYPE html>\n<html><head><style>\n/* login */\n.a { color: red }\n*/\n</style></head></html>"
+        expect((try? FilterConverter.convert(page)) == nil, "no rules from a page (a lone */ blocked everything)")
+        expect((try? FilterConverter.convert("\u{FEFF}  <?xml version=\"1.0\"?>\n<Error>AccessDenied</Error>")) == nil, "nor an XML error")
+    }
     test("converter skips extended selectors WebKit can't run") {
         for selector in [".a:matches-media(print)", ".a:matches-prop(x)", ":spath(/a)"] {
             expect((try? FilterConverter.convert("##" + selector)) == nil, selector)

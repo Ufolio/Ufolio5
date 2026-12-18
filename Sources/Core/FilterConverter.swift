@@ -59,6 +59,10 @@ enum FilterConverter {
         // A byte-order mark at the start (lists saved on Windows): a Safari list wasn't seen as JSON, and a
         // hosts file's or ad-block list's first line was thrown away.
         let trimmed = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+        // A web page or an XML error, not a list (a wifi login page, a list's address that now shows a page): no list
+        // starts with "<". Its lines were read as rules, and a lone "*/" closing a comment blocked everything every
+        // page loads, on every site.
+        if trimmed.hasPrefix("<") { throw ConversionError.noUsableRules(skipped: 0) }
         // Safari JSON starts with "[{" — but Adblock lists start with a "[Adblock Plus 2.0]" header.
         if trimmed.hasPrefix("["),
            let next = trimmed.dropFirst().first(where: { !$0.isWhitespace }), next == "{" || next == "]" {
