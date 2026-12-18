@@ -19,9 +19,12 @@ enum PasskeyScript {
     (function () {
       if (!window.isSecureContext || !navigator.credentials || window.__ufolioPasskeys) return;
       Object.defineProperty(window, '__ufolioPasskeys', { value: true });
-      var handler = window.webkit && webkit.messageHandlers && webkit.messageHandlers.ufolioPasskey;
-      if (!handler) return;
-      var ask = handler.postMessage.bind(handler);
+      // Ufolio's handler, found when the site asks rather than as the page starts: a page loaded ahead (Head Start)
+      // starts before Ufolio listens to it, and once opened in a tab its passkeys were WebKit's own, which never work here.
+      function ask(message) {
+        var handler = window.webkit && webkit.messageHandlers && webkit.messageHandlers.ufolioPasskey;
+        return handler ? handler.postMessage(message) : Promise.resolve({ fallback: true });
+      }
       var creds = navigator.credentials;
       var nativeCreate = creds.create.bind(creds), nativeGet = creds.get.bind(creds);
 

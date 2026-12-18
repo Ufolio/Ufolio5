@@ -209,6 +209,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     /// Connects a tab's web view (each new one, and each woken from sleep).
     func register(_ webView: WKWebView, in window: BrowserWindowController) {
         let isPrivate = window.isPrivate || !webView.configuration.websiteDataStore.isPersistent
+        let isNew = pages.object(forKey: webView) == nil
         pages.setObject(Page(window: window, isPrivate: isPrivate), forKey: webView)
         let controller = webView.configuration.userContentController
         if !registered.contains(controller) {
@@ -216,6 +217,12 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             controller.add(self, contentWorld: .defaultClient, name: AutofillScript.handlerName)
         }
         PasskeyCenter.shared.register(webView)
+        // A page loaded ahead (Head Start) asked whether to watch for its sign-in form before anyone was listening:
+        // asked again now it's in a tab (its saved login never filled in by itself).
+        if isNew, let url = webView.url, let host = url.host,
+           let site = PasswordVault.site(host: host, port: url.port ?? 0, secure: url.scheme == "https") {
+            autoFillCheck(host: site, in: webView)
+        }
     }
 
     /// UFOLIO_AUTOFILL_TRACE: notes each step of offering to save (test builds only).
@@ -371,11 +378,12 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 let kept = Vault.loginsKeptForFilling(for: host)
                 if !kept.isEmpty { show(kept.map(Option.login), at: rect, host: host, in: webView); return }
             }
-            // Your contact card never waits for The Vault: it's offered with the row to open it.
+            // Your contact card never waits for The Vault: it's offered with the row to open it. Its name is read in
+            // the background, as below (read here, Contacts held up the page you'd clicked into).
             if kind == "contact" {
                 let status = MyCard.status
                 if status != .denied, status != .restricted {
-                    show([.contact(status == .authorized ? MyCard.displayName : nil), .unlock], at: rect, host: host, in: webView)
+                    lookUp { [.contact(status == .authorized ? MyCard.displayName : nil), .unlock] }
                     return
                 }
             }

@@ -51,7 +51,9 @@ struct OneTimeCode: Codable, Identifiable, Hashable {
 }
 
 enum OneTimeCodes {
-    enum Problem: Error, Equatable { case notASetupLink, noSecret, badSecret, unsupported }
+    /// `unsupported`: counter-based (HOTP), not time-based. `unusual`: time-based, but not 6 to 8 digits, or lasting
+    /// over 5 minutes (it was called counter-based too, and you were told to ask the site for the kind it already was).
+    enum Problem: Error, Equatable { case notASetupLink, noSecret, badSecret, unsupported, unusual }
 
     /// A secret from what you paste or scan: an `otpauth://totp/…` link (what a site's QR code holds),
     /// or the secret on its own ("JBSW Y3DP EHPK 3PXP"), for sites that show it as text.
@@ -76,7 +78,7 @@ enum OneTimeCodes {
             let algorithm = OneTimeCode.Algorithm(rawValue: (query["algorithm"] ?? "SHA1").uppercased()) ?? .sha1
             let digits = Int(query["digits"] ?? "") ?? 6
             let period = Int(query["period"] ?? "") ?? 30
-            guard (6...8).contains(digits), (1...300).contains(period) else { throw Problem.unsupported }
+            guard (6...8).contains(digits), (1...300).contains(period) else { throw Problem.unusual }
             return OneTimeCode(host: host, account: account.isEmpty ? name : account, issuer: issuer,
                                secret: secret, algorithm: algorithm, digits: digits, period: period)
         }

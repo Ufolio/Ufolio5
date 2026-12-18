@@ -124,6 +124,16 @@ enum Save4LaterPhotos {
 
     enum Source: Sendable { case url(URL), data(Data) }
 
+    /// Fetched as the tile icons are, with no cookies sent or kept: through URLSession.shared each photo's site could
+    /// keep cookies in a jar of Ufolio's own, which no Shred, Forget or Reset ever cleared, and have them back next time.
+    nonisolated private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.timeoutIntervalForRequest = 15
+        return URLSession(configuration: config)
+    }()
+
     /// Keeps a copy of the photo 240 pixels on its longer side (fetching it first if need be); the list redraws as
     /// it arrives.
     static func keep(_ source: Source, for id: UUID) {
@@ -131,7 +141,7 @@ enum Save4LaterPhotos {
             let data: Data
             switch source {
             case .data(let given): data = given
-            case .url(let url): guard let (fetched, _) = try? await URLSession.shared.data(from: url) else { return }; data = fetched
+            case .url(let url): guard let (fetched, _) = try? await session.data(from: url) else { return }; data = fetched
             }
             guard let image = CGImageSourceCreateWithData(data as CFData, nil),
                   let thumb = CGImageSourceCreateThumbnailAtIndex(image, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,

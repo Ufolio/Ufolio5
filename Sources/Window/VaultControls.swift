@@ -180,8 +180,8 @@ struct VaultHeading: View {
 
 // MARK: - Copying
 
-/// Copies something secret: other apps' clipboard histories are told not to keep it, and it's
-/// cleared again after 90 seconds (or as Ufolio quits), if it's still there.
+/// Copies something secret: other apps' clipboard histories are told not to keep it, it stays on
+/// this Mac, and it's cleared again after 90 seconds (or as Ufolio quits), if it's still there.
 @MainActor
 enum VaultClipboard {
     private static var quitWatch: NSObjectProtocol?
@@ -189,7 +189,8 @@ enum VaultClipboard {
 
     static func copy(_ value: String) {
         let board = NSPasteboard.general
-        board.clearContents()
+        // This Mac only: Universal Clipboard handed it to your iPhone and iPad, where clearing it here never reached.
+        _ = board.prepareForNewContents(with: .currentHostOnly)
         board.setString(value, forType: .string)
         board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         let change = board.changeCount

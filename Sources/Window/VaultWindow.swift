@@ -57,6 +57,15 @@ final class VaultWindowController: NSWindowController, NSWindowDelegate {
             TheVault.shared.forgetWaiting()
         }
     }
+
+    /// A sheet is a window of its own, so it's kept out of screenshots and screen sharing too: a card's number being
+    /// edited, a password shown in its editor, or a new recovery key showed to anyone watching.
+    func windowWillBeginSheet(_ notification: Notification) {
+        hideSheet()
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.hideSheet() } }
+    }
+
+    private func hideSheet() { window?.attachedSheet?.sharingType = .none }
 }
 
 // MARK: - The window's contents
@@ -146,7 +155,9 @@ private struct DoorScene: View {
                 .padding(.top, 34)
                 .padding(.bottom, 30)
             Group {
-                if vault.state == .notSetUp || vault.shownRecoveryKey != nil {
+                // The recovery key only while it's open: locked for being left alone, the key that opens it stayed
+                // on the door for whoever came by next. It's shown again once you've unlocked.
+                if vault.state == .notSetUp || (vault.shownRecoveryKey != nil && vault.state == .open) {
                     SetUpPanel()
                 } else {
                     UnlockPanel()

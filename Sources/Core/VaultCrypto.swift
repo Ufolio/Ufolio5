@@ -20,6 +20,8 @@ enum VaultCrypto {
 
     /// PBKDF2 rounds for a new lock: a million, or more if this Mac does them in under a second.
     static let minimumRounds: UInt32 = 1_000_000
+    /// Far past what a lock is ever made with (4 million at most): a lock asking for more was changed on disk.
+    static let mostRounds: UInt32 = 40_000_000
 
     // MARK: The lock file
 
@@ -202,7 +204,7 @@ enum VaultCrypto {
     /// The same lock with new codes (the recovery key stays as it was). Slow: off the main thread.
     static func relock(_ lock: Lock, key: SymmetricKey, pin: String, password: String) throws -> Lock {
         var new = lock
-        new.rounds = max(lock.rounds, calibratedRounds())
+        new.rounds = max(min(lock.rounds, mostRounds), calibratedRounds())
         new.salt = try random(32)
         new.byCodes = try wrap(key, with: try codesKey(pin: pin, password: password, salt: new.salt, rounds: new.rounds))
         new.changed = Date()
@@ -211,7 +213,10 @@ enum VaultCrypto {
 
     /// The vault's key from your codes, or nil if they're not right. Slow: off the main thread.
     static func open(_ lock: Lock, pin: String, password: String) -> SymmetricKey? {
-        guard let codes = try? codesKey(pin: pin, password: password, salt: lock.salt, rounds: lock.rounds) else { return nil }
+        // One changed on disk to ask for four billion rounds took over an hour a try, the door's wheel turning all the
+        // while and no other try allowed. (Recovery gives it new codes with no more than `mostRounds`.)
+        guard lock.rounds <= mostRounds,
+              let codes = try? codesKey(pin: pin, password: password, salt: lock.salt, rounds: lock.rounds) else { return nil }
         return unwrap(lock.byCodes, with: codes)
     }
 

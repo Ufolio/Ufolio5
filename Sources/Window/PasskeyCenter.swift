@@ -48,6 +48,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         guard let originURL = origin.address else { replyHandler(["error": "SecurityError"], nil); return }
         let rpID = (body["rpId"] as? String).flatMap { $0.isEmpty ? nil : $0.lowercased() } ?? origin.host.lowercased()
         guard PasskeyAuthenticator.mayUse(rpID: rpID, origin: originURL) else { replyHandler(["error": "SecurityError"], nil); return }
+        // Only the page you're looking at, as in Safari: a tab in the background put The Vault's prompt, then its box,
+        // over whatever tab you were in.
+        guard webView.window != nil, !webView.isHiddenOrHasHiddenAncestor else { replyHandler(["error": "NotAllowedError"], nil); return }
         guard turns.object(forKey: webView) == nil else { replyHandler(["error": "NotAllowedError"], nil); return }
 
         let turn = Turn()
@@ -103,7 +106,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let shownUser = PasswordVault.shownName(userName), shownDisplay = PasswordVault.shownName(displayName)
         let algorithms = (request.body["algorithms"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
         AutofillWork.run({ PasskeyAuthenticator.all() }) { [weak webView] saved in
-            guard let webView, let window = webView.window, !request.turn.over else { reply(["error": "NotAllowedError"]); return }
+            guard let webView, let window = webView.window, !request.turn.over, !webView.isHiddenOrHasHiddenAncestor else { reply(["error": "NotAllowedError"]); return }
             let made: (Passkey, PasskeyAuthenticator.Registration)
             do {
                 made = try PasskeyAuthenticator.register(origin: request.origin, rpID: request.rpID, rpName: request.string("rpName"),
@@ -111,7 +114,22 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
                                                          challenge: challenge, algorithms: algorithms, excluding: request.ids("exclude"), existing: saved,
                                                          verified: verified)
             } catch PasskeyAuthenticator.Problem.alreadySaved {
-                reply(["error": "InvalidStateError"]); return
+                // Said only once you've seen it, as the standard asks: answered at once, with The Vault open, a site
+                // could quietly test which of its accounts' passkeys this Mac holds, and know you after you'd signed out.
+                let alert = UfolioAlert()
+                alert.symbol = "person.badge.key.fill"
+                alert.subtitle = request.rpID
+                alert.messageText = "Passkey Already Saved"
+                alert.informativeText = "The Vault already has a passkey for this account on \(request.rpID), so there’s no need to save another."
+                alert.addButton(withTitle: "OK")
+                self.boxes.setObject(alert, forKey: webView)
+                alert.beginSheetModal(for: window) { [weak self, weak webView] response in
+                    MainActor.assumeIsolated {
+                        if let webView { self?.answered(alert, in: webView) }
+                        reply(["error": response == .alertFirstButtonReturn ? "InvalidStateError" : "NotAllowedError"])
+                    }
+                }
+                return
             } catch PasskeyAuthenticator.Problem.unsupportedAlgorithm {
                 reply(["error": "NotSupportedError"]); return
             } catch {
@@ -159,7 +177,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let allowed = request.ids("allow")
         AutofillWork.run({ PasskeyAuthenticator.candidates(rpID: request.rpID, origin: request.origin, allowed: allowed, in: PasskeyAuthenticator.all()) }) {
             [weak webView] found in
-            guard let webView, let window = webView.window, !request.turn.over else { reply(["error": "NotAllowedError"]); return }
+            guard let webView, let window = webView.window, !request.turn.over, !webView.isHiddenOrHasHiddenAncestor else { reply(["error": "NotAllowedError"]); return }
             // None for this site: the page carries on as if Ufolio weren't there (a security key, say).
             guard !found.isEmpty else { reply(["fallback": true]); return }
             let alert = UfolioAlert()

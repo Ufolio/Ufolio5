@@ -113,7 +113,10 @@ enum SyncLock {
         let url = pairingFile(in: folder)
         let saved = (try? String(contentsOf: codeFile, encoding: .utf8)).flatMap { normalized($0) }
         let lastGood = lastGoodFile(for: codeFile)
-        if let data = try? Data(contentsOf: url) {
+        // A pairing is a few hundred bytes: a huge file put in its place is taken as a damaged one, not read in whole
+        // every round.
+        let huge = ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) > 65_536
+        if let data = huge ? Data() : (try? Data(contentsOf: url)) {
             let pairing = try? JSONDecoder().decode(Pairing.self, from: data)
             if let pairing, let saved, let key = opens(pairing, with: saved) {
                 if (try? Data(contentsOf: lastGood)) != data { try? data.write(to: lastGood, options: .atomic) }

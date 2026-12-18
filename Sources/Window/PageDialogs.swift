@@ -47,7 +47,9 @@ extension BrowserWindowController {
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
         guard let window, isShowing(webView), !DialogGuard.isSilenced(webView) else { return DialogGuard.unshown(webView) { completionHandler(nil) } }
         let alert = Self.pageAlert(prompt, from: frame, in: webView)
-        let field = NSTextField(string: defaultText ?? "")
+        // Cut short as the message is: a page could hand over millions of characters, and laying them out in the field
+        // held up every window.
+        let field = NSTextField(string: String((defaultText ?? "").prefix(2_000)))
         field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: "OK")
@@ -104,9 +106,10 @@ extension BrowserWindowController {
         alert.addButton(withTitle: "Sign In")
         alert.addButton(withTitle: "Cancel")
         alert.window.initialFirstResponder = name.stringValue.isEmpty ? name : password
+        DialogGuard.track(alert, for: webView)
         alert.beginSheetModal(for: window) { response in
             MainActor.assumeIsolated {
-                DialogGuard.signInAnswered(in: webView)
+                DialogGuard.signInAnswered(alert, in: webView)
                 guard response == .alertFirstButtonReturn else { return completionHandler(.cancelAuthenticationChallenge, nil) }
                 completionHandler(.useCredential, URLCredential(user: name.stringValue, password: password.stringValue, persistence: .forSession))
             }
@@ -130,8 +133,10 @@ extension BrowserWindowController {
         alert.informativeText = "This page is trying to download another file."
         alert.addButton(withTitle: "Allow")
         alert.addButton(withTitle: "Don’t Allow")
+        DialogGuard.track(alert, for: webView)
         alert.beginSheetModal(for: window) { [weak self] response in
             MainActor.assumeIsolated {
+                DialogGuard.untrack(alert, for: webView)
                 let yes = response == .alertFirstButtonReturn
                 if yes { self?.downloadSites.insert(site) }
                 answer(yes)
@@ -157,6 +162,7 @@ extension BrowserWindowController {
         alert.messageText = host.isEmpty ? "This page says" : "\(host) says"
         alert.informativeText = String(message.prefix(2_000))   // a page can't fill the screen with text
         DialogGuard.offerSilence(on: alert, for: webView)
+        DialogGuard.track(alert, for: webView)
         return alert
     }
 }
@@ -217,12 +223,28 @@ enum DialogGuard {
     }
 
     static func answered(_ alert: UfolioAlert, in webView: WKWebView) {
+        untrack(alert, for: webView)
         guard alert.showsSuppressionButton, alert.suppressionButton?.state == .on else { return }
         silenced[ObjectIdentifier(webView)] = site(of: webView)
     }
 
-    /// A web view closed.
+    /// Each page's boxes, up or waiting their turn.
+    private static var boxes: [ObjectIdentifier: [UfolioAlert]] = [:]
+
+    static func track(_ alert: UfolioAlert, for webView: WKWebView) { boxes[ObjectIdentifier(webView), default: []].append(alert) }
+
+    static func untrack(_ alert: UfolioAlert, for webView: WKWebView) {
+        boxes[ObjectIdentifier(webView)]?.removeAll { $0 === alert }
+        if boxes[ObjectIdentifier(webView)]?.isEmpty == true { boxes[ObjectIdentifier(webView)] = nil }
+    }
+
+    /// A web view closed. Its boxes go with it, answered no (a box left up from a tab you'd closed, the way out of a
+    /// page that keeps asking, stayed over the next tab, and a sign-in or a prompt there seemed to be that tab's).
     static func forget(_ webView: WKWebView) {
+        for alert in boxes.removeValue(forKey: ObjectIdentifier(webView)) ?? [] {
+            alert.suppressionButton?.state = .off   // not a choice made for some later page
+            alert.cancel()
+        }
         recent[ObjectIdentifier(webView)] = nil
         silenced[ObjectIdentifier(webView)] = nil
         unshownTimes[ObjectIdentifier(webView)] = nil
@@ -263,8 +285,9 @@ enum DialogGuard {
         return true
     }
 
-    static func signInAnswered(in webView: WKWebView) {
+    static func signInAnswered(_ alert: UfolioAlert, in webView: WKWebView) {
         signingIn.remove(ObjectIdentifier(webView))
+        untrack(alert, for: webView)
     }
 
     private static func site(of webView: WKWebView) -> String { webView.url?.host() ?? "" }

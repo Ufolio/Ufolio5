@@ -505,6 +505,8 @@ final class UfolioSync: ObservableObject {
             let url = folder.appendingPathComponent(name)
             let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
             if known[id] == date { continue }
+            // Too big to be a Mac's file: never read in (the size was only looked at once all of it was in memory).
+            if let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size >= 60_000_000 { failed[id] = date; continue }
             guard let raw = try? Data(contentsOf: url) else { continue }   // not readable yet: tried again next round
             guard raw.count < 60_000_000, let data = SyncLock.open(raw, with: key),
                   let file = try? SyncEngine.decoder.decode(SyncFile.self, from: data) else { failed[id] = date; continue }

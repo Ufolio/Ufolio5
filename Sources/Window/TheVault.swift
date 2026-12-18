@@ -95,7 +95,9 @@ final class TheVault {
     var secondsToWait: Int? {
         guard let waitUntil else { return nil }
         let left = Int(ceil(waitUntil.timeIntervalSinceNow))
-        return left > 0 ? left : nil
+        // No wait is ever longer than an hour: one further off was set by a clock that has since gone back (a Mac
+        // set a year ahead, then put right), and it kept The Vault shut, recovery key and all, until that day came.
+        return left > 0 && left <= 3600 ? left : nil
     }
 
     /// Tries your codes. Wrong ones make the next try wait, longer each time from the fifth.

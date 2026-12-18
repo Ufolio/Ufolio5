@@ -445,6 +445,8 @@ private struct AddCodeSheet: View {
             }
         } catch OneTimeCodes.Problem.unsupported {
             problem = "That’s a counter-based code, which Ufolio doesn’t support. Ask the site for a time-based (TOTP) one."
+        } catch OneTimeCodes.Problem.unusual {
+            problem = "This site’s codes aren’t the usual kind (6 to 8 digits, each lasting up to 5 minutes), so Ufolio can’t make them."
         } catch {
             problem = "That doesn’t look like a two-factor setup link or secret."
         }

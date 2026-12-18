@@ -345,10 +345,10 @@ enum Vault {
         guard let saved = readLock(), let key = VaultCrypto.open(saved, pin: pin, password: password),
               let relocked = try? VaultCrypto.relock(saved, key: key, pin: newPIN, password: newPassword),
               let data = try? JSONEncoder().encode(relocked) else { return false }
+        // The key isn't put back: it's open already, and if it locked (the Mac slept) while the codes were worked out,
+        // putting it back opened it again behind a locked door, and AutoFill filled passwords without asking.
         lock.lock(); defer { lock.unlock() }
-        guard writeDurably(data, to: lockFile) else { return false }
-        openKey = key
-        return true
+        return writeDurably(data, to: lockFile)
     }
 
     /// A new recovery key (the old one stops working), while The Vault is unlocked.

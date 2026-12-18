@@ -49,6 +49,8 @@ func registerVaultFeaturesTests() {
         expect(code.secret == Data("Hello!".utf8) + Data([0xde, 0xad, 0xbe, 0xef]), "base32 secret")
         expect(try OneTimeCodes.parse("jbsw y3dp ehpk 3pxp").secret == code.secret, "spaces and lowercase don't matter")
         expect((try? OneTimeCodes.parse("otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP")) == nil, "counter-based codes are turned down")
+        do { _ = try OneTimeCodes.parse("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=5"); expect(false, "five digits taken") }
+        catch { expect(error as? OneTimeCodes.Problem == .unusual, "five digits: not called counter-based") }
         expect((try? OneTimeCodes.parse("ABC")) == nil, "a secret too short to be real")
         let again = try OneTimeCodes.parse(code.setupURL)
         expect(again.secret == code.secret && again.issuer == "GitHub" && again.account == "octocat", "a code's own setup link reads back")
@@ -209,6 +211,8 @@ func registerVaultFeaturesTests() {
         expect(PasswordGenerator.make(following: PasswordRules()).count == 20, "no rules: Ufolio's usual")
         let weird = PasswordRules.parse("required: []-]; allowed: lower, digit; nonsense: 4; minlength: x;")
         expect(weird.required.first == Set("]-"), "a ] first in a custom set")
+        let huge = PasswordRules.parse("required: digit; minlength: 999999999999;")
+        expect(PasswordGenerator.make(following: huge).count <= 128, "a page's huge minlength is capped")
     }
 
     // MARK: Import

@@ -40,6 +40,14 @@ func registerTheVaultTests() {
         expect(again != sealed, "sealed fresh each time")
     }
 
+    test("The Vault: a lock file changed to ask for billions of rounds is refused, not worked through") {
+        let lock = VaultCrypto.Lock(rounds: .max, salt: Data(count: 32), byCodes: Data(), byRecovery: Data(),
+                                    recoverySalt: Data(count: 32), created: Date(), changed: Date())
+        let start = Date()
+        expect(VaultCrypto.open(lock, pin: pin, password: password) == nil, "refused")
+        expect(Date().timeIntervalSince(start) < 5, "at once")
+    }
+
     test("The Vault: recovery keys read back however they're typed") {
         let made = try VaultCrypto.makeRecoveryKey()
         expect(made.bytes.count == 20, "160 bits")
@@ -106,6 +114,9 @@ func registerTheVaultTests() {
             Vault.lockNow()
             expect(!Vault.recover(recoveryKey: recovery, pin: "3333", password: password), "the old recovery key stops working")
             expect(Vault.recover(recoveryKey: fresh ?? "", pin: "3333", password: password), "the new one works")
+            Vault.lockNow()   // as if the Mac slept while new codes were being worked out
+            expect(Vault.changeCodes(pin: "3333", password: password, newPIN: "4444", newPassword: password) && Vault.isLocked,
+                   "codes changed as it locked leave it locked")
         }
     }
 

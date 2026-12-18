@@ -431,7 +431,10 @@ enum AutofillScript {
               return isTextInput(el) && onScreen(el) && !el.disabled && !el.readOnly && !el.value &&
                 (pw ? (kindOf(el) === 'login' && (!pw.form || el.form === pw.form)) : (/\b(username|webauthn)\b/.test(ac(el)) || el.type === 'email'));
             })[0] || null;
-            if (user && data.username) put(user, data.username);
+            // Without taking the keys from a box you're typing in elsewhere (a sign-in box that appeared a few seconds
+            // later moved them to itself, and the rest of what you typed went into your username).
+            var typing = active && active !== user && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
+            if (user && data.username) put(user, data.username, typing);
             // The password waits for you to click or type in this form (see `held`).
             if (pw && data.password) held = { el: pw, user: user, password: data.password, scope: heldScope(pw, user) };
             return !!(pw || user);

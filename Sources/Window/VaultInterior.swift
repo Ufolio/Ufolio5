@@ -249,6 +249,8 @@ struct VaultInterior: View {
                         ForEach(shown) { entry in
                             VaultRow(entry: entry, selected: entry.id == selection)
                                 .onTapGesture { selection = entry.id }
+                                // Something for VoiceOver to press, as Documents' rows have (a tap alone gave it none).
+                                .accessibilityAction { selection = entry.id }
                                 .contextMenu { rowMenu(entry) }
                         }
                     }

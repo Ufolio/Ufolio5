@@ -112,7 +112,8 @@ extension PasswordGenerator {
         let alphabet = Array(pool.isEmpty ? PasswordRules.upper.union(PasswordRules.lower).union(PasswordRules.digit) : pool)
             .filter { (!pool.isEmpty && pool.count < 20) || !lookalikes.contains($0) }
             .sorted()
-        let length = max(rules.minLength, min(rules.maxLength, 24), rules.required.count)
+        // Never more than 128: a page asking for "minlength: 999999999" froze Ufolio making it.
+        let length = min(max(rules.minLength, min(rules.maxLength, 24), rules.required.count), 128)
         var candidate = ""
         for _ in 0..<200 {
             var chars: [Character] = rules.required.map { pick(Array($0).sorted()) }
