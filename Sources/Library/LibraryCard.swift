@@ -179,12 +179,15 @@ final class LibraryCard: NSView {
     }
 }
 
-/// The card itself: flat frosted glass with a pale wash, a fine edge and a soft shadow, so it
-/// floats a little above the page. Force Field's slide-out (SlideCard) is the same card.
+/// The card itself: Liquid Glass on macOS 26 (as the toolbar and tabs are), so it floats over the page as the
+/// system's own panels do; before that, flat frosted glass with a pale wash, a fine edge and a soft shadow. Force
+/// Field's slide-out (SlideCard) is the same card.
 @MainActor
 final class CardBody: NSView {
     private let clip = NSView()
     private let frost = NSVisualEffectView()
+    /// The glass (macOS 26): it holds the card's contents, and draws its own edge and depth.
+    private var glass: NSView?
     private var host: NSView?
     var radius: CGFloat = 12 { didSet { needsLayout = true } }
 
@@ -202,8 +205,15 @@ final class CardBody: NSView {
         frost.blendingMode = .withinWindow
         // Frosted even while another app is in front (following the window turned it flat grey).
         frost.state = .active
-        addSubview(clip)
-        clip.addSubview(frost)
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = radius
+            addSubview(glass)
+            self.glass = glass
+        } else {
+            addSubview(clip)
+            clip.addSubview(frost)
+        }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Library")   // it shows Save4Later too
@@ -215,7 +225,7 @@ final class CardBody: NSView {
     func setContent<V: View>(_ view: V) -> NSHostingView<V> {
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
-        clip.addSubview(host)
+        if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView { glass.contentView = host } else { clip.addSubview(host) }
         self.host = host
         needsLayout = true
         return host
@@ -229,6 +239,11 @@ final class CardBody: NSView {
 
     override func layout() {
         super.layout()
+        if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
+            glass.frame = bounds
+            glass.cornerRadius = radius
+            return
+        }
         clip.frame = bounds
         frost.frame = clip.bounds
         host?.frame = clip.bounds
@@ -242,6 +257,7 @@ final class CardBody: NSView {
     }
 
     private func styleForAppearance() {
+        guard glass == nil else { return }   // the glass has its own edge and depth
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         layer?.shadowOpacity = dark ? 0.45 : 0.18
         clip.layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.10)).cgColor

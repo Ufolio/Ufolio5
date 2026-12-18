@@ -2233,7 +2233,7 @@ extension BrowserWindowController {
         }, shred: { done in
             guard let host else { done(); return }
             Shredder.shred(site: Domains.site(host)) { [weak self] in done(); ShredZap.play(in: self?.window) }
-        })).visiting(visit).id("\(id)|\(host ?? "")|\(shieldsDown)|\(visit.lowered)"))   // each tab its own card
+        })).visiting(visit).id("\(id)|\(host ?? "")|\(shieldsDown)|\(visit.lowered)"), fillsHeight: true)   // each tab its own card
         return true
     }
 

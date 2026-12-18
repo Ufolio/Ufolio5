@@ -35,9 +35,13 @@ final class SlideCard: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// What the card shows: scrolls when it's taller than the page, and sits at the top when it's shorter.
-    func setContent<V: View>(_ view: V) {
-        let root = AnyView(ScrollView { view.frame(maxWidth: .infinity, alignment: .top) }.scrollIndicators(.automatic).brandTint())
+    /// What the card shows: scrolls when it's taller than the page, and sits at the top when it's shorter. `fillsHeight`:
+    /// a shorter one is offered the card's whole height, so what it puts under a Spacer sits at the card's foot.
+    func setContent<V: View>(_ view: V, fillsHeight: Bool = false) {
+        let root = AnyView(GeometryReader { box in
+            ScrollView { view.frame(maxWidth: .infinity, minHeight: fillsHeight ? box.size.height : nil, alignment: .top) }
+                .scrollIndicators(.automatic)
+        }.brandTint())
         if let host { host.rootView = root; return }
         host = card.setContent(root)
     }
