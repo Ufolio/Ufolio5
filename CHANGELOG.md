@@ -1,5 +1,24 @@
 # Changelog
 
+## 5.0.0-beta.12
+
+- THROWAWAY EMAIL, ITS OWN SLIDE-OUT: from the ⋯ menu, your throwaway addresses, each one's inbox and its emails, with the code or confirmation link ready to copy or open. New email shows up by itself, an address copies as plain text, and Burn Address deletes one and its email for good when you're done. It has nothing to do with The Vault any more: no password to open it, and addresses last until you quit
+- EXTENSIONS: the Chrome Web Store extensions you already have in Chrome, Brave, Arc, Edge or Vivaldi are listed in Settings › Extensions to add in one click, or all at once, fresh from the store. Add a .crx or .zip file as well as a folder; every extension shows its own icon; a copied Web Store link fills itself in; and the store's pages say when an extension is being added
+- BOOKMARK STAR: a star at the end of the address bar bookmarks the page in one click, fills yellow once it's saved, and a second click takes it out again
+- SETUP GUIDE: the first time Ufolio opens, the guide comes on its own, and your browser window opens once you've finished it
+- SETTINGS › SHORTCUTS: every key and click shortcut in one place, and out of the wording everywhere else
+- SETTINGS, SET LIKE APPLE'S: SF Pro as Apple sets it, with big tight titles, a calmer line under them and roomier detail text
+- FORCE FIELD: who's stopped on the page shows as ranked bars (the count, ads against trackers, and the top companies) in place of the radar. Force Field and History & Bookmarks slide out as Liquid Glass, with Force Field's cog in the card's bottom corner
+- SLIDE-OUTS: a click anywhere outside one, the toolbar and tabs included, puts it away, and only one is out at a time
+- HIDE THIS ELEMENT: right-click anything on a page to hide it there from now on
+- ADDRESS BAR FAVOURITES: the sheet comes out smoothly, every time, with a fine lit edge (its glow, slow to draw and sometimes missing, is gone)
+- WINDOWS: come back at the size and place you left them, and new windows open at the size you last used
+- APPLE SILICON: pages scroll and animate at a ProMotion screen's full 120 Hz in the everyday Cruise mode, not just Warp
+- WEBSITE COLOUR: the toolbar clearly takes on the site's colour, and big sites with a logo along the top get theirs
+- SAFER: a website can no longer show another site's address and padlock over its own page, fake clicks to open endless tabs, freeze Ufolio with an impossible password rule, test which passkeys you hold, or queue box after box asking to open an app. Updates install only the very copy that passed their checks. Download names can't hide their real ending on a hidden line
+- FORCE FIELD & FILTER LISTS: home-network addresses (nas.local, router.lan) are left on http; a list that drips in or sends a web page instead is turned away; exceptions keep their pages whole; windows wait for the rules pack at launch
+- WELL OVER 100 FIXES across tabs, the address bar, AutoFill, The Vault, downloads, History, Bookmarks, profiles, the setup guide, updates and VoiceOver, plus smoother tabs, icons and Downloads
+
 ## 5.0.0-beta.11
 
 - WEBSITE COLOUR: the window's frosted glass takes on the colour of the site you're on (on by default; it did nothing before)

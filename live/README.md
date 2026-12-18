@@ -58,6 +58,8 @@ Ufolio keeps its own wording.
 | `notice.extension.offer` | `{name}` | Add “{name}” to Ufolio? |
 | `notice.extension.offerUnnamed` | | Add this extension to Ufolio? |
 | `notice.extension.detail` | | Chrome extensions work in Ufolio. Manage them any time in Settings › Extensions. |
+| `notice.extension.adding.title` | | Adding to Ufolio… |
+| `notice.extension.adding.detail` | | Downloading it from the Chrome Web Store. You’ll see what it can do before it’s added. |
 | `notice.extension.busy.title` | | Another extension is being added |
 | `notice.extension.busy.detail` | | Try again in a moment, once it’s done. |
 | `notice.extension.added` | | Added to Ufolio |
