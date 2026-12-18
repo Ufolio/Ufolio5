@@ -823,6 +823,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard window?.isVisible == true, !Motion.reduced else {
             tabBarAccessory.isHidden = !shown
             tabBar.isHidden = !shown
+            refreshCompactBackdrop()
             return
         }
         NSAnimationContext.runAnimationGroup({ _ in tabBarAccessory.animator().isHidden = !shown },
@@ -1661,6 +1662,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         closeTabs(tabs.unseenTabs(now: Date(), after: after).filter { id in
             id != floatingTab && !(container.webView(for: id).map(WebKitExtras.isPlayingAudio) ?? false)   // music keeps playing
                 && !onCall.contains(id)   // and a call stays on
+                && !declinedSleep(id)   // nor half-written typing, which sleep keeps awake for the same reason
+                && !(container.webView(for: id).map(WebKitExtras.isPictureInPictureActive) ?? false)   // nor a floating video
         })
     }
 
@@ -1727,7 +1730,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// has laid itself out for the new size.
     func placeFavourites() {
         let shown = Prefs.bool(Prefs.showBookmarkBar) && !chromeHidden
-        if favouritesAccessory.isHidden == shown { favouritesAccessory.isHidden = !shown }
+        if favouritesAccessory.isHidden == shown { favouritesAccessory.isHidden = !shown; refreshCompactBackdrop() }
         guard shown, !favouritesPlacementQueued else { return }
         // Once per pass of the run loop: a resize or sidebar slide calls this every frame.
         favouritesPlacementQueued = true

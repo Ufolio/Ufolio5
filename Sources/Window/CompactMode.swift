@@ -89,6 +89,15 @@ extension BrowserWindowController {
         if (compactBackdrop != nil) != (shown && isCompact) { frostChrome(shown && isCompact) }
     }
 
+    /// The tab bar or Favourites bar came or went while the chrome is out: its backing grows or shrinks with it
+    /// (it stayed the toolbar's height, the tabs drawn straight over the page).
+    func refreshCompactBackdrop() {
+        guard compactBackdrop != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { if let self, self.compactBackdrop != nil { self.frostChrome(true) } }
+        }
+    }
+
     /// The page doesn't move as the chrome comes back over it, so the chrome brings its own
     /// frosted backing and hairline, like Safari's toolbar sliding down in full screen.
     private func frostChrome(_ on: Bool) {

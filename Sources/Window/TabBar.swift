@@ -106,7 +106,14 @@ final class TabBar: NSView {
 
     /// `split`: Split View's two tabs, marked so the pair can be found.
     func reload(_ tabs: [TabState], selected: TabID?, pinned: Set<TabID> = [], split: Set<TabID>) {
-        let ids = tabs.map(\.id), idSet = Set(ids)
+        var ids = tabs.map(\.id)
+        let idSet = Set(ids)
+        // Mid-drag, the tab being dragged keeps the place you've dragged it to: anything else changing the tabs then
+        // (a background tab closing itself, a page opening one) put it back, and the drop moved nothing.
+        if let dragged = dragging?.id, idSet.contains(dragged), let local = order.firstIndex(of: dragged) {
+            ids.removeAll { $0 == dragged }
+            ids.insert(dragged, at: min(local, ids.count))
+        }
         let before = order.filter { !self.pinned.contains($0) }.count
         let pinsChanged = self.pinned != pinned
         self.pinned = pinned
@@ -309,6 +316,7 @@ final class TabBar: NSView {
             let others = order.filter { !pinned.contains($0) }
             let hidden = Set(overflowing)
             let showing = others.filter { !hidden.contains($0) }
+            guard showing.contains(id) else { return }   // gone into "+N" since: it would have been put in twice
             let rest = showing.filter { $0 != id }
             let slot = rest.filter { (buttons[$0]?.frame.midX ?? 0) < b.frame.midX }.count
             var reordered = rest

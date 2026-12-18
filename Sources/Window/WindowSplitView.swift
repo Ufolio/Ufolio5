@@ -46,10 +46,13 @@ extension BrowserWindowController {
         var partner = other ?? TabList.splitPartner(for: current, in: visibleTabs.map(\.id))
         let fresh = partner == nil
         if partner == nil { partner = openTab(nil, select: false, after: current) }
+        let replaced = tabs.shownSplit?.partner(of: current)
         guard let partner, tabs.openSplit(with: partner, now: Date()) else {
             if fresh, let partner { closeTab(partner) }   // the empty tab made for it isn't left behind
             return
         }
+        // The side it takes the place of goes out of sight: its video was left playing there.
+        if let replaced, replaced != partner { wentOutOfSight(replaced) }
         if fresh {
             select(partner)
             focusAddressField()

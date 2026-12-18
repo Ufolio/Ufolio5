@@ -101,15 +101,24 @@ final class TabList {
         // Closing a tab of the pair ends the split; the selected side closing shows the other.
         let partner = split?.partner(of: id)
         if partner != nil { split = nil }
+        let orbit = tabs[i].orbit
         tabs.remove(at: i)
         if selectedID == id {
-            selectedID = partner ?? (tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id)
+            // A neighbour in the same Orbit, or none: another Orbit's tab, taken as the one being left, had its media
+            // paused (or floated) when a new tab opened in place of the last one here.
+            selectedID = partner ?? (tabs[i...].first { $0.orbit == orbit } ?? tabs[..<i].last { $0.orbit == orbit })?.id
         }
         return selectedID
     }
 
     func select(_ id: TabID, now: Date) {
         guard let i = index(of: id) else { return }
+        // The tab you're leaving was seen until now, not only when you went to it: a tab read all day was closed by
+        // Automatically close tabs (and slept) as if unseen since the morning. Just before now, so "last used" order
+        // still puts the new one first.
+        if let previous = selectedID, previous != id, !(shownSplit.map { $0.contains(previous) && $0.contains(id) } ?? false) {
+            update(previous) { $0.lastSelected = max($0.lastSelected, now.addingTimeInterval(-0.001)) }
+        }
         // Leaving the split: the other side goes out of sight now too, so its idle clock starts
         // now (not when it was last the selected side).
         if let shown = shownSplit, !shown.contains(id), let other = selectedID.flatMap(shown.partner(of:)) {
