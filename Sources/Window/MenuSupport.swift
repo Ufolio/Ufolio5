@@ -243,6 +243,16 @@ final class MenuFiller: NSObject, NSMenuDelegate {
         if closedWindows.count > 10 { closedWindows.removeFirst() }
     }
 
+    /// A profile deleted: its windows are never offered again. Its windows, closed as it went, came back from
+    /// Reopen Last Closed Window in Personal, every page it had open with them.
+    func forgetWindows(of profile: UUID) {
+        closedWindows.removeAll { $0.profile == profile }
+        if let session = lastSession {
+            let left = session.windows.filter { $0.profile != profile }
+            lastSession = left.isEmpty ? nil : SavedSession(windows: left)
+        }
+    }
+
     /// History › Reopen Last Closed Window.
     @objc func reopenLastClosedWindow(_ sender: Any?) {
         guard let saved = closedWindows.popLast() else { NSSound.beep(); return }
