@@ -48,8 +48,10 @@ enum AutofillScript {
       }
       function words(el) { return [el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.getAttribute('autocomplete')].join(' ').toLowerCase(); }
       function ac(el) { return (el.getAttribute('autocomplete') || '').toLowerCase().replace(/^section-\S+\s+/, '').replace(/^(shipping|billing)\s+/, '').trim(); }
-      var CONTACT = {'name':1,'given-name':1,'additional-name':1,'family-name':1,'email':1,'tel':1,'tel-national':1,'organization':1,
-                     'street-address':1,'address-line1':1,'address-line2':1,'address-level1':1,'address-level2':1,'postal-code':1,'country':1,'country-name':1};
+      // No prototype: a box marked autocomplete="constructor" (or "toString") counted as a contact field, and was
+      // filled with the text of a built-in function.
+      var CONTACT = Object.assign(Object.create(null), {'name':1,'given-name':1,'additional-name':1,'family-name':1,'email':1,'tel':1,'tel-national':1,'organization':1,
+                     'street-address':1,'address-line1':1,'address-line2':1,'address-level1':1,'address-level2':1,'postal-code':1,'country':1,'country-name':1});
       function isTextInput(el) { return el instanceof HTMLInputElement && /^(text|email|tel|search|url)?$/.test((el.getAttribute('type') || '').toLowerCase()); }
       function scopeOf(el) { return el.form || document; }
       // Which part of a card's expiry a box takes. A box for one part is often named after the date too
@@ -101,14 +103,15 @@ enum AutofillScript {
       // appear a moment later (web apps, two-step sign-ins) are noticed for the first fifteen seconds.
       var asked = [];
       function lookForSignIn() {
+        // The cheap tests first: onScreen works out styles up the whole tree and what's on top, for every box on the page.
         var pw = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), function (el) {
-          return onScreen(el) && !el.value && kindOf(el) === 'login';
+          return !el.value && kindOf(el) === 'login' && onScreen(el);
         })[0];
         var user = null;
         if (!pw) {
           // The first step of a two-step sign-in: just a username or email box.
           user = Array.prototype.filter.call(document.querySelectorAll('input'), function (el) {
-            return isTextInput(el) && onScreen(el) && !el.value && (/\b(username|webauthn)\b/.test(ac(el)) || (el.type === 'email' && /user|login|sign|account|identifier/.test(words(el))));
+            return isTextInput(el) && !el.value && (/\b(username|webauthn)\b/.test(ac(el)) || (el.type === 'email' && /user|login|sign|account|identifier/.test(words(el)))) && onScreen(el);
           })[0];
         }
         var target = pw || user;
@@ -431,11 +434,12 @@ enum AutofillScript {
           if (data.auto) {
             // Filled by itself as the page loads: only boxes you can see that are still empty.
             pw = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), function (el) {
-              return onScreen(el) && !el.disabled && !el.readOnly && !el.value && kindOf(el) === 'login';
+              return !el.disabled && !el.readOnly && !el.value && kindOf(el) === 'login' && onScreen(el);
             })[0] || null;
             user = Array.prototype.filter.call(document.querySelectorAll('input'), function (el) {
-              return isTextInput(el) && onScreen(el) && !el.disabled && !el.readOnly && !el.value &&
-                (pw ? (kindOf(el) === 'login' && (!pw.form || el.form === pw.form)) : (/\b(username|webauthn)\b/.test(ac(el)) || el.type === 'email'));
+              return isTextInput(el) && !el.disabled && !el.readOnly && !el.value &&
+                (pw ? (kindOf(el) === 'login' && (!pw.form || el.form === pw.form)) : (/\b(username|webauthn)\b/.test(ac(el)) || el.type === 'email')) &&
+                onScreen(el);
             })[0] || null;
             // Without taking the keys from a box you're typing in elsewhere (a sign-in box that appeared a few seconds
             // later moved them to itself, and the rest of what you typed went into your username).

@@ -9,7 +9,9 @@ import AppKit
 final class UpdateCenter: ObservableObject {
     static let shared = UpdateCenter()
 
-    enum Outcome { case changed, same, failed(String) }
+    /// `skipped`: switched off, so nothing was checked (and no check is recorded: Settings said "Checked" for lists
+    /// that were never looked at).
+    enum Outcome { case changed, same, failed(String), skipped }
 
     struct Source: Identifiable {
         let id: String
@@ -38,7 +40,7 @@ final class UpdateCenter: ObservableObject {
         Source(id: "ublock-scriptlets", name: "uBlock Origin scriptlets",
                detail: "The code that defuses YouTube’s and other sites’ newest ad tricks from inside the page",
                symbol: "curlybraces", every: 4 * 3_600) {
-            guard UBlockOrigin.isOn else { return .same }
+            guard UBlockOrigin.isOn else { return .skipped }
             do {
                 let code = try await UBlockOrigin.shared.updateScriptlets()
                 let unbreak = try await UBlockOrigin.shared.updateUnbreak()
@@ -48,7 +50,7 @@ final class UpdateCenter: ObservableObject {
         Source(id: "filter-lists", name: "Filter lists",
                detail: "uBlock Origin’s, HaGeZi’s and yours: daily, and uBlock’s Quick fixes every 3 hours",
                symbol: "list.bullet.rectangle", every: 3_600) {
-            guard Prefs.bool(Prefs.autoUpdateLists) else { return .same }
+            guard Prefs.bool(Prefs.autoUpdateLists) else { return .skipped }
             UBlockOrigin.shared.keepListsInPlace(reconfiguring: false)
             ContentBlocker.shared.updateStaleLists()
             return .same
@@ -56,14 +58,20 @@ final class UpdateCenter: ObservableObject {
         Source(id: "forcefield-pack", name: "Force Field rules pack",
                detail: "Ufolio’s own extra rules and remote switches, signed by Ufolio",
                symbol: "shield.lefthalf.filled", every: 2 * 3_600) {
-            await withCheckedContinuation { done in RemoteRules.shared.checkForUpdate { done.resume(returning: $0 ? .changed : .same) } }
+            // A check that didn't get through says so (it said "Checked" with the Mac offline).
+            await withCheckedContinuation { done in
+                RemoteRules.shared.checkForUpdate { done.resume(returning: $0 ? .changed : RemoteRules.shared.lastProblem.map(Outcome.failed) ?? .same) }
+            }
         },
         Source(id: "youtube", name: "YouTube scripts",
                detail: "Ufolio’s own YouTube shield and ad skipper, signed by Ufolio",
                symbol: "play.rectangle", every: 2 * 3_600) {
+            guard Prefs.bool(Prefs.adBlockEnabled) else { return .skipped }   // the scripts don't check then
             let shield = await withCheckedContinuation { done in YouTubeAds.shield.checkForUpdate { done.resume(returning: $0) } }
             let skipper = await withCheckedContinuation { done in YouTubeAds.shared.checkForUpdate { done.resume(returning: $0) } }
-            return shield || skipper ? .changed : .same
+            if shield || skipper { return .changed }
+            if let problem = YouTubeAds.shield.lastProblem ?? YouTubeAds.shared.lastProblem { return .failed(problem) }
+            return .same
         },
         Source(id: "pushquick", name: "PushQuick",
                detail: "Wording and switches for Ufolio’s notices, signed by Ufolio",
@@ -112,12 +120,14 @@ final class UpdateCenter: ObservableObject {
         running.insert(source.id)
         Task { @MainActor in
             let outcome = await source.run()
+            if case .skipped = outcome { running.remove(source.id); return }
             var record = records[source.id] ?? Record()
             record.checked = Date()
             switch outcome {
             case .changed: record.changed = Date(); record.problem = nil
             case .same: record.problem = nil
             case .failed(let problem): record.problem = problem
+            case .skipped: break
             }
             records[source.id] = record
             running.remove(source.id)

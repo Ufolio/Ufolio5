@@ -38,6 +38,9 @@ final class RemoteRules {
     private var savedSignature: URL { AppPaths.support.appendingPathComponent("forcefield.json.sig") }
     private var checking = false
     private var retryPending = false
+    /// Why the last check didn't get through (nil when it did), for the Update Center: a check that couldn't reach
+    /// GitHub was shown as "Checked just now".
+    private(set) var lastProblem: String?
 
     /// A check that didn't get through is tried once more soon, rather than 4 hours later.
     private func retry(after seconds: TimeInterval) {
@@ -165,11 +168,12 @@ final class RemoteRules {
                       (response as? HTTPURLResponse)?.statusCode == 200, data.count < 500_000 else { return nil }
                 return data
             }
-            guard let data = await fetch("forcefield.json") else { return retry(after: 15 * 60) }
+            lastProblem = nil
+            guard let data = await fetch("forcefield.json") else { lastProblem = "no answer from GitHub"; return retry(after: 15 * 60) }
             guard let next = try? JSONDecoder().decode(Pack.self, from: data),
                   next.version > pack.version, next.version >= Self.floor else { return }   // nothing newer (an older copy is never taken back)
             guard let sigData = await fetch("forcefield.json.sig"),
-                  let signature = String(data: sigData, encoding: .utf8) else { return retry(after: 15 * 60) }
+                  let signature = String(data: sigData, encoding: .utf8) else { lastProblem = "no answer from GitHub"; return retry(after: 15 * 60) }
             guard isSigned(data, signature: signature) else {
                 // GitHub caches each file on its own for a few minutes: just after a publish the new pack can come
                 // with the old signature. Tried again once the cache has caught up.
@@ -190,7 +194,10 @@ final class RemoteRules {
             ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
                 defer { self?.checking = false; MainActor.assumeIsolated { done(ok) } }
                 guard let self else { return }
-                guard ok else { return NSLog("Ufolio: a Force Field rules update didn't compile, so the current rules were kept") }
+                guard ok else {
+                    self.lastProblem = "the new rules didn’t compile, so the current ones were kept"
+                    return NSLog("Ufolio: a Force Field rules update didn't compile, so the current rules were kept")
+                }
                 take()
                 self.ruleListID = id
             }

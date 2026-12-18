@@ -77,6 +77,8 @@ final class YouTubeAds {
     // MARK: Updating
 
     private var checking = false
+    /// Why the last check didn't get through (nil when it did), for the Update Center.
+    private(set) var lastProblem: String?
 
     /// Called by the Update Center (see UpdateCenter). `done`: whether a newer, signed script was taken.
     func checkForUpdate(done: @escaping @MainActor (Bool) -> Void = { _ in }) {
@@ -85,11 +87,12 @@ final class YouTubeAds {
         Task { @MainActor in
             var changed = false
             defer { checking = false; done(changed) }
+            lastProblem = nil
             var request = URLRequest(url: remote, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
             request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
             guard let (data, response) = try? await URLSession.shared.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200, data.count < 200_000,
-                  let source = String(data: data, encoding: .utf8) else { return }
+                  let source = String(data: data, encoding: .utf8) else { lastProblem = "no answer from GitHub"; return }
             let newVersion = Self.version(of: source)
             guard newVersion > version else { return }   // nothing newer (an older copy is never taken back)
             var sigRequest = URLRequest(url: remoteSignature, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)

@@ -321,6 +321,8 @@ final class ContentBlocker: ObservableObject {
     /// (and in memory) for good, until a later pack with rules happened to clear them.
     func removeRemoteRules() {
         for old in compiled.keys where old.hasPrefix("ufolio-remote-") { compiled[old] = nil }
+        // Sites' copies of it that let companies through go too (as when a pack is replaced): they stayed for good.
+        AllowRules.shared.prune(keeping: SiteAllowances.shared.inUse, currentPack: "")
         store.getAvailableContentRuleListIdentifiers { [weak self] ids in
             for old in ids ?? [] where old.hasPrefix("ufolio-remote-") {
                 self?.store.removeContentRuleList(forIdentifier: old) { _ in }
@@ -1199,8 +1201,10 @@ enum BuiltInRules: String, CaseIterable {
         // A copy that lets some companies through on a site counts as the list it was made from.
         let identifier = identifier.hasPrefix("ufolio-allow-") ? String(identifier.dropFirst("ufolio-allow-".count)) : identifier
         if identifier.hasPrefix("hush-ads") || identifier.hasPrefix("hush-annoyances") || identifier.hasPrefix("hush-chatWidgets") { return .ads }
-        // Third-party scripts count as trackers (they used to fall under "other" and weren't counted).
-        if identifier.hasPrefix("hush-trackers") || identifier.hasPrefix("hush-strict") || identifier.hasPrefix("hush-thirdPartyScripts") { return .trackers }
+        // Third-party scripts count as trackers (they used to fall under "other" and weren't counted), and so do
+        // crypto-miners (a stopped miner showed nowhere on the card, nor in the totals).
+        if identifier.hasPrefix("hush-trackers") || identifier.hasPrefix("hush-strict") || identifier.hasPrefix("hush-thirdPartyScripts")
+            || identifier.hasPrefix("hush-miners") { return .trackers }
         if identifier.hasPrefix("hush-list-") { return .lists }
         if identifier.hasPrefix("ufolio-remote-") { return .ads }   // the rules pack's extra blocked domains
         return .other
@@ -1269,8 +1273,12 @@ enum UserScripts {
       // textContent, not innerText: innerText makes the page lay itself out again.
       // Read only as far as it's needed (past 160 letters is real content either way): the whole text of each
       // candidate and its wrappers was read every time, over and over on a long page.
+      // Not the code of a <script> or <style> inside it: ad slots carry their own (googletag.cmd.push…), which read
+      // as real content, so those slots never closed up.
+      var NOT_TEXT = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/;
+      var TEXT_ONLY = { acceptNode: function (n) { var p = n.parentNode; return p && NOT_TEXT.test(p.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; } };
       function ownText(el) {
-        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), text = '', letters = 0;
+        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, TEXT_ONLY), text = '', letters = 0;
         while (walker.nextNode()) {
           var value = walker.currentNode.nodeValue;
           text += value;
@@ -1421,9 +1429,14 @@ enum UserScripts {
       // scrolling (it waits for a pause, so it can't cost a frame), and at most 15 per page
       // (endless feeds stop costing anything after that).
       var timer = null, lastScroll = 0, observer = null, deadToo = false;
-      window.addEventListener('scroll', function () { lastScroll = Date.now(); }, { passive: true, capture: true });
+      function scrolled() { lastScroll = Date.now(); }
+      window.addEventListener('scroll', scrolled, { passive: true, capture: true });
       function schedule() {
-        if (sweeps >= 15) { if (observer) { observer.disconnect(); observer = null; } return; }   // done with this page
+        if (sweeps >= 15) {   // done with this page: nothing more is heard (scrolling was, for as long as it stayed open)
+          if (observer) { observer.disconnect(); observer = null; }
+          window.removeEventListener('scroll', scrolled, { capture: true });
+          return;
+        }
         if (!active || timer || document.hidden) return;
         timer = setTimeout(function run() {
           if (Date.now() - lastScroll < 400) { timer = setTimeout(run, 400); return; }

@@ -58,7 +58,8 @@ enum PasskeyScript {
       // the values as its own properties.
       function shaped(proto, props) {
         var o = Object.create(proto || Object.prototype);
-        for (var k in props) Object.defineProperty(o, k, { value: props[k], enumerable: true });
+        // Its own values only: in the page's world, anything a site's script added to Object.prototype was copied on too.
+        Object.keys(props).forEach(function (k) { Object.defineProperty(o, k, { value: props[k], enumerable: true }); });
         return o;
       }
       function credential(r, registering, wantCredProps) {

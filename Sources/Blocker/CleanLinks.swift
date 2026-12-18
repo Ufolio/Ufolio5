@@ -33,7 +33,8 @@ enum CleanLinks {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let query = components.percentEncodedQuery, !query.isEmpty else { return nil }
-        let host = url.host?.lowercased().strippingWWW ?? ""
+        // Its final dot off too ("youtube.com." is youtube.com): a site's own tags were kept there.
+        let host = ContentBlocker.normalize(url.host ?? "")
         guard Live.isOn("cleanLinks", host: host) else { return nil }
         // Amazon's tags on every Amazon store (amazon.de, .co.jp, .com.au…), not only .com and .co.uk.
         let siteRules = perSite.first { host == $0.key || host.hasSuffix("." + $0.key) }?.value
@@ -75,7 +76,7 @@ enum CleanLinks {
 
     /// Where a tracking redirect or AMP link really points, or nil.
     static func skipRedirect(_ url: URL) -> URL? {
-        guard let host = url.host?.lowercased().strippingWWW else { return nil }
+        guard let host = url.host.map(ContentBlocker.normalize) else { return nil }   // "l.facebook.com." too
         if deAMPEnabled, let real = unAMP(url, host: host) { return real }
         guard debounceEnabled, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         for rule in redirectors where host == rule.host || host.hasSuffix("." + rule.host)

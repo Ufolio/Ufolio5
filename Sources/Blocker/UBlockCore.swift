@@ -303,11 +303,17 @@ enum UBlockCore {
             var names = [host]
             var rest = Substring(host)
             while let dot = rest.firstIndex(of: ".") { rest = rest[rest.index(after: dot)...]; if !rest.isEmpty { names.append(String(rest)) } }
+            // "google.*": the site at any top-level domain, so only the public suffix ("co.uk", "com") stands for the
+            // ".*". Every shorter name was tried as well, so google.example.com and youtube.blogspot.com got
+            // google.com's and YouTube's scriptlets.
+            let site = Domains.site(host)
+            let isAddress = site.contains(":") || site.allSatisfy { $0.isNumber || $0 == "." }
+            let suffix = isAddress ? nil : site.firstIndex(of: ".").map { String(site[site.index(after: $0)...]) }
             for name in names {
                 keys.append(name)
-                // "google.*": the site at any top-level domain.
-                var label = Substring(name)
-                while let dot = label.lastIndex(of: ".") { label = label[..<dot]; keys.append(label + ".*") }
+                if let suffix, name.count > suffix.count + 1, name.hasSuffix("." + suffix) {
+                    keys.append(String(name.dropLast(suffix.count + 1)) + ".*")
+                }
             }
             let matched = Set(keys)
             var all = Set<String>()

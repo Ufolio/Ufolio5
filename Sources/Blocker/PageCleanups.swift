@@ -243,6 +243,8 @@ enum PageCleanups {
         function finished() { return checks >= 15 || (started && Date.now() - started > 20000); }
         function stop() {
           stopped = true;
+          // Nothing more to hear: every scroll of the page was still noted, for as long as it stayed open.
+          window.removeEventListener('scroll', scrolled, { capture: true });
           if (observer) observer.disconnect();
           if (timer) clearTimeout(timer);
           timer = null;
@@ -272,7 +274,8 @@ enum PageCleanups {
         function watch() {
           if (observer && !stopped && document.body) observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
         }
-        window.addEventListener('scroll', function () { lastScroll = Date.now(); }, { passive: true, capture: true });
+        function scrolled() { lastScroll = Date.now(); }
+        window.addEventListener('scroll', scrolled, { passive: true, capture: true });
         // In a background tab it doesn't watch the page at all (it heard every change there, for
         // nothing, as long as the tab stayed hidden); back in front, it watches again.
         document.addEventListener('visibilitychange', function () {
