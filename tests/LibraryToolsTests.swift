@@ -98,6 +98,14 @@ func registerLibraryToolsTests() {
         expect(marks.map(\.folder) == [nil, "Work", "Deeper", nil], "folders (\(marks.map(\.folder)))")
     }
 
+    test("import: a file of unclosed links is read at once, not one long scan per link") {
+        let hostile = String(repeating: "<A HREF=\"https://x.com/\">t\n", count: 20_000) + "<DT><A HREF=\"https://ok.com\">OK</A>"
+        let start = Date()
+        let marks = BookmarkImport.html(hostile)
+        expect(Date().timeIntervalSince(start) < 2, "quick (\(Date().timeIntervalSince(start)) s)")
+        expect(marks.map(\.title) == ["OK"], "the closed one still read (\(marks.map(\.title)))")
+    }
+
     test("import: Chrome's own bookmarks file, its bar as Favourites") {
         let json = """
         {"roots": {

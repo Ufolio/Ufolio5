@@ -19,7 +19,9 @@ enum BookmarkImport {
         var marks: [ImportedBookmark] = []
         var folders: [String?] = []      // one per open <DL>
         var pendingFolder: String?? = nil   // the <H3> just read, for the <DL> that follows
-        let pattern = #"<H3([^>]*)>(.*?)</H3>|<DL>|</DL>|<A\s+([^>]*)>(.*?)</A>"#
+        // A name or title never runs past the next "<" (browsers write it as &lt;): read to the end of the file
+        // instead, a file of unclosed <A> tags took minutes for each, and held Ufolio up.
+        let pattern = #"<H3([^<>]*)>([^<]*)</H3>|<DL>|</DL>|<A\s+([^<>]*)>([^<]*)</A>"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return [] }
         let ns = text as NSString
         for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
