@@ -219,7 +219,16 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !reloading, tabs.indices.contains(table.selectedRow) else { return }
+        guard !reloading else { return }
+        guard tabs.indices.contains(table.selectedRow) else {
+            // A click below the rows (or ⌘-click on the selected one) took the highlight off the tab still in front.
+            if let row = lastSelected.flatMap({ id in tabs.firstIndex { $0.id == id } }) {
+                reloading = true
+                table.selectRowIndexes([row], byExtendingSelection: false)
+                reloading = false
+            }
+            return
+        }
         // Moved with the arrow keys: the keyboard stays in the list for the next tab (it went to the page, and the
         // next arrow scrolled the page instead).
         let byKeys = NSApp.currentEvent?.type == .keyDown && view.window?.firstResponder === table
