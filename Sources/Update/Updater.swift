@@ -631,7 +631,6 @@ final class Updater: ObservableObject {
         // reopened the old version.
         let target = UpdatePolicy.installTarget(running: currentBundle, kept: Rollback.previousApp).path
         let backup = target + ".old-\(Int(Date().timeIntervalSince1970))"
-        let script = pending.workDir.appendingPathComponent("install.sh")
         let source = """
         #!/bin/bash
         PID="$1"; NEW="$2"; TARGET="$3"; BACKUP="$4"; RELAUNCH="$5"; WORK="$6"
@@ -640,6 +639,11 @@ final class Updater: ObservableObject {
         # Not installing after all: Restart to Update still reopens the version you had (it quit and never came back).
         reopen() { [ "$RELAUNCH" = "1" ] || return 0; if [ -e "$TARGET" ]; then open "$TARGET"; else open "$RUNNING"; fi; }
         exec >> "$HOME/Library/Logs/Ufolio Browser Update.log" 2>&1
+        running() {
+          ps -axo comm= | { while IFS= read -r EXE; do
+            case "$EXE" in "$TARGET/Contents/MacOS/"*) exit 0 ;; esac
+          done; exit 1; }
+        }
         echo "$(date): installing $NEW over $TARGET"
         for i in $(seq 1 300); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
         # Never swap the app while it's still running (quitting was cancelled): try another time.
@@ -647,6 +651,8 @@ final class Updater: ObservableObject {
         # A damaged copy (unpacked short, or changed since) is never put in place of a working one: only the very copy
         # Ufolio checked meets the requirement.
         if ! codesign --verify --deep --strict -R="$REQUIREMENT" "$NEW" 2>/dev/null; then echo "the new copy failed its signature check; not installing"; rm -rf "$WORK"; reopen; exit 0; fi
+        # Opened again while that check ran: the app it was about to move is in use (it was moved from under it).
+        if running; then echo "Ufolio was opened again; not installing now"; rm -rf "$WORK"; exit 0; fi
         if [ ! -e "$TARGET" ]; then
           # Installing fresh (from the kept previous version, into Applications): nothing to replace.
           mv "$NEW" "$TARGET" || echo "couldn't put $NEW at $TARGET"
@@ -662,11 +668,6 @@ final class Updater: ObservableObject {
         # Couldn't be put in place (installing fresh into Applications): reopen the version you had.
         [ -e "$TARGET" ] || { open "$RUNNING"; exit 0; }
         # Reopened straight away: watch that the new version actually starts.
-        running() {
-          ps -axo comm= | { while IFS= read -r EXE; do
-            case "$EXE" in "$TARGET/Contents/MacOS/"*) exit 0 ;; esac
-          done; exit 1; }
-        }
         started() {
           sleep 3
           # Compared as plain text: pgrep -f read the path as a pattern, so ( ) + [ in it broke this.
@@ -690,14 +691,18 @@ final class Updater: ObservableObject {
           defaults write "$BUNDLEID" updates.skipVersion "$NEWVERSION"
           defaults write "$BUNDLEID" launch.failures -int 0
           echo "went back to $OLDVERSION"
+        elif [ "$ANSWER" = "Try Again" ]; then
+          # Its two failed starts no longer count: Ufolio asked to go back again the moment it opened.
+          defaults write "$BUNDLEID" launch.failures -int 0
         fi
         open "$TARGET"
         """
         do {
-            try source.write(to: script, atomically: true, encoding: .utf8)
+            // Handed to bash as it is, not written to a file first: with the disk full, the script couldn't be written,
+            // and Restart to Update quit Ufolio and never reopened it.
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier),
+            process.arguments = ["-c", source, "install.sh", String(ProcessInfo.processInfo.processIdentifier),
                                  pending.newApp.path, target, backup, relaunch ? "1" : "0", pending.workDir.path,
                                  Rollback.folder.path, Bundle.main.bundleIdentifier ?? "com.danxharvard.hushbrowser",
                                  pending.version, currentVersion, currentBundle.path, pending.requirement]

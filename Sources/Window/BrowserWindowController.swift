@@ -51,6 +51,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
     /// A sleeping tab's Back and Forward history (WKWebView.interactionState), so it wakes with it.
     private var sleptHistory: [TabID: Any] = [:]
+    /// Sites whose icon this window has asked for, for its pinned tabs.
+    private var pinnedIconsAsked = Set<String>()
 
     /// A tab's Back and Forward history: its page's, or the one kept while it sleeps.
     /// A page opened from a link: its address shows while it loads.
@@ -104,9 +106,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// under way first. The web view takes the new address at once, before WebKit says it's loading, and with nothing
     /// marked the address was taken as the page on screen: evil.com sending you to "bank.com:81/?utm_source=x" (a
     /// port that never answers) showed bank.com, padlock and all, over evil.com's page.
-    func loadInstead(_ webView: WKWebView, _ url: URL) {
+    /// `request`: the page's own, sent as it was (a form sent past a warning arrived as a plain visit, what you'd typed gone).
+    func loadInstead(_ webView: WKWebView, _ url: URL, as request: URLRequest? = nil) {
         provisional.insert(ObjectIdentifier(webView))
-        webView.load(URLRequest(url: url))
+        var sent = request ?? URLRequest(url: url)
+        sent.url = url
+        webView.load(sent)
     }
 
     /// A load you started (typed, picked or opened): its address shows at once.
@@ -559,20 +564,27 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     /// `after` places it (the selected tab by default); `asleep` keeps a background tab from
     /// loading until it's first selected.
-    func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil, after: TabID? = nil, asleep: Bool = false) -> TabID {
+    func openTab(_ url: URL?, select: Bool, configuration: WKWebViewConfiguration? = nil, after: TabID? = nil, asleep: Bool = false,
+                 history: Any? = nil) -> TabID {
         // Not selected here, but by select(_:) below: it has to see the tab you're leaving, to pause
         // its video, put away the find bar and tell extensions (it saw no change and did none of it).
         let id = tabs.open(url, after: TabHabits.placeAfter(asked: after, current: tabs.selectedID, nextToCurrent: Prefs.bool(Prefs.newTabsNextToCurrent)), select: false, now: Date(), orbit: currentOrbit)
         if url != nil, configuration == nil,
            (asleep && !select) || TabSleepPolicy.opensAsleep(selected: select, liveCount: container.webViews.count) {
             tabs.markSuspended([id])   // loads when first selected
+            if let history { sleptHistory[id] = history }
             ExtensionEvents.tabOpened(id, in: self)
             reloadTabBar()
             return id
         }
         let webView = makeWebView(for: id, configuration: configuration)
         ExtensionEvents.tabOpened(id, in: self)
-        if let url { userLoad(webView, url) }
+        // With Back and Forward given (Duplicate Tab), the page comes from them: loaded first as well, it was fetched twice.
+        if let url, let history, !url.isFileURL { noteAsked(url, for: webView); webView.interactionState = history }
+        else if let url {
+            userLoad(webView, url)
+            if let history { webView.interactionState = history }   // a file: its read access comes from loading it
+        }
         if select { self.select(id) } else { reloadTabBar() }
         if url == nil && select { focusAddressField() }
         return id
@@ -798,8 +810,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             updatePinnedTiles(pinned)
         } else {
             tabBar.reload(shown, selected: tabs.selectedID, pinned: Set(pinned.map(\.id)), split: splitTabs)
-            for tab in pinned where Favicons.shared.icon(for: tab.url) == nil {   // the site's icon, fetched once
-                if let url = tab.url { TileIcons.shared.load(url, keep: !isPrivate) { [weak self] in self?.refreshTabUI(tab.id) } }
+            // The site's icon, asked for once by this window: every redraw of the tab bar asked again (a sleeping pinned tab
+            // never has a page icon), checking the disk each time.
+            for tab in pinned where Favicons.shared.icon(for: tab.url) == nil {
+                if let url = tab.url, pinnedIconsAsked.insert(TileIcons.host(url)).inserted {
+                    TileIcons.shared.load(url, keep: !isPrivate) { [weak self] in self?.refreshTabUI(tab.id) }
+                }
             }
         }
         updateTabBarVisibility()
@@ -2063,7 +2079,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                      detail: Live.text("warning.lookalike.detail", "\(match.visited) looks like \(match.real), a site often copied to steal passwords. Check the address before you sign in or pay.",
                                        ["visited": match.visited, "real": match.real]),
                      // From a private window, only until its windows close: never written down.
-                     remember: { [isPrivate] in Lookalike.allow(site, remember: !isPrivate) })
+                     remember: { [isPrivate] in Lookalike.allow(site, remember: !isPrivate) }, request: action.request)
                 return
             }
             // Upgraded to https by Force Field: if the secure page won't open, fallBackToHTTP offers
@@ -2079,7 +2095,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                 let host = url.host ?? site
                 warn(webView, url: url, site: site, title: Live.text("warning.http.title", "This website isn’t secure"),
                      detail: Live.text("warning.http.detail", "\(host) doesn’t use an encrypted connection, so others on your network could see or change what you send it.", ["site": host]),
-                     remember: nil)
+                     remember: nil, request: action.request)
                 return
             }
         }
@@ -2111,13 +2127,14 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Stops a page and asks first (a look-alike site, or a plain HTTP connection).
-    private func warn(_ webView: WKWebView, url: URL, site: String, title: String, detail: String, remember: (() -> Void)?) {
+    private func warn(_ webView: WKWebView, url: URL, site: String, title: String, detail: String, remember: (() -> Void)?,
+                      request: URLRequest? = nil) {
         guard let window else { return }
         // A tab you're not looking at: asked when you go to it, never over the page you're reading.
         if let id = tabID(of: webView), !container.shownTabIDs.contains(id) {
             pendingWarnings[id] = { [weak self, weak webView] in
                 guard let self, let webView else { return }
-                self.warn(webView, url: url, site: site, title: title, detail: detail, remember: remember)
+                self.warn(webView, url: url, site: site, title: title, detail: detail, remember: remember, request: request)
             }
             return
         }
@@ -2140,7 +2157,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                 }
                 self.allowedThisRun.insert(site)
                 remember?()
-                self.loadInstead(webView, url)
+                self.loadInstead(webView, url, as: request)
             }
         }
     }

@@ -139,15 +139,21 @@ extension BrowserWindowController {
         panel.nameFieldStringValue = name
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
-            do {
-                try data.write(to: url, options: .atomic)
-                // Marked as from the web, as a download is: a saved page carries the site's scripts, and opened
-                // later it ran them as a file on this Mac, able to read the folder it was saved in.
-                var file = url, values = URLResourceValues()
-                values.quarantineProperties = [kLSQuarantineAgentNameKey as String: "Ufolio",
-                                               kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
-                try? file.setResourceValues(values)
-            } catch { _ = UfolioAlert(error: error).runModal() }
+            // Written away from the main thread: a long page's PDF, or a save to a slow or network disk, held every window.
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try data.write(to: url, options: .atomic)
+                    // Marked as from the web, as a download is: a saved page carries the site's scripts, and opened
+                    // later it ran them as a file on this Mac, able to read the folder it was saved in.
+                    var file = url, values = URLResourceValues()
+                    values.quarantineProperties = [kLSQuarantineAgentNameKey as String: "Ufolio",
+                                                   kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
+                    try? file.setResourceValues(values)
+                } catch {
+                    let problem = error as NSError
+                    DispatchQueue.main.async { _ = UfolioAlert(error: problem).runModal() }
+                }
+            }
         }
     }
 
@@ -205,9 +211,8 @@ extension BrowserWindowController {
     private func duplicate(_ id: TabID) {
         guard let url = pageURL(id) else { NSSound.beep(); return }
         if tabs.selectedID != id { select(id) }
-        let copy = openTab(url, select: true, after: id)   // next to it, whatever Settings › Tabs says of new tabs
-        // With its Back and Forward, as Safari duplicates a tab (it started with no history).
-        if let history = webView(for: id)?.interactionState, let fresh = webView(for: copy) { fresh.interactionState = history }
+        // Next to it, whatever Settings › Tabs says of new tabs. With its Back and Forward, as Safari duplicates a tab.
+        _ = openTab(url, select: true, after: id, history: history(of: id))
     }
 
     /// Window › Mute Tab / Unmute Tab.

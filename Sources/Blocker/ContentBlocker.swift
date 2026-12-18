@@ -90,11 +90,27 @@ final class ContentBlocker: ObservableObject {
             }
         // A new PushQuick pack (a site's fix, Force Field or its page scripts switched for a site): open tabs take it
         // now, not only tabs opened afterwards.
+        // Only when its switches or site fixes changed: a pack with new wording or tuning alone set up every tab again.
+        lastLiveRules = LiveRules(LivePack.shared.pack)
         livePackObserver = NotificationCenter.default.addObserver(forName: LivePack.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let pack = LivePack.shared.pack
+                let now = LiveRules(pack)
+                guard now != self.lastLiveRules else { return }
+                self.lastLiveRules = now
+                self.refresh()
+            }
         }
     }
     private var livePackObserver: NSObjectProtocol?
+    /// What of the live pack a page's set-up reads (not its wording or tuning).
+    private struct LiveRules: Equatable {
+        let switches: [String: Bool]?, sites: [String: LivePack.SiteFix]?, lists: LivePack.Lists?
+        init(_ pack: LivePack.Pack) { switches = pack.switches; sites = pack.sites; lists = pack.lists }
+    }
+    /// What of the live pack the tabs were last set up with.
+    private var lastLiveRules: LiveRules?
     /// lists.json was read, or isn't there at all: only then are rules no list names cleared away.
     /// A file that couldn't be opened gave no lists, and every list's rules were deleted.
     private var listsRead = false
@@ -801,10 +817,29 @@ final class ContentBlocker: ObservableObject {
             let oldIdentifiers = existing?.identifiers ?? []
             list.extraParts = output.extraParts.isEmpty ? nil : output.extraParts.count
 
+            let jsons = [output.json] + output.extraParts
+            // The weekly check found the list as it was: nothing compiled again (every list was, a few seconds of a
+            // core each, and every tab set up afresh).
+            if let existing, existing.converterVersion == FilterConverter.version, existing.identifiers == list.identifiers {
+                let files = jsons.indices.map { try? String(contentsOf: jsonFile(for: list, part: $0), encoding: .utf8) }
+                let ready = await MainActor.run { list.identifiers.allSatisfy { self.compiled[$0] != nil } }
+                if ready, files == jsons.map(Optional.some) {
+                    await MainActor.run {
+                        if let i = self.lists.firstIndex(where: { $0.id == existing.id }) {
+                            self.lists[i].updatedAt = Date()
+                            self.lists[i].refusedCount = nil
+                            self.saveLists()
+                        }
+                    }
+                    var message = "Updated “\(list.name)” — \(counted(output.ruleCount, "rule"))"
+                    if output.skipped > 0 { message += " (\(counted(output.skipped, "advanced rule")) skipped)" }
+                    await report(message, error: false)   // as when compiled: nothing new to say
+                    return
+                }
+            }
             // Through counted(): a one-rule list said "Compiling 1 rules…".
             await MainActor.run { self.status = "Compiling \(counted(output.ruleCount, "rule"))…" }
             var compiledParts: [(String, WKContentRuleList)] = []
-            let jsons = [output.json] + output.extraParts
             do {
                 for (part, json) in jsons.enumerated() {
                     let id = list.identifiers[part]

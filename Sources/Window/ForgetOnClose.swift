@@ -25,10 +25,18 @@ enum ForgetOnClose {
     /// for Ufolio quitting.
     static func start() {
         if let left = UserDefaults.standard.stringArray(forKey: quitKey) {
-            UserDefaults.standard.removeObject(forKey: quitKey)
             // Asked again: a site kept since (from another Mac, by Sync) stays.
             // Quietly: they were owed from last time, and a notice as Ufolio opens would be news of nothing you just did.
-            left.filter { shouldForget($0) && mayClear($0) }.forEach { clear($0, announce: false) }
+            // Each is crossed off once it's cleared: all were as Ufolio opened, so quitting or a crash meanwhile left
+            // them uncleared and forgotten about.
+            let owed = left.filter { shouldForget($0) && mayClear($0) }
+            if owed.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(owed, forKey: quitKey) }
+            for site in owed {
+                clear(site, announce: false) {
+                    let still = (UserDefaults.standard.stringArray(forKey: quitKey) ?? []).filter { $0 != site }
+                    if still.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(still, forKey: quitKey) }
+                }
+            }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -127,10 +135,13 @@ enum ForgetOnClose {
 
     /// The site's cookies and website data, and any page of it loaded ahead.
     /// `announce`: tell you once it's done, if there was anything to clear (SiteForgottenNotice).
-    private static func clear(_ site: String, announce: Bool = true) {
+    private static func clear(_ site: String, announce: Bool = true, done: (@MainActor () -> Void)? = nil) {
         AppDelegate.shared?.allWindows.forEach { $0.headStart.discard() }
         Shredder.remove(where: { $0 == site }, includingPrivate: false, reporting: { found in
-            MainActor.assumeIsolated { if found && announce { SiteForgottenNotice.cleared(site) } }
+            MainActor.assumeIsolated {
+                if found && announce { SiteForgottenNotice.cleared(site) }
+                done?()
+            }
         })
     }
 }

@@ -18,7 +18,17 @@ enum HeadStartPicks {
     }
 
     /// The sites CacheWarmer fetches when Ufolio opens (see HeadStartPlan).
+    /// Worked out at most every 5 minutes for each profile: every window walked all of History for it every 4 minutes.
+    @MainActor private static var warmLists: [UUID: (made: Date, list: [URL])] = [:]
+
     @MainActor static func warmList(space: ProfileSpace) -> [URL] {
+        if let kept = warmLists[space.id], Date().timeIntervalSince(kept.made) < 300 { return kept.list }
+        let list = makeWarmList(space: space)
+        warmLists[space.id] = (Date(), list)
+        return list
+    }
+
+    @MainActor private static func makeWarmList(space: ProfileSpace) -> [URL] {
         let frequent = space.history.entries.values
             .filter { $0.url.scheme?.lowercased() == "https" }
             .map { [now = Date()] in ($0.url, $0.score(at: now)) }
