@@ -14,7 +14,8 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
     /// One request at a time per tab: a page asking over and over gets "not allowed", not a pile of boxes.
     private let turns = NSMapTable<WKWebView, Turn>.weakToStrongObjects()
     /// One request, and whether the page has given up on it.
-    private final class Turn { var over = false }
+    /// Main-actor bound like the center (so Touch ID's answer can carry it back safely).
+    @MainActor private final class Turn { var over = false }
     /// The Save or Sign In box up for each tab, so the page cancelling its request can take it down.
     private let boxes = NSMapTable<WKWebView, UfolioAlert>.weakToStrongObjects()
     /// When each tab may ask again after you said no: a page asking again the moment you pressed Cancel brought its box

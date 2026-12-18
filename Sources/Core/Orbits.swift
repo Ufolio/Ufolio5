@@ -102,13 +102,6 @@ final class OrbitStore: ObservableObject {
         change(id) { $0.name = clean }
     }
 
-    func setIcon(_ id: OrbitID, _ icon: String) {
-        guard !icon.isEmpty else { return }
-        change(id) { $0.icon = icon }
-    }
-
-    func setColour(_ id: OrbitID, _ colour: Profile.Tint) { change(id) { $0.colour = colour } }
-
     /// Name, icon and colour in one change (Settings › Edit Orbit saved, and told every window, three times over).
     func edit(_ id: OrbitID, name: String, icon: String, colour: Profile.Tint) {
         change(id) { orbit in

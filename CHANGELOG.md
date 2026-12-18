@@ -1,9 +1,19 @@
 # Changelog
 
-## Next
+## 5.0.0-beta.13
 
+- SETTINGS, REDESIGNED: black Liquid Glass with the website's wallpaper behind it, the main panes as icon tabs along the top with Ufolio's own icon for Home, and a home page that shows how you're protected at a glance. "Saved" flashes in green, top right, whenever a setting changes, and Software Update is now Updates, with a tab of its own
+- AUTO OPTIMISER: Ufolio keeps itself running smoothly as you browse. Background pages that keep your Mac busy are rested, tabs sleep when your Mac runs hot, and saved page copies and spare memory are cleared while you're away. Settings › Performance shows memory, page copies, heat and busy tabs, what it's done, and Optimise Now
+- FACEBOOK AND X: Force Field hides the sponsored and promoted posts in their feeds, which no filter list can stop, and counts each one as an ad blocked
 - UBLOCK ORIGIN IN FORCE FIELD: uBlock Origin's filter lists and its scriptlets, straight from its GitHub. The scriptlets run inside the sites its lists name and defuse ads and anti-adblock from within, YouTube's newest tricks included, usually within hours of uBlock's fix. One switch in Settings › Force Field
 - UPDATE CENTER: everything Force Field downloads to keep up now runs on one schedule in the background. uBlock's scriptlets and Quick fixes are checked several times a day, every filter list daily (it was weekly), and Ufolio's own rules every 2 hours. A failed check is retried within half an hour, and a Mac that has been asleep catches up when it wakes. Settings › Force Field › Updates shows when each was last checked and updated, with Check Now
+- KEEP THE VAULT UNLOCKED: until you step away, as before, or for 1, 4 or 8 hours or a day after unlocking (Settings › Passwords). Longer times aren't recommended and Settings says so; choosing one asks for Touch ID or your Mac password, and quitting always locks it
+- HOME BUTTON: a round button after Back and Forward takes you to the start page
+- THE WEBSITE'S LOOK: the installer, the set-up guide and the start page share ufoliobrowser.com's wallpaper, its white headlines and its green, with Liquid Glass buttons. The set-up guide's mothership now stands in for Ufolio's saucer everywhere, Force Field's slide-out and Settings included
+- SLIDE-OUTS: clicks on a card no longer fall through to the page behind it; their corner art is crisp; Bookmarks has a star
+- SAFER: page titles can no longer use hidden right-to-left marks to pose as another site in tabs, the window title, suggestions or dialogs; a page you only rest on can't start a download; icon names can't escape their folder; extensions can't word their own install prompts; release-note links open only web pages; The Vault's key bytes are wiped after use and it locks the moment a set unlock time runs out
+- SMOOTHER: the address bar, tabs, sidebar, start page, Favourites bar, Vault search and menus redraw far less; heavy disk and email work moved off the main thread; idle timers no longer wake your Mac
+- OVER 390 FIXES across Force Field, The Vault, AutoFill, passkeys, tabs, the address bar, Settings, Bookmarks, History, downloads, updates, Sync and extensions
 
 ## 5.0.0-beta.12
 
