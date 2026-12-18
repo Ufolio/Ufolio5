@@ -1393,6 +1393,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func go(to text: String) {
         suggestions.hide()
         guard let url = AddressInput.resolve(text, search: searchURL(for:)) else { return }
+        // A mail address typed or pasted (mailto:): it opens in your mail app, as Safari's does. Loaded as a page, it was
+        // turned away (pages can't open other apps unasked) and Return did nothing at all.
+        if url.scheme?.lowercased() == "mailto" { NSWorkspace.shared.open(url); return }
         // Head Start already loaded it: it takes the tab's place, carrying the tab's history (so Back still works).
         // Said only when it really was ready: a page still loading ahead is handed over all the same (it's further
         // on than a fresh load), but it isn't announced as ready to go.
