@@ -160,7 +160,7 @@ final class HistoryStore: ObservableObject {
 
     func record(_ url: URL, title: String, at now: Date = Date()) {
         guard let url = Self.key(url) else { return }
-        if now.timeIntervalSince(lastPrune) > 3600 { prune() }
+        if abs(now.timeIntervalSince(lastPrune)) > 3600 { prune() }   // (a clock put back held pruning off until it caught up)
         var entry = entries[url.absoluteString] ?? HistoryEntry(url: url, title: title, visits: 0, lastVisit: now)
         entry.visits += 1
         entry.lastVisit = now
@@ -174,9 +174,10 @@ final class HistoryStore: ObservableObject {
     func updateTitle(_ url: URL, title: String) {
         guard !title.isEmpty, let url = Self.key(url), let entry = entries[url.absoluteString], entry.title != title else { return }
         let key = url.absoluteString, now = Date()
-        if !entry.title.isEmpty, let last = titleUpdated[key], now.timeIntervalSince(last) < 60 { return }
+        // Either way round: with the clock put back, a page's title stayed as it was until the clock caught up.
+        if !entry.title.isEmpty, let last = titleUpdated[key], abs(now.timeIntervalSince(last)) < 60 { return }
         titleUpdated[key] = now
-        if titleUpdated.count > 500 { titleUpdated = titleUpdated.filter { now.timeIntervalSince($0.value) < 60 } }
+        if titleUpdated.count > 500 { titleUpdated = titleUpdated.filter { abs(now.timeIntervalSince($0.value)) < 60 } }
         entries[key]?.title = title
         scheduleSave()
     }

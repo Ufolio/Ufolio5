@@ -131,7 +131,12 @@ enum PasswordVault {
             // The date is the password's own: only the site or username edited, an old password no longer counted as old.
             let before = contents.logins.first { $0.host == old.host && $0.account == old.account }
             let changed = before?.password == password ? before?.modified ?? Date() : Date()
-            if moved { contents.logins.removeAll { $0.host == old.host && $0.account == old.account } }
+            if moved {
+                contents.logins.removeAll { $0.host == old.host && $0.account == old.account }
+                // An older copy in the keychain under the old name stays there, but isn't shown again. In the same
+                // write: a second one sealed and flushed the whole Vault to disk again.
+                Vault.hide(host: old.host, account: old.account, in: &contents)
+            }
             if let i = contents.logins.firstIndex(where: { $0.host == host && $0.account == account }) {
                 contents.logins[i].password = password
                 contents.logins[i].modified = changed
@@ -139,16 +144,17 @@ enum PasswordVault {
                 contents.logins.append(Vault.Login(host: host, account: account, password: password, modified: changed))
             }
         }
-        // An older copy in the keychain under the old name stays there, but isn't shown again.
-        if saved, moved { Vault.hideKeychainLogin(host: old.host, account: old.account) }
         return saved
     }
 
     @discardableResult
     static func delete(_ login: SavedLogin) -> Bool {
-        let removed = Vault.update { $0.logins.removeAll { $0.host == login.host && $0.account == login.account } }
-        // An older copy in the keychain stays there, but isn't shown again.
-        return Vault.hideKeychainLogin(host: login.host, account: login.account) && removed
+        // An older copy in the keychain stays there, but isn't shown again: noted in the same write (two writes sealed
+        // the whole Vault twice, and a crash between them left a deleted password showing again from the keychain).
+        Vault.update { contents in
+            contents.logins.removeAll { $0.host == login.host && $0.account == login.account }
+            Vault.hide(host: login.host, account: login.account, in: &contents)
+        }
     }
 
     /// The site a password belongs to, from what you type in Settings ("https://www.Example.com/login"
@@ -285,7 +291,9 @@ enum CardVault {
 
     @discardableResult
     static func delete(_ id: UUID) -> Bool {
-        let removed = Vault.update { $0.cards.removeAll { $0.id == id } }
-        return Vault.hideKeychainLogin(host: "card", account: id.uuidString) && removed
+        Vault.update { contents in
+            contents.cards.removeAll { $0.id == id }
+            Vault.hide(host: "card", account: id.uuidString, in: &contents)   // one write, as a login's
+        }
     }
 }

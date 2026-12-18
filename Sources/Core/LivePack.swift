@@ -166,7 +166,10 @@ final class LivePack: @unchecked Sendable {
                 lock.withLock { problem = "no answer from GitHub" }
                 return retry(after: 15 * 60)
             }
-            guard let next = try? JSONDecoder().decode(Pack.self, from: data), next.version > pack.version else { return }
+            // Nor one under the newest this Mac has taken (its saved copy gone): accept turns it away, and every check
+            // went on fetching its signature and retrying every 10 minutes for good.
+            let floor = folder == nil ? 0 : UserDefaults.standard.integer(forKey: Self.floorKey)
+            guard let next = try? JSONDecoder().decode(Pack.self, from: data), next.version > pack.version, next.version >= floor else { return }
             guard let sigData = await Self.fetch("live.json.sig"),
                   let signature = String(data: sigData, encoding: .utf8) else {
                 lock.withLock { problem = "no answer from GitHub" }
@@ -176,6 +179,7 @@ final class LivePack: @unchecked Sendable {
                 // GitHub caches each file on its own for a few minutes: just after a publish the new pack can come
                 // with the old signature. Tried again once the cache has caught up.
                 NSLog("Ufolio: a PushQuick pack didn't match its signature; trying again shortly")
+                lock.withLock { problem = "the newest pack’s signature didn’t match yet" }   // not shown as "Checked"
                 return retry(after: 10 * 60)
             }
             changed = true

@@ -104,8 +104,14 @@ enum VaultImport {
                 newest[key] = login
             }
         }
+        // Looked up by site and username, not searched for each row: a big export against a big Vault compared every
+        // row with every login (millions of comparisons before the preview showed).
+        var savedByKey: [String: Vault.Login] = [:]
+        for saved in existing.logins where savedByKey[saved.host + "\u{0}" + saved.account] == nil {
+            savedByKey[saved.host + "\u{0}" + saved.account] = saved
+        }
         for login in order.compactMap({ newest[$0] }) {
-            if let saved = existing.logins.first(where: { $0.host == login.host && $0.account == login.account }) {
+            if let saved = savedByKey[login.host + "\u{0}" + login.account] {
                 // Changed only when the export says its password is newer: Chrome, Safari and 1Password exports carry
                 // no dates, and counting those as "updated" promised changes that were never made.
                 if saved.password != login.password, login.modified != .distantPast, login.modified > saved.modified {
@@ -143,15 +149,20 @@ enum VaultImport {
             return l
         }
         return Vault.update { contents in
-            contents.logins.append(contentsOf: plan.logins.map(dated))
+            // Not one already there: a login saved (or imported) between the preview and Import was added a second time.
+            var have = Set(contents.logins.map { $0.host + "\u{0}" + $0.account })
+            contents.logins.append(contentsOf: plan.logins.filter { have.insert($0.host + "\u{0}" + $0.account).inserted }.map(dated))
             for (saved, imported) in plan.conflicts where imported.modified > saved.modified {
                 if let i = contents.logins.firstIndex(where: { $0.host == saved.host && $0.account == saved.account }) {
                     contents.logins[i] = imported
                 }
             }
-            contents.cards.append(contentsOf: plan.cards)
+            var cards = Set(contents.cards.map(\.digits))
+            contents.cards.append(contentsOf: plan.cards.filter { cards.insert($0.digits).inserted })
             if !plan.items.isEmpty { contents.items = (contents.items ?? []) + plan.items }
-            if !plan.codes.isEmpty { contents.oneTimeCodes = (contents.oneTimeCodes ?? []) + plan.codes }
+            var secrets = Set((contents.oneTimeCodes ?? []).map(\.secret))
+            let codes = plan.codes.filter { secrets.insert($0.secret).inserted }
+            if !codes.isEmpty { contents.oneTimeCodes = (contents.oneTimeCodes ?? []) + codes }
         }
     }
 

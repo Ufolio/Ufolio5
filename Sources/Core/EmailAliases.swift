@@ -274,7 +274,7 @@ enum EmailAliases {
         return String(bytes.map { chars[Int($0) % chars.count] })
     }
 
-    // MARK: Kept in the login keychain (read off the main thread: the keychain can ask once after an update)
+    // MARK: Kept in memory for this session (see AliasStore): no keychain, no Vault, nothing on disk
 
     /// Posted on the main thread when the addresses change, so every list of them reads them again.
     static let changed = Notification.Name("ufolioThrowawayEmailChanged")

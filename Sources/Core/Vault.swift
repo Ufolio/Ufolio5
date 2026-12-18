@@ -743,15 +743,13 @@ enum Vault {
         return card
     }
 
-    /// Stops showing a keychain password that was deleted in Ufolio.
-    @discardableResult
-    static func hideKeychainLogin(host: String, account: String) -> Bool {
-        update { contents in
-            var hidden = contents.hiddenKeychain ?? []
-            let key = host + "\u{0}" + account
-            if !hidden.contains(key) { hidden.append(key) }
-            contents.hiddenKeychain = hidden
-        }
+    /// Stops showing a keychain password that was deleted in Ufolio: noted inside the change that deletes it (one
+    /// write rather than two).
+    static func hide(host: String, account: String, in contents: inout Contents) {
+        var hidden = contents.hiddenKeychain ?? []
+        let key = host + "\u{0}" + account
+        if !hidden.contains(key) { hidden.append(key) }
+        contents.hiddenKeychain = hidden
     }
 
     /// A key for one purpose, worked out from The Vault's own (so it changes if The Vault is erased
@@ -797,7 +795,8 @@ enum Vault {
 
     /// Removes a document's sealed contents for good.
     static func destroyDocument(_ id: UUID) {
-        lock.lock(); defer { lock.unlock() }
+        // Outside the lock, as sealing is: overwriting up to 50 MB with noise and flushing it held up AutoFill and every
+        // other Vault read until it was done. (The file is this document's alone.)
         destroy(documentsFolder.appendingPathComponent(id.uuidString))
     }
 

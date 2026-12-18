@@ -100,6 +100,9 @@ enum OneTimeCodes {
         }
         let offset = Int(mac[mac.count - 1] & 0x0f)
         let value = (UInt32(mac[offset] & 0x7f) << 24) | (UInt32(mac[offset + 1]) << 16) | (UInt32(mac[offset + 2]) << 8) | UInt32(mac[offset + 3])
+        // Kept to 1…9 digits: 10 overflowed UInt32 and crashed Ufolio (only 6 to 8 are ever saved, but a code
+        // decoded from a file or a sync isn't checked again).
+        let digits = min(max(digits, 1), 9)
         var modulus: UInt32 = 1
         for _ in 0..<digits { modulus *= 10 }
         let code = String(value % modulus)

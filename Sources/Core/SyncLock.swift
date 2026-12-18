@@ -50,9 +50,18 @@ enum SyncLock {
     }
 
     static func newCode() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return group(String(bytes.map { alphabet[Int($0) % 32] }))   // 256 is a multiple of 32: no bias
+        group(String(randomBytes(16).map { alphabet[Int($0) % 32] }))   // 256 is a multiple of 32: no bias
+    }
+
+    /// Secure random bytes. The system's answer was ignored: had it failed, every code was "0000-0000-0000-0000" and
+    /// every salt zeros, a key anyone could work out.
+    private static func randomBytes(_ count: Int) -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: count)
+        if SecRandomCopyBytes(kSecRandomDefault, count, &bytes) != errSecSuccess {
+            var system = SystemRandomNumberGenerator()   // arc4random: secure too
+            bytes = bytes.map { _ in UInt8.random(in: .min ... .max, using: &system) }
+        }
+        return bytes
     }
 
     /// A typed code, tidied: any case, spaces or dashes, O for 0 and I or L for 1.
@@ -158,8 +167,7 @@ enum SyncLock {
         emptySince[folder.path] = nil
         // No pairing yet: this Mac starts it (keeping its code if it had one).
         let code = saved ?? newCode()
-        var salt = [UInt8](repeating: 0, count: 16)
-        _ = SecRandomCopyBytes(kSecRandomDefault, salt.count, &salt)
+        let salt = randomBytes(16)
         let key = key(code: code, salt: Data(salt))
         guard let check = try? AES.GCM.seal(checkPhrase, using: key).combined,
               let data = try? JSONEncoder().encode(Pairing(salt: Data(salt).base64EncodedString(), check: check.base64EncodedString())) else { return .waiting }

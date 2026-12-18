@@ -108,7 +108,8 @@ enum VaultCrypto {
 
     /// The vault's key, sealed with another key.
     static func wrap(_ key: SymmetricKey, with lock: SymmetricKey) throws -> Data {
-        let raw = key.withUnsafeBytes { Data($0) }
+        var raw = key.withUnsafeBytes { Data($0) }
+        defer { raw.resetBytes(in: 0..<raw.count) }   // the key's bytes aren't left behind in freed memory, as unwrap's aren't
         guard let sealed = try? AES.GCM.seal(raw, using: lock, authenticating: keyLabel).combined else { throw Failure.seal }
         return sealed
     }

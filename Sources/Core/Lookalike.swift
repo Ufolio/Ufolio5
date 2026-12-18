@@ -101,7 +101,7 @@ enum Lookalike {
         // than going unchecked: a warning is never skipped for speed.
         if builtAt == .distantPast {
             refreshKnown()
-        } else if Date().timeIntervalSince(builtAt) > 60 {
+        } else if abs(Date().timeIntervalSince(builtAt)) > 60 {   // a clock put back too: it stopped rebuilding till it caught up
             builtAt = Date()   // once, even if several pages open before it's done
             prepare()
         }
@@ -339,7 +339,10 @@ enum Lookalike {
 /// Decodes internationalised domain names ("xn--pple-43d.com" → "аpple.com"), RFC 3492.
 enum Punycode {
     static func decodeHost(_ host: String) -> String {
-        host.split(separator: ".").map { part -> String in
+        // Most hosts have nothing to decode: asked for every bookmark, tab and history page as you type, each was
+        // split up and joined again for nothing.
+        guard host.range(of: "xn--", options: .caseInsensitive) != nil else { return host }
+        return host.split(separator: ".").map { part -> String in
             let p = String(part)
             guard p.lowercased().hasPrefix("xn--") else { return p }
             return decode(String(p.dropFirst(4))) ?? p
