@@ -15,6 +15,8 @@ struct ThrowawayEmailPanel: View {
     @State private var opening = false
     @State private var found: (code: String?, link: URL?) = (nil, nil)
     @State private var making = false
+    /// The address being burnt, while mail.tm deletes it.
+    @State private var burning: UUID?
     @State private var problem: String?
     private var relative: RelativeDateTimeFormatter { Self.relative }
     private static let relative = RelativeDateTimeFormatter()
@@ -85,7 +87,7 @@ struct ThrowawayEmailPanel: View {
                         .contextMenu {
                             Button("Copy Address") { copyAddress(alias.address) }
                             Divider()
-                            Button("Delete Address…", role: .destructive) { confirmDelete(alias) }
+                            Button("Burn Address…", role: .destructive) { confirmBurn(alias) }
                         }
                     }
                 }
@@ -134,6 +136,14 @@ struct ThrowawayEmailPanel: View {
                 }
                 .guardCard()
             }
+            // Done with it: the address and its inbox go for good (it was only in the address list's right-click menu).
+            Button(role: .destructive) { confirmBurn(alias) } label: {
+                Label(burning == alias.id ? "Burning…" : "Burn Address", systemImage: "flame.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(PanelButtonStyle())
+            .foregroundStyle(.red)
+            .disabled(burning == alias.id)
+            .help("Deletes this address and its inbox at mail.tm, for good")
         }
     }
 
@@ -229,20 +239,24 @@ struct ThrowawayEmailPanel: View {
         }
     }
 
-    private func confirmDelete(_ alias: EmailAlias) {
+    private func confirmBurn(_ alias: EmailAlias) {
         guard let window = NSApp.keyWindow else { return }
         let alert = UfolioAlert()
-        alert.symbol = "envelope.badge.shield.half.filled.fill"
-        alert.messageText = "Delete This Address?"
-        alert.informativeText = "\(alias.address) and its inbox are deleted at mail.tm. Any account that uses it won’t get email any more."
-        let delete = alert.addButton(withTitle: "Delete")
+        alert.symbol = "flame.fill"
+        alert.messageText = "Burn This Address?"
+        alert.informativeText = "\(alias.address) and every email in it are deleted at mail.tm, for good. Any account that uses it won’t get email any more."
+        let delete = alert.addButton(withTitle: "Burn")
         delete.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
+            burning = alias.id
             Task { @MainActor in
-                do { try await Task.detached { try await EmailAliases.remove(alias) }.value }
-                catch { problem = AutofillCenter.aliasProblem(error) }
+                do {
+                    try await Task.detached { try await EmailAliases.remove(alias) }.value
+                    if shown?.id == alias.id { shown = nil; opened = nil; messages = [] }   // back to the list
+                } catch { problem = AutofillCenter.aliasProblem(error) }
+                burning = nil
             }
         }
     }
