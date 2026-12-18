@@ -6,8 +6,8 @@ import WebKit
 /// light or dark to stay readable on it. Pages keep their own light or dark look.
 ///
 /// The colour is the site's own theme colour where it names one; else the colour along the top of the page, where the
-/// top is one plain colour (a header bar, or the page's background). A top that's a picture or several colours gives
-/// none, and the frost stays as it is.
+/// top is mostly one plain colour (a header bar, or the page's background), looking past a logo or an icon in it. A top
+/// that's a picture or several colours gives none, and the frost stays as it is.
 @MainActor
 enum WebsiteColor {
     /// The colour for the window while this page is in front, or nil for the plain frost.
@@ -56,8 +56,10 @@ enum WebsiteColor {
     /// The colour last read along the top of each page, and the site it was read on.
     private static var sampled: [ObjectIdentifier: (host: String?, color: NSColor?)] = [:]
 
-    /// Three points along the top edge (left, middle, right): each one's colour is the first solid background up from
-    /// the element there, or the page's own. All three the same: that's the colour. A picture there gives none.
+    /// Seven points along the top edge: each one's colour is the first solid background up from the element there, or the
+    /// page's own. The colour most of them agree on is the site's. A logo, an avatar or an icon sprite counts as what's
+    /// behind it, and a big picture gives none (with three points that all had to agree, a header's logo or avatar
+    /// gave none, so Amazon and most big sites kept the plain frost).
     private static let script = """
     (() => {
       if (scrollY > 0) return 'keep';
@@ -79,19 +81,23 @@ enum WebsiteColor {
         const dark = scheme.includes('dark') && (!scheme.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
         return dark ? null : '255,255,255';
       };
+      const w = innerWidth;
+      const small = el => { const r = el.getBoundingClientRect(); return r.width < w / 3 && r.height < 160; };
       const at = x => {
         let el = document.elementFromPoint(x, 1);
-        if (el && /^(IMG|VIDEO|CANVAS|IFRAME|svg|PICTURE)$/.test(el.tagName)) return null;
+        const pic = el && el.closest('img,video,canvas,iframe,svg,picture');
+        if (pic) { if (!small(pic)) return null; el = pic.parentElement; }
         for (; el; el = el.parentElement) {
-          const s = getComputedStyle(el);
-          if (s.backgroundImage && s.backgroundImage !== 'none') return null;
-          const c = solid(s.backgroundColor);
-          if (c) return c;
+          const s = getComputedStyle(el), c = solid(s.backgroundColor), drawn = s.backgroundImage && s.backgroundImage !== 'none';
+          if (drawn && !small(el)) return null;
+          if (c && !drawn) return c;
         }
         return page();
       };
-      const w = innerWidth, seen = [w * 0.05, w * 0.5, w * 0.95].map(at);
-      return seen[0] && seen.every(c => c === seen[0]) ? seen[0] : null;
+      const seen = [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95].map(f => at(w * f)), count = {};
+      seen.forEach(c => { if (c) count[c] = (count[c] || 0) + 1; });
+      const best = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+      return best && count[best] >= 4 ? best : null;
     })()
     """
 
@@ -108,9 +114,10 @@ enum WebsiteColor {
         return c.withAlphaComponent(1)
     }
 
-    /// How much of the site's colour lies over the frost: enough to read as the site's, little enough that the frost
-    /// still shows through it.
-    static let strength: CGFloat = 0.55
+    /// How much of the site's colour lies over the frost: enough to read as the site's, as Safari's does, with a little
+    /// of the frost still showing through it. (At 0.55 a white page or a dark one barely changed the frost of the
+    /// same shade: Google, GitHub and Amazon looked as if they had no colour.)
+    static let strength: CGFloat = 0.85
 
     /// Whether the frost with this colour over it is dark (so the toolbar's icons and text go light). `frostIsDark`:
     /// the frost as it is now.
