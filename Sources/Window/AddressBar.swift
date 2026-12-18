@@ -706,8 +706,14 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     // A page loading ahead stays in its place: no other schemes, downloads, pop-ups or dialogs.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-        let ok = ["http", "https", "about", "blob", "data"].contains(action.request.url?.scheme?.lowercased() ?? "")
-        if !ok, action.targetFrame?.isMainFrame ?? true { discard() }
+        let mainFrame = action.targetFrame?.isMainFrame ?? true
+        let scheme = action.request.url?.scheme?.lowercased() ?? ""
+        // Nor on to plain http or a look-alike site (a redirect, a script): only the tab itself asks about those, and
+        // such a page took the tab's place unwarned. (Not its history's own pages, which the tab has been to.)
+        let unasked = mainFrame && action.navigationType != .backForward
+            && (scheme == "http" || Lookalike.check(host: action.request.url?.host ?? "") != nil)
+        let ok = ["http", "https", "about", "blob", "data"].contains(scheme) && !unasked
+        if !ok, mainFrame { discard() }
         // The site's Force Field "Block all" scripts too, as the tab itself would: a page loaded ahead and handed over
         // had run its scripts on a site set to block them.
         let host = (action.targetFrame?.isMainFrame ?? true) ? action.request.url?.host : webView.url?.host
