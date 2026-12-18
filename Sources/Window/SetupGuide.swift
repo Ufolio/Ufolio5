@@ -298,8 +298,15 @@ private struct SetupGuideView: View {
             importMessage = "Ufolio couldn’t read \(source.browser)’s bookmarks."
             return
         }
+        // Nothing read at all (a damaged or empty file): said so, as the Library does. It said "Up to date",
+        // ticked, and the button was greyed, though nothing had come over.
+        let marks = BookmarkImport.chrome(data)
+        guard !marks.isEmpty else {
+            importMessage = "Ufolio didn’t find any bookmarks to import from \(source.browser)."
+            return
+        }
         // Into the profile you're using (it always went to Personal's).
-        let added = (MenuFiller.front?.space.bookmarks ?? .shared).importing(BookmarkImport.chrome(data))
+        let added = (MenuFiller.front?.space.bookmarks ?? .shared).importing(marks)
         withAnimation(Motion.guideSpring) { imported[source.browser] = added }
     }
 
