@@ -1179,6 +1179,7 @@ private struct HistoryList: View {
                 undo?.removeAllActions(withTarget: model.closedStore)
                 model.historyStore.clear(); model.closedStore.clear()
                 TileIcons.shared.removeAll()   // the icons kept for sites listed where you'd been
+                StartPageModel.forgetHidden(model.space)
                 if model.historyStore === HistoryStore.shared { PrivacyLog.shared.clear() }   // the Privacy Report is Personal's
             }
             Button("Cancel", role: .cancel) {}

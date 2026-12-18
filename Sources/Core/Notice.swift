@@ -26,10 +26,8 @@ struct Notice: Identifiable, Equatable {
     let title: String
     let detail: String
 
-    /// How long a passing notice stays on screen while you can see it: long enough to notice it
-    /// and read it at an easy pace (about 200 words a minute), and a little more to decide on a
-    /// button. Never under 5 seconds or over 15.
-    /// Every notice stays 10 seconds (the owner's choice), however long its words.
+    /// How long a passing notice stays on screen while you can see it: 10 seconds for every notice (the owner's
+    /// choice), however long its words or many its buttons.
     func readingTime(buttons: Int) -> TimeInterval { 10 }
 
     /// A feature's short word: what happened, or why it couldn't.

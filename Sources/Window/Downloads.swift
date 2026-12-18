@@ -573,7 +573,7 @@ struct DownloadsList: View {
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
 
             if let coming = shown.first(where: { $0.state == .running }) {
-                BeamingHeader(name: coming.name)
+                BeamingHeader(name: coming.name, data: data)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
 

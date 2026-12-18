@@ -28,7 +28,6 @@ enum HeadStartPicks {
             .filter { !ForgetOnClose.shouldForget(Domains.site($0.host ?? "")) }, frequent: frequent)
     }
 
-    /// You visit `url`'s site often, by History.
     /// The sites Head Start has learned you visit often, worked out from History in one pass and kept a minute
     /// (asked on every page that arrives, so it mustn't walk all of History each time).
     @MainActor static func learned(_ url: URL, space: ProfileSpace) -> Bool {
@@ -44,13 +43,6 @@ enum HeadStartPicks {
         return sites.contains(TileIcons.host(url))
     }
     @MainActor private static var learnedSites: [ObjectIdentifier: (at: Date, sites: Set<String>)] = [:]
-
-    @MainActor static func visitedOften(_ url: URL, space: ProfileSpace) -> Bool {
-        let host = TileIcons.host(url)
-        let now = Date()
-        return HeadStartPlan.visitedOften(scores: space.history.entries.values
-            .filter { TileIcons.host($0.url) == host }.map { $0.score(at: now) })
-    }
 
     @MainActor static func likely(limit: Int = 6, space given: ProfileSpace? = nil) -> [Pick] {
         let space = given ?? .personal

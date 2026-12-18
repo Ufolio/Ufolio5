@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 /// The saucer that brings your downloads down: its alien under the glass dome, a ring of lights,
 /// and the file lowered in its beam as it comes in. The toolbar's Downloads button shows it while
@@ -92,10 +93,13 @@ struct DownloadSaucerArt: View, Animatable {
 struct BeamingHeader: View {
     @ObservedObject var center = DownloadCenter.shared
     let name: String
+    /// The window's own downloads (its profile's, or its private window's), as the list beneath shows: it filled
+    /// with every profile's and every private window's downloads together.
+    let data: WKWebsiteDataStore
 
     var body: some View {
         VStack(spacing: 8) {
-            DownloadSaucerArt(progress: CGFloat(center.progress ?? 0))
+            DownloadSaucerArt(progress: CGFloat(center.progress(in: data).progress ?? 0))
                 .frame(width: 80, height: 68)
                 // Still (Ufolio's art doesn't move): only the file comes down, as it downloads.
                 .animation(Motion.smooth, value: center.progress)

@@ -113,7 +113,13 @@ final class StartPageModel: ObservableObject {
     }
 
     /// Sites you've taken out of Suggestions, kept for each profile.
-    private var hiddenKey: String { space.isPersonal ? "startPage.hiddenSuggestions" : "startPage.hiddenSuggestions.\(space.id.uuidString)" }
+    private var hiddenKey: String { Self.hiddenKey(space) }
+    private static func hiddenKey(_ space: ProfileSpace) -> String {
+        space.isPersonal ? "startPage.hiddenSuggestions" : "startPage.hiddenSuggestions.\(space.id.uuidString)"
+    }
+    /// All History cleared: the sites taken out of Suggestions go too (the list named where you'd been after the
+    /// history itself was gone).
+    static func forgetHidden(_ space: ProfileSpace) { UserDefaults.standard.removeObject(forKey: hiddenKey(space)) }
     private var hiddenSites: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? []) }
         set { UserDefaults.standard.set(newValue.sorted(), forKey: hiddenKey) }

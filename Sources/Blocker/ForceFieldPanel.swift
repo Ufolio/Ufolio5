@@ -42,7 +42,11 @@ struct ForceFieldPanel: View {
         _shieldsUp = State(initialValue: !(host.map { ContentBlocker.shared.isShieldsDown($0, privately: isPrivate) } ?? false))
     }
 
-    private var everywhereOff: Bool { !Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled) }
+    /// Also with Protection set to Off and this site not set otherwise: nothing is blocked, and the card said it was on.
+    private var everywhereOff: Bool {
+        (!Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled))
+            || (BlockingMode.current == .off && ShieldSettings.shared.effective(for: host, privately: isPrivate).blocking == .off)
+    }
     private var lowered: Bool { loweredChoice ?? visit.lowered }
 
     var body: some View {
@@ -327,7 +331,6 @@ struct ForceFieldPanel: View {
         .padding(.horizontal, 2)
     }
 
-    private func counted(_ n: Int, _ word: String) -> String { "\(n.formatted()) \(word)\(n == 1 ? "" : "s")" }
 }
 
 /// What every slide-out card shares, kept here (not with the cards in Window) so the tests, which build Core and
@@ -584,7 +587,6 @@ struct PanelButtonStyle: ButtonStyle {
                 .modifier(PanelGlass(shape: shape, lit: style.prominent || (hovering && enabled)))
                 .contentShape(shape)
                 .opacity(enabled ? 1 : 0.5)
-                .scaleEffect(1)
                 .onHover { hovering = $0 }
         }
     }
