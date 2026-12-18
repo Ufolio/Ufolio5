@@ -444,7 +444,7 @@ enum Vault {
         return decoded
     }
     /// The keychain's older Ufolio items are only ever looked at by the real app, never by tests.
-    private static var usesKeychain: Bool { !inTests.withLock { $0 } }
+    static var usesKeychain: Bool { !inTests.withLock { $0 } }
 
     /// For tests: keeps the vault in `folder` (nil: back to Ufolio's own folder), forgets what was
     /// read, and leaves the keychain alone. The app never calls it.

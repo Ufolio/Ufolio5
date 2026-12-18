@@ -404,7 +404,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         case "signupemail":
             // A throwaway address first (it needs somewhere safe to keep its inbox's password: The
             // Vault, unlocked), then your own details, as for any email box.
-            let throwaway: [Option] = Vault.isLocked ? [] : [.throwawayEmail]
+            let throwaway: [Option] = [.throwawayEmail]   // kept outside The Vault: no unlocking for it
             guard Prefs.bool(Prefs.autofillContact) else {
                 if !throwaway.isEmpty { show(throwaway, at: rect, host: host, in: webView) }
                 return

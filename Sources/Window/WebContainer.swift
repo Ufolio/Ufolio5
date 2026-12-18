@@ -40,6 +40,14 @@ final class WebContainer: NSView {
             needsLayout = true
         }
     }
+    /// Throwaway Email's card, over the page's right edge as Force Field's is.
+    var emailCard: SlideCard? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let emailCard { addSubview(emailCard, positioned: .above, relativeTo: nil) }
+            needsLayout = true
+        }
+    }
     /// The window's content area (below the toolbar, tab bar and Favourites bar): the card's top
     /// follows it. Showing or hiding a bar changes it without changing this view's size, which
     /// left the card a bar's height too high (over the Favourites bar) or too low.
@@ -145,7 +153,7 @@ final class WebContainer: NSView {
                      height: bounds.height - safeAreaInsets.top - Self.margin)
             : bounds, options: .alignAllEdgesNearest)
         // The cards above anything added since (a permission bar, say), Force Field's on top.
-        let cards: [NSView] = [libraryCard, forceFieldCard].compactMap { $0 }
+        let cards: [NSView] = [libraryCard, forceFieldCard, emailCard].compactMap { $0 }
         if !subviews.suffix(cards.count).elementsEqual(cards, by: ===) {
             cards.forEach { addSubview($0, positioned: .above, relativeTo: nil) }
         }
@@ -160,6 +168,12 @@ final class WebContainer: NSView {
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }
             forceFieldCard.frame = page
             forceFieldCard.pageRadius = isCard || split != nil ? cardRadius : 0
+        }
+        if let emailCard {
+            var page = frameView.frame
+            if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }
+            emailCard.frame = page
+            emailCard.pageRadius = isCard || split != nil ? cardRadius : 0
         }
         let area = frameView.bounds
         guard split != nil else {

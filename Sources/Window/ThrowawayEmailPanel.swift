@@ -1,0 +1,229 @@
+import AppKit
+import SwiftUI
+
+/// Throwaway Email's slide-out, from the ⋯ menu: your throwaway addresses, each one's inbox, and its emails, with the
+/// code or confirmation link in one ready to copy or open. Kept outside The Vault, so nothing needs unlocking.
+struct ThrowawayEmailPanel: View {
+    @State private var aliases: [EmailAlias] = []
+    @State private var loaded = false
+    @State private var shown: EmailAlias?
+    @State private var messages: [AliasMessage] = []
+    @State private var checking = false
+    @State private var opened: AliasMessage?
+    @State private var text = ""
+    @State private var opening = false
+    @State private var found: (code: String?, link: URL?) = (nil, nil)
+    @State private var making = false
+    @State private var problem: String?
+    private let relative = RelativeDateTimeFormatter()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let opened, let shown { message(opened, in: shown) }
+            else if let shown { inbox(shown) }
+            else { addresses }
+            if let problem {
+                Text(problem).font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(width: SlideOut.width)
+        .onAppear(perform: load)
+        .onReceive(NotificationCenter.default.publisher(for: EmailAliases.changed)) { _ in load() }
+    }
+
+    // MARK: The addresses
+
+    private var addresses: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center) {
+                Image(systemName: VaultTool.email.symbol).font(.system(size: 18)).foregroundStyle(.tint)
+                Text(VaultTool.email.title).font(.title3.weight(.semibold))
+                Spacer()
+                Button { make() } label: { Label(making ? "Making…" : "New", systemImage: "plus") }
+                    .buttonStyle(PanelButtonStyle(prominent: true)).disabled(making)
+            }
+            Text("Addresses for sign-ups, so sites never get yours. A new one is copied, ready to paste.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if loaded && aliases.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "tray").font(.system(size: 24)).foregroundStyle(.tertiary)
+                    Text("No addresses yet").font(.headline)
+                    Text("Make one here, or choose Use a Throwaway Email in a sign-up form’s email box. mail.tm deletes inboxes left unused for a long time, so don’t use one for an account you’ll need to recover.")
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                }
+                .padding(16).frame(maxWidth: .infinity).guardCard()
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(aliases.enumerated()), id: \.element.id) { i, alias in
+                        if i > 0 { Divider().padding(.leading, 12) }
+                        Button { show(alias) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(alias.address).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                                    Text((alias.host.isEmpty ? "Made by you" : "For \(alias.host)") + " · " + relative.localizedString(for: alias.created, relativeTo: Date()))
+                                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 9).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Copy Address") { VaultClipboard.copy(alias.address) }
+                            Divider()
+                            Button("Delete Address…", role: .destructive) { confirmDelete(alias) }
+                        }
+                    }
+                }
+                .guardCard()
+            }
+        }
+    }
+
+    // MARK: One inbox
+
+    private func inbox(_ alias: EmailAlias) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button { shown = nil; messages = [] } label: { Label("Addresses", systemImage: "chevron.left") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                Spacer()
+                PanelIconButton(symbol: "doc.on.doc", help: "Copy Address") { VaultClipboard.copy(alias.address) }
+                PanelIconButton(symbol: "arrow.clockwise", help: "Check for New Email") { check(alias) }.disabled(checking)
+            }
+            Text(alias.address).font(.headline).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+            if messages.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "tray").font(.system(size: 24)).foregroundStyle(.tertiary)
+                    Text(checking ? "Checking…" : "No email yet").font(.headline)
+                    Text("Emails sent to this address show here.").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(16).frame(maxWidth: .infinity).guardCard()
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { i, m in
+                        if i > 0 { Divider().padding(.leading, 12) }
+                        Button { open(m, in: alias) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(m.fromName.isEmpty ? m.from : m.fromName).font(.callout.weight(m.seen ? .regular : .semibold)).lineLimit(1)
+                                    Spacer()
+                                    Text(relative.localizedString(for: m.received, relativeTo: Date())).font(.caption2).foregroundStyle(.tertiary)
+                                }
+                                Text(m.subject).font(.callout).lineLimit(1)
+                                Text(m.intro).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .guardCard()
+            }
+        }
+    }
+
+    // MARK: One email
+
+    private func message(_ m: AliasMessage, in alias: EmailAlias) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { opened = nil } label: { Label("Inbox", systemImage: "chevron.left") }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+            Text(m.subject).font(.headline).fixedSize(horizontal: false, vertical: true)
+            Text("From \(m.fromName.isEmpty ? m.from : "\(m.fromName) <\(m.from)>")").font(.caption).foregroundStyle(.secondary)
+            if let code = found.code {
+                Button { VaultClipboard.copy(code) } label: { Label("Copy Code \(code)", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
+                    .buttonStyle(PanelButtonStyle(prominent: true))
+            }
+            if let link = found.link {
+                Button { LibraryWindow.open(link, newTab: true) } label: { Label("Open Confirmation Link", systemImage: "arrow.up.forward").frame(maxWidth: .infinity) }
+                    .buttonStyle(PanelButtonStyle()).help(link.absoluteString)
+            }
+            Text(opening ? "Opening…" : text.isEmpty ? "This email has no text." : text)
+                .font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12).guardCard()
+        }
+    }
+
+    // MARK: Work
+
+    private func load() {
+        AutofillWork.run({ EmailAliases.all() }) { list in
+            aliases = list
+            loaded = true
+            if let current = shown, !list.contains(where: { $0.id == current.id }) { shown = nil; opened = nil; messages = [] }
+        }
+    }
+
+    private func show(_ alias: EmailAlias) {
+        problem = nil
+        shown = alias
+        opened = nil
+        messages = []
+        check(alias)
+    }
+
+    private func check(_ alias: EmailAlias) {
+        checking = true
+        Task { @MainActor in
+            defer { if shown?.id == alias.id || shown == nil { checking = false } }
+            do {
+                let list = try await Task.detached { try await EmailAliases.messages(for: alias) }.value
+                if shown?.id == alias.id { messages = list }
+            } catch {
+                problem = AutofillCenter.aliasProblem(error)
+            }
+        }
+    }
+
+    private func open(_ m: AliasMessage, in alias: EmailAlias) {
+        opened = m
+        opening = true
+        text = ""
+        found = (nil, nil)
+        Task { @MainActor in
+            do {
+                let body = try await Task.detached { try await EmailAliases.body(of: m, in: alias) }.value
+                if opened?.id == m.id { opening = false; text = body; found = (EmailAliases.confirmationCode(in: body), EmailAliases.confirmLink(in: body)) }
+            } catch {
+                if opened?.id == m.id { opened = nil }
+                problem = AutofillCenter.aliasProblem(error)
+            }
+        }
+    }
+
+    private func make() {
+        making = true
+        problem = nil
+        Task { @MainActor in
+            defer { making = false }
+            do {
+                let alias = try await Task.detached { try await EmailAliases.makeAlias(for: "") }.value
+                VaultClipboard.copy(alias.address)
+                show(alias)
+            } catch {
+                problem = AutofillCenter.aliasProblem(error)
+            }
+        }
+    }
+
+    private func confirmDelete(_ alias: EmailAlias) {
+        guard let window = NSApp.keyWindow else { return }
+        let alert = UfolioAlert()
+        alert.symbol = "envelope.badge.shield.half.filled.fill"
+        alert.messageText = "Delete This Address?"
+        alert.informativeText = "\(alias.address) and its inbox are deleted at mail.tm. Any account that uses it won’t get email any more."
+        let delete = alert.addButton(withTitle: "Delete")
+        delete.hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                do { try await Task.detached { try await EmailAliases.remove(alias) }.value }
+                catch { problem = AutofillCenter.aliasProblem(error) }
+            }
+        }
+    }
+}

@@ -293,6 +293,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         madeForceFieldCard = card
         return card
     }
+    /// Throwaway Email's slide-out, from the ⋯ menu (made the first time it's needed).
+    private var madeEmailCard: SlideCard?
+    var emailCard: SlideCard {
+        if let madeEmailCard { return madeEmailCard }
+        let card = SlideCard(width: SlideCard.width, label: VaultTool.email.title)
+        container.emailCard = card
+        madeEmailCard = card
+        return card
+    }
+    /// ⋯ › Throwaway Email: its slide-out, or away again if it's out. Force Field's goes, so only one is out at a time.
+    @objc func showThrowawayEmail(_ sender: Any?) {
+        if emailCard.isOpen { emailCard.close(); return }
+        if madeForceFieldCard?.isOpen == true { forceFieldCard.close() }
+        emailCard.setContent(ThrowawayEmailPanel())
+        container.layoutSubtreeIfNeeded()
+        emailCard.open()
+    }
     lazy var downloadsPopover = ToolbarPopover()
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
     private let favouritesAccessory = NSTitlebarAccessoryViewController()
@@ -998,7 +1015,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Reload, at the end of the address field (Stop while a page loads), as Safari's.
     lazy var reloadButton: HoverIconButton = {
         let button = HoverIconButton(symbol: "arrow.clockwise", label: "Reload Page", pointSize: 12, weight: .semibold, size: 24)
-        button.toolTip = "Reload Page (⌘R)"
+        button.toolTip = "Reload Page"
         button.action = { [weak self] in
             guard let webView = self?.selectedWebView else { return }
             if webView.isLoading { webView.stopLoading() } else { webView.reload() }
@@ -2277,6 +2294,7 @@ extension BrowserWindowController {
     @objc func showForceField(_ sender: Any?) {
         if forceFieldCard.isOpen { forceFieldCard.close(); return }
         guard prepareForceField() else { return }
+        if madeEmailCard?.isOpen == true { emailCard.close() }   // one slide-out at a time
         shieldSiteChanged = []
         BlockStats.shared.rollHours()   // the 24 hours up to now (the card is made ahead, so its own update came once)
         container.layoutSubtreeIfNeeded()   // its frame is the page's before it moves

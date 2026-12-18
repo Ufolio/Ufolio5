@@ -1,12 +1,14 @@
 import Security
 import Foundation
+import os
 
 /// A throwaway email address for signing up to a site, made with mail.tm's free service
 /// (https://api.mail.tm). The site never learns your real address, so it can't spam it, sell it or
 /// link you to other sites, and a breach of the site leaks only an address you'll never use again.
 ///
 /// mail.tm addresses are real inboxes, not forwarders: the confirmation emails sites send arrive
-/// there, and Ufolio shows them in The Vault. Its password lives in The Vault and nowhere else.
+/// there, and Ufolio shows them in Throwaway Email (the ⋯ menu, and in The Vault). Kept in the Mac's login keychain,
+/// not The Vault, so they're there without unlocking it.
 struct EmailAlias: Codable, Identifiable, Hashable {
     var id = UUID()
     var address: String
@@ -269,31 +271,107 @@ enum EmailAliases {
         return String(bytes.map { chars[Int($0) % chars.count] })
     }
 
-    // MARK: Kept in The Vault (off the main thread, only while it's unlocked)
+    // MARK: Kept in the login keychain (read off the main thread: the keychain can ask once after an update)
 
-    static func all() -> [EmailAlias] { (Vault.read().aliases ?? []).sorted { $0.created > $1.created } }
+    /// Posted on the main thread when the addresses change, so every list of them reads them again.
+    static let changed = Notification.Name("ufolioThrowawayEmailChanged")
 
-    /// Makes an address for the site and keeps it in The Vault, ready to fill the sign-up form.
+    static func all() -> [EmailAlias] { AliasStore.load().sorted { $0.created > $1.created } }
+
+    /// Makes an address for the site and keeps it, ready to fill the sign-up form.
     static func makeAlias(for host: String) async throws -> EmailAlias {
         let alias = try await create(for: host)
-        let kept = Vault.update { contents in
-            var list = contents.aliases ?? []
-            list.append(alias)
-            contents.aliases = list
-        }
-        // Locked meanwhile: the inbox would be filled in with its password lost, so it's deleted instead.
-        guard kept else {
+        // Couldn't be kept: the inbox would be filled in with its password lost, so it's deleted instead.
+        guard AliasStore.change({ $0.append(alias) }) else {
             try? await deleteRemote(alias)
-            throw Problem.unavailable("The Vault locked before the address could be kept. Unlock it and try again.")
+            throw Problem.unavailable("The address couldn’t be kept on this Mac. Try again.")
         }
+        announce()
         return alias
     }
 
     /// Deletes the inbox at mail.tm and forgets it. If mail.tm already removed it, it's forgotten anyway.
     static func remove(_ alias: EmailAlias) async throws {
         do { try await deleteRemote(alias) } catch Problem.gone {}
-        guard Vault.update({ $0.aliases?.removeAll { $0.id == alias.id } }) else {
-            throw Problem.unavailable("The address was deleted, but The Vault locked before it could forget it. Unlock it and remove it again.")
+        guard AliasStore.change({ $0.removeAll { $0.id == alias.id } }) else {
+            throw Problem.unavailable("The address was deleted, but couldn’t be removed from this Mac. Try again.")
         }
+        announce()
+    }
+
+    /// Addresses made before they moved out of The Vault: brought out once it's open, then gone from it.
+    static func moveOutOfVault() {
+        let old = Vault.read().aliases ?? []
+        guard !old.isEmpty else { return }
+        guard AliasStore.change({ list in for alias in old where !list.contains(where: { $0.id == alias.id }) { list.append(alias) } }) else { return }
+        _ = Vault.update { $0.aliases = nil }
+        announce()
+    }
+
+    /// Forgets every address on this Mac (Reset Ufolio); their inboxes stay at mail.tm until it removes them.
+    static func forgetAll() {
+        _ = AliasStore.change { $0.removeAll() }
+        announce()
+    }
+
+    private static func announce() {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: changed, object: nil) }
+    }
+}
+
+/// The addresses, as one item in the login keychain (in memory alone while testing).
+enum AliasStore {
+    private static let service = "Ufolio Throwaway Email"
+    private static let account = "addresses"
+    /// What the keychain holds, once read; nil until then. Changes go through `change`, under the lock.
+    private static let cache = OSAllocatedUnfairLock<[EmailAlias]?>(initialState: nil)
+
+    static func load() -> [EmailAlias] {
+        cache.withLock { known in
+            if let known { return known }
+            let read = Vault.usesKeychain ? readKeychain() : []
+            known = read
+            return read
+        }
+    }
+
+    /// Changes the list and writes it; false (and nothing changed) if it couldn't be written.
+    static func change(_ edit: (inout [EmailAlias]) -> Void) -> Bool {
+        cache.withLock { known in
+            var list = known ?? (Vault.usesKeychain ? readKeychain() : [])
+            edit(&list)
+            guard !Vault.usesKeychain || writeKeychain(list) else { return false }
+            known = list
+            return true
+        }
+    }
+
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+
+    private static func readKeychain() -> [EmailAlias] {
+        var asked = query
+        asked[kSecReturnData as String] = true
+        asked[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(asked as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return [] }
+        return (try? JSONDecoder().decode([EmailAlias].self, from: data)) ?? []
+    }
+
+    private static func writeKeychain(_ list: [EmailAlias]) -> Bool {
+        guard !list.isEmpty else {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        guard let data = try? JSONEncoder().encode(list) else { return false }
+        let found = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if found == errSecSuccess { return true }
+        guard found == errSecItemNotFound else { return false }
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrLabel as String] = "Ufolio – Throwaway Email"
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 }

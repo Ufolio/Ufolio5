@@ -93,6 +93,7 @@ enum ResetUfolio {
     /// Saved passwords and cards: emptied inside Ufolio's own vault. Its older items still in the
     /// keychain (read by name only, never changed) are hidden, so they don't come back. False if the vault refused.
     private static func emptyVault() -> Bool {
+        EmailAliases.forgetAll()   // kept outside The Vault, so not erased with it
         // The Vault: everything in it goes, its door too (set it up again afterwards).
         if Vault.isSetUp {
             TheVault.shared.eraseEverything()

@@ -777,6 +777,7 @@ private struct VaultEmailView: View {
         .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) { Button("OK", role: .cancel) {} }
         .onAppear(perform: load)
         .onChange(of: vault.revision) { _, _ in load() }
+        .onReceive(NotificationCenter.default.publisher(for: EmailAliases.changed)) { _ in load() }
     }
 
     @ViewBuilder private var inbox: some View {
@@ -844,7 +845,7 @@ private struct VaultEmailView: View {
     }
 
     private func load() {
-        AutofillWork.run({ Vault.isLocked ? [] : EmailAliases.all() }) { found in
+        AutofillWork.run({ EmailAliases.all() }) { found in
             aliases = found
             if let selected, !found.contains(where: { $0.id == selected }) { self.selected = nil; messages = []; opened = nil }
         }

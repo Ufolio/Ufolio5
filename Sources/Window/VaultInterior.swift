@@ -16,13 +16,6 @@ struct VaultInterior: View {
     @State private var importing = false
     @FocusState private var searchFocused: Bool
 
-    /// A tool asked for from outside (the ⋯ menu), shown in place of the list.
-    private func takeOpenTool() {
-        guard let asked = vault.openTool else { return }
-        vault.openTool = nil
-        tool = asked
-    }
-
     var body: some View {
         HStack(spacing: 0) {
             sidebar
@@ -47,8 +40,7 @@ struct VaultInterior: View {
         .environment(\.colorScheme, .dark)
         .onAppear { model.load() }
         .onChange(of: vault.revision) { _, _ in model.load() }
-        .onAppear { takeOpenTool() }
-        .onChange(of: vault.openTool) { _, _ in takeOpenTool() }
+
         .onChange(of: category) { _, _ in if !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
         // A search that hides the one you had open moves to the first it finds (it stayed showing, beside a list without it).
         .onChange(of: search) { _, _ in if !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
@@ -194,7 +186,7 @@ struct VaultInterior: View {
                     Label("Lock", systemImage: "lock.fill").font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(VaultButtonStyle(prominent: false))
-                .help("Lock The Vault (⌘L)")
+                .help("Lock The Vault")
             }
             .padding(10)
         }
