@@ -53,7 +53,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TRY/Hush" "$APP/Contents/MacOS/Hush"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/${VERSION%%-*}/g" Resources/Info.plist > "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-cp rules/youtube-ads.js rules/youtube-shield.js rules/forcefield.json "$APP/Contents/Resources/"
+cp rules/youtube-ads.js rules/youtube-shield.js rules/forcefield.json Resources/Wallpaper.svg "$APP/Contents/Resources/"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 codesign --force --deep --sign - "$APP" 2>/dev/null
 echo "✓ $APP"

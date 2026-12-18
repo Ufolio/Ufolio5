@@ -323,13 +323,16 @@ private struct UpdatesSection: View {
                 }
                 .help(source.detail)
             }
+        } header: {
+            // Check Now beside the heading, small as the pane's switches are (in a row of its own it looked heavy).
             HStack {
+                Text("Updates")
                 Spacer()
                 Button(center.running.isEmpty ? "Check Now" : "Checking…") { center.checkNow() }
+                    .controlSize(.small)
                     .disabled(!center.running.isEmpty)
+                    .textCase(nil)
             }
-        } header: {
-            Text("Updates")
         } footer: {
             Text("Ufolio keeps Force Field up to date by itself, in the background. Nothing here needs an app update.")
                 .foregroundStyle(.secondary)

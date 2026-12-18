@@ -615,27 +615,3 @@ private final class GuideCover: NSVisualEffectView {
     override func rightMouseDown(with event: NSEvent) { onClick() }
     override func scrollWheel(with event: NSEvent) {}
 }
-
-/// Ufolio's sky, see-through over frost: the guide's violet to night, its glow and stars. Over the
-/// window while the guide is open, and behind the start page, so the guide and Ufolio match.
-/// Solid with Reduce Transparency.
-struct GuideNebula: View {
-    let solid: Bool
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let light = scheme == .light
-        ZStack {
-            // In light mode a pale lavender of the same violet, so the window's text stays dark on it.
-            LinearGradient(colors: light ? [Color(red: 0.90, green: 0.87, blue: 0.98), Color(red: 0.95, green: 0.94, blue: 0.98)]
-                                         : [Color(red: 0.16, green: 0.10, blue: 0.36), GuardPalette.night],
-                           startPoint: .top, endPoint: .bottom)
-                .opacity(solid ? 1 : 0.72)
-            EllipticalGradient(colors: [GuardPalette.violet.opacity(light ? 0.18 : 0.3), .clear],
-                               center: .init(x: 0.5, y: 0.3), startRadiusFraction: 0, endRadiusFraction: 0.6)
-            if !light { SetupStars().opacity(0.7) }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-}

@@ -8,7 +8,37 @@ enum SettingsWindow {
     private static var controller: NSWindowController?
     static let model = SettingsModel()
 
+    private static var savedWatch: NSObjectProtocol?
+    private static var lastSettings = NSDictionary()
+
+    /// Every setting's value now (the ones Prefs registers).
+    private static func settingsNow() -> NSDictionary {
+        let store = UserDefaults.standard
+        var now: [String: Any] = [:]
+        for key in Prefs.defaults.keys.sorted() + Prefs.tabDefaults.keys.sorted() { now[key] = store.object(forKey: key) }
+        return NSDictionary(dictionary: now)
+    }
+
+    /// "Saved" flashes when a setting changes while Settings is on screen.
+    private static func watchForSaves() {
+        guard savedWatch == nil else { return }
+        lastSettings = settingsNow()
+        savedWatch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                // Nothing to do with Settings out of sight: block counts are saved several times a second as you browse.
+                guard model.isOpen, let window = controller?.window, window.isVisible, !window.isMiniaturized else { return }
+                let now = settingsNow()
+                guard !now.isEqual(lastSettings) else { return }
+                lastSettings = now
+                model.saved += 1
+            }
+        }
+    }
+
     static func show(_ pane: SettingsPane? = nil) {
+        watchForSaves()
+        // Settings changed elsewhere while it was closed aren't "Saved" here.
+        if !model.isOpen { lastSettings = settingsNow() }
         if let pane {
             model.open(pane)
         } else if !model.isOpen {
@@ -42,6 +72,10 @@ enum SettingsWindow {
             window.minSize = NSSize(width: 720, height: 500)
             // Where you left it last time; centred only the first time (centring after moved it every launch).
             if !window.setFrameUsingName("Settings") { window.center() }
+            // A size saved by the old sidebar layout could be under the tabs' minimum.
+            if window.frame.width < 720 || window.frame.height < 500 {
+                window.setContentSize(NSSize(width: max(780, window.frame.width), height: max(640, window.frame.height)))
+            }
             window.setFrameAutosaveName("Settings")
             let windowController = SettingsWindowController(window: window)
             window.delegate = windowController
@@ -68,6 +102,10 @@ final class SettingsModel {
     var pane: SettingsPane = .general
     /// The home page is showing (rather than `pane`).
     var home = true
+    /// Goes up each time a setting is changed here: "Saved" flashes (SavedFlash).
+    var saved = 0
+    /// Goes up for ⌘F: Home, with the keyboard in its search.
+    var searchRequest = 0
     var search = ""
 
     func open(_ pane: SettingsPane) {
@@ -237,6 +275,17 @@ struct SettingsRoot: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .scrollContentBackground(.hidden)
         }
+        .overlay(alignment: .topTrailing) {
+            SavedFlash(count: model.saved).padding(.top, 6).padding(.trailing, 16)   // level with the window's buttons
+        }
+        .background {
+            // ⌘F, from any pane: Home's search.
+            Button("Search Settings") {
+                if !model.home { model.home = true }
+                model.searchRequest += 1
+            }
+            .keyboardShortcut("f").opacity(0).accessibilityHidden(true)
+        }
         // Liquid Glass on macOS 26 (the window's own, see SettingsWindow); dark frost before it.
         .background {
             if #unavailable(macOS 26.0) { Frost(material: .hudWindow).ignoresSafeArea() }
@@ -263,6 +312,43 @@ struct SettingsRoot: View {
         case .advanced: AdvancedPane()
         case .shortcuts: ShortcutsPane()
         }
+    }
+}
+
+/// "Saved", in green with a tick, in the window's top right corner: it flashes three times each time a setting
+/// changes, then goes. A change during the flashes starts them again.
+private struct SavedFlash: View {
+    let count: Int
+    @State private var shown = false
+    @State private var flashing: Task<Void, Never>?
+
+    var body: some View {
+        Label("Saved", systemImage: "checkmark.circle.fill")
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(Website.green)
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(Website.green.opacity(0.14), in: Capsule())
+            .opacity(shown ? 1 : 0)
+            .allowsHitTesting(false)   // never in the way of a click
+            .accessibilityHidden(!shown)
+            .onDisappear { flashing?.cancel() }
+            .onChange(of: count) { _, _ in flash() }
+    }
+
+    private func flash() {
+        flashing?.cancel()
+        flashing = Task { @MainActor in
+            for _ in 0..<3 {
+                withAnimation(.easeOut(duration: 0.12)) { shown = true }
+                try? await Task.sleep(for: .milliseconds(380))
+                if Task.isCancelled { return }
+                withAnimation(.easeIn(duration: 0.18)) { shown = false }
+                try? await Task.sleep(for: .milliseconds(260))
+                if Task.isCancelled { return }
+            }
+        }
+        // Said once for VoiceOver, not three times.
+        AccessibilityNotification.Announcement("Saved").post()
     }
 }
 
@@ -381,7 +467,6 @@ private struct SettingsHome: View {
     @AppStorage(Prefs.blockingMode) private var mode = "strict"
     @ObservedObject private var updates = UpdateCenter.shared
     @ObservedObject private var ublock = UBlockOrigin.shared
-    @ObservedObject private var stats = BlockStats.shared
 
     private let columns = [GridItem(.adaptive(minimum: 200), spacing: 12)]
 
@@ -415,10 +500,8 @@ private struct SettingsHome: View {
             .frame(maxWidth: 860)
             .frame(maxWidth: .infinity)
         }
-        .background {
-            // ⌘F: to the search.
-            Button("Search") { searching = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
-        }
+        .onChange(of: model.searchRequest) { _, _ in searching = true }
+        .task { if model.searchRequest > 0 { searching = true } }   // ⌘F from a pane: the field has only just appeared
     }
 
     // MARK: Parts
@@ -461,6 +544,7 @@ private struct SettingsHome: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .focused($searching)
+                .onExitCommand { model.search = "" }   // Esc clears it
                 .onSubmit {
                     // Return opens the first pane found.
                     if let first = SettingsPane.allCases.first(where: { $0.matches(model.search) }) { model.open(first) }
@@ -486,8 +570,11 @@ private struct SettingsHome: View {
         let filters = UBlockOrigin.isOn && ublock.filterCount > 0 ? " · \(ublock.filterCount.formatted()) filters" : ""
         return HStack(spacing: 10) {
             Reading(title: "Force Field", value: on ? "\(level.label)\(filters)" : "Off", tint: on ? Website.green : Website.hot) { model.open(.forceField) }
-            Reading(title: "Updates", value: updatesLine.text, tint: updatesLine.ok ? Website.teal : Website.gold) { model.open(.forceField) }
-            Reading(title: "This week", value: "\(stats.week.formatted()) stopped", tint: Website.violet) { model.open(.forceField) }
+            // Redrawn each minute, so "5 minutes ago" stays true.
+            TimelineView(.everyMinute) { _ in
+                Reading(title: "Rule updates", value: updatesLine.text, tint: updatesLine.ok ? Website.teal : Website.gold) { model.open(.forceField) }
+            }
+            WeekReading { model.open(.forceField) }
         }
     }
 
@@ -517,6 +604,8 @@ private struct SettingsHome: View {
         }
     }
 
+    private static let relative = RelativeDateTimeFormatter()
+
     private var headline: (accent: String, colour: Color, lede: String) {
         if BlockingMode(rawValue: mode) == .off {
             return ("Force Field is off.", Website.hot, "Ads and trackers get through until you switch it back on.")
@@ -533,7 +622,7 @@ private struct SettingsHome: View {
         if records.contains(where: { $0.problem != nil }) { return ("Couldn’t check", false) }
         guard let last = records.compactMap(\.checked).max() else { return ("Not checked yet", true) }
         if Date().timeIntervalSince(last) < 60 { return ("Checked just now", true) }
-        let ago = RelativeDateTimeFormatter().localizedString(for: last, relativeTo: Date())
+        let ago = Self.relative.localizedString(for: last, relativeTo: Date())
         return ("Checked \(ago)", true)
     }
 }
@@ -566,6 +655,16 @@ private struct LiquidGlass<S: InsettableShape>: ViewModifier {
     }
 }
 
+/// What Force Field stopped this week. On its own, so the count ticking up as you browse redraws this alone, not
+/// the whole home page.
+private struct WeekReading: View {
+    let action: () -> Void
+    @ObservedObject private var stats = BlockStats.shared
+    var body: some View {
+        Reading(title: "This week", value: "\(stats.week.formatted()) stopped", tint: Website.violet, action: action)
+    }
+}
+
 /// One of the home page's three readings: a small title over a line, in a tint, opening its pane.
 private struct Reading: View {
     let title: String
@@ -576,14 +675,14 @@ private struct Reading: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(tint == .secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(tint))
+                Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(tint.opacity(0.85))
                 Text(value).font(.system(size: 14, weight: .semibold)).tracking(-0.2).lineLimit(1).minimumScaleFactor(0.8)
-                    .foregroundStyle(tint == .secondary ? AnyShapeStyle(.primary) : AnyShapeStyle(tint))
+                    .foregroundStyle(tint)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 13)
             .padding(.vertical, 10)
-            .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), tint: tint == .secondary ? nil : tint))
+            .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), tint: tint))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.pop)

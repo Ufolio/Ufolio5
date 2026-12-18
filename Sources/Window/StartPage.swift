@@ -158,17 +158,15 @@ struct StartPageView: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .onAppear { arrived = true }
-        // Frosted glass in Ufolio's violet, the desktop showing softly through it, as the setup
-        // guide (whatever the wallpaper's colour); on World UFO Day, a night sky.
+        // The website's wallpaper (ufoliobrowser.com's night sky), exactly; on World UFO Day, the saucer's night.
         .background {
             if ufoDay {
                 UFODaySky(still: still).ignoresSafeArea()
             } else {
-                Frost(material: .underWindowBackground).ignoresSafeArea()
-                    .overlay(GuideNebula(solid: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency))
+                WebsiteSky().ignoresSafeArea()
             }
         }
-        .modifier(NightSky(on: ufoDay))
+        .modifier(NightSky(on: true))   // light text on the sky, whatever the Mac's appearance
         .animation(Motion.smooth, value: closed.tabs.count)
     }
 
@@ -675,6 +673,38 @@ private struct RiseIn: ViewModifier {
 
 private extension View {
     func riseIn(_ order: Int, _ arrived: Bool) -> some View { modifier(RiseIn(order: order, arrived: arrived)) }
+}
+
+// MARK: The website's sky
+
+/// ufoliobrowser.com's wallpaper, the very file (Resources/Wallpaper.svg, the site's assets/img/wallpaper.svg): faint
+/// saucers, planets and sparkles in grey line on black, laid as the site lays it (site.css): 1600 × 1600 tiles across
+/// a black page, centred across and from the top.
+struct WebsiteSky: View {
+    /// Read once: the drawing is the same for every start page.
+    private static let tile: NSImage? = Bundle.main.url(forResource: "Wallpaper", withExtension: "svg").flatMap(NSImage.init(contentsOf:))
+    private static let side: CGFloat = 1600
+
+    var body: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+            guard let tile = Self.tile else { return }
+            let image = context.resolve(Image(nsImage: tile))
+            // "50% 0": a tile's middle at the page's middle, its top at the top; repeated out to both sides.
+            var x = size.width / 2 - Self.side / 2
+            while x > 0 { x -= Self.side }
+            while x < size.width {
+                var y: CGFloat = 0
+                while y < size.height {
+                    context.draw(image, in: CGRect(x: x, y: y, width: Self.side, height: Self.side))
+                    y += Self.side
+                }
+                x += Self.side
+            }
+        }
+        .drawingGroup()
+        .accessibilityHidden(true)
+    }
 }
 
 // MARK: World UFO Day
