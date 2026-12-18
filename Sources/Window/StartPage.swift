@@ -236,7 +236,8 @@ struct StartPageView: View {
             UfolioLogoTile(size: 56).padding(.bottom, 4)
             AlienTitle(size: 46)
             HStack(spacing: 8) {
-                Text(greeting)
+                // Looked at again each minute: a start page left open said "Good evening" all the next morning.
+                TimelineView(.everyMinute) { context in Text(greeting(at: context.date)) }
                 Text("·").foregroundStyle(.tertiary)
                 BlockedSoFar()
             }
@@ -247,9 +248,9 @@ struct StartPageView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var greeting: String {
+    private func greeting(at date: Date) -> String {
         if ufoDay { return "Happy World UFO Day" }
-        return switch Calendar.current.component(.hour, from: Date()) {
+        return switch Calendar.current.component(.hour, from: date) {
         case 5..<12: "Good morning"
         case 12..<18: "Good afternoon"
         default: "Good evening"
@@ -429,7 +430,8 @@ private struct SuggestionCard: View {
                     Text(site.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                     Text(TileIcons.host(site.url)).font(.system(size: 12)).opacity(0.75).lineLimit(1)
                     Spacer(minLength: 10)
-                    if let date = site.lastVisit { Text(Self.when(date)).font(.system(size: 12)).opacity(0.7) }
+                    // Each minute too, so a card left on screen past midnight doesn't still say "Today".
+                    if let date = site.lastVisit { TimelineView(.everyMinute) { _ in Text(Self.when(date)).font(.system(size: 12)).opacity(0.7) } }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 12)
