@@ -101,7 +101,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .privacy: "Privacy & Security"
         case .passwords: "Passwords"
         case .websites: "Websites"
-        case .updates: "Software Update"
+        case .updates: "Updates"
         case .advanced: "Advanced"
         case .shortcuts: "Shortcuts"
         }
@@ -270,7 +270,7 @@ struct SettingsRoot: View {
 /// A pane opened from Home that has no tab of its own gets one at the end while it's open.
 private struct SettingsTabs: View {
     @Bindable var model: SettingsModel
-    static let pinned: [SettingsPane] = [.general, .appearance, .tabs, .forceField, .privacy, .extensions, .performance]
+    static let pinned: [SettingsPane] = [.general, .appearance, .tabs, .forceField, .privacy, .extensions, .performance, .updates]
 
     var body: some View {
         let panes = Self.pinned + (model.home || Self.pinned.contains(model.pane) ? [] : [model.pane])
@@ -280,7 +280,7 @@ private struct SettingsTabs: View {
                 .frame(height: 28)   // the title bar's own height, level with the window's buttons
                 .accessibilityAddTraits(.isHeader)
             TabRow {
-                tab("Home", symbol: nil, color: .accentColor, selected: model.home) { model.goHome() }
+                homeTab
                 ForEach(panes) { pane in
                     tab(pane.shortTitle, symbol: pane.symbol, color: pane.color, selected: !model.home && model.pane == pane) { model.open(pane) }
                 }
@@ -295,7 +295,26 @@ private struct SettingsTabs: View {
         var body: some View { HStack(spacing: 2) { content } }
     }
 
-    /// A tab: a symbol (or, with none, Ufolio's own icon: Home) over its name.
+    /// Home: Ufolio's own icon, alone and as tall as a tab's symbol and name together.
+    private var homeTab: some View {
+        Button { model.goHome() } label: {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable().interpolation(.high)
+                .frame(width: 40, height: 40)
+                .opacity(model.home ? 1 : 0.8)
+                .frame(width: 52, height: 39)
+                .padding(.vertical, 5)
+                .padding(.horizontal, 3)
+                .modifier(SelectedGlass(selected: model.home))
+                .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(TabHover())
+        .accessibilityLabel("Home")
+        .accessibilityAddTraits(model.home ? [.isSelected] : [])
+        .help("Home")
+    }
+
+    /// A tab: a symbol (or, with none, Ufolio's own icon) over its name.
     private func tab(_ title: String, symbol: String?, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {

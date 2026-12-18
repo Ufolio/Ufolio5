@@ -89,7 +89,7 @@ extension BrowserWindowController {
         }
 
         menu.addItem(.separator())
-        let update = add("Software Update…", "arrow.down.app", #selector(AppDelegate.checkForUpdates(_:)), app)
+        let update = add("Updates…", "arrow.down.app", #selector(AppDelegate.checkForUpdates(_:)), app)
         switch Updater.shared.state {
         case .available, .downloading, .ready: update.badge = NSMenuItemBadge(string: "New")
         default: break
