@@ -1815,7 +1815,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // for a small window of its own, like a sign-in pop-up, gets one).
         // The right-click menu's Open Link in New Tab / New Window (BrowserWebView).
         let made: WKWebView?
-        if let opening = (webView as? BrowserWebView)?.takeMenuOpening() {
+        let opening = (webView as? BrowserWebView)?.takeMenuOpening()
+        if let opening {
             made = opening == .window ? onWindowFromPage(configuration)
                                       : openTabFromPage(configuration: configuration, select: Prefs.bool(Prefs.newTabsActive))
         } else {
@@ -1823,9 +1824,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             let wantsWindow = choice == "never" || (choice == "automatic" && windowFeatures.width != nil)
             made = wantsWindow ? onWindowFromPage(configuration) : openTabFromPage(configuration: configuration)
         }
-        // A link you clicked: its address shows while it loads (one a script opened waits for its page; see shownURL).
-        if let made, let url = navigationAction.request.url, navigationAction.navigationType == .linkActivated,
-           Date().timeIntervalSince((window as? BrowserWindow)?.lastInput ?? .distantPast) < 2 {
+        // A link you chose from the right-click menu: its address shows while it loads. Any other waits for its page
+        // (see shownURL): a page's script clicking a hidden link during your click showed your bank's address and
+        // padlock over a tab it then wrote its own sign-in page into, the load to the bank left hanging.
+        if let made, opening != nil, let url = navigationAction.request.url {
             // Kept by the window the page went to: written here, a new window's address field stayed empty while it
             // loaded (and the entry was never cleared here).
             let owner = AppDelegate.shared?.allWindows.first { $0.tabID(of: made) != nil } ?? self

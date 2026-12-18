@@ -138,10 +138,15 @@ enum PageTranslator {
         let pageID = ObjectIdentifier(page)
         let host = NSHostingView(rootView: TranslatorHost(configuration: .init(source: source, target: target), texts: texts, title: title,
             batch: { pairs, title in
-                // Gone to another page meanwhile: the rest isn't for it (it was marked translated, and offered Show Original).
-                guard let page = weakPage, page.url == started, !stopped.contains(pageID) else { left.yes = true; return }
-                page.callAsyncJavaScript(apply, arguments: ["pairs": pairs, "title": title ?? ""], in: nil, in: .defaultClient) { _ in }
-                translated.insert(ObjectIdentifier(page))
+                // Gone to another page meanwhile: the rest isn't for it (it was marked translated, and offered Show Original),
+                // and the rest isn't translated at all (it ran on, a minute or more, and Translate said "Already translating").
+                guard let page = weakPage, page.url == started, !stopped.contains(pageID) else { left.yes = true; return false }
+                // Marked only once the page took it: reloaded meanwhile (the same address), the new page has nothing to
+                // put translations into, and was said to be translated.
+                page.callAsyncJavaScript(apply, arguments: ["pairs": pairs, "title": title ?? ""], in: nil, in: .defaultClient) { result in
+                    if case .success(let n as Int) = result, n > 0 { translated.insert(pageID) } else { left.yes = true }
+                }
+                return true
             },
             finished: { error in
                 working[key]?.removeFromSuperview()
@@ -168,7 +173,7 @@ private struct TranslatorHost: View {
     let configuration: TranslationSession.Configuration
     let texts: [String]
     let title: String?
-    let batch: @MainActor ([String: String], String?) -> Void
+    let batch: @MainActor ([String: String], String?) -> Bool
     let finished: @MainActor ((any Error)?) -> Void
 
     var body: some View {
@@ -191,7 +196,7 @@ private struct TranslatorHost: View {
                     }
                     titleDone = true
                     let sendPairs = pairs, sendTitle = newTitle
-                    await MainActor.run { batch(sendPairs, sendTitle) }
+                    guard await MainActor.run(body: { batch(sendPairs, sendTitle) }) else { break }
                 }
                 await MainActor.run { finished(nil) }
             } catch {

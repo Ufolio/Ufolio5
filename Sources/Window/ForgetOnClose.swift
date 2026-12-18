@@ -83,7 +83,8 @@ enum ForgetOnClose {
                 }
             }
             waiting[site] = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+            // By the clock on the wall: the Mac asleep overnight left you signed in for the whole wait after waking.
+            DispatchQueue.main.asyncAfter(wallDeadline: .now() + seconds, execute: work)
         }
     }
 
