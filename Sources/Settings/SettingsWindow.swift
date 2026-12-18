@@ -221,7 +221,7 @@ struct SettingsRoot: View {
     }
 
     private func paneRow(_ pane: SettingsPane) -> some View {
-        Label { Text(pane.title) } icon: { IconTile(symbol: pane.symbol, color: pane.color, size: 22) }
+        Label { Text(pane.title).font(.system(size: 13.5)).tracking(-0.1) } icon: { IconTile(symbol: pane.symbol, color: pane.color, size: 22) }
             .tag(pane)
     }
 
@@ -330,9 +330,11 @@ struct PaneHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            IconTile(symbol: pane.symbol, color: pane.color, size: 48).padding(.bottom, 8)
-            Text(pane.title).font(.largeTitle.weight(.bold))
-            Text(pane.subtitle).font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            IconTile(symbol: pane.symbol, color: pane.color, size: 52).padding(.bottom, 10)
+            // SF Pro Display at its size, set tight as Apple sets its own headings; the line under it a little
+            // larger and looser, so it reads easily.
+            Text(pane.title).font(.system(size: 34, weight: .bold)).tracking(-0.9)
+            Text(pane.subtitle).font(.system(size: 15)).lineSpacing(3).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .textCase(nil)
         .foregroundStyle(.primary)
@@ -355,6 +357,8 @@ struct SettingsPage<Content: View>: View {
             content
         }
         .formStyle(.grouped)
+        // Every row's text a touch larger and set as SF Pro sets it at that size; section titles follow.
+        .font(.system(size: 13.5))
     }
 }
 
@@ -395,8 +399,8 @@ struct SettingRow<Control: View>: View {
         HStack(spacing: 10) {
             if let symbol { IconTile(symbol: symbol, color: color, size: 26) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                Text(title).font(.system(size: 13.5)).tracking(-0.15)
+                if let detail { Text(detail).font(.system(size: 12)).lineSpacing(2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             .accessibilityElement(children: .combine)
             .accessibilityHidden(textIsLabel)
