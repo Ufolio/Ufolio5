@@ -164,8 +164,11 @@ enum PasswordVault {
         if ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host.lowercased()) {
             return site(host: host, port: parts.port ?? 0, secure: parts.scheme?.lowercased() != "http")
         }
-        // A website on a port of its own keeps it, as AutoFill matches it ("example.com:8443").
-        return withPort(host.lowercased().strippingWWW, parts.port ?? 0)
+        // A website on a port of its own keeps it, as AutoFill matches it ("example.com:8443"). Its final dot goes too
+        // ("example.com."), as `site` drops it from the page's: kept, the password never filled.
+        let name = ContentBlocker.normalize(host)
+        guard !name.isEmpty else { return nil }
+        return withPort(name, parts.port ?? 0)
     }
 
     // Sites the user said never to save passwords for.

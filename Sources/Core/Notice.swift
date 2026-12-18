@@ -169,7 +169,8 @@ final class NoticeBoard: ObservableObject {
     /// Muted until the date passes (it used to last until Ufolio quit, however long it stayed open), or this version closed.
     private func refreshDismissed() {
         let until = UserDefaults.standard.object(forKey: Self.mutedKey) as? Date ?? .distantPast
-        let muted = until > Date()
+        // Never more than the 7 days asked for: muted while the clock was set ahead, it lasted until that date came.
+        let muted = until > Date() && until.timeIntervalSinceNow <= 7 * 86_400 + 60
         let closed = dismissedVersion != nil && dismissedVersion == update?.version
         if updateDismissed != (muted || closed) { updateDismissed = muted || closed }
         muteEnds?.invalidate(); muteEnds = nil

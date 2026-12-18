@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Profiles, as in Safari: Personal plus any you add (Work, School…), each with its own
 /// history, Favourites, recently closed tabs, cookies and website data, and its own windows.
@@ -54,10 +55,22 @@ enum Profiles {
     static func all(defaults: UserDefaults = .standard) -> [Profile] {
         // One by one: a damaged entry loses only itself.
         struct Lossy: Decodable { let profile: Profile?; init(from d: Decoder) throws { profile = try? Profile(from: d) } }
-        let added = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([Lossy].self, from: $0) }?.compactMap(\.profile) ?? []
+        // Decoded again only when the saved list changes: windows, the toolbar and Settings ask on every redraw, and
+        // each was a JSON decode on the main thread.
+        let data = defaults.data(forKey: key)
+        let added: [Profile]
+        if let kept = lastRead.withLock({ $0 }), kept.data == data {
+            added = kept.list
+        } else {
+            added = data.flatMap { try? JSONDecoder().decode([Lossy].self, from: $0) }?.compactMap(\.profile) ?? []
+            lastRead.withLock { $0 = (data, added) }
+        }
         let saved = added.first { $0.isPersonal } ?? personal
         return [saved] + added.filter { !$0.isPersonal }
     }
+
+    /// The saved list as last read, and what it held.
+    private static let lastRead = OSAllocatedUnfairLock<(data: Data?, list: [Profile])?>(initialState: nil)
 
     static func profile(_ id: UUID, defaults: UserDefaults = .standard) -> Profile? {
         all(defaults: defaults).first { $0.id == id }

@@ -123,7 +123,11 @@ enum Lookalike {
     /// flagged here, as the brands keep real pages there.
     private static func brandElsewhere(in host: String, site: String) -> Match? {
         guard !brandsOwn.contains(site), !topicHosts.contains(site) else { return nil }
-        let decodedHost = Punycode.decodeHost(host.lowercased())
+        // Without its final dot ("paypal.com.evil.net."): with it the host never ended in ".evil.net", so a brand's
+        // name in front of the real site went unwarned, though the page opens just the same.
+        var bare = host.lowercased()
+        while bare.hasSuffix(".") { bare.removeLast() }
+        let decodedHost = Punycode.decodeHost(bare)
         let decodedSite = Punycode.decodeHost(site)
         // The labels in front of the site, then the site's own name when it's hyphenated.
         var labels = decodedHost.hasSuffix("." + decodedSite)

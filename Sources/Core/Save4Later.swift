@@ -39,7 +39,7 @@ final class Save4Later: ObservableObject {
     /// The file is there but couldn't be opened: never saved over.
     private var unreadable = false
 
-    func contains(_ url: URL) -> Bool { items.contains { Self.same($0.url, url) } }
+    func contains(_ url: URL) -> Bool { let target = Self.key(url); return items.contains { Self.key($0.url) == target } }
 
     /// Saves a page or a photo (or, if it's there already, moves it back to the top as unread with its newer title).
     /// `picture`: the photo itself, when it came with it (dragged off a page), so it isn't fetched again.
@@ -50,8 +50,9 @@ final class Save4Later: ObservableObject {
         let about = summary?.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300)
         let last = clean.lastPathComponent   // "/" for a picture at a site's root, not ""
         let fallback = photo ? (last.isEmpty || last == "/" ? "Photo" : last) : (clean.host ?? clean.absoluteString)
-        for old in items where Self.same(old.url, clean) { Save4LaterPhotos.forget(old.id) }
-        items.removeAll { Self.same($0.url, clean) }
+        let target = Self.key(clean)
+        for old in items where Self.key(old.url) == target { Save4LaterPhotos.forget(old.id) }
+        items.removeAll { Self.key($0.url) == target }
         let item = Item(url: clean, title: name.isEmpty ? fallback : name,
                         summary: about.flatMap { $0.isEmpty ? nil : String($0) }, added: Date(), photo: photo ? true : nil)
         items.insert(item, at: 0)
@@ -73,7 +74,9 @@ final class Save4Later: ObservableObject {
 
     /// A page you saved, opened again from anywhere: counted as read.
     func opened(_ url: URL) {
-        guard let i = items.firstIndex(where: { Self.same($0.url, url) }), !items[i].read else { return }
+        // Asked as every page opens: the address's key is worked out once, not again against each saved page.
+        let target = Self.key(url)
+        guard let i = items.firstIndex(where: { Self.key($0.url) == target }), !items[i].read else { return }
         items[i].read = true
         save()
     }
@@ -90,18 +93,19 @@ final class Save4Later: ObservableObject {
     }
 
     /// The same page: scheme, host (without www.), path and query, ignoring a trailing slash and the #fragment.
-    nonisolated static func same(_ a: URL, _ b: URL) -> Bool {
-        func key(_ u: URL) -> String {
-            var c = URLComponents(url: u, resolvingAgainstBaseURL: false)
-            c?.fragment = nil
-            c?.user = nil; c?.password = nil
-            let host = c?.host?.lowercased().replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression)
-            c?.host = host
-            var s = c?.string ?? u.absoluteString
-            if s.hasSuffix("/") { s.removeLast() }
-            return s.replacingOccurrences(of: "^https?://", with: "", options: .regularExpression)
-        }
-        return key(a) == key(b)
+    nonisolated static func same(_ a: URL, _ b: URL) -> Bool { key(a) == key(b) }
+
+    /// What `same` compares. Plain string work: two regular expressions per saved page ran as every page opened.
+    nonisolated static func key(_ u: URL) -> String {
+        var c = URLComponents(url: u, resolvingAgainstBaseURL: false)
+        c?.fragment = nil
+        c?.user = nil; c?.password = nil
+        let host = c?.host?.lowercased().strippingWWW
+        c?.host = host
+        var s = c?.string ?? u.absoluteString
+        if s.hasSuffix("/") { s.removeLast() }
+        for scheme in ["https://", "http://"] where s.hasPrefix(scheme) { s.removeFirst(scheme.count); break }
+        return s
     }
 }
 
@@ -111,13 +115,17 @@ final class Save4Later: ObservableObject {
 enum Save4LaterPhotos {
     static let folder = AppPaths.support.appendingPathComponent("Save4Later Photos", isDirectory: true)
     private static let cache = NSCache<NSUUID, NSImage>()
+    /// Photos with no small copy yet (still on their way, or never made): asked again only once one is saved, not on
+    /// every redraw, each a file read on the main thread.
+    private static var missing = Set<UUID>()
 
     static func file(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString + ".jpg") }
 
     /// The small copy, once it's been made.
     static func image(_ id: UUID) -> NSImage? {
         if let kept = cache.object(forKey: id as NSUUID) { return kept }
-        guard let image = NSImage(contentsOf: file(id)) else { return nil }
+        guard !missing.contains(id) else { return nil }
+        guard let image = NSImage(contentsOf: file(id)) else { missing.insert(id); return nil }
         cache.setObject(image, forKey: id as NSUUID)
         return image
     }
@@ -166,6 +174,7 @@ enum Save4LaterPhotos {
                 try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 try? jpeg.write(to: file(id), options: .atomic)
                 cache.removeObject(forKey: id as NSUUID)
+                missing.remove(id)
                 Save4Later.shared.objectWillChange.send()
             }
         }
@@ -173,6 +182,7 @@ enum Save4LaterPhotos {
 
     static func forget(_ id: UUID) {
         cache.removeObject(forKey: id as NSUUID)
+        missing.remove(id)
         try? FileManager.default.removeItem(at: file(id))
     }
 }

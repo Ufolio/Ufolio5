@@ -65,7 +65,17 @@ enum Vault {
     private static let isOpen = OSAllocatedUnfairLock(initialState: false)
 
     /// The Vault has been set up (it has codes).
-    static var isSetUp: Bool { FileManager.default.fileExists(atPath: lockFile.path) }
+    /// Looked for on disk once, then remembered until set-up, Erase Everything or a test's folder change it (only those
+    /// make or remove the lock): asked by AutoFill, menus and views on every redraw, each a file check on the main thread.
+    static var isSetUp: Bool {
+        setUpKnown.withLock { known in
+            if let known { return known }
+            let found = FileManager.default.fileExists(atPath: lockFile.path)
+            known = found
+            return found
+        }
+    }
+    private static let setUpKnown = OSAllocatedUnfairLock<Bool?>(initialState: nil)
 
     /// Set up and not unlocked: nothing in it can be read or changed.
     static var isLocked: Bool { isSetUp && !isOpen.withLock { $0 } }
@@ -110,6 +120,7 @@ enum Vault {
         guard writeDurably(sealed, to: sealedFile), writeDurably(lockData, to: lockFile) else {
             try? FileManager.default.removeItem(at: sealedFile)
             try? FileManager.default.removeItem(at: lockFile)
+            setUpKnown.withLock { $0 = nil }
             throw SetUpProblem.couldNotSave
         }
         // Read back and opened both ways before anything old goes.
@@ -121,14 +132,19 @@ enum Vault {
               (try? JSONDecoder().decode(Contents.self, from: plain)) != nil else {
             try? FileManager.default.removeItem(at: lockFile)
             try? FileManager.default.removeItem(at: sealedFile)
+            setUpKnown.withLock { $0 = nil }
             throw SetUpProblem.failedCheck
         }
+        setUpKnown.withLock { $0 = true }
         openKey = key
         cache = existing
         lastHosts = existing.logins.map(\.host)
         // The old key could open the old file: both go for good (overwritten first, not just unlinked).
         destroy(keyFile)
         destroy(dataFile)
+        // Passkeys are offered only once The Vault is set up, and that isn't among the settings that set open tabs up
+        // again: tabs already open never got the passkey script until they were reopened. (Not in tests.)
+        if usesKeychain { DispatchQueue.main.async { ContentBlocker.shared.refresh() } }
         return recovery.text
     }
 
@@ -273,7 +289,17 @@ enum Vault {
 
     /// This Mac has a Secure Enclave (Apple silicon, or a T2 chip), so Touch ID unlock can be offered.
     static var touchIDPossible: Bool { SecureEnclave.isAvailable }
-    static var touchIDIsOn: Bool { FileManager.default.fileExists(atPath: touchIDFile.path) }
+    /// Looked for once, then remembered until it's turned on or off here (or erased): the door, its menu and Settings
+    /// asked on every redraw, each a file check on the main thread.
+    static var touchIDIsOn: Bool {
+        touchIDKnown.withLock { known in
+            if let known { return known }
+            let found = FileManager.default.fileExists(atPath: touchIDFile.path)
+            known = found
+            return found
+        }
+    }
+    private static let touchIDKnown = OSAllocatedUnfairLock<Bool?>(initialState: nil)
 
     /// Seals The Vault's key for Touch ID (while it's open). Nothing's asked yet: using it asks.
     static func turnOnTouchID() -> Bool {
@@ -290,12 +316,14 @@ enum Vault {
         guard let sealed = try? VaultCrypto.seal(key.withUnsafeBytes { Data($0) }, with: wrapping),
               let data = try? JSONEncoder().encode(TouchIDSeal(enclaveKey: enclave.dataRepresentation,
                                                                ephemeralPublicKey: ephemeral.publicKey.rawRepresentation, sealedKey: sealed)) else { return false }
+        defer { touchIDKnown.withLock { $0 = nil } }
         return writeDurably(data, to: touchIDFile)
     }
 
     static func turnOffTouchID() {
         lock.lock(); defer { lock.unlock() }
         destroy(touchIDFile)
+        touchIDKnown.withLock { $0 = nil }
     }
 
     /// `unavailable`: Touch ID can't be used just now (the lid is shut, the sensor busy): your codes this time,
@@ -381,6 +409,8 @@ enum Vault {
                 destroy(folder.appendingPathComponent(name))
             }
         }
+        setUpKnown.withLock { $0 = nil }   // looked for again: the lock may not have been removable
+        touchIDKnown.withLock { $0 = nil }
     }
 
     /// Overwrites a file with random bytes and removes it.
@@ -451,6 +481,8 @@ enum Vault {
     static func useFolder(_ folder: URL?) {
         lock.lock(); defer { lock.unlock() }
         testFolder = folder
+        setUpKnown.withLock { $0 = nil }
+        touchIDKnown.withLock { $0 = nil }
         cache = nil
         openKey = nil
         fillKey = nil

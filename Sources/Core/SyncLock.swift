@@ -150,7 +150,8 @@ enum SyncLock {
         let vanished = saved != nil && FileManager.default.fileExists(atPath: lastGood.path)
         let empty = saved == nil && !names.contains(where: { $0.hasSuffix(".json") || $0.hasSuffix(".json.icloud") })
         if vanished || empty {
-            let since = emptySince[folder.path] ?? now
+            // A clock set back since: counted from now, or the wait lasted until the clock caught up again (days, perhaps).
+            let since = min(emptySince[folder.path] ?? now, now)
             emptySince[folder.path] = since
             if now.timeIntervalSince(since) < (vanished ? pairingGoneWait : firstPairingWait) { return .waiting }
         }

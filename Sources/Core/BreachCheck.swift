@@ -130,9 +130,13 @@ extension BreachCheck {
         guard !Vault.isLocked, let key = Vault.derivedKey(for: "breach fingerprints") else { return ([], false) }
         let contents = Vault.read()
         let (results, unreachable) = await check(logins: contents.logins, previous: contents.breachChecks ?? [], key: key, now: now, maxAge: maxAge)
-        // Only logins still saved: a deleted one's result goes with it.
-        Vault.update { contents in
-            contents.breachChecks = results.filter { r in contents.logins.contains { $0.host == r.host && $0.account == r.account } }
+        // Only logins still saved: a deleted one's result goes with it. Written only when something changed: opening
+        // Password Health within the week found nothing new, and The Vault was sealed and written to disk again anyway.
+        func kept(_ logins: [Vault.Login]) -> [Result] {
+            results.filter { r in logins.contains { $0.host == r.host && $0.account == r.account } }
+        }
+        if kept(contents.logins) != (contents.breachChecks ?? []) {
+            Vault.update { contents in contents.breachChecks = kept(contents.logins) }
         }
         return (results.filter { $0.timesSeen > 0 }, unreachable)
     }

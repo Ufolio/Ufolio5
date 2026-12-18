@@ -13,7 +13,8 @@ enum AbductionMilestones {
     static func noticesAllowed(now: Date = Date(), store: UserDefaults = .standard) -> Bool {
         guard store.object(forKey: Prefs.milestoneNotices) as? Bool ?? true else { return false }
         guard let quietUntil = store.object(forKey: quietKey) as? Date else { return true }
-        return now >= quietUntil
+        // Muted while the clock was set ahead: once it's put right, a day's quiet would otherwise last until that date.
+        return now >= quietUntil || quietUntil.timeIntervalSince(now) > 86_400
     }
 
     /// The notice's Mute button: no milestone notices for 24 hours.
