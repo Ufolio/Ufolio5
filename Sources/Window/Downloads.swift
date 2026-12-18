@@ -335,8 +335,10 @@ final class DownloadItem: ObservableObject, Identifiable {
             self.resumeData = nil
             webView.resumeDownload(fromResumeData: resumeData) { download in adopt(download) }
         } else if let source, ["http", "https"].contains(source.scheme?.lowercased() ?? "") {
-            // Starting again from nothing: the broken first copy goes (it was left beside the new "name 2").
+            // Starting again from nothing: the broken first copy goes (it was left beside the new "name 2"), and lets go
+            // of its name, or the new copy, finding it still held by this download, was saved as "name 2" all the same.
             if let file, FileManager.default.fileExists(atPath: file.path) { try? FileManager.default.trashItem(at: file, resultingItemURL: nil) }
+            file = nil
             received = 0; total = 0; lastBytes = 0
             webView.startDownload(using: URLRequest(url: source)) { download in adopt(download) }
         }
