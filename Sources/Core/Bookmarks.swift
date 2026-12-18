@@ -19,10 +19,7 @@ final class BookmarkStore: ObservableObject {
     /// `file` nil: kept in memory only (tests).
     init(file: URL?) {
         self.file = file
-        emptyFoldersKey = file.map { file in
-            let personal = AppPaths.support.appendingPathComponent("bookmarks.json")
-            return file.standardizedFileURL == personal.standardizedFileURL ? "bookmarks.emptyFolders" : "bookmarks.emptyFolders." + file.standardizedFileURL.path
-        }
+        emptyFoldersKey = file.map(BookmarkStore.emptyFoldersDefaultsKey)
         guard let file else { return }
         switch AppPaths.read([Bookmark].self, from: file) {
         case .found(let saved): items = saved
@@ -152,6 +149,11 @@ final class BookmarkStore: ObservableObject {
         }
     }
     private var memoryFolders: [String] = []
+    /// Where the empty folders of the bookmarks in `file` are kept.
+    static func emptyFoldersDefaultsKey(_ file: URL) -> String {
+        let personal = AppPaths.support.appendingPathComponent("bookmarks.json")
+        return file.standardizedFileURL == personal.standardizedFileURL ? "bookmarks.emptyFolders" : "bookmarks.emptyFolders." + file.standardizedFileURL.path
+    }
     /// Each profile keeps its own: one key for every profile showed a folder made in one in all
     /// of them (and deleting it anywhere deleted it everywhere). Personal keeps the old key.
     /// Worked out once: the Favourites bar reads the folders on every frame.

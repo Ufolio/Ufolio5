@@ -113,6 +113,10 @@ final class ProfileSpace {
         guard id != Profiles.personalID else { return }
         spaces[id] = nil
         try? FileManager.default.removeItem(at: folder(id))
+        // What it kept in settings: its empty bookmark folders' names, and the sites taken out of its start page's
+        // suggestions (sites it had been to). They stayed for good.
+        UserDefaults.standard.removeObject(forKey: BookmarkStore.emptyFoldersDefaultsKey(folder(id).appendingPathComponent("bookmarks.json")))
+        UserDefaults.standard.removeObject(forKey: "startPage.hiddenSuggestions.\(id.uuidString)")
         WKWebsiteDataStore.remove(forIdentifier: id) { error in
             if let error { NSLog("Ufolio: a deleted profile's website data couldn't be removed yet: \(error.localizedDescription)") }
         }
