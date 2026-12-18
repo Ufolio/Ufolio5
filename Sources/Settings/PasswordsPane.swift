@@ -286,23 +286,12 @@ struct PasswordsPane: View {
             guard unlocked else { return }
             AutofillWork.run({ PasswordVault.password(for: login) }) { password in
                 guard let password else { problem = "That password couldn’t be read."; return }
-                let board = NSPasteboard.general
-                board.clearContents()
-                board.setString(password, forType: .string)
-                // Tells clipboard-history apps not to keep it (the convention 1Password and others use).
-                board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-                let change = board.changeCount
+                // As The Vault copies: hidden from clipboard-history apps, cleared after 90 s, as Ufolio quits and as The
+                // Vault locks (copied here, it stayed after locking, and each copy added a watch for quitting).
+                VaultClipboard.copy(password)
                 withAnimation(Motion.hover) { copiedID = login.id }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                     if copiedID == login.id { withAnimation(Motion.hover) { copiedID = nil } }
-                }
-                // Cleared as Ufolio quits too, if that's sooner: the 90 s never came, and it stayed.
-                let quitting = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-                    if board.changeCount == change { board.clearContents() }
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
-                    NotificationCenter.default.removeObserver(quitting)
-                    if board.changeCount == change { board.clearContents() }
                 }
             }
         }

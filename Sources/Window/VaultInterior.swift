@@ -74,7 +74,8 @@ struct VaultInterior: View {
         .background {
             // ⌘F to search, ⌘N for a new password, ⌘L to lock.
             Group {
-                Button("Search") { searchFocused = true }.keyboardShortcut("f")
+                // Back to the list first: with a tool showing, the search field wasn't on screen and ⌘F did nothing.
+                Button("Search") { tool = nil; DispatchQueue.main.async { searchFocused = true } }.keyboardShortcut("f")
                 Button("New Password") { editing = .newLogin }.keyboardShortcut("n")
                 Button("Lock") { vault.lock() }.keyboardShortcut("l")
             }

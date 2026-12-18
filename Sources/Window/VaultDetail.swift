@@ -358,6 +358,14 @@ private struct CardEditor: View {
 
     private func save() {
         guard SavedCard.isValidNumber(digits) else { problem = "That isn’t a card number. Check the digits."; return }
+        // An expiry in the past, as Settings › Passwords refuses it (it was saved, and offered at checkouts to be
+        // declined). An old card kept as it was can still have its name corrected.
+        let now = Calendar.current.dateComponents([.year, .month], from: Date())
+        let dateChanged = original.map { $0.expMonth != month || $0.expYear != year } ?? true
+        if dateChanged, year < now.year ?? 0 || (year == now.year && month < now.month ?? 0) {
+            problem = "That card has expired."
+            return
+        }
         saving = true
         var card = original ?? SavedCard(name: "", number: "", expMonth: month, expYear: year)
         card.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
