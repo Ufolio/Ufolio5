@@ -32,6 +32,9 @@ enum Fingerprinting {
           // drawing, never a few pixels.
           function noise(data) {
             if (!data || data.length > 4 * 160000 || data.length <= 4 * 256) return;
+            // Bytes only: a WebGL read into floats (a page computing on the graphics chip) had every value it read
+            // turned into 0 or 1 by the bit flip below.
+            if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray)) return;
             // Seeded by what's drawn too: the same noise on every drawing let a page draw something
             // it knew, read the noise off it, and take it back out of its real fingerprint.
             var s = seed;

@@ -320,7 +320,8 @@ final class AllowRules: @unchecked Sendable {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.compiling.remove(id)
-                if let error { NSLog("Ufolio: couldn't compile an allowed-companies list: \(error)") }
+                // As an argument, not the format: a "%" in WebKit's message was read as one.
+                if let error { NSLog("%@", "Ufolio: couldn't compile an allowed-companies list: \(error)") }
                 guard let list else { self.failed.insert(id); return }
                 // Done after it stopped being wanted (the company was blocked again meanwhile): thrown away.
                 guard SiteAllowances.shared.inUse.contains(domains) else {

@@ -102,7 +102,9 @@ final class UpdateCenter: ObservableObject {
         guard let record = records[source.id], let checked = record.checked else { return true }
         // A check that failed (no network, GitHub busy) is tried again within half an hour, not at its next turn.
         let wait = record.problem == nil ? source.every : min(source.every, 1_800)
-        return Date().timeIntervalSince(checked) >= wait
+        // A check dated ahead of now (the Mac's clock put back) is due at once: it waited until the clock caught up.
+        let since = Date().timeIntervalSince(checked)
+        return since >= wait || since < 0
     }
 
     private func run(_ source: Source) {

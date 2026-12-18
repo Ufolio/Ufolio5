@@ -33,7 +33,7 @@ enum UBlockCore {
         var includes: [String] = []
         // Each open block: whether its lines are in, whether its outer block's are, and its condition.
         var stack: [(on: Bool, outer: Bool, condition: Bool)] = []
-        out.reserveCapacity(text.count / 40)
+        out.reserveCapacity(text.utf8.count / 40)   // utf8: counting a list's characters walked all its megabytes first
         for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             if line.hasPrefix("!#") {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -245,11 +245,16 @@ enum UBlockCore {
     /// the scriptlet's name made whole ("json-prune.js"). "" holds exceptions for everywhere.
     struct Index {
         var bySite: [String: [String]] = [:]
+        /// Filters that name sites they're not for too ("~music.youtube.com,youtube.com"): kept with those sites, so
+        /// the "~" holds for its own filter only. It was an exception for the site, and took away the same scriptlet
+        /// that another filter gave it (or one for all of example.com, from sub.example.com).
+        var scoped: [String: [(key: String, unless: Set<String>)]] = [:]
         var count = 0
 
         init() {}
 
         init(lists: [String], aliases: [String: String]) {
+            let encoder = JSONEncoder()   // made once: a new one was made for every scriptlet line
             for text in lists {
                 for raw in text.split(whereSeparator: \.isNewline) where raw.contains("+js(") {
                     let line = raw.trimmingCharacters(in: .whitespaces)
@@ -265,20 +270,26 @@ enum UBlockCore {
                         if !name.hasSuffix(".js") { name += ".js" }
                         args[0] = aliases[name] ?? name
                     }
-                    guard let key = (try? JSONEncoder().encode(args)).flatMap({ String(data: $0, encoding: .utf8) }) else { continue }
+                    guard let key = (try? encoder.encode(args)).flatMap({ String(data: $0, encoding: .utf8) }) else { continue }
                     let sites = line[..<split.lowerBound].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
                     // Only exceptions may apply everywhere (as uBlock).
                     if sites.isEmpty {
                         if exception { bySite["", default: []].append("-" + key); count += 1 }
                         continue
                     }
+                    var positive: [String] = [], negative: Set<String> = []
                     for var site in sites where !site.isEmpty {
                         let negated = site.hasPrefix("~")
                         if negated { site.removeFirst() }
                         // Regex, path and "in a frame of" forms: not supported here.
                         if site.contains("/") || site.contains(">>") || site.isEmpty { continue }
-                        if exception && negated { continue }   // no exception to an exception
-                        bySite[site, default: []].append((exception || negated ? "-" : "+") + key)
+                        if negated { negative.insert(site) } else { positive.append(site) }
+                    }
+                    for site in positive {
+                        // No exception to an exception: an exception's "~" sites are left out.
+                        if exception { bySite[site, default: []].append("-" + key) }
+                        else if negative.isEmpty { bySite[site, default: []].append("+" + key) }
+                        else { scoped[site, default: []].append((key, negative)) }
                         count += 1
                     }
                 }
@@ -298,12 +309,17 @@ enum UBlockCore {
                 var label = Substring(name)
                 while let dot = label.lastIndex(of: ".") { label = label[..<dot]; keys.append(label + ".*") }
             }
+            let matched = Set(keys)
             var all = Set<String>()
-            for key in keys + [""] { if let found = bySite[key] { all.formUnion(found) } }
+            for key in keys + [""] {
+                if let found = bySite[key] { all.formUnion(found) }
+                for entry in scoped[key] ?? [] where entry.unless.isDisjoint(with: matched) { all.insert("+" + entry.key) }
+            }
             if all.isEmpty || all.contains("-[]") { return [] }
+            let decoder = JSONDecoder()
             return all.filter { $0.hasPrefix("+") && !all.contains("-" + $0.dropFirst()) }
                 .sorted()
-                .compactMap { (try? JSONDecoder().decode([String].self, from: Data($0.dropFirst().utf8))) }
+                .compactMap { (try? decoder.decode([String].self, from: Data($0.dropFirst().utf8))) }
         }
     }
 
@@ -314,7 +330,10 @@ enum UBlockCore {
     static func code(for calls: [[String]], catalog: [String: UBlockScriptlet], trusted: Bool) -> (main: String?, isolated: String?) {
         var worlds: [String: (functions: [String: String], calls: [String])] = [:]
         for call in calls {
-            guard let name = call.first, let scriptlet = catalog[name], trusted || !scriptlet.trusted else { continue }
+            guard let name = call.first, let scriptlet = catalog[name], trusted || !scriptlet.trusted,
+                  // Its name goes into the page's code as it is: one that isn't a plain name (an unnamed function's "")
+                  // made the whole script fail to parse, and every other scriptlet on the page with it.
+                  scriptlet.fnName.range(of: #"^[A-Za-z_$][A-Za-z0-9_$]*$"#, options: .regularExpression) != nil else { continue }
             var entry = worlds[scriptlet.world] ?? ([:], [])
             var pending = [scriptlet.name]
             while let next = pending.popLast() {

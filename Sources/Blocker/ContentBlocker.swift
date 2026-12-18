@@ -235,7 +235,7 @@ final class ContentBlocker: ObservableObject {
 
     /// A list that couldn't be set up protects nothing: said in Force Field's settings, not only in the system log.
     private func couldntLoad(_ identifier: String, _ why: String) {
-        NSLog("Ufolio: couldn't compile \(identifier): \(why)")
+        NSLog("%@", "Ufolio: couldn't compile \(identifier): \(why)")   // as an argument: a "%" in the error was read as a format, and could crash
         guard let list = lists.first(where: { $0.identifiers.contains(identifier) }) else {
             // Built-in rules too: said only in the log, part of the protection was off without a word.
             if BuiltInRules.allCases.contains(where: { $0.identifier == identifier }) {
@@ -311,7 +311,7 @@ final class ContentBlocker: ObservableObject {
         store.lookUpContentRuleList(forIdentifier: identifier) { [weak self] list, _ in
             if let list { finish(list); return }
             self?.store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json) { list, error in
-                if let error { NSLog("Ufolio: Force Field rules pack didn't compile: \(error)") }
+                if let error { NSLog("%@", "Ufolio: Force Field rules pack didn't compile: \(error)") }
                 finish(list)
             }
         }
@@ -879,6 +879,9 @@ final class ContentBlocker: ObservableObject {
             // still downloading too: no list had its address by then, so it came back as a new one.
             let removedMeanwhile = await MainActor.run {
                 (existing != nil && !self.lists.contains { $0.id == finished.id }) || (source != nil && self.removedWhileDownloading == source)
+                    // uBlock Origin switched off while its list was first downloading (not in the lists yet, so there
+                    // was nothing to remove): it was added anyway, and blocked with the switch off.
+                    || (UBlockOrigin.isUBlock(source) && !UBlockOrigin.isOn)
             }
             if removedMeanwhile {
                 let ids = parts.map(\.0)

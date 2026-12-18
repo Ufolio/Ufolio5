@@ -52,6 +52,8 @@ final class UBlockOrigin: ObservableObject {
     private var index = UBlockCore.Index()
     /// Each site's scripts, made once (a page load asks for them as it starts).
     private var made: [String: (signature: String, scripts: [WKUserScript])] = [:]
+    /// The newest index being built (see use).
+    private var indexGeneration = 0
     @Published private(set) var scriptletCount = 0
     @Published private(set) var filterCount = 0
 
@@ -89,15 +91,28 @@ final class UBlockOrigin: ObservableObject {
             scriptletCount = list.filter { !$0.name.hasSuffix(".fn") }.count
         }
         let aliases = aliases, listsFolder = listsFolder
+        // Several of these at once (a list update each, the scriptlets): one started earlier could finish later and
+        // put back an older index, so only the newest is taken.
+        indexGeneration += 1
+        let generation = indexGeneration
         Task.detached(priority: .utility) {
             // Read here, off the main thread: uBlock filters alone is megabytes.
             let texts = texts ?? Self.lists.compactMap { try? String(contentsOf: listsFolder.appendingPathComponent("\($0.id).txt"), encoding: .utf8) }
             let index = UBlockCore.Index(lists: texts, aliases: aliases)
             await MainActor.run {
+                guard generation == self.indexGeneration else { return }
+                // Tabs that had scriptlets too, not only those that have them now: a site whose scriptlets were all
+                // taken out of the lists kept running the old ones until it was opened again.
+                let had = Set(self.made.filter { !$0.value.signature.isEmpty }.keys)
                 self.index = index
                 self.filterCount = index.count
                 self.made = [:]
-                ContentBlocker.shared.reconfigure { host in !self.signature(for: host).isEmpty }
+                ContentBlocker.shared.reconfigure { host in
+                    guard let host else { return false }
+                    var key = host.lowercased()
+                    while key.hasSuffix(".") { key.removeLast() }
+                    return had.contains(key) || !self.signature(for: host).isEmpty
+                }
             }
         }
     }
@@ -117,7 +132,10 @@ final class UBlockOrigin: ObservableObject {
     }
 
     private func entry(for host: String) -> (signature: String, scripts: [WKUserScript]) {
-        let host = ContentBlocker.normalize(host)
+        // "www." kept: the index walks up from the full host itself, and filters written for www.example.com
+        // never matched once it was taken off. Only the final dot goes ("example.com." is example.com).
+        var host = host.lowercased()
+        while host.hasSuffix(".") { host.removeLast() }
         if let known = made[host] { return known }
         let calls = index.scriptlets(for: host)
         var scripts: [WKUserScript] = []
@@ -169,10 +187,20 @@ final class UBlockOrigin: ObservableObject {
         return Data(text.utf8)
     }
 
+    /// Five minutes in all for a file to arrive: the request's own minute is only the wait between bytes, so a
+    /// connection that trickled kept going for ever, and every filter list waited behind it (ContentBlocker takes
+    /// one at a time) until Ufolio quit.
+    private nonisolated static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForResource = 5 * 60
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
     private nonisolated static func download(_ url: URL, limit: Int) async throws -> String {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw UBlockError("GitHub didn’t send \(url.lastPathComponent).") }
         guard data.count < limit else { throw UBlockError("\(url.lastPathComponent) is too large.") }
         guard let text = String(data: data, encoding: .utf8) else { throw UBlockError("\(url.lastPathComponent) isn’t text.") }
@@ -195,10 +223,16 @@ final class UBlockOrigin: ObservableObject {
             modules[path] = text
             queue += UBlockCore.imports(of: text, at: path)
         }
-        let list = try await Task.detached(priority: .utility) { try UBlockCore.catalog(from: modules) }.value
-        let data = try JSONEncoder().encode(list)
-        guard (try? Data(contentsOf: catalogFile)) != data else { return false }
-        try data.write(to: catalogFile, options: .atomic)
+        // Encoded, compared with the saved copy and written away from the main thread too (hundreds of kilobytes).
+        let catalogFile = catalogFile, fetched = modules
+        let list = try await Task.detached(priority: .utility) { () throws -> [UBlockScriptlet]? in
+            let list = try UBlockCore.catalog(from: fetched)
+            let data = try JSONEncoder().encode(list)
+            guard (try? Data(contentsOf: catalogFile)) != data else { return nil }
+            try data.write(to: catalogFile, options: .atomic)
+            return list
+        }.value
+        guard let list else { return false }
         use(catalog: list, lists: nil)
         return true
     }

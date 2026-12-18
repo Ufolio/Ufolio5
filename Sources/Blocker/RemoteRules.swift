@@ -154,7 +154,10 @@ final class RemoteRules {
         checking = true
         Task { @MainActor in
             var changed = false
-            defer { checking = false; done(changed) }
+            // Handed on to the pack's compile below: it said "changed" (and let another check start) before WebKit had
+            // compiled it, even when it then refused it.
+            var handedOn = false
+            defer { if !handedOn { checking = false; done(changed) } }
             func fetch(_ file: String) async -> Data? {
                 var request = URLRequest(url: Self.url(file), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
                 request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
@@ -173,7 +176,6 @@ final class RemoteRules {
                 NSLog("Ufolio: a Force Field rules update didn't match its signature; trying again shortly")
                 return retry(after: 10 * 60)
             }
-            changed = true
             // Taken (and saved) only once its rules have compiled: a pack WebKit refuses leaves the working one in
             // place, rather than replacing it with nothing on this launch and every one after.
             let take = { [self] in
@@ -182,9 +184,11 @@ final class RemoteRules {
                 pack = next
                 UserDefaults.standard.set(max(next.version, Self.floor), forKey: Self.floorKey)
             }
-            guard let json = Self.ruleJSON(for: next) else { take(); apply(); return }
+            guard let json = Self.ruleJSON(for: next) else { changed = true; take(); apply(); return }
             let id = "ufolio-remote-\(next.version)"
+            handedOn = true
             ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
+                defer { self?.checking = false; MainActor.assumeIsolated { done(ok) } }
                 guard let self else { return }
                 guard ok else { return NSLog("Ufolio: a Force Field rules update didn't compile, so the current rules were kept") }
                 take()
