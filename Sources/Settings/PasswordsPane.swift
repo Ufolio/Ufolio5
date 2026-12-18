@@ -510,6 +510,10 @@ private struct LoginSheet: View {
         .frame(width: 440)
         .animation(Motion.smooth, value: error)
         .onAppear(perform: fillIn)
+        // "Couldn’t be saved" stayed up (hiding the "This replaces…" note) after you'd changed what was typed, as the card sheet clears its own.
+        .onChange(of: website) { if !loading { error = nil } }
+        .onChange(of: username) { if !loading { error = nil } }
+        .onChange(of: password) { if !loading { error = nil } }
     }
 
     /// Showing a saved password asks first, as everywhere else in the pane: the list stays unlocked while

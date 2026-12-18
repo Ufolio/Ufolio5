@@ -147,7 +147,13 @@ final class Updater: ObservableObject {
             guard !isChecking else { return }
             isChecking = true
         }
-        defer { if !fallingBack { isChecking = false } }
+        defer {
+            if !fallingBack {
+                isChecking = false
+                // The channel changed while this look ran (it looked at the old one): another for the new one.
+                if checkAgain { checkAgain = false; Task { @MainActor in await Updater.shared.check(userInitiated: false) } }
+            }
+        }
         // One already downloaded and waiting: looked past, quietly (its notice stays), for a newer one.
         var waiting: String?
         switch state {
@@ -567,6 +573,14 @@ final class Updater: ObservableObject {
     static let restoreOnceKey = "updates.restoreOnce"
     private var relaunchOnQuit = false
     private var isChecking = false
+    private var checkAgain = false
+
+    /// The update channel changed: a look already under way (whose answer was for the old channel) is
+    /// followed by another. It used to be dropped, so the new channel wasn't looked at for up to 6 hours.
+    @MainActor func channelChanged() {
+        if isChecking { checkAgain = true; return }
+        Task { @MainActor in await check(userInitiated: false) }
+    }
 
     private func installOnQuit() {
         guard pending != nil, !dropVanishedUpdate() else { return }

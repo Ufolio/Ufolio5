@@ -309,15 +309,23 @@ private struct UBlockSection: View {
 /// The Update Center: each source, when it was last checked and last changed, and Check Now.
 private struct UpdatesSection: View {
     @ObservedObject private var center = UpdateCenter.shared
+    @AppStorage(Prefs.autoUpdateLists) private var keepListsUpdated = true
+    @AppStorage(Prefs.uBlockOrigin) private var uBlockOn = true
+    @AppStorage(Prefs.adBlockEnabled) private var adsOn = true
 
     var body: some View {
         Section {
             ForEach(center.sources) { source in
                 let record = center.records[source.id]
+                // With Keep lists up to date off, the lists aren't refreshed: it still said "Checked just now".
+                let off = (source.id == "filter-lists" && !keepListsUpdated) || (source.id == "ublock-scriptlets" && !uBlockOn)
+                    || (source.id == "youtube" && !adsOn)   // switched off: nothing is checked, so no time to show
                 // Redrawn each minute, so "5 minutes ago" stays true while the pane is open.
                 TimelineView(.everyMinute) { _ in
-                SettingRow(symbol: source.symbol, color: .indigo, title: source.name, detail: line(for: record)) {
-                    if center.running.contains(source.id) {
+                SettingRow(symbol: source.symbol, color: .indigo, title: source.name, detail: off ? "Off" : line(for: record)) {
+                    if off {
+                        EmptyView()
+                    } else if center.running.contains(source.id) {
                         ProgressView().controlSize(.small).accessibilityLabel("Checking \(source.name)")
                     } else if record?.problem != nil {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)

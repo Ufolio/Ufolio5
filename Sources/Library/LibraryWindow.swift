@@ -281,11 +281,17 @@ final class LibraryModel: ObservableObject {
             bookmarks = []
             sortingHistory = true
             let entries = historyStore.entries, since = span.start ?? .distantPast, ticket = generation, cap = HistoryStore.maxEntries
-            let trackers = historyStore === HistoryStore.shared ? PrivacyLog.shared.report().trackers : 0
+            // The glance shows only with no search: every key typed in the search went through all of History for it
+            // again, and asked for the Privacy Report on the main thread.
+            let wantsGlance = q.isEmpty
+            let trackers = wantsGlance && historyStore === HistoryStore.shared ? PrivacyLog.shared.report().trackers : 0
             Task { [weak self] in
                 let sorted = await Task.detached(priority: .userInitiated) {
-                    var glance = Self.glance(of: entries.values)
-                    glance.trackers = trackers
+                    var glance: Glance?
+                    if wantsGlance {
+                        glance = Self.glance(of: entries.values)
+                        glance?.trackers = trackers
+                    }
                     let days = Self.days(of: entries, since: since, query: q, cap: cap)
                     return (days: days, glance: glance, ids: Set(days.days.lazy.flatMap { $0.entries.map(\.id) }))
                 }.value
@@ -293,7 +299,7 @@ final class LibraryModel: ObservableObject {
                 self.listedIDs = sorted.ids
                 self.days = sorted.days.days
                 self.historyTotal = sorted.days.total
-                self.glance = sorted.glance
+                if let glance = sorted.glance { self.glance = glance }
                 self.sortingHistory = false
             }
         }
@@ -1115,7 +1121,8 @@ private enum LinkChecker {
                 if let next = pending.popFirst() { group.addTask { (next, await isDead(next.url, session)) } }
             }
         }
-        return marks.filter { mark in found.contains { $0.id == mark.id } }   // in the bookmarks' own order
+        let gone = Set(found.map(\.id))   // looked up, not searched for each bookmark: thousands of each took a while
+        return marks.filter { gone.contains($0.id) }   // in the bookmarks' own order
     }
 
     private static func isDead(_ url: URL, _ session: URLSession) async -> Bool {

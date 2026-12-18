@@ -110,7 +110,7 @@ struct ExtensionsPane: View {
                                 .accessibilityLabel("Add \(info.name)")   // every row's button was read as a bare "Add"
                         } label: {
                             HStack(spacing: 10) {
-                                Image(nsImage: NSWorkspace.shared.icon(forFile: info.appURL.path))
+                                Image(nsImage: Self.appIcon(info.appURL))
                                     .resizable().interpolation(.high).frame(width: 26, height: 26).accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(info.name)
@@ -151,6 +151,16 @@ struct ExtensionsPane: View {
         } message: {
             Text("Open the extension’s page in the Chrome Web Store, copy its address and paste it here.")
         }
+    }
+
+    /// An app's icon, asked of Launch Services once per app: the pane redraws at every step of an install, and
+    /// each Safari row asked again each time.
+    @MainActor private static let appIcons = NSCache<NSString, NSImage>()
+    @MainActor private static func appIcon(_ app: URL) -> NSImage {
+        if let icon = appIcons.object(forKey: app.path as NSString) { return icon }
+        let icon = NSWorkspace.shared.icon(forFile: app.path)
+        appIcons.setObject(icon, forKey: app.path as NSString)
+        return icon
     }
 
     /// The Safari extensions in your apps, and the Chrome ones in your other browsers.
@@ -211,9 +221,18 @@ private struct ExtensionIcon: View {
 /// An icon from PNG data before a row (a coloured tile when there's none).
 private struct LeadingIcon: ViewModifier {
     let png: Data?
+    /// Decoded once: the pane redraws at every step of an install, and each row's PNG was decoded again each time.
+    @MainActor private static let decoded = NSCache<NSData, NSImage>()
+    @MainActor private var image: NSImage? {
+        guard let png else { return nil }
+        if let image = Self.decoded.object(forKey: png as NSData) { return image }
+        guard let image = NSImage(data: png) else { return nil }
+        Self.decoded.setObject(image, forKey: png as NSData)
+        return image
+    }
     func body(content: Content) -> some View {
         HStack(spacing: 10) {
-            if let png, let image = NSImage(data: png) {
+            if let image {
                 Image(nsImage: image).resizable().interpolation(.high).frame(width: 26, height: 26).accessibilityHidden(true)
             } else {
                 IconTile(symbol: "puzzlepiece.extension.fill", color: .orange, size: 26)

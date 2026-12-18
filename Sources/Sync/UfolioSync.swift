@@ -220,6 +220,9 @@ final class UfolioSync: ObservableObject {
         // Off the main thread: the pairing file is in iCloud Drive, which can take a while to open.
         guard await Task.detached(operation: { SyncLock.pair(with: typed, in: folder) }).value else { return false }
         unreadable = [:]   // a new key may open them
+        // A round already under way found no key yet: it stops, rather than saying "needs code" again as it finished
+        // (the pairing field came back just after Pair had worked).
+        generation += 1
         await sync()
         return true
     }
@@ -251,6 +254,7 @@ final class UfolioSync: ObservableObject {
         let file = folder.appendingPathComponent(device.id + ".json")
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) }
         others[device.id] = nil
+        unreadable[device.id] = nil
         devices.removeAll { $0.id == device.id }
     }
 

@@ -49,7 +49,7 @@ struct UpdatesPane: View {
                 Picker("Update channel", selection: Binding(get: { usesBeta }, set: { wanted in
                     guard wanted != usesBeta else { return }
                     beta = wanted
-                    Task { await Updater.shared.check(userInitiated: false) }
+                    Task { @MainActor in Updater.shared.channelChanged() }
                     // Each channel has its own minimum version: the warning (or the screen over your windows)
                     // stayed as it was for the old channel until the next check, up to 6 hours later.
                     Task { await UpdateGate.shared.check() }

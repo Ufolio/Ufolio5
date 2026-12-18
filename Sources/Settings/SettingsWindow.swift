@@ -43,6 +43,12 @@ enum SettingsWindow {
         }
     }
 
+    /// Settings is open and can be seen: not minimised to the Dock nor hidden behind other windows.
+    static var isOnScreen: Bool {
+        guard model.isOpen, let window = controller?.window else { return false }
+        return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+    }
+
     static func show(_ pane: SettingsPane? = nil) {
         watchForSaves()
         // Settings changed elsewhere while it was closed aren't "Saved" here.

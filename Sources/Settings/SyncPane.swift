@@ -10,6 +10,8 @@ struct SyncPane: View {
     @State private var confirmOff = false
     @State private var confirmingStartOver = false
     @State private var removing: UfolioSync.Device?
+    /// The pairing code, read from its file when Sync's state changes (it was read on every redraw).
+    @State private var pairingCode: String?
 
     var body: some View {
         SettingsPage(pane: .sync) {
@@ -60,7 +62,7 @@ struct SyncPane: View {
                 }
             }
 
-            if sync.isOn, let code = SyncLock.code, sync.status != .needsCode {
+            if sync.isOn, let code = pairingCode, sync.status != .needsCode {
                 Section {
                     LabeledContent("Pairing code") {
                         Text(code).font(.body.monospaced()).textSelection(.enabled)
@@ -110,6 +112,9 @@ struct SyncPane: View {
                 }
             }
         }
+        .onAppear { pairingCode = SyncLock.code }
+        .onChange(of: sync.status) { pairingCode = SyncLock.code }
+        .onChange(of: sync.isOn) { pairingCode = SyncLock.code }
         .confirmationDialog(removing.map(UfolioSync.removeTitle) ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             presenting: removing) { device in
             Button("Remove", role: .destructive) { sync.forget(device) }

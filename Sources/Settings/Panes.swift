@@ -22,7 +22,12 @@ private struct HomepageShortcuts: View {
             BookmarkChooser(store: store, choose: choose)
         }
         .onAppear(perform: look)
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in look() }
+        // Not with Settings closed (its panes stay alive): every window you clicked redrew it unseen. Looked at
+        // again as Settings opens instead.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in
+            if SettingsWindow.model.isOpen { look() }
+        }
+        .onChange(of: SettingsWindow.model.isOpen) { _, open in if open { look() } }
     }
 
     private func look() {
@@ -115,7 +120,9 @@ struct GeneralPane: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if SettingsWindow.model.isOpen { isDefault = DefaultBrowser.isDefault }
         }
-        .onChange(of: SettingsWindow.model.isOpen) { _, open in if open { isDefault = DefaultBrowser.isDefault } }
+        .onChange(of: SettingsWindow.model.isOpen) { _, open in
+            if open { isDefault = DefaultBrowser.isDefault } else { saveHomepage() }   // typed, then Settings closed (the pane stays alive, so onDisappear never came)
+        }
         .onChange(of: homepage) { _, saved in if !homepageFocused { homepageDraft = saved } }   // changed by Sync
     }
 
@@ -411,12 +418,17 @@ struct SearchPane: View {
     var body: some View {
         SettingsPage(pane: .search) {
             Section {
-                Picker("Search engine", selection: $engine) {
+                // As SearchEngine.current reads it: an engine this version doesn't know (synced from a newer one) left the
+                // picker blank while searches went to Google.
+                Picker("Search engine", selection: Binding(get: { SearchEngine(rawValue: engine)?.rawValue ?? SearchEngine.google.rawValue },
+                                                           set: { engine = $0 })) {
                     ForEach(SearchEngine.allCases) { Text($0.name).tag($0.rawValue) }
                 }
                 Toggle("Also use in Private Browsing", isOn: privateSameBinding)
                     .controlSize(.small)
-                Picker("Private Browsing search engine", selection: privateSame ? $engine : $privateEngine) {
+                Picker("Private Browsing search engine", selection: Binding(
+                    get: { SearchEngine(rawValue: privateSame ? engine : privateEngine)?.rawValue ?? (SearchEngine(rawValue: engine) ?? .google).rawValue },
+                    set: { if privateSame { engine = $0 } else { privateEngine = $0 } })) {
                     ForEach(SearchEngine.allCases) { Text($0.name).tag($0.rawValue) }
                 }
                 .disabled(privateSame)
@@ -578,7 +590,8 @@ private struct MemoryFigure: View {
         // Stays current while the pane is showing, and stops when Settings closes.
         .task(id: SettingsWindow.model.isOpen) {
             while SettingsWindow.model.isOpen, !Task.isCancelled {
-                measure()
+                // Not while Settings is minimised or covered: it went on measuring every tab's process unseen.
+                if SettingsWindow.isOnScreen { measure() }
                 try? await Task.sleep(for: .seconds(3))
             }
         }
