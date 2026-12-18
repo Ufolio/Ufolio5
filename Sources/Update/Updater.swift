@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import CryptoKit
+import Security
 
 /// Keeps Hush up to date from the project's GitHub releases.
 ///
@@ -38,7 +39,8 @@ final class Updater: ObservableObject {
     private var signatureURL: URL?
     /// The update downloaded and waiting, with its own notes and page (a newer one that then failed
     /// left the waiting one showing the failed one's "What's New").
-    private var pending: (version: String, newApp: URL, workDir: URL, notes: String?, page: URL?)?
+    /// `requirement`: the code requirement only the copy that passed its checks meets (see `designatedRequirement`).
+    private var pending: (version: String, newApp: URL, workDir: URL, notes: String?, page: URL?, requirement: String)?
     private var timer: Timer?
     private var updateNotice: AnyCancellable?
 
@@ -486,6 +488,12 @@ final class Updater: ObservableObject {
                 }
             }
             try await Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path])
+            // The copy just checked, by its code hashes: only it is installed. It waits in the temporary folder, maybe for
+            // days, where any app on this Mac can change it, and the installer's own check passed any app that was signed
+            // at all (anyone can sign one), so another app put in its place was installed as Ufolio.
+            guard let requirement = await Task.detached(priority: .utility, operation: { Self.designatedRequirement(newApp) }).value else {
+                throw UpdateError("The downloaded app couldn’t be verified, so it wasn’t installed.")
+            }
             try? FileManager.default.removeItem(at: zip)
 
             // Switched to Stable while a beta downloaded: let go, not installed.
@@ -496,7 +504,7 @@ final class Updater: ObservableObject {
             }
             // A newer one replaces the one that was waiting.
             if let older = pending { Self.discard(older.workDir) }
-            pending = (latest.version, newApp, workDir, releaseNotes, releasePage)
+            pending = (latest.version, newApp, workDir, releaseNotes, releasePage, requirement)
             state = .ready(version: latest.version)
         } catch {
             Self.discard(workDir)
@@ -514,7 +522,7 @@ final class Updater: ObservableObject {
     // MARK: Installing
 
     /// The waiting update shown again, with its own notes and page.
-    private func restore(_ waiting: (version: String, newApp: URL, workDir: URL, notes: String?, page: URL?)) {
+    private func restore(_ waiting: (version: String, newApp: URL, workDir: URL, notes: String?, page: URL?, requirement: String)) {
         releaseNotes = waiting.notes
         releasePage = waiting.page
         state = .ready(version: waiting.version)
@@ -619,7 +627,7 @@ final class Updater: ObservableObject {
         let source = """
         #!/bin/bash
         PID="$1"; NEW="$2"; TARGET="$3"; BACKUP="$4"; RELAUNCH="$5"; WORK="$6"
-        PREVDIR="$7"; BUNDLEID="$8"; NEWVERSION="$9"; OLDVERSION="${10}"; RUNNING="${11}"
+        PREVDIR="$7"; BUNDLEID="$8"; NEWVERSION="$9"; OLDVERSION="${10}"; RUNNING="${11}"; REQUIREMENT="${12}"
         PREV="$PREVDIR/Ufolio Browser.app"
         # Not installing after all: Restart to Update still reopens the version you had (it quit and never came back).
         reopen() { [ "$RELAUNCH" = "1" ] || return 0; if [ -e "$TARGET" ]; then open "$TARGET"; else open "$RUNNING"; fi; }
@@ -628,8 +636,9 @@ final class Updater: ObservableObject {
         for i in $(seq 1 300); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
         # Never swap the app while it's still running (quitting was cancelled): try another time.
         if kill -0 "$PID" 2>/dev/null; then echo "Ufolio is still open; not installing now"; rm -rf "$WORK"; exit 0; fi
-        # A damaged copy (unpacked short, or changed since) is never put in place of a working one.
-        if ! codesign --verify --deep --strict "$NEW" 2>/dev/null; then echo "the new copy failed its signature check; not installing"; rm -rf "$WORK"; reopen; exit 0; fi
+        # A damaged copy (unpacked short, or changed since) is never put in place of a working one: only the very copy
+        # Ufolio checked meets the requirement.
+        if ! codesign --verify --deep --strict -R="$REQUIREMENT" "$NEW" 2>/dev/null; then echo "the new copy failed its signature check; not installing"; rm -rf "$WORK"; reopen; exit 0; fi
         if [ ! -e "$TARGET" ]; then
           # Installing fresh (from the kept previous version, into Applications): nothing to replace.
           mv "$NEW" "$TARGET" || echo "couldn't put $NEW at $TARGET"
@@ -683,7 +692,7 @@ final class Updater: ObservableObject {
             process.arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier),
                                  pending.newApp.path, target, backup, relaunch ? "1" : "0", pending.workDir.path,
                                  Rollback.folder.path, Bundle.main.bundleIdentifier ?? "com.danxharvard.hushbrowser",
-                                 pending.version, currentVersion, currentBundle.path]
+                                 pending.version, currentVersion, currentBundle.path, pending.requirement]
             try process.run()
         } catch {
             NSLog("Ufolio: couldn't start the update: \(error)")
@@ -696,6 +705,16 @@ final class Updater: ObservableObject {
     /// to delete that the window stalled.
     private static func discard(_ folder: URL) {
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    /// The code requirement only this copy of the app meets: for Ufolio's own (ad-hoc) signature, its code hashes, one
+    /// for each kind of processor. Nil if it can't be read.
+    private static func designatedRequirement(_ app: URL) -> String? {
+        var code: SecStaticCode?, requirement: SecRequirement?, text: CFString?
+        guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess, let requirement,
+              SecRequirementCopyString(requirement, [], &text) == errSecSuccess, let text else { return nil }
+        return text as String
     }
 
     /// Runs a system tool without blocking the main thread.
