@@ -124,12 +124,12 @@ struct ThrowawayEmailPanel: View {
                         Button { open(m, in: alias) } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack {
-                                    Text(m.fromName.isEmpty ? m.from : m.fromName).font(.callout.weight(m.seen ? .regular : .semibold)).lineLimit(1)
+                                    Text(Self.plain(m.fromName.isEmpty ? m.from : m.fromName)).font(.callout.weight(m.seen ? .regular : .semibold)).lineLimit(1)
                                     Spacer()
                                     Text(relative.localizedString(for: m.received, relativeTo: Date())).font(.caption2).foregroundStyle(.tertiary)
                                 }
-                                Text(m.subject).font(.callout).lineLimit(1)
-                                Text(m.intro).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(Self.plain(m.subject)).font(.callout).lineLimit(1)
+                                Text(Self.plain(m.intro)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }
@@ -155,8 +155,8 @@ struct ThrowawayEmailPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             Button { opened = nil; problem = nil } label: { Label("Inbox", systemImage: "chevron.left") }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
-            Text(m.subject).font(.headline).fixedSize(horizontal: false, vertical: true)
-            Text("From \(m.fromName.isEmpty ? m.from : "\(m.fromName) <\(m.from)>")").font(.caption).foregroundStyle(.secondary)
+            Text(Self.plain(m.subject)).font(.headline).fixedSize(horizontal: false, vertical: true)
+            Text("From \(Self.plain(m.fromName.isEmpty ? m.from : "\(m.fromName) <\(m.from)>"))").font(.caption).foregroundStyle(.secondary)
             if let code = found.code {
                 Button { VaultClipboard.copy(code) } label: { Label("Copy Code \(code)", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
                     .buttonStyle(PanelButtonStyle(prominent: true))
@@ -169,6 +169,15 @@ struct ThrowawayEmailPanel: View {
                 .font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12).guardCard()
         }
+    }
+
+    /// A sender's name, address or subject without the marks that turn text round, or control characters: an email
+    /// "from" "moc.lapyap@" with them read as paypal.com, as a page's title did in the sidebar.
+    private static func plain(_ text: String) -> String {
+        let turning: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: text.unicodeScalars.filter { !turning.contains($0.value) && $0.properties.generalCategory != .control })
+        return String(scalars)
     }
 
     // MARK: Work

@@ -109,15 +109,21 @@ final class WindowNotices {
         lastTick = Date()
         wasReadable = readable
         guard countdown == nil else { return }
-        // Four times a second is plenty for a count in whole seconds, and costs nothing.
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] timer in
+        schedule(every: 0.25)
+    }
+
+    /// Four times a second is plenty for a count in whole seconds, and costs nothing; every two seconds while you're
+    /// away from the Mac, when nothing counts down (it woke the Mac four times a second for as long as you were gone).
+    private func schedule(every interval: TimeInterval) {
+        countdown?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 // The window closed with a notice up: stop, or it ticks for nothing all session.
                 guard let self else { timer.invalidate(); return }
                 self.tick()
             }
         }
-        timer.tolerance = 0.1
+        timer.tolerance = interval * 0.4
         RunLoop.main.add(timer, forMode: .common)
         countdown = timer
     }
@@ -132,7 +138,14 @@ final class WindowNotices {
         guard wakers.isEmpty else { return }
         let wake: @Sendable (Notification) -> Void = { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.passing != nil, NSApp.isActive, self.container?.window?.isKeyWindow == true else { return }
+                guard let self else { return }
+                // The notice went meanwhile (closed, or another's buttons): nothing to wake for, now or later. The two
+                // watchers stayed, running at every window and app switch for as long as the window was open.
+                guard self.passing != nil else {
+                    self.wakers.forEach(NotificationCenter.default.removeObserver); self.wakers = []
+                    return
+                }
+                guard NSApp.isActive, self.container?.window?.isKeyWindow == true else { return }
                 self.wakers.forEach(NotificationCenter.default.removeObserver); self.wakers = []
                 self.lastTick = Date()
                 self.startCountdown(max(self.remaining, 3))   // a moment to find it before it goes
@@ -161,6 +174,9 @@ final class WindowNotices {
             if !wasReadable { remaining = max(remaining, 3) }
             remaining -= elapsed
         }
+        // Away from the Mac (not the pointer resting on it): a slow look now and then is enough.
+        let pace: TimeInterval = canRead || hovering ? 0.25 : 2
+        if let countdown, countdown.timeInterval != pace { schedule(every: pace) }
         wasReadable = canRead
         guard remaining <= 0 else { return }
         stopCountdown()

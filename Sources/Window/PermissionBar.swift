@@ -3,8 +3,8 @@ import AppKit
 import SwiftUI
 
 /// The frosted bar that asks whether a site may use your camera, microphone or location: Liquid Glass
-/// floating over the top of the page (the page never moves under it), gliding down with a slight
-/// pop. It belongs to its tab: the window shows it only while that tab is in front.
+/// floating over the top of the page (the page never moves under it). It belongs to its tab: the
+/// window shows it only while that tab is in front.
 @MainActor
 final class PermissionBarHost {
     struct Request: Equatable {
@@ -128,7 +128,8 @@ private struct PermissionBarView: View {
     let onOpenSettings: (Set<PermissionKind>) -> Void
 
     var body: some View {
-        // The animation lives out here, not on the bar, so it can carry the bar away too.
+        // Still, as all of Ufolio is: the bar is simply there, and simply gone (the transition below runs only if an
+        // animation is ever put back here, where it can carry the bar away too).
         VStack(spacing: 0) {
             if let request = model.shown {
                 PermissionBarCard(request: request, onAnswer: onAnswer, onOpenSettings: onOpenSettings)

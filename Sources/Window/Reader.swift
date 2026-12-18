@@ -266,7 +266,8 @@ private struct ReaderControls: View {
         case .dark: (AnyShapeStyle(Color(red: 0.11, green: 0.11, blue: 0.118)), "Dark")
         }
         let chosen = style.theme == theme
-        return Button { style.theme = theme } label: {
+        // Only a change: the colour already chosen, picked again, saved it again and restyled every open Reader.
+        return Button { if !chosen { style.theme = theme } } label: {
             Circle().fill(fill)
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.5))
                 .frame(width: 18, height: 18)

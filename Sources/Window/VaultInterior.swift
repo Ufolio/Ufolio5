@@ -118,7 +118,9 @@ struct VaultInterior: View {
             .padding(.top, 44)
             .padding(.bottom, 12)
             ForEach(VaultCategory.allCases) { kind in
-                let count = model.entries.filter { kind.includes($0) }.count
+                // Counted once per load: every keystroke in the search redrew this sidebar, filtering everything inside
+                // once for each of its eight kinds.
+                let count = model.counts[kind] ?? 0
                 let picked = tool == nil && category == kind
                 Button { category = kind; tool = nil } label: {
                     HStack(spacing: 9) {
@@ -213,7 +215,9 @@ struct VaultInterior: View {
     // MARK: List
 
     private var list: some View {
-        VStack(spacing: 0) {
+        // Filtered once for the list (it was worked out again for the empty check and the rows, on every keystroke).
+        let shown = self.shown
+        return VStack(spacing: 0) {
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.45)).font(.system(size: 11))
@@ -346,6 +350,8 @@ private struct IdentifiedString: Identifiable { let value: String; var id: Strin
 @MainActor @Observable
 final class VaultContents {
     var entries: [VaultEntry] = []
+    /// How many of each kind, for the sidebar (worked out as the entries come in, not on every redraw).
+    private(set) var counts: [VaultCategory: Int] = [:]
     var loading = false
     var problem: String?
     private var generation = 0
@@ -364,6 +370,7 @@ final class VaultContents {
         }) { [weak self] found in
             guard let self, asked == self.generation else { return }
             self.entries = found
+            self.counts = Dictionary(uniqueKeysWithValues: VaultCategory.allCases.map { kind in (kind, found.filter { kind.includes($0) }.count) })
             self.loading = false
         }
     }
@@ -419,7 +426,8 @@ enum VaultEntry: Identifiable, Hashable {
     func matches(_ query: String) -> Bool {
         guard !query.isEmpty else { return true }
         switch self {
-        case .login(let l): return l.host.contains(query) || l.account.lowercased().contains(query)
+        // The site lowercased too: one saved or imported as "GitHub.com" was never found by a search, which is lowercased.
+        case .login(let l): return l.host.lowercased().contains(query) || l.account.lowercased().contains(query)
         case .card(let c): return c.label.lowercased().contains(query) || c.name.lowercased().contains(query)
         case .item(let i): return i.matches(query)
         }

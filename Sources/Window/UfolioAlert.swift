@@ -348,7 +348,10 @@ private enum AlertContent {
 
     /// The line under the heading. A page's long message scrolls rather than filling the screen.
     private static func message(_ text: String, width: CGFloat) -> NSView {
-        guard text.count > 420 else {
+        // Many lines scroll too: a page's message of a few hundred line breaks was short enough to be laid out whole,
+        // and the box grew taller than the screen, its buttons out of reach below it.
+        let lines = text.reduce(into: 1) { count, c in if c.isNewline { count += 1 } }
+        guard text.count > 420 || lines > 14 else {
             let field = label(text, size: 13, colour: .secondaryLabelColor, width: width)
             field.isSelectable = true
             return field

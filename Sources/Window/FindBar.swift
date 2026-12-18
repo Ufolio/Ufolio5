@@ -120,7 +120,9 @@ final class FindBar: NSView, NSSearchFieldDelegate {
 
     /// Edit › Use Selection for Find (⌘E).
     func useSelection() {
-        webView()?.evaluateJavaScript("window.getSelection().toString()", in: nil, in: .defaultClient) { [weak self] result in
+        // Only its start comes back: a whole long page selected (⌘A, then ⌘E) came across in full, megabytes of text split
+        // into words on the main thread, to keep 200 characters of it.
+        webView()?.evaluateJavaScript("String(window.getSelection()).slice(0, 2000)", in: nil, in: .defaultClient) { [weak self] result in
             MainActor.assumeIsolated {
                 // On one line: a selection across lines carried its line breaks into the field, and was never found.
                 guard let self, let raw = try? result.get() as? String else { return }

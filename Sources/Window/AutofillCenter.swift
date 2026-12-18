@@ -27,12 +27,12 @@ extension UserAuth {
             case .quarterHour:
                 // Fifteen minutes since you last used it, not since you last unlocked: it used to
                 // ask again every 15 minutes even while you were signing in to things.
-                if let last = [lastFill, lastSuccess].compactMap({ $0 }).max(), Date().timeIntervalSince(last) < 15 * 60 {
+                if let last = [lastFill, lastSuccess].compactMap({ $0 }).max(), within(15 * 60, of: last) {
                     lastFill = Date(); completion(true); return
                 }
-            case .always: if let last = [lastFill, lastSuccess].compactMap({ $0 }).max(), Date().timeIntervalSince(last) < 60 { completion(true); return }
+            case .always: if let last = [lastFill, lastSuccess].compactMap({ $0 }).max(), within(60, of: last) { completion(true); return }
             }
-        } else if let last = lastSuccess, Date().timeIntervalSince(last) < 60 {
+        } else if let last = lastSuccess, within(60, of: last) {
             completion(true)
             return
         }
@@ -58,6 +58,13 @@ extension UserAuth {
     }
 
     static func lock() { lastSuccess = nil; lastFill = nil }
+
+    /// Less than `seconds` ago, and not after now: with the clock set back, "since" came out negative, and a password
+    /// could be shown, copied or filled without asking for as long as the clock had gone back (a day, a year).
+    private static func within(_ seconds: TimeInterval, of time: Date) -> Bool {
+        let since = Date().timeIntervalSince(time)
+        return since >= 0 && since < seconds
+    }
 
     /// "Once each time Ufolio opens" also locks again when your Mac sleeps or its screen locks.
     private static func startObserving() {
@@ -186,7 +193,10 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     /// (Oldest first: trimming a set dropped one at random, sometimes the one just made, which
     /// then couldn't be saved from a Stealth window.)
     private var generatedPasswords: [String] = []
-    private var quietUntil = Date.distantPast
+    /// By the Mac's running time: by the clock, set back after a pick, no box was offered anything until it caught up.
+    private var quietUntil: TimeInterval = 0
+    /// Counts the boxes offered for (see offer).
+    private var offerSerial = 0
     /// The box you were in when you chose to unlock The Vault, to offer its suggestions once it's open.
     private var pendingOffer: PendingOffer?
     /// The tab's web view held weakly: held strongly, a tab closed without unlocking The Vault stayed in memory, page
@@ -246,7 +256,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         switch type {
         case "focus":
             // Picking a suggestion hands focus back to the page, which asks again: not offered then.
-            guard Date() > quietUntil, let kind = body["kind"] as? String,
+            guard ProcessInfo.processInfo.systemUptime > quietUntil, let kind = body["kind"] as? String,
                   let rect = body["rect"] as? [Double], rect.count == 4, rect.allSatisfy(\.isFinite) else { return }
             // What a new password's box says the site accepts (only ever narrows what's made).
             let rules = PasswordRules.forField(host: host, attribute: (body["rules"] as? String).map { String($0.prefix(500)) },
@@ -360,11 +370,15 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     }
 
     private func offer(kind: String, rect: [Double], host: String, rules: PasswordRules = PasswordRules(), in webView: WKWebView) {
+        // The newest box asked about is the one answered: a slow look-up for the box before (the keychain) arrived after
+        // you'd moved on to the next, and its suggestions replaced that box's, hanging under a box you'd left.
+        offerSerial += 1
+        let serial = offerSerial
         // Saved logins and cards may come from the keychain, which can be slow: looked up in the
         // background so clicking into a form never stalls the window.
         func lookUp(_ lookup: @escaping () -> [Option]) {
             AutofillWork.run(lookup) { [weak self, weak webView] found in
-                guard let self, let webView, !found.isEmpty else { return }
+                guard let self, let webView, !found.isEmpty, self.offerSerial == serial else { return }
                 self.show(found, at: rect, host: host, in: webView)
             }
         }
@@ -493,7 +507,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             },
             onPick: { [weak self, weak webView] id in
                 guard let self else { return }
-                self.quietUntil = Date().addingTimeInterval(1.5)
+                self.quietUntil = ProcessInfo.processInfo.systemUptime + 1.5
                 self.popover?.close()
                 guard let webView, let option = options.first(where: { $0.id == id }) else { return }
                 self.fill(option, host: host, in: webView)

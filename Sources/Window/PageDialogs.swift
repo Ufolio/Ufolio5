@@ -14,8 +14,14 @@ extension BrowserWindowController {
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.canChooseFiles = true
         panel.message = "Choose a file for \(Self.asker(frame))"
+        DialogGuard.track(panel, for: webView)
         panel.beginSheetModal(for: window) { response in
-            MainActor.assumeIsolated { completionHandler(response == .OK ? panel.urls : nil) }
+            MainActor.assumeIsolated {
+                // Taken down with its tab (as the page's boxes are), the files go nowhere: it stayed up over the next
+                // tab, and what you then picked, thinking it was for that site, went to the page that had closed.
+                let ours = DialogGuard.untrack(panel, for: webView)
+                completionHandler(response == .OK && ours ? panel.urls : nil)
+            }
         }
     }
 
@@ -152,8 +158,11 @@ extension BrowserWindowController {
         return tabs.isOnScreen(id)
     }
 
+    /// Who's asking: the frame's site. One with none (a sandboxed frame, a data: one) is named as the frame
+    /// it is: called "this page", a frame of anyone's could speak with the voice of the site you're on.
     private static func asker(_ frame: WKFrameInfo) -> String {
-        frame.securityOrigin.host.isEmpty ? "this page" : frame.securityOrigin.host
+        let host = frame.securityOrigin.host
+        return !host.isEmpty ? host : frame.isMainFrame ? "this page" : "a frame on this page"
     }
 
     private static func pageAlert(_ message: String, from frame: WKFrameInfo, in webView: WKWebView) -> UfolioAlert {
@@ -161,7 +170,7 @@ extension BrowserWindowController {
         alert.icon = Favicons.shared.icon(for: webView.url)
         alert.symbol = "text.bubble.fill"
         let host = frame.securityOrigin.host
-        alert.messageText = host.isEmpty ? "This page says" : "\(host) says"
+        alert.messageText = !host.isEmpty ? "\(host) says" : frame.isMainFrame ? "This page says" : "A frame on this page says"
         alert.informativeText = String(message.prefix(2_000))   // a page can't fill the screen with text
         DialogGuard.offerSilence(on: alert, for: webView)
         DialogGuard.track(alert, for: webView)
@@ -240,12 +249,28 @@ enum DialogGuard {
         if boxes[ObjectIdentifier(webView)]?.isEmpty == true { boxes[ObjectIdentifier(webView)] = nil }
     }
 
+    /// Each page's file chooser, while it's up.
+    private static var panels: [ObjectIdentifier: NSOpenPanel] = [:]
+
+    static func track(_ panel: NSOpenPanel, for webView: WKWebView) { panels[ObjectIdentifier(webView)] = panel }
+
+    /// True when the chooser was still the page's (not taken down as its tab closed).
+    @discardableResult
+    static func untrack(_ panel: NSOpenPanel, for webView: WKWebView) -> Bool {
+        guard panels[ObjectIdentifier(webView)] === panel else { return false }
+        panels[ObjectIdentifier(webView)] = nil
+        return true
+    }
+
     /// A web view closed. Its boxes go with it, answered no (a box left up from a tab you'd closed, the way out of a
     /// page that keeps asking, stayed over the next tab, and a sign-in or a prompt there seemed to be that tab's).
     static func forget(_ webView: WKWebView) {
         for alert in boxes.removeValue(forKey: ObjectIdentifier(webView)) ?? [] {
             alert.suppressionButton?.state = .off   // not a choice made for some later page
             alert.cancel()
+        }
+        if let panel = panels.removeValue(forKey: ObjectIdentifier(webView)) {
+            panel.sheetParent?.endSheet(panel, returnCode: .cancel)
         }
         recent[ObjectIdentifier(webView)] = nil
         silenced[ObjectIdentifier(webView)] = nil

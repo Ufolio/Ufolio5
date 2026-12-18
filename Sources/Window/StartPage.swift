@@ -18,8 +18,11 @@ final class StartPageModel: ObservableObject {
     @Published private(set) var favourites: [Site] = []
     @Published private(set) var frequent: [Site] = []
     @Published private(set) var report = PrivacyLog.Report()
-    /// Bumped as icons arrive, so tiles redraw.
-    @Published private(set) var icons = 0
+    /// Bumped as icons arrive, so tiles redraw. An object of its own, watched by the tiles alone: as one of the
+    /// model's own, each icon arriving redrew the whole page (every arrangement it tries to fit), and the Favourites
+    /// drop-down under the address field with it.
+    final class IconTick: ObservableObject { @Published fileprivate(set) var count = 0 }
+    let icons = IconTick()
 
     var onOpen: (URL, _ newTab: Bool) -> Void = { _, _ in }
     /// The pointer rests on a tile (nil: it left): Head Start loads that page ahead, as it does for the
@@ -110,7 +113,7 @@ final class StartPageModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.iconsQueued = false
-                self.icons += 1
+                self.icons.count += 1
             }
         }
     }
@@ -326,11 +329,19 @@ private struct RecentlyClosedSection: View {
 private struct ClosedTabPill: View {
     let tab: RecentlyClosed.Tab
     let closed: RecentlyClosed
-    @ObservedObject var model: StartPageModel
+    let model: StartPageModel
+    @ObservedObject private var icons: StartPageModel.IconTick
     @State private var hovering = false
 
+    init(tab: RecentlyClosed.Tab, closed: RecentlyClosed, model: StartPageModel) {
+        self.tab = tab
+        self.closed = closed
+        self.model = model
+        _icons = ObservedObject(wrappedValue: model.icons)
+    }
+
     var body: some View {
-        let _ = model.icons
+        let _ = icons.count   // redraws as icons arrive
         Button {
             closed.remove(tab)
             model.onOpen(tab.url, NSEvent.modifierFlags.contains(.command))
@@ -360,12 +371,19 @@ private struct ClosedTabPill: View {
 /// A favourite: an app-icon-style tile with its name underneath (a letter tile when it has no icon).
 struct SiteTile: View {
     let site: StartPageModel.Site
-    @ObservedObject var model: StartPageModel
+    let model: StartPageModel
+    @ObservedObject private var icons: StartPageModel.IconTick
     @State private var hovering = false
     @State private var resting: Task<Void, Never>?
 
+    init(site: StartPageModel.Site, model: StartPageModel) {
+        self.site = site
+        self.model = model
+        _icons = ObservedObject(wrappedValue: model.icons)
+    }
+
     var body: some View {
-        let _ = model.icons   // redraws as icons arrive
+        let _ = icons.count   // redraws as icons arrive
         Button {
             resting?.cancel()   // clicked before the rest: nothing to load ahead now (as a Favourites bar chip)
             model.onOpen(site.url, NSEvent.modifierFlags.contains(.command))
@@ -426,12 +444,19 @@ struct SiteTile: View {
 /// address and when you were last there.
 private struct SuggestionCard: View {
     let site: StartPageModel.Site
-    @ObservedObject var model: StartPageModel
+    let model: StartPageModel
+    @ObservedObject private var icons: StartPageModel.IconTick
     @State private var hovering = false
     @State private var resting: Task<Void, Never>?
 
+    init(site: StartPageModel.Site, model: StartPageModel) {
+        self.site = site
+        self.model = model
+        _icons = ObservedObject(wrappedValue: model.icons)
+    }
+
     var body: some View {
-        let _ = model.icons
+        let _ = icons.count   // redraws as icons arrive
         Button {
             resting?.cancel()   // clicked before the rest: nothing to load ahead now (as a Favourites bar chip)
             model.onOpen(site.url, NSEvent.modifierFlags.contains(.command))

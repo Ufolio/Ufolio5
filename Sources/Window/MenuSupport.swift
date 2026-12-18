@@ -97,13 +97,13 @@ final class MenuFiller: NSObject, NSMenuDelegate {
         guard !entries.isEmpty else { return }
         var items: [NSMenuItem] = []
         let todays = entries.filter { $0.lastVisit >= today }
-        items += todays.prefix(20).map(pageItem)
-        if todays.count > 20 { items.append(dayItem("Earlier Today", Array(todays.dropFirst(20)))) }
+        items += todays.prefix(20).map { pageItem($0, for: window) }
+        if todays.count > 20 { items.append(dayItem("Earlier Today", Array(todays.dropFirst(20)), for: window)) }
         for back in 1...6 {
             guard let start = calendar.date(byAdding: .day, value: -back, to: today),
                   let end = calendar.date(byAdding: .day, value: 1, to: start) else { continue }
             let day = entries.filter { $0.lastVisit >= start && $0.lastVisit < end }
-            if !day.isEmpty { items.append(dayItem(start.formatted(.dateTime.weekday(.wide).day().month(.wide)), day)) }
+            if !day.isEmpty { items.append(dayItem(start.formatted(.dateTime.weekday(.wide).day().month(.wide)), day, for: window)) }
         }
         let separator = NSMenuItem.separator()
         items.append(separator)
@@ -113,24 +113,26 @@ final class MenuFiller: NSObject, NSMenuDelegate {
         }
     }
 
-    private func dayItem(_ title: String, _ entries: [HistoryEntry]) -> NSMenuItem {
+    private func dayItem(_ title: String, _ entries: [HistoryEntry], for window: BrowserWindowController) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let sub = NSMenu(title: title)
-        entries.prefix(60).map(pageItem).forEach(sub.addItem)
+        entries.prefix(60).map { pageItem($0, for: window) }.forEach(sub.addItem)
         item.submenu = sub
         return item
     }
 
-    private func pageItem(_ entry: HistoryEntry) -> NSMenuItem {
+    private func pageItem(_ entry: HistoryEntry, for window: BrowserWindowController) -> NSMenuItem {
         // A title of spaces alone, or one with characters that turn it round, by its site or cleaned (a blank or reversed row).
-        page(StartPageModel.named(entry.title, or: TileIcons.host(entry.url)), entry.url)
+        page(StartPageModel.named(entry.title, or: TileIcons.host(entry.url)), entry.url, for: window)
     }
 
-    /// A page to open in the window in front, with its icon.
-    private func page(_ title: String, _ url: URL) -> NSMenuItem {
+    /// A page to open in `window` (the one in front), with its icon. The window is found once per menu and handed in:
+    /// looked for again for each of History's 380-odd pages, with Settings or the Library in front every window was
+    /// gone through for each one.
+    private func page(_ title: String, _ url: URL, for window: BrowserWindowController?) -> NSMenuItem {
         let item = NSMenuItem(title: Self.shortened(title), action: #selector(BrowserWindowController.openFromMenu(_:)), keyEquivalent: "")
         item.representedObject = url
-        item.target = Self.front   // not the key window: from Settings or the Library they were all greyed out
+        item.target = window   // not the key window: from Settings or the Library they were all greyed out
         item.toolTip = url.absoluteString
         item.image = Favicons.shared.icon(for: url).map(Self.menuSized)
             ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
@@ -154,7 +156,8 @@ final class MenuFiller: NSObject, NSMenuDelegate {
 
     private func fillRecentlyClosed(_ menu: NSMenu) {
         menu.removeAllItems()
-        let closed = Self.front?.recentlyClosedTabs ?? []
+        let front = Self.front
+        let closed = front?.recentlyClosedTabs ?? []
         guard !closed.isEmpty else {
             let none = NSMenuItem(title: "No Recently Closed Tabs", action: nil, keyEquivalent: "")
             none.isEnabled = false
@@ -164,7 +167,7 @@ final class MenuFiller: NSObject, NSMenuDelegate {
         for tab in closed.prefix(20) {
             // Named by its site when it closed before it had a title (a blank row), and reopened as a tab, in its
             // own Orbit, leaving the list (it replaced the page you were on, and stayed listed).
-            let item = page(StartPageModel.named(tab.title, or: TileIcons.host(tab.url)), tab.url)
+            let item = page(StartPageModel.named(tab.title, or: TileIcons.host(tab.url)), tab.url, for: front)
             item.action = #selector(BrowserWindowController.reopenClosedFromMenu(_:))
             item.representedObject = tab
             menu.addItem(item)
@@ -173,7 +176,8 @@ final class MenuFiller: NSObject, NSMenuDelegate {
 
     private func fillFavourites(_ menu: NSMenu) {
         menu.removeAllItems()
-        let marks = Self.front?.space.bookmarks.favourites ?? []
+        let front = Self.front
+        let marks = front?.space.bookmarks.favourites ?? []
         guard !marks.isEmpty else {
             let none = NSMenuItem(title: "No Favourites", action: nil, keyEquivalent: "")
             none.isEnabled = false
@@ -181,7 +185,7 @@ final class MenuFiller: NSObject, NSMenuDelegate {
             return
         }
         for mark in marks.prefix(40) {
-            let item = page(StartPageModel.named(mark.title, or: TileIcons.host(mark.url)), mark.url)
+            let item = page(StartPageModel.named(mark.title, or: TileIcons.host(mark.url)), mark.url, for: front)
             item.action = #selector(BrowserWindowController.openBookmarkFromMenu(_:))   // Settings › Tabs › bookmarks in new tabs
             menu.addItem(item)
         }

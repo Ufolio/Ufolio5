@@ -16,8 +16,6 @@ enum Design {
         static let item: CGFloat = 10
         /// A small card or pop-up list (the address suggestions).
         static let card: CGFloat = 12
-        /// A floating panel or notice.
-        static let panel: CGFloat = 18
         /// A site's icon, clipped so square icons sit softly beside text.
         static let favicon: CGFloat = 3
     }

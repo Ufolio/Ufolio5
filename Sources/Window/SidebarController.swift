@@ -348,25 +348,31 @@ final class TabRow: NSTableCellView {
         }
         self.capture = capture
         if isAsleep != asleep { isAsleep = asleep; update() }
-        // The camera or microphone mark takes the speaker's place (red while in use).
+        // The camera or microphone mark takes the speaker's place (red while in use). Set only when it changes: each
+        // title change (a chat site's, every few seconds) made a new symbol image and redrew the button for nothing.
         if let symbol = capture.symbol, let label = capture.label {
-            speaker.isHidden = false
-            speaker.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-            speaker.contentTintColor = capture.isLive ? .systemRed : .secondaryLabelColor
-            speaker.toolTip = label
+            showSpeaker(symbol: symbol, label: label, tint: capture.isLive ? .systemRed : .secondaryLabelColor, hidden: false)
         } else {
-            speaker.isHidden = audio == .silent
             let muted = audio == .muted
-            speaker.image = NSImage(systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                                    accessibilityDescription: muted ? "Unmute Tab" : "Mute Tab")
-            speaker.contentTintColor = .secondaryLabelColor
-            speaker.toolTip = muted ? "Unmute Tab" : "Mute Tab"
+            showSpeaker(symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill", label: muted ? "Unmute Tab" : "Mute Tab",
+                        tint: .secondaryLabelColor, hidden: audio == .silent)
         }
         let shown = image ?? Favicons.placeholder
         if icon.image !== shown { icon.image = shown }
         guard self.title.stringValue != title else { return }
         self.title.stringValue = title
         toolTip = title
+    }
+    /// The symbol the speaker shows now.
+    private var speakerSymbol = ""
+    private func showSpeaker(symbol: String, label: String, tint: NSColor, hidden: Bool) {
+        if speaker.isHidden != hidden { speaker.isHidden = hidden }
+        if speakerSymbol != symbol {
+            speakerSymbol = symbol
+            speaker.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            speaker.toolTip = label
+        }
+        if speaker.contentTintColor != tint { speaker.contentTintColor = tint }
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()   // tooltips and cursor rects are kept by the superclass

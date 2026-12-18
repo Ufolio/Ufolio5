@@ -93,7 +93,7 @@ extension BrowserWindowController {
 
     /// File › Print… (⌘P).
     @objc func printPage(_ sender: Any?) {
-        guard let webView = selectedWebView, webView.url != nil, let window else { NSSound.beep(); return }
+        guard let webView = shownForPrinting, webView.url != nil, let window else { NSSound.beep(); return }
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         info.isHorizontallyCentered = true
         info.isVerticallyCentered = false
@@ -104,13 +104,20 @@ extension BrowserWindowController {
 
     /// File › Export as PDF…: the whole page as one PDF.
     @objc func exportPDF(_ sender: Any?) {
-        guard let webView = selectedWebView, webView.url != nil else { NSSound.beep(); return }
+        guard let webView = shownForPrinting, let page = selectedWebView, webView.url != nil else { NSSound.beep(); return }
         webView.createPDF { [weak self] result in
             MainActor.assumeIsolated {
                 guard let data = try? result.get() else { NSSound.beep(); return }
-                self?.save(data, name: self?.suggestedName(for: webView) ?? "Page", type: .pdf)
+                // Named after the page, not Reader's own (whose address is blank, so every one was "Page").
+                self?.save(data, name: self?.suggestedName(for: page) ?? "Page", type: .pdf)
             }
         }
+    }
+
+    /// What Print and Export as PDF make: the article while Reader shows it, as Safari does (it printed the page hidden
+    /// under Reader, ads, menus and all), else the page.
+    private var shownForPrinting: WKWebView? {
+        tabs.selectedID.flatMap { readers[$0]?.web } ?? selectedWebView
     }
 
     /// File › Save As… (⌘S): the page and everything it shows, as a web archive.

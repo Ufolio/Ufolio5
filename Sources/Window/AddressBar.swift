@@ -120,7 +120,9 @@ final class AddressField: NSTextField {
             head = true
         }
         keepEnd(head)
-        stringValue = name
+        // Only when it reads differently: the window sets the address again on every change of the page's title (a chat
+        // site's unread count, every few seconds), and each set redrew the field and told VoiceOver it had changed.
+        if stringValue != name { stringValue = name }
     }
 
     /// The host of a web address whose start, up to the end of its host, is wider than `width`.
@@ -503,16 +505,19 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             // its site ran into the row below.
             let oneLine = NSMutableParagraphStyle()
             oneLine.lineBreakMode = .byTruncatingTail
-            let line = NSMutableAttributedString(string: item.title.isEmpty ? host : item.title,
+            // The title made plain: a page's marks that turn text round ran on into the site after it, so "\u{202E}moc.knab"
+            // from evil.com read "moc.live — bank.com" (and VoiceOver read it so too).
+            let title = BrowserWindowController.plainTitle(item.title)
+            let line = NSMutableAttributedString(string: title.isEmpty ? host : title,
                                                  attributes: [.foregroundColor: NSColor.labelColor, .font: font, .paragraphStyle: oneLine])
-            let after = item.kind == .openTab ? "Switch to tab" : item.title.isEmpty ? nil : host
+            let after = item.kind == .openTab ? "Switch to tab" : title.isEmpty ? nil : host
             if let after {
                 line.append(NSAttributedString(string: " — \(after)", attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: font, .paragraphStyle: oneLine]))
             }
             cell.label.attributedStringValue = line
         }
         let spoken: String? = switch item.kind {
-        case .openTab: "Switch to tab: \(item.title.isEmpty ? item.text : item.title)"
+        case .openTab: "Switch to tab: \(item.title.isEmpty ? item.text : BrowserWindowController.plainTitle(item.title))"
         case .bookmark: "Bookmark: \(cell.label.stringValue)"
         default: nil
         }
@@ -706,7 +711,9 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         // such a page took the tab's place unwarned. (Not its history's own pages, which the tab has been to.)
         let unasked = mainFrame && action.navigationType != .backForward
             && (scheme == "http" || Lookalike.check(host: action.request.url?.host ?? "") != nil)
-        let ok = ["http", "https", "about", "blob", "data"].contains(scheme) && !unasked
+        // Nor a download (an <a download> its script clicks): WebKit turns an allowed one into a download, started by a
+        // page you'd only rested on.
+        let ok = ["http", "https", "about", "blob", "data"].contains(scheme) && !unasked && !action.shouldPerformDownload
         if !ok, mainFrame { discard() }
         // Each page it moves on to has its own site's Force Field rules, as a tab's does: a redirect kept the first
         // site's (one with Force Field off sent you on to another, loaded unprotected, and the tab took it over so).
@@ -721,7 +728,11 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
-        if response.isForMainFrame, !response.canShowMIMEType { discard(); decisionHandler(.cancel); return }
+        // A file the server sends as an attachment too, as the tab itself treats it: loaded ahead it was shown as a page,
+        // and opening it put the file's text in the tab instead of downloading it.
+        let attachment = (response.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
+        if response.isForMainFrame, !response.canShowMIMEType || attachment { discard(); decisionHandler(.cancel); return }
         decisionHandler(.allow)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

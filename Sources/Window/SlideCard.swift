@@ -65,6 +65,10 @@ final class SlideCard: NSView {
         }
     }
     private var sliding = false
+    /// Counts each slide out or back: only the latest one's end stops `sliding`. Put away mid-slide (or brought back
+    /// out as it went), the first slide's end said it was over while the second still ran, and the next layout snapped
+    /// the card to its end.
+    private var slides = 0
 
     /// Where the card sits while it's out: down the page's right edge, the page's height.
     private var shownFrame: NSRect {
@@ -100,12 +104,14 @@ final class SlideCard: NSView {
         card.frame = hiddenFrame
         CATransaction.flush()   // the slide starts from there, not from wherever the card was last drawn
         sliding = true
+        slides += 1
+        let slide = slides
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.34
             context.timingFunction = Motion.glide
             card.animator().frame = shownFrame
         }, completionHandler: { MainActor.assumeIsolated { [weak self] in
-            guard let self else { return }
+            guard let self, self.slides == slide else { return }
             self.sliding = false
             self.needsLayout = true
         } })
@@ -129,12 +135,15 @@ final class SlideCard: NSView {
             done()
         } else {
             sliding = true
+            slides += 1
+            let slide = slides
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.22
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.9, 0.6)
                 card.animator().frame = hiddenFrame
             }, completionHandler: { MainActor.assumeIsolated { [weak self] in
-                self?.sliding = false
+                guard let self, self.slides == slide else { return }   // brought back out meanwhile
+                self.sliding = false
                 done()
             } })
         }

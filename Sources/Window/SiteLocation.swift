@@ -145,10 +145,14 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
         const id = nextWatch++;
         // Don't Allow ends the watch, as the standard does: it asked you again every 15 seconds.
         const stop = () => { clearInterval(watches.get(id)); watches.delete(id); };
-        const tick = () => watches.has(id) && locate((p) => watches.has(id) && ok(p),
+        // Not while the page is out of sight (a tab behind, a window minimised): a map left in a background tab had the
+        // Mac find its place every 15 seconds for as long as it stayed open. It's found again as the page comes back.
+        const look = () => watches.has(id) && locate((p) => watches.has(id) && ok(p),
           (e) => { if (!watches.has(id)) return; if (e.code === 1) stop(); if (fail) fail(e); }, options);
+        const tick = () => { if (!doc.hidden) look(); };
         watches.set(id, setInterval(tick, 15000));
-        tick();
+        listen.call(doc, "visibilitychange", () => { if (!doc.hidden && watches.has(id)) look(); });
+        look();
         return id;
       });
       replace(Geolocation.prototype, "clearWatch", function (id) { clearInterval(watches.get(id)); watches.delete(id); });

@@ -27,7 +27,9 @@ enum FavouritesBar {
 
 private struct FavouritesBarView: View {
     @ObservedObject var model: FavouritesBarModel
-    @ObservedObject var store: BookmarkStore
+    /// Not watched here: only the row reads it (and watches it). Watched here too, every change to any bookmark, in a
+    /// folder or not, built the bar round the row again as well, in every window.
+    let store: BookmarkStore
     @State private var rowWidth: CGFloat = 0
 
     var body: some View {

@@ -306,6 +306,10 @@ final class TheVault {
     /// in memory, and on the door, for as long as Ufolio ran).
     private(set) var windowClosings = 0
     func windowClosed() { windowClosings += 1 }
+    /// Bumped as The Vault's window comes up again after being closed: its door stays made in the closed window, so it
+    /// may never "appear" again, and the Touch ID it promised to ask for next time (windowWillClose) wasn't asked.
+    private(set) var windowOpenings = 0
+    func windowOpening() { windowOpenings += 1 }
 
     /// Offered once, after you've had to type your codes to fill something: Touch ID where the Mac
     /// has it, otherwise remembering The Vault on this Mac (your Mac's password instead of codes).

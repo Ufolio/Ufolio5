@@ -138,7 +138,7 @@ struct PinnedTilesView: View {
                     PinnedTile(tile: tile, selected: tile.id == model.selected, icons: model.icons) { model.onSelectTab(tile.id) }
                         // A pinned tab asleep since launch has no page icon yet: the site's own, fetched once.
                         .task(id: tile.url) { if let url = tile.url { TileIcons.shared.load(url, keep: model.keepsIcons) { model.icons += 1 } } }
-                        .contextMenu { ContextMenuBridge(menu: model.menuForTab(tile.id)) }
+                        .contextMenu { ContextMenuBridge { model.menuForTab(tile.id) } }
                         .draggable(tile.id.raw.uuidString)
                         .dropDestination(for: String.self) { items, _ in
                             guard let raw = items.first.flatMap(UUID.init(uuidString:)),
@@ -160,6 +160,10 @@ private struct PinnedTile: View {
     let icons: Int
     let action: () -> Void
     @State private var hovering = false
+
+    /// The page's title without the marks that turn text round or hide in it (as the sidebar's rows have it: a page
+    /// could dress its tooltip, and what VoiceOver read, as another site's name), else its site.
+    private var name: String { StartPageModel.named(tile.title, or: tile.url?.host ?? "Pinned Tab") }
 
     var body: some View {
         Button(action: action) {
@@ -184,8 +188,8 @@ private struct PinnedTile: View {
         }
         .buttonStyle(.pop)
         .onHover { on in withAnimation(Motion.hover) { hovering = on } }
-        .help(tile.title.isEmpty ? (tile.url?.host ?? "Pinned Tab") : tile.title)
-        .accessibilityLabel(tile.title.isEmpty ? (tile.url?.host ?? "Pinned Tab") : tile.title)
+        .help(name)
+        .accessibilityLabel(name)
         .accessibilityValue(tile.capture.label ?? "")
         .animation(Motion.spring, value: tile.capture)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -216,7 +220,7 @@ struct OrbitBarView: View {
             HStack(spacing: Design.Space.xxs) {
                 ForEach(model.orbits) { orbit in
                     OrbitDot(orbit: orbit, current: orbit.id == model.current) { model.onSelectOrbit(orbit.id) }
-                        .contextMenu { ContextMenuBridge(menu: model.menuForOrbit(orbit.id)) }
+                        .contextMenu { ContextMenuBridge { model.menuForOrbit(orbit.id) } }
                 }
                 Button(action: model.onNewOrbit) {
                     Image(systemName: "plus")
@@ -268,10 +272,14 @@ private struct OrbitDot: View {
 
 /// An AppKit menu's items shown as a SwiftUI context menu (the tab's menu is built in AppKit).
 private struct ContextMenuBridge: View {
-    let menu: NSMenu?
+    /// Made when the menu's items are drawn, not when the view holding it is: SwiftUI builds a context menu's contents
+    /// with every redraw of its view, so each pinned tile's whole tab menu (and each Orbit's) was made afresh for every
+    /// favicon, title or selection change in the sidebar.
+    let make: () -> NSMenu?
     /// Items enabled as the menu has them, and hidden ones left out: an item meant to be hidden showed, and a checked
     /// item lost its checkmark.
     private var items: [NSMenuItem] {
+        let menu = make()
         // Enabled as built: the menus set each item's state by hand, and update() with autoenabling turned every one
         // back on (Delete Orbit… with one Orbit, Close Tabs to the Right on the last tab).
         menu?.autoenablesItems = false
@@ -284,7 +292,7 @@ private struct ContextMenuBridge: View {
             if item.isSeparatorItem {
                 Divider()
             } else if let submenu = item.submenu {
-                Menu(item.title) { AnyView(ContextMenuBridge(menu: submenu)) }
+                Menu(item.title) { AnyView(ContextMenuBridge { submenu }) }
             } else if item.state == .on {
                 Toggle(item.title, isOn: Binding(get: { true }, set: { _ in Self.run(item) }))
                     .disabled(!item.isEnabled)

@@ -97,7 +97,16 @@ final class TabBar: NSView {
         buttons[tab.id]?.isAsleep = tab.isSuspended
     }
 
-    private static func title(_ tab: TabState) -> String { tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title }
+    /// The page's title without the marks that turn text round or control characters, as the sidebar's rows have it (a
+    /// page titled with them read as another site's name here, in the tab and the "+N" menu), else its site. A title of
+    /// only spaces showed a blank tab.
+    private static func title(_ tab: TabState) -> String {
+        let turning: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: tab.title.unicodeScalars.filter { !turning.contains($0.value) && $0.properties.generalCategory != .control })
+        let title = String(scalars)
+        return title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (tab.url?.host ?? "New Tab") : title
+    }
 
     /// The page's icon; a pinned tab asleep since launch has none yet, so the site's own (as on the start page).
     private func icon(_ tab: TabState) -> NSImage? {
@@ -861,7 +870,10 @@ final class HoverIconButton: NSView {
     }
 
     /// The symbol's colour (secondary unless a mark needs its own, as a red camera).
-    var tint: NSColor = .secondaryLabelColor { didSet { image.contentTintColor = tint } }
+    /// Set under the pointer (a speaker clicked to mute becomes grey), it keeps the pointer's brighter colour: it dimmed
+    /// as if the pointer had left.
+    var tint: NSColor = .secondaryLabelColor { didSet { image.contentTintColor = shownTint } }
+    private var shownTint: NSColor { hovering && tint == .secondaryLabelColor ? .labelColor : tint }
 
     /// A different symbol and name (the address field's reload button becomes Stop while loading).
     private var shown = ""
@@ -890,7 +902,7 @@ final class HoverIconButton: NSView {
         pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(pointerArea!)
     }
-    override func mouseEntered(with event: NSEvent) { hovering = true; image.contentTintColor = tint == .secondaryLabelColor ? .labelColor : tint }
+    override func mouseEntered(with event: NSEvent) { hovering = true; image.contentTintColor = shownTint }
     override func mouseExited(with event: NSEvent) { hovering = false; image.contentTintColor = tint }   // its own colour back (a playing speaker's accent)
     /// Hidden under the pointer (a tab's close button as the pointer leaves the tab), it hears no exit: it came back
     /// lit, as if the pointer were on it.

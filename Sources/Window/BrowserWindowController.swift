@@ -54,7 +54,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Sites whose icon this window has asked for, for its pinned tabs.
     private var pinnedIconsAsked = Set<String>()
 
-    /// A tab's Back and Forward history: its page's, or the one kept while it sleeps.
     /// A page opened from a link: its address shows while it loads.
     func noteAsked(_ url: URL, for webView: WKWebView) {
         askedURLs[ObjectIdentifier(webView)] = url
@@ -64,6 +63,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// A sleeping tab sent somewhere else (Back to Pinned Page): its kept history would have woken it on the old page.
     func dropSleptHistory(of id: TabID) { sleptHistory[id] = nil }
 
+    /// A tab's Back and Forward history: its page's, or the one kept while it sleeps.
     func history(of id: TabID) -> Any? { webView(for: id)?.interactionState ?? sleptHistory[id] }
     /// Gives a tab moved here (Merge All Windows) the history it had: at once if its page is open, else when it wakes.
     func takeHistory(_ history: Any?, for id: TabID) {
@@ -74,9 +74,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// it was (an error page there would be a new entry, losing everything ahead).
     private var historyMoves: Set<ObjectIdentifier> = []
     /// The click (or key) that last opened a link in a new tab with ⌘ or the middle button: each opens one.
-    private var clickUsedForNewTab = Date.distantPast
+    private var clickUsedForNewTab: TimeInterval = -1   // (BrowserWindow.lastInput: the Mac's running time)
     private var pagePrefsSignature = ""
-    /// The ⋯ menu's filler (the menu is filled each time it opens).
     /// Compact Mode: the strip along the top that brings the chrome back, whether it's showing,
     /// and the check that puts it away once the pointer has gone.
     var compactEdge: NSView?
@@ -85,7 +84,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var compactBackdrop: NSVisualEffectView?
     var compactRevealed = false
     var compactWatch: Timer?
-    /// A site switch was changed in the Force Field pop-up: the page reloads once it closes.
     /// Tabs whose site's Force Field switches changed while the card was out: each reloads when it goes (the tab in
     /// front did, whichever tab the change was made on).
     var shieldSiteChanged: Set<TabID> = []
@@ -142,10 +140,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// before the first page came) isn't taken as this one failing.
     private var latestMainRequest: [ObjectIdentifier: URL] = [:]
 
-    /// The address to show for a page: see `committedURLs`.
     /// The address of the page really in the web view now (not one still loading).
     func committedURL(_ webView: WKWebView) -> URL? { committedURLs[ObjectIdentifier(webView)] ?? webView.url }
 
+    /// The address to show for a page: see `committedURLs`.
     func shownURL(_ webView: WKWebView?) -> URL? {
         guard let webView, let pending = webView.url else { return nil }
         let key = ObjectIdentifier(webView)
@@ -992,7 +990,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Set only when it changes: each set has AppKit redo the title bar and tell everyone.
         // An empty tab's page has "" for a title, not nil: the window was untitled (blank in the Window menu, Mission
         // Control and VoiceOver), and a private window lost "Private Browsing".
-        let title = webView?.title.flatMap { $0.isEmpty ? nil : $0 } ?? (isPrivate ? "Private Browsing" : "Ufolio Browser")
+        // Made plain first: the Window menu, Mission Control and the Dock showed a page's marks that turn text round, so
+        // "\u{202E}moc.knab" read as bank.com there. Spaces alone are no name either.
+        let title = webView?.title.map(Self.plainTitle).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+            ?? (isPrivate ? "Private Browsing" : "Ufolio Browser")
         if window?.title != title { window?.title = title }
         updateReloadButton()
         updateStartPage()
@@ -1199,12 +1200,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// At most every ten minutes, only on a fast unmetered connection, never in Low Power Mode.
     /// Worked out once the start page is on screen, so it never holds up a new window or tab.
     private func headStartOnStartPage() {
-        guard HeadStart.enabled, Date().timeIntervalSince(Self.lastStartPageHeadStart) > 600 else { return }
+        // Ten minutes by the clock either way: set back, it was "not yet ten minutes" until the clock caught up, and the
+        // start page loaded nothing ahead for as long as it had gone back.
+        guard HeadStart.enabled, !(0...600).contains(Date().timeIntervalSince(Self.lastStartPageHeadStart)) else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             // Counted only once it really starts: a new tab you typed straight into (it's gone by now) used up the
             // ten minutes in every window, so the start page hardly ever loaded anything ahead.
             guard let self, self.startPage?.model.isShown == true,
-                  Date().timeIntervalSince(Self.lastStartPageHeadStart) > 600 else { return }
+                  !(0...600).contains(Date().timeIntervalSince(Self.lastStartPageHeadStart)) else { return }
             Self.lastStartPageHeadStart = Date()
             self.headStartOnStartPageNow()
         }
@@ -1388,7 +1391,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         headStartAnnounced[id] = host
         guard !HeadStartNotices.isMuted(host) else { return }
         let favourite = space.bookmarks.favourites.first { TileIcons.host($0.url) == host }?.title
-        let name = [pick?.title, favourite].compactMap { $0 }.first { !$0.isEmpty } ?? host
+        // Made plain as the start page's tiles are: a favourite named from a page's title brought that page's marks
+        // that turn text round, and its line breaks, into the notice.
+        let name = StartPageModel.named([pick?.title, favourite].compactMap { $0 }.first { !$0.isEmpty } ?? "", or: host)
         showHeadStart(url, name: name, often: often)
     }
 
@@ -1483,6 +1488,19 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         return url.absoluteString
     }
 
+    /// A page's title as Ufolio's own text shows it (the window's name, its boxes, the address suggestions): without the
+    /// marks that turn text round ("\u{202E}moc.knab" read as bank.com, and turned round the site named after it too),
+    /// and with line breaks and other control characters as spaces. As the sidebar's rows do.
+    nonisolated static func plainTitle(_ text: String) -> String {
+        let turning: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
+        guard text.unicodeScalars.contains(where: { turning.contains($0.value) || $0.properties.generalCategory == .control }) else { return text }
+        var scalars = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars where !turning.contains(scalar.value) {
+            scalars.append(scalar.properties.generalCategory == .control ? " " : scalar)
+        }
+        return String(scalars)
+    }
+
     // MARK: Address field
 
     func focusAddressField() {
@@ -1556,9 +1574,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         refreshChrome()
     }
 
-    /// Settings that apply to open pages too (Privacy & Security, Advanced).
-    /// Settings that apply to open pages, applied only when one of them changed (any setting
-    /// written anywhere calls this, and going through hundreds of tabs each time would stutter).
     /// The settings the window's own layout is built from (see the settings catch-up in init).
     private static func layoutSignature() -> String {
         let d = UserDefaults.standard
@@ -1568,6 +1583,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
     private var layoutSettings: String?
 
+    /// Settings that apply to open pages too (Privacy & Security, Advanced), applied only when one of them changed (any
+    /// setting written anywhere calls this, and going through hundreds of tabs each time would stutter).
     func applyPagePreferences() {
         let signature = [Prefs.fraudWarning, Prefs.tabHighlightsLinks, Prefs.blockPopups, Prefs.developerFeatures, Prefs.showWebsiteColor]
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + "\(Prefs.double(Prefs.minimumFontSize))" + PerformanceMode.current.rawValue
@@ -1887,9 +1904,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window.saveFrame(usingName: isPrivate ? "PrivateWindow" : "BrowserWindow")
     }
     func windowDidEndLiveResize(_ notification: Notification) { rememberSize() }
-    func windowDidMove(_ notification: Notification) { rememberSize() }
+    /// Once the window has come to rest: a drag moves it many times over, and each save was a write to Ufolio's settings
+    /// that every window then caught up with.
+    func windowDidMove(_ notification: Notification) {
+        rememberSoon?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.rememberSize() } }
+        rememberSoon = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+    private var rememberSoon: DispatchWorkItem?
 
     func windowWillClose(_ notification: Notification) {
+        rememberSoon?.cancel()
         rememberSize()
         if !mergedAway { MenuFiller.shared.windowClosed(savedWindow) }   // History › Reopen Last Closed Window
         denyAllPendingPermissions()   // WebKit must hear back about every request, even as the window goes
@@ -1982,7 +2008,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         guard download else { return decisionHandler(.allow) }
         // A frame inside the page (an ad, say) downloading by itself, with no click or key from you just before: refused.
         // Hidden frames were a way to drop files into Downloads unasked.
-        if !response.isForMainFrame, Date().timeIntervalSince((window as? BrowserWindow)?.lastInput ?? .distantPast) > 5 {
+        if !response.isForMainFrame, ((window as? BrowserWindow)?.sinceInput ?? .infinity) > 5 {
             return decisionHandler(.cancel)
         }
         mayDownload(from: webView) { decisionHandler($0 ? .download : .cancel) }
@@ -2066,7 +2092,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // Only from the page you're looking at, just after you clicked or typed: a script's a.click() or form.submit()
         // in a loop (or in a background tab) asked again and again.
         guard let id = tabID(of: webView), container.shownTabIDs.contains(id), window?.isKeyWindow == true,
-              Date().timeIntervalSince((window as? BrowserWindow)?.lastInput ?? .distantPast) < 2 else { return }
+              ((window as? BrowserWindow)?.sinceInput ?? .infinity) < 2 else { return }
         // Nor while a box is up or waiting: these are Ufolio's own boxes, not sheets, so one click let a script's
         // a.click() loop queue box after box.
         guard let window, let app = NSWorkspace.shared.urlForApplication(toOpen: url), window.attachedSheet == nil,
@@ -2122,7 +2148,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             // As a response that becomes a download: a frame in the page (an ad) downloading with no click or key from
             // you just before is refused. This way (a download link it clicks itself) it got through.
             if action.targetFrame?.isMainFrame == false || action.sourceFrame.isMainFrame == false,
-               Date().timeIntervalSince((window as? BrowserWindow)?.lastInput ?? .distantPast) > 5 {
+               ((window as? BrowserWindow)?.sinceInput ?? .infinity) > 5 {
                 decisionHandler(.cancel, preferences); return
             }
             mayDownload(from: webView) { decisionHandler($0 ? .download : .cancel, preferences) }
@@ -2213,8 +2239,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// a page's script can send the same clicks (`new MouseEvent("click", { metaKey: true })`), and it opened as many
     /// tabs and windows as it liked, by itself, past the pop-up blocker. Otherwise the link opens as a plain click would.
     private func takeClickForNewTab() -> Bool {
-        guard let input = (window as? BrowserWindow)?.lastInput, Date().timeIntervalSince(input) < 2,
-              input != clickUsedForNewTab else { return false }
+        guard let browser = window as? BrowserWindow, browser.sinceInput < 2,
+              browser.lastInput != clickUsedForNewTab else { return false }
+        let input = browser.lastInput
         clickUsedForNewTab = input
         return true
     }

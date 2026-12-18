@@ -87,8 +87,16 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
                 else { self.signIn(request, verified: verified, in: webView, reply: reply) }
             }
             if unlocksNow || !requiresCheck { go(unlocksNow); return }
-            LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
-                DispatchQueue.main.async { MainActor.assumeIsolated { ok ? go(true) : reply(["error": "NotAllowedError"]) } }
+            LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { [weak self, weak webView] ok, _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        if ok { go(true); return }
+                        // Cancelled, as Cancel in Ufolio's own boxes is: the tab waits before it may ask again. A page
+                        // asking again at once brought Touch ID (or the password box) straight back, round and round.
+                        if let webView, !turn.over { self?.saidNo(in: webView) }
+                        reply(["error": "NotAllowedError"])
+                    }
+                }
             }
         }
     }

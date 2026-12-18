@@ -12,7 +12,10 @@ enum VaultWindow {
 
     static func show(closingWhenUnlocked: Bool = false) {
         // Only a window opened for this: one you opened yourself stays.
-        if !isVisible { closesWhenUnlocked = closingWhenUnlocked && TheVault.shared.state == .locked }
+        if !isVisible {
+            closesWhenUnlocked = closingWhenUnlocked && TheVault.shared.state == .locked
+            TheVault.shared.windowOpening()
+        }
         if controller == nil {
             let hosting = NSHostingController(rootView: VaultRoot())
             hosting.sizingOptions = []
@@ -247,15 +250,20 @@ private struct UnlockPanel: View {
             }
         }
         // Touch ID asks as the door opens, as 1Password and Safari do: the codes stay there to type instead.
-        .onAppear {
-            focus = .pin
-            guard !vault.quickAskedThisShowing else { return }
-            vault.quickAskedThisShowing = true
-            if Vault.touchIDIsOn { vault.quickUnlock() }
-        }
+        .onAppear(perform: doorOpening)
+        // The window back after being closed (its door was kept, so it needn't appear again): asked again too.
+        .onChange(of: vault.windowOpenings) { _, _ in doorOpening() }
         .modifier(WaitEnds(tick: $waitTick))
-        // The window closed: what was typed isn't kept for the next time it opens.
-        .onChange(of: vault.windowClosings) { _, _ in pin = ""; password = "" }
+        // The window closed: what was typed isn't kept for the next time it opens, and it opens on the codes again
+        // (closed mid-recovery, it came back on the recovery key's boxes).
+        .onChange(of: vault.windowClosings) { _, _ in pin = ""; password = ""; recovering = false }
+    }
+
+    private func doorOpening() {
+        focus = .pin
+        guard !vault.quickAskedThisShowing else { return }
+        vault.quickAskedThisShowing = true
+        if Vault.touchIDIsOn { vault.quickUnlock() }
     }
 
     /// Bumped as a wait for another try ends, so Unlock comes back on by itself.
@@ -542,7 +550,12 @@ enum RecoveryPrint {
         let info = NSPrintInfo.shared.copy() as? NSPrintInfo ?? NSPrintInfo()
         info.horizontalPagination = .fit
         let operation = NSPrintOperation(view: view, printInfo: info)
-        operation.run()
+        // A sheet on The Vault (or its own sheet), kept out of screenshots and screen sharing like them: run as a window of
+        // its own, the print panel's preview showed the recovery key to anyone watching.
+        guard let window = NSApp.keyWindow else { operation.run(); return }
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+        window.attachedSheet?.sharingType = .none
+        DispatchQueue.main.async { MainActor.assumeIsolated { window.attachedSheet?.sharingType = .none } }
     }
 }
 

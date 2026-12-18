@@ -1,8 +1,5 @@
 import WebKit
 
-/// Small WebKit switches that Safari uses but that aren't in the public API. Every call
-/// checks the method exists first, so if a future macOS removes one, the feature simply
-/// stops working instead of crashing.
 /// Watches a WebKit property that has no Swift key path (`_isPlayingAudio`); nil if this macOS
 /// hasn't got it.
 final class KeyWatcher: NSObject {
@@ -26,6 +23,9 @@ final class KeyWatcher: NSObject {
     deinit { object?.removeObserver(self, forKeyPath: key) }
 }
 
+/// Small WebKit switches that Safari uses but that aren't in the public API. Every call
+/// checks the method exists first, so if a future macOS removes one, the feature simply
+/// stops working instead of crashing.
 enum WebKitExtras {
     private static func bool(_ webView: WKWebView, _ name: String) -> Bool {
         let selector = NSSelectorFromString(name)

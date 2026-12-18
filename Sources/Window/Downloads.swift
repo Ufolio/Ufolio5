@@ -217,7 +217,9 @@ final class DownloadItem: ObservableObject, Identifiable {
     private weak var center: DownloadCenter?
     private var resumeData: Data?
     private var watch: NSKeyValueObservation?
-    private var lastTick = Date()
+    /// The Mac's running time at the last speed reading: by the clock, set back mid-download, no speed (or time left)
+    /// was worked out again until it caught up, and set forward, one huge gap sank it to nearly nothing.
+    private var lastTick = ProcessInfo.processInfo.systemUptime
     private var lastBytes: Int64 = 0
     private let latest = OSAllocatedUnfairLock(initialState: (done: Int64(0), all: Int64(0), queued: false))
 
@@ -268,7 +270,7 @@ final class DownloadItem: ObservableObject, Identifiable {
         guard state == .running else { return }
         if received != counts.done { received = counts.done }
         if counts.all > 0, total != counts.all { total = counts.all }
-        let now = Date(), gap = now.timeIntervalSince(lastTick)
+        let now = ProcessInfo.processInfo.systemUptime, gap = now - lastTick
         if gap >= 0.5 {
             let speed = Double(received - lastBytes) / gap
             // Smoothed, so "time left" doesn't jump about.
@@ -354,7 +356,7 @@ final class DownloadItem: ObservableObject, Identifiable {
             download.delegate = center
             center.reattach(download, to: self)
             // Speed worked out afresh: the old counts made it hugely negative after a restart from zero.
-            self.bytesPerSecond = 0; self.lastBytes = self.received; self.lastTick = Date()
+            self.bytesPerSecond = 0; self.lastBytes = self.received; self.lastTick = ProcessInfo.processInfo.systemUptime
             self.state = .running
             self.watch(download)
             center.refresh()
@@ -478,11 +480,16 @@ final class DownloadsButton: NSButton {
 
     private func updateLook() {
         let scale = window?.backingScaleFactor ?? 2
-        if saucer.contentsScale != scale || saucer.contents == nil {
+        // Drawn the first time the saucer comes, not as every window opens: three pictures drawn through SwiftUI for each
+        // new window's button, which shows its arrow until something downloads.
+        if showingSaucer, saucer.contentsScale != scale || saucer.contents == nil {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             for (part, which) in [(beam, DownloadSaucerArt.Parts.beam), (file, .file), (saucer, .saucer)] {
                 part.contentsScale = scale
                 part.contents = DownloadSaucerArt.image(which, scale: scale)
             }
+            CATransaction.commit()
         }
         effectiveAppearance.performAsCurrentDrawingAppearance {
             track.backgroundColor = NSColor.labelColor.withAlphaComponent(0.14).cgColor
@@ -523,6 +530,7 @@ final class DownloadsButton: NSButton {
     /// The saucer settles in where the arrow was, then bobs gently while it works.
     private func arrive() {
         showingSaucer = true
+        updateLook()   // its pictures, the first time
         image = nil
         art.removeAllAnimations()
         art.opacity = 1

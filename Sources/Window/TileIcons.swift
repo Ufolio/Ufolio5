@@ -48,11 +48,17 @@ final class TileIcons {
         return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
     }
 
+    /// A host that can name a file in the folder. Foundation decodes a host's escapes ("http://a%2F..%2F..%2Fx/" has
+    /// the host "a/../../x"), and a bookmark or imported address like that read, wrote and deleted icon files outside it.
+    nonisolated private static func fileSafe(_ host: String) -> Bool {
+        !host.isEmpty && !host.hasPrefix(".") && !host.contains("/") && !host.contains("\0")
+    }
+
     /// The icon if known (memory, then disk). Nil: not fetched yet, or the site has none (a letter tile).
     func icon(for url: URL) -> NSImage? {
         let host = Self.host(url)
         if let image = cache.object(forKey: host as NSString) { return image }
-        guard !notOnDisk.contains(host) else { return nil }
+        guard Self.fileSafe(host), !notOnDisk.contains(host) else { return nil }
         let file = folder.appendingPathComponent("\(host).png")
         if let image = NSImage(contentsOf: file) { cache.setObject(image, forKey: host as NSString, cost: Self.cost); return image }
         notOnDisk.insert(host)
@@ -64,7 +70,7 @@ final class TileIcons {
     func icon(for url: URL, then done: @escaping @MainActor () -> Void) -> NSImage? {
         let host = Self.host(url)
         if let image = cache.object(forKey: host as NSString) { return image }
-        guard !host.isEmpty, !notOnDisk.contains(host) else { return nil }
+        guard Self.fileSafe(host), !notOnDisk.contains(host) else { return nil }
         readers[host, default: []].append(done)
         guard readers[host]?.count == 1 else { return nil }   // one read, however many rows asked
         let file = folder.appendingPathComponent("\(host).png")
@@ -96,7 +102,7 @@ final class TileIcons {
 
     func load(_ url: URL, keep: Bool = true, done: @escaping @MainActor () -> Void) {
         let host = Self.host(url)
-        guard !host.isEmpty, icon(for: url) == nil else { return }
+        guard Self.fileSafe(host), icon(for: url) == nil else { return }
         // Already being fetched: told as well once it's in (a second tile for the site never heard, and kept its letter).
         guard loading.insert(host).inserted else { fetchers[host, default: []].append(done); return }
         let none = folder.appendingPathComponent("\(host).noicon")
@@ -172,7 +178,7 @@ final class TileIcons {
     /// History), in one pass. Each host went through remove(site:), which listed the whole folder and emptied the cache
     /// once per host, and took the icons of subdomains still in History with it.
     func remove(hosts: Set<String>) {
-        let hosts = Set(hosts.map { $0.lowercased() }.filter { !$0.isEmpty })
+        let hosts = Set(hosts.map { $0.lowercased() }.filter(Self.fileSafe))
         guard !hosts.isEmpty else { return }
         notOnDisk.subtract(hosts)
         noIcon = noIcon.filter { !hosts.contains($0.key) }

@@ -339,8 +339,9 @@ private struct CardEditor: View {
         EditorFrame(title: original == nil ? "New Card" : "Edit Card", canSave: !digits.isEmpty, saving: saving, problem: problem,
                     save: save, cancel: { done(nil) }) {
             Form {
-                TextField("Name on Card", text: $name)
-                TextField("Card Number", text: $number)
+                // Never "corrected" as typed, as every other Vault field (a name on a card was changed to a word).
+                TextField("Name on Card", text: $name).autocorrectionDisabled()
+                TextField("Card Number", text: $number).autocorrectionDisabled()
                 Picker("Expiry Month", selection: $month) {
                     ForEach(1...12, id: \.self) { m in Text(String(format: "%02d", m)).tag(m) }
                 }

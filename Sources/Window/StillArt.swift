@@ -47,7 +47,4 @@ enum StillArtCache {
         images[id] = image
         return image
     }
-
-    /// Testing only: how many pictures are kept.
-    static var count: Int { images.count }
 }

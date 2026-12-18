@@ -36,16 +36,27 @@ enum ElementHider {
     /// You left the tab: a picker still waiting there stops, hiding nothing. (Left armed, the first ordinary click on
     /// that page, maybe hours later, hid what you clicked for good, and a new picker couldn't start there.)
     static func stopPicking(in webView: WKWebView) {
+        // Only a page a picker was started in: every tab switch ran a script in the page left behind, waking its page
+        // process (asleep in the background, or freed by Light Sleep) for nothing.
+        guard picking.contains(webView) else { return }
+        picking.remove(webView)
         webView.evaluateJavaScript("window.__ufolioCancelPick && window.__ufolioCancelPick()", in: nil, in: .defaultClient) { _ in }
     }
+    /// Pages with a picker started that hasn't answered yet.
+    private static let picking = NSHashTable<WKWebView>.weakObjects()
 
     /// Starts picking on the page; what you click is hidden and remembered for its site.
     static func pick(in webView: WKWebView, into store: HiddenElements) {
         guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { NSSound.beep(); return }
         let site = Domains.site(host)
         webView.window?.makeFirstResponder(webView)
-        webView.callAsyncJavaScript(selectorScript + pickerScript, arguments: [:], in: nil, in: .defaultClient) { result in
-            guard case .success(let value) = result, let selector = value as? String, !selector.isEmpty else { return }
+        picking.add(webView)
+        webView.callAsyncJavaScript(selectorScript + pickerScript, arguments: [:], in: nil, in: .defaultClient) { [weak webView] result in
+            // A second start, turned away while a picker already waits there (" busy": no selector starts with a space),
+            // leaves that one known about, so leaving the tab still stops it.
+            let busy = (try? result.get()) as? String == " busy"
+            if let webView, !busy { picking.remove(webView) }
+            guard let webView, !busy, case .success(let value) = result, let selector = value as? String, !selector.isEmpty else { return }
             remember(selector, site: site, in: webView, store: store)
         }
     }
@@ -127,7 +138,7 @@ function boxOf(el) {
     private static let pickerScript = """
     // Once at a time: asked twice, two pickers ran, and the second took your next ordinary click (hiding what you
     // clicked, for good).
-    if (window.__ufolioPicking) return '';
+    if (window.__ufolioPicking) return ' busy';
     window.__ufolioPicking = true;
     return await new Promise(function (resolve) {
       var box = document.createElement('div'), tip = document.createElement('div'), hint = document.createElement('div');

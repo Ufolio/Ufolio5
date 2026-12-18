@@ -71,7 +71,7 @@ enum OfflinePage {
     addEventListener('online', () => location.reload());
     const game = document.getElementById('game'), cv = document.getElementById('c'), ctx = cv.getContext('2d');
     const dark = matchMedia('(prefers-color-scheme: dark)');
-    let W = 0, H = 210, running = false, last = 0, keys = {}, pointerX = null, pointerDown = false;
+    let W = 0, H = 210, running = false, last = 0, frame = 0, keys = {}, pointerX = null, pointerDown = false;
     let ufo, cows, score, best = 0, energy, spawnIn;
     function size() { const r = cv.getBoundingClientRect(), s = devicePixelRatio || 1; W = r.width; cv.width = W * s; cv.height = H * s; ctx.setTransform(s, 0, 0, s, 0, 0); }
     function reset() { ufo = { x: 120, v: 0, t: 0 }; cows = []; score = 0; energy = 1; spawnIn = 0; for (let i = 0; i < 3; i++) cows.push(cow()); }
@@ -79,20 +79,30 @@ enum OfflinePage {
                               lift: 0, gold: Math.random() < .08, pause: 0, step: Math.random() * 6 }; }
     document.getElementById('play').onclick = () => {
       game.classList.add('on'); size(); reset(); cv.focus();
-      if (!running) { running = true; last = performance.now(); requestAnimationFrame(loop); }
+      if (!running) start();
     };
-    addEventListener('resize', () => { if (running) size(); });
-    cv.addEventListener('keydown', e => { keys[e.key] = true; if ([' ', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.preventDefault(); });
+    // Paused while you're not playing (clicked away, or in another app), picked up where it was: it drew every frame for
+    // as long as the page was on screen, long after the last game.
+    function start() { cancelAnimationFrame(frame); running = true; last = performance.now(); frame = requestAnimationFrame(loop); }
+    const resume = () => { if (game.classList.contains('on') && !running) start(); };
+    cv.addEventListener('focus', resume);
+    addEventListener('resize', () => { if (game.classList.contains('on')) { size(); if (!running) draw(); } });
+    // Not with ⌘ or another modifier: those are Ufolio's shortcuts, and the Mac sends no key-up for a key let go while ⌘
+    // is held, so the saucer flew on (or beamed) by itself. Leaving the game lets go of every key too.
+    cv.addEventListener('keydown', e => { if (e.metaKey || e.ctrlKey || e.altKey) return; resume(); keys[e.key] = true; if ([' ', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.preventDefault(); });
     cv.addEventListener('keyup', e => { keys[e.key] = false; });
+    const letGo = () => { keys = {}; pointerDown = false; running = false; };
+    cv.addEventListener('blur', letGo);
+    addEventListener('blur', letGo);
     cv.addEventListener('pointermove', e => { pointerX = e.offsetX; });
     cv.addEventListener('pointerleave', () => { pointerX = null; pointerDown = false; });
-    cv.addEventListener('pointerdown', () => { pointerDown = true; cv.focus(); });
+    cv.addEventListener('pointerdown', () => { pointerDown = true; cv.focus(); resume(); });
     addEventListener('pointerup', () => { pointerDown = false; });
     const ground = () => H - 30;
     function loop(now) {
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       update(dt); draw();
-      if (running) requestAnimationFrame(loop);
+      if (running) frame = requestAnimationFrame(loop);
     }
     function update(dt) {
       ufo.t += dt;

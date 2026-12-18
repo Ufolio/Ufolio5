@@ -39,8 +39,10 @@ final class Favicons {
 
     /// After a page loads: its icon, if this site's isn't known yet. `done` runs when one arrives.
     func load(from webView: WKWebView, done: @escaping @MainActor () -> Void) {
+        // A miss "from the future" (the clock set back since) is old too: it kept the site without its icon until the
+        // clock caught up.
         guard let pageURL = webView.url, let key = Self.key(pageURL), cache.object(forKey: key as NSString) == nil,
-              (missing[key].map { Date().timeIntervalSince($0) > 300 } ?? true) else { return }
+              (missing[key].map { !(0...300).contains(Date().timeIntervalSince($0)) } ?? true) else { return }
         // Already being fetched (two tabs of one site loading together): told as well once it's in (the second tab
         // kept the globe).
         guard loading.insert(key).inserted else { waiting[key, default: []].append(done); return }
@@ -57,10 +59,14 @@ final class Favicons {
         // across whole and were read on the main thread, holding up every window at each of its page loads.
         return best && best.href.length < 400000 ? best.href : null;
         """
-        webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { [weak self] result in
+        webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let href = (try? result.get()) as? String
+                // The icon the page named only while the tab is still on the site it was asked for: one that had moved
+                // on to another site by the time the script ran answered with that site's icon, kept as this one's (in
+                // every tab of it, a bank's tabs wearing another site's icon). Its /favicon.ico is asked for instead.
+                let sameSite = webView.flatMap { Self.key($0.url) } == key
+                let href = sameSite ? (try? result.get()) as? String : nil
                 let fallback = URL(string: "/favicon.ico", relativeTo: pageURL)?.absoluteURL
                 // An icon written into the page itself (data:image/png;base64,…): read as it is. It used to be
                 // dropped, leaving such sites with no icon at all.

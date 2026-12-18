@@ -7,13 +7,18 @@ import WebKit
 /// there's nothing to undo, and Esc can leave full screen alone.
 final class BrowserWindow: NSWindow {
     /// When you last clicked or typed in this window: a frame inside a page may only start a download soon after.
-    private(set) var lastInput = Date.distantPast
+    /// By the Mac's own running time, not the clock: with the clock set back, "seconds since" came out negative for as
+    /// long as it had gone back, and every check of "only just after a click" passed (hidden frames' downloads, a
+    /// script's ⌘-clicks and other apps opened unasked).
+    private(set) var lastInput: TimeInterval = -.greatestFiniteMagnitude
+    /// Seconds since you last clicked or typed in this window (very many if never).
+    var sinceInput: TimeInterval { ProcessInfo.processInfo.systemUptime - lastInput }
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown: lastInput = Date()
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: lastInput = ProcessInfo.processInfo.systemUptime
         // A key held down repeats some 30 times a second: each counted as a new press, holding the space bar or an arrow
         // to scroll let a page's script open a new tab, a download or another app for every repeat.
-        case .keyDown where !event.isARepeat: lastInput = Date()
+        case .keyDown where !event.isARepeat: lastInput = ProcessInfo.processInfo.systemUptime
         default: break
         }
         super.sendEvent(event)
@@ -115,7 +120,9 @@ extension BrowserWindowController {
             alert.messageText = "Close tab playing Picture in Picture?"
             alert.informativeText = "Its video stops playing."
         } else { return false }
-        alert.subtitle = tab(id).map { $0.title.isEmpty ? ($0.url?.host ?? "") : $0.title }.flatMap { $0.isEmpty ? nil : $0 }
+        // The page's title made plain, as the tab's own row: its marks that turn text round read as another site's name
+        // in Ufolio's own box (and a title of only spaces named nothing).
+        alert.subtitle = tab(id).map { StartPageModel.named($0.title, or: $0.url?.host ?? "") }.flatMap { $0.isEmpty ? nil : $0 }
         alert.addButton(withTitle: "Close Tab")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { [weak self] answer in

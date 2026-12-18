@@ -6,12 +6,14 @@ import WebKit
 /// view, which Settings › Tabs would otherwise turn into a tab).
 final class BrowserWebView: WKWebView {
     enum Opening { case tab, window }
-    private var menuOpening: (Opening, Date)?
+    /// When: the Mac's running time, not the clock (set back, "straight after" lasted as long as it had gone back, and a
+    /// page's own pop-up much later was taken for the one you'd picked, its address shown at once).
+    private var menuOpening: (Opening, TimeInterval)?
 
     /// How the page the menu just asked for should open; read once, and only straight after.
     func takeMenuOpening() -> Opening? {
         defer { menuOpening = nil }
-        guard let (opening, at) = menuOpening, Date().timeIntervalSince(at) < 3 else { return nil }
+        guard let (opening, at) = menuOpening, ProcessInfo.processInfo.systemUptime - at < 3 else { return nil }
         return opening
     }
 
@@ -54,7 +56,7 @@ final class BrowserWebView: WKWebView {
 
     @objc private func openFromMenu(_ sender: NSMenuItem) {
         guard let (original, opening) = sender.representedObject as? (NSMenuItem, Opening), let action = original.action else { return }
-        menuOpening = (opening, Date())
+        menuOpening = (opening, ProcessInfo.processInfo.systemUptime)
         NSApp.sendAction(action, to: original.target, from: original)
     }
 

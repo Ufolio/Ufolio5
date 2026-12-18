@@ -20,6 +20,10 @@ enum ForgetOnClose {
     /// and clears that were still waiting. Kept up to date as clears are planned, so a crash
     /// doesn't lose them either.
     private static let quitKey = "forgetOnClose.atQuit"
+    /// Last run's clears, still under way: written down with the clears waiting. A tab closed meanwhile wrote down only
+    /// its own (and quitting only what was open or waiting), so a clear owed from last time that hadn't finished was
+    /// forgotten, the site left signed in for good.
+    private static var clearingFromLastRun: Set<String> = []
 
     /// At launch, before any page loads: clears the sites owed from the last run, then watches
     /// for Ufolio quitting.
@@ -30,11 +34,12 @@ enum ForgetOnClose {
             // Each is crossed off once it's cleared: all were as Ufolio opened, so quitting or a crash meanwhile left
             // them uncleared and forgotten about.
             let owed = left.filter { shouldForget($0) && mayClear($0) }
-            if owed.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(owed, forKey: quitKey) }
+            clearingFromLastRun = Set(owed)
+            saveOwed()
             for site in owed {
                 clear(site, announce: false) {
-                    let still = (UserDefaults.standard.stringArray(forKey: quitKey) ?? []).filter { $0 != site }
-                    if still.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(still, forKey: quitKey) }
+                    clearingFromLastRun.remove(site)
+                    saveOwed()
                 }
             }
         }
@@ -46,7 +51,7 @@ enum ForgetOnClose {
                 // with (see restoreLastSession): every open tab of a site to forget came back signed out.
                 let reopens = (Prefs.string(Prefs.opensWith) == "lastSession" || UserDefaults.standard.bool(forKey: Updater.restoreOnceKey))
                     && !Prefs.bool(Prefs.autoShredOnQuit)
-                let owed = ForgetPolicy.owedAtQuit(open: reopens ? [] : openSites(), waiting: Set(waiting.keys)) { shouldForget($0) && mayClear($0) }
+                let owed = ForgetPolicy.owedAtQuit(open: reopens ? [] : openSites(), waiting: Set(waiting.keys).union(clearingFromLastRun)) { shouldForget($0) && mayClear($0) }
                 if owed.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(owed, forKey: quitKey) }
             }
         }
@@ -105,7 +110,8 @@ enum ForgetOnClose {
 
     /// The clears waiting, written down for the next launch in case Ufolio doesn't get to them.
     private static func saveOwed() {
-        if waiting.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(waiting.keys.sorted(), forKey: quitKey) }
+        let owed = Set(waiting.keys).union(clearingFromLastRun)
+        if owed.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(owed.sorted(), forKey: quitKey) }
     }
 
     /// Every site open in a window, sleeping tabs included. Private windows are left out: their
