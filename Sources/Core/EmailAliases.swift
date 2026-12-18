@@ -110,24 +110,97 @@ enum EmailAliases {
 
     /// An HTML email's words, without its markup. Done by hand: macOS's HTML reader runs WebKit, which
     /// would fetch the email's pictures (tracking pixels telling the sender it was opened).
+    ///
+    /// Read in one pass: the regular expressions it used went back over the rest of the email for every "<" or "<!--"
+    /// that was never closed, so an email made of them kept a core busy for many minutes.
     static func plainText(fromHTML html: String) -> String {
         guard !html.isEmpty else { return "" }
-        var text = String(html.prefix(400_000))
+        let b = Array(String(html.prefix(400_000)).utf8), n = b.count
+        var out: [UInt8] = []
+        out.reserveCapacity(n)
+        func lower(_ c: UInt8) -> UInt8 { (65...90).contains(c) ? c + 32 : c }
+        func isLetter(_ c: UInt8) -> Bool { (97...122).contains(lower(c)) || (48...57).contains(c) }
+        /// Where `word` (lowercase ASCII) next starts from `start`, any case.
+        func find(_ word: [UInt8], from start: Int) -> Int? {
+            guard start < n, !word.isEmpty else { return nil }
+            var i = start
+            while i + word.count <= n {
+                if lower(b[i]) == word[0], (1..<word.count).allSatisfy({ lower(b[i + $0]) == word[$0] }) { return i }
+                i += 1
+            }
+            return nil
+        }
+        // Each closing looked for that isn't there is looked for only once.
+        var missing = Set<[UInt8]>()
+        func next(_ word: [UInt8], from start: Int) -> Int? {
+            if missing.contains(word) { return nil }
+            if let found = find(word, from: start) { return found }
+            missing.insert(word)
+            return nil
+        }
+        let blocks: Set<String> = ["br", "/p", "/div", "/tr", "/li", "/h1", "/h2", "/h3", "/h4", "/h5", "/h6"]
+        var i = 0
+        while i < n {
+            guard b[i] == UInt8(ascii: "<") else { out.append(b[i]); i += 1; continue }
+            if i + 4 <= n, Array(b[i..<(i + 4)]) == Array("<!--".utf8), let end = next(Array("-->".utf8), from: i + 4) {
+                out.append(32); i = end + 3; continue
+            }
+            // No ">" left: the rest is words.
+            guard let close = next([UInt8(ascii: ">")], from: i + 1) else { out.append(contentsOf: b[i...]); break }
+            var nameEnd = i + 1
+            if nameEnd < close, b[nameEnd] == UInt8(ascii: "/") { nameEnd += 1 }
+            while nameEnd < close, isLetter(b[nameEnd]) { nameEnd += 1 }
+            let name = String(decoding: b[(i + 1)..<nameEnd].map(lower), as: UTF8.self)
+            if ["script", "style", "head"].contains(name), let end = next(Array("</\(name)".utf8), from: close + 1),
+               let endClose = next([UInt8(ascii: ">")], from: end) {
+                out.append(32); i = endClose + 1; continue
+            }
+            if blocks.contains(name) {
+                out.append(10)
+            } else if name == "a", let link = Self.href(in: Array(b[nameEnd..<close])) {
+                // A link's address stays next to its words, so the confirmation link can be found in the text.
+                out.append(32); out.append(contentsOf: link); out.append(32)
+            } else {
+                out.append(32)
+            }
+            i = close + 1
+        }
+        var text = String(decoding: out, as: UTF8.self)
         func replace(_ pattern: String, _ with: String) {
             text = text.replacingOccurrences(of: pattern, with: with, options: [.regularExpression, .caseInsensitive])
         }
-        replace("<(script|style|head)[^>]*>[\\s\\S]*?</\\1\\s*>", " ")
-        replace("<!--[\\s\\S]*?-->", " ")
-        replace("<(br|/p|/div|/tr|/li|/h[1-6])[^>]*>", "\n")
-        // A link's address stays next to its words, so the confirmation link can be found in the text.
-        replace("<a\\s[^>]*href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>", " $1 ")
-        replace("<[^>]+>", " ")
         for (entity, char) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&amp;", "&")] {
             text = text.replacingOccurrences(of: entity, with: char, options: .caseInsensitive)
         }
-        replace("[ \\t]+", " ")
+        replace("[ \\t\\r\\f]+", " ")
         replace("\\s*\n\\s*", "\n")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A link tag's address (`href="…"` or `href='…'`), from what follows its name.
+    private static func href(in tag: [UInt8]) -> [UInt8]? {
+        let lowered = tag.map { (65...90).contains($0) ? $0 + 32 : $0 }
+        let space: Set<UInt8> = [32, 9, 10, 13, 12]
+        guard let first = tag.first, space.contains(first) else { return nil }
+        var i = 0
+        while i + 4 <= lowered.count {
+            if Array(lowered[i..<(i + 4)]) == Array("href".utf8) {
+                var j = i + 4
+                while j < tag.count, space.contains(tag[j]) { j += 1 }
+                if j < tag.count, tag[j] == UInt8(ascii: "=") {
+                    j += 1
+                    while j < tag.count, space.contains(tag[j]) { j += 1 }
+                    if j < tag.count, tag[j] == UInt8(ascii: "\"") || tag[j] == UInt8(ascii: "'") {
+                        let start = j + 1
+                        var end = start
+                        while end < tag.count, tag[end] != UInt8(ascii: "\""), tag[end] != UInt8(ascii: "'") { end += 1 }
+                        if end < tag.count, end > start { return Array(tag[start..<end]) }
+                    }
+                }
+            }
+            i += 1
+        }
+        return nil
     }
 
     /// Deletes the inbox at mail.tm (and everything in it).

@@ -17,6 +17,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
     private final class Turn { var over = false }
     /// The Save or Sign In box up for each tab, so the page cancelling its request can take it down.
     private let boxes = NSMapTable<WKWebView, UfolioAlert>.weakToStrongObjects()
+    /// When each tab may ask again after you said no: a page asking again the moment you pressed Cancel brought its box
+    /// straight back, round and round, and the box kept you from closing the tab.
+    private let declined = NSMapTable<WKWebView, NSDate>.weakToStrongObjects()
 
     func register(_ webView: WKWebView) {
         let controller = webView.configuration.userContentController
@@ -52,6 +55,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         // over whatever tab you were in.
         guard webView.window != nil, !webView.isHiddenOrHasHiddenAncestor else { replyHandler(["error": "NotAllowedError"], nil); return }
         guard turns.object(forKey: webView) == nil else { replyHandler(["error": "NotAllowedError"], nil); return }
+        if let until = declined.object(forKey: webView), until.timeIntervalSinceNow > 0 { replyHandler(["error": "NotAllowedError"], nil); return }
 
         let turn = Turn()
         let reply: @MainActor ([String: Any]) -> Void = { [weak self, weak webView] answer in
@@ -70,7 +74,10 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let requiresCheck = (body["userVerification"] as? String) == "required"
         let reason = type == "create" ? "save a passkey for \(rpID)" : "sign in to \(rpID) with your passkey"
         // Cancelled (the prompt, or The Vault's window closed): the page is told, and the tab can ask again.
-        TheVault.shared.whenOpenForFill(reason: reason, onCancel: { reply(["error": "NotAllowedError"]) }) { [weak self, weak webView] in
+        TheVault.shared.whenOpenForFill(reason: reason, onCancel: { [weak self, weak webView] in
+            if let webView, !turn.over { self?.saidNo(in: webView) }
+            reply(["error": "NotAllowedError"])
+        }) { [weak self, weak webView] in
             guard let self, let webView, !turn.over, self.stillOn(originURL, webView) else { reply(["error": "NotAllowedError"]); return }
             let go = { (verified: Bool) in
                 switch type {
@@ -150,7 +157,10 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                 MainActor.assumeIsolated {
                     if let webView { self?.answered(alert, in: webView) }
-                    guard response == .alertFirstButtonReturn else { reply(["error": "NotAllowedError"]); return }
+                    guard response == .alertFirstButtonReturn else {
+                        if let webView, !request.turn.over { self?.saidNo(in: webView) }   // not the page giving up
+                        reply(["error": "NotAllowedError"]); return
+                    }
                     let (passkey, registration) = made
                     AutofillWork.run({ () -> Bool in
                         // The old one goes only once the new one is safely kept: gone first, a save that failed left neither.
@@ -208,7 +218,10 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                 MainActor.assumeIsolated {
                     if let webView { self?.answered(alert, in: webView) }
-                    guard response == .alertFirstButtonReturn else { reply(["error": "NotAllowedError"]); return }
+                    guard response == .alertFirstButtonReturn else {
+                        if let webView, !request.turn.over { self?.saidNo(in: webView) }   // not the page giving up
+                        reply(["error": "NotAllowedError"]); return
+                    }
                     var passkey = found[max(0, min(picker?.selectedTag() ?? 0, found.count - 1))]
                     guard let assertion = try? PasskeyAuthenticator.assert(with: passkey, origin: request.origin, rpID: request.rpID,
                                                                           challenge: challenge, verified: verified) else {
@@ -226,6 +239,11 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     // MARK: Helpers
+
+    /// You said no to a tab's passkey request: it can't ask again for a few seconds, long enough to close it.
+    private func saidNo(in webView: WKWebView) {
+        declined.setObject(NSDate(timeIntervalSinceNow: 10), forKey: webView)
+    }
 
     /// A box was answered: it's no longer the tab's (unless a newer one has taken its place).
     private func answered(_ box: UfolioAlert, in webView: WKWebView) {

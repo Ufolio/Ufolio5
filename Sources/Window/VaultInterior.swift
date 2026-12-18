@@ -10,7 +10,6 @@ struct VaultInterior: View {
     @State private var selection: VaultEntry.ID?
     @State private var editing: VaultEditTarget?
     @State private var changingCodes = false
-    @State private var newRecoveryKey: String?
     @State private var confirmingNewKey = false
     /// A tool picked under the kinds (Password Health, Two-Factor Codes…): it takes the list and detail space.
     @State private var tool: VaultTool?
@@ -61,15 +60,15 @@ struct VaultInterior: View {
         .confirmationDialog("Make a New Recovery Key?", isPresented: $confirmingNewKey) {
             Button("Make New Key") {
                 AutofillWork.run({ Vault.newRecoveryKey() }) { key in
-                    if let key { newRecoveryKey = key } else { model.problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?" }
+                    if let key { vault.madeRecoveryKey = key } else { model.problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?" }
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Your current recovery key will stop working. Keep the new one somewhere safe.")
         }
-        .sheet(item: Binding(get: { newRecoveryKey.map(IdentifiedString.init) }, set: { newRecoveryKey = $0?.value })) { key in
-            NewRecoveryKeySheet(key: key.value) { newRecoveryKey = nil }
+        .sheet(item: Binding(get: { vault.madeRecoveryKey.map(IdentifiedString.init) }, set: { vault.madeRecoveryKey = $0?.value })) { key in
+            NewRecoveryKeySheet(key: key.value) { vault.madeRecoveryKey = nil }
         }
         .background {
             // ⌘F to search, ⌘N for a new password, ⌘L to lock.

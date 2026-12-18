@@ -28,6 +28,9 @@ final class TheVault {
     /// A recovery key just made, shown on the door until you say you've kept it (the door stays
     /// shut till then). Never stored.
     var shownRecoveryKey: String?
+    /// A recovery key made from inside The Vault, kept until you've said you've kept it: held by the window, it went
+    /// with it when The Vault locked, and the old key had already stopped working. Never stored.
+    var madeRecoveryKey: String?
 
     /// What to do once you've unlocked (AutoFill asked for it): each runs once, then is forgotten.
     /// What's waiting for The Vault to open, and what to do if it doesn't (a passkey must answer its page either way).
@@ -373,6 +376,7 @@ final class TheVault {
         problem = nil
         cancelWaiting()
         shownRecoveryKey = nil
+        madeRecoveryKey = nil
         stopAwayTimer()
         state = .notSetUp
         revision += 1

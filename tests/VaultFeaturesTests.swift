@@ -337,6 +337,12 @@ func registerVaultFeaturesTests() {
         let text = EmailAliases.plainText(fromHTML: html)
         expect(text.contains("Welcome & hi") && !text.contains("track.me") && !text.contains("p{}"), "markup and pictures gone")
         expect(EmailAliases.confirmLink(in: text)?.absoluteString == "https://x.com/confirm?t=1", "confirm link kept")
+        expect(EmailAliases.plainText(fromHTML: "<HEADER>Hi</HEADER><br/>there<SCRIPT>x()</SCRIPT><!-- no --><A HREF='https://y.com/a'>Go</a>")
+               == "Hi\nthere https://y.com/a Go", "any case; a header isn't a head")
+        expect(EmailAliases.plainText(fromHTML: "a < b and c") == "a < b and c", "a < with no > is a word")
+        let start = Date()
+        for trap in ["<", "<!--", "<a ", "<style"] { _ = EmailAliases.plainText(fromHTML: String(repeating: trap, count: 100_000)) }
+        expect(Date().timeIntervalSince(start) < 5, "an email of unclosed tags is read in a moment: \(Date().timeIntervalSince(start))s")
     }
 
     // MARK: Documents
