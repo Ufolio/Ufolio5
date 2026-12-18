@@ -1941,7 +1941,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // in a loop (or in a background tab) asked again and again.
         guard let id = tabID(of: webView), container.shownTabIDs.contains(id), window?.isKeyWindow == true,
               Date().timeIntervalSince((window as? BrowserWindow)?.lastInput ?? .distantPast) < 2 else { return }
-        guard let window, let app = NSWorkspace.shared.urlForApplication(toOpen: url), window.attachedSheet == nil else { return }
+        // Nor while a box is up or waiting: these are Ufolio's own boxes, not sheets, so one click let a script's
+        // a.click() loop queue box after box.
+        guard let window, let app = NSWorkspace.shared.urlForApplication(toOpen: url), window.attachedSheet == nil,
+              !UfolioAlert.isShowing(over: window) else { return }
         let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
         let alert = UfolioAlert()
         alert.messageText = "Open “\(name)”?"
