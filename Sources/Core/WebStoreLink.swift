@@ -5,6 +5,11 @@ enum WebStoreLink {
     /// The 32-letter extension ID in a Chrome Web Store link (or the ID on its own).
     private static let pattern = try! NSRegularExpression(pattern: "(?:^|[/=])([a-p]{32})(?:$|[/?#&])")   // made once
 
+    /// A bare extension ID: 32 letters from a to p.
+    static func isID(_ text: String) -> Bool {
+        text.utf8.count == 32 && text.utf8.allSatisfy { $0 >= UInt8(ascii: "a") && $0 <= UInt8(ascii: "p") }
+    }
+
     static func id(from text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let range = NSRange(trimmed.startIndex..., in: trimmed)

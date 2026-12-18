@@ -1234,6 +1234,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                                  self?.notices.show(.extensionBusy(extensionID))
                                  return
                              }
+                             self?.notices.show(.extensionAdding(extensionID))
                              await store.install(fromWebStore: url.absoluteString)
                              let added = store.installed.contains { $0.id == extensionID }
                              self?.notices.show(.extensionDone(extensionID, added: added, failed: store.statusIsError, status: store.status))

@@ -48,6 +48,88 @@ enum SafariExtensionFinder {
     }
 }
 
+// MARK: - Chrome extensions on this Mac
+
+/// A Chrome Web Store extension already added to Chrome (or Brave, Arc, Edge, Vivaldi, Chromium) on this Mac.
+/// Ufolio adds it afresh from the Web Store by its ID, signed and up to date, rather than copying the other
+/// browser's files.
+struct ChromeExtensionInfo: Identifiable {
+    let id: String
+    let name: String
+    /// Which browsers have it ("Chrome", "Chrome and Arc").
+    var browsers: [String]
+    /// Its icon, as PNG (its manifest's largest).
+    let icon: Data?
+}
+
+enum ChromeExtensionFinder {
+    /// Where each browser keeps its profiles, under ~/Library/Application Support.
+    private static let browsers: [(name: String, path: String)] = [
+        ("Chrome", "Google/Chrome"), ("Brave", "BraveSoftware/Brave-Browser"), ("Arc", "Arc/User Data"),
+        ("Edge", "Microsoft Edge"), ("Vivaldi", "Vivaldi"), ("Chromium", "Chromium"),
+    ]
+
+    static func find() -> [ChromeExtensionInfo] {
+        let fm = FileManager.default
+        let support = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        var found: [String: ChromeExtensionInfo] = [:]
+        for browser in browsers {
+            let root = support.appendingPathComponent(browser.path)
+            guard let profiles = try? fm.contentsOfDirectory(atPath: root.path) else { continue }
+            for profile in profiles where profile == "Default" || profile.hasPrefix("Profile ") {
+                let folder = root.appendingPathComponent(profile).appendingPathComponent("Extensions")
+                guard let ids = try? fm.contentsOfDirectory(atPath: folder.path) else { continue }
+                for id in ids where WebStoreLink.isID(id) {
+                    if found[id] != nil {
+                        if !found[id]!.browsers.contains(browser.name) { found[id]!.browsers.append(browser.name) }
+                        continue
+                    }
+                    // Its newest version's folder (an update leaves the last one for a while).
+                    let versions = ((try? fm.contentsOfDirectory(atPath: folder.appendingPathComponent(id).path)) ?? [])
+                        .filter { !$0.hasPrefix(".") }
+                    guard let version = versions.max(by: { $0.compare($1, options: .numeric) == .orderedAscending }) else { continue }
+                    let files = folder.appendingPathComponent(id).appendingPathComponent(version)
+                    guard let data = try? Data(contentsOf: files.appendingPathComponent("manifest.json")),
+                          let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          // From the Chrome Web Store only: Chrome's own built-in parts, ones added from a folder and
+                          // Edge's own store can't be fetched from it. Nor themes, which Ufolio doesn't use.
+                          (manifest["update_url"] as? String)?.contains("clients2.google.com") == true,
+                          manifest["theme"] == nil else { continue }
+                    let name = localized(manifest["name"] as? String ?? "", in: files, locale: manifest["default_locale"] as? String)
+                    guard !name.isEmpty else { continue }
+                    found[id] = ChromeExtensionInfo(id: id, name: name, browsers: [browser.name], icon: icon(manifest, in: files))
+                }
+            }
+        }
+        return found.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// A manifest's "__MSG_name__", in the extension's own words (English first, then its default language).
+    private static func localized(_ text: String, in files: URL, locale: String?) -> String {
+        guard text.hasPrefix("__MSG_"), text.hasSuffix("__"), text.count > 8 else { return text }
+        let key = String(text.dropFirst(6).dropLast(2)).lowercased()
+        for language in ["en_GB", "en", "en_US"] + [locale].compactMap({ $0 }) {
+            let file = files.appendingPathComponent("_locales").appendingPathComponent(language).appendingPathComponent("messages.json")
+            guard let data = try? Data(contentsOf: file),
+                  let messages = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+            for (name, value) in messages where name.lowercased() == key {
+                if let message = (value as? [String: Any])?["message"] as? String, !message.isEmpty { return message }
+            }
+        }
+        return ""
+    }
+
+    /// The largest of a manifest's icons, as PNG (no bigger than 512 KB: it's shown at 26 points).
+    private static func icon(_ manifest: [String: Any], in files: URL) -> Data? {
+        guard let icons = manifest["icons"] as? [String: String],
+              let path = icons.max(by: { (Int($0.key) ?? 0) < (Int($1.key) ?? 0) })?.value,
+              !path.contains("..") else { return nil }
+        let file = files.appendingPathComponent(path.hasPrefix("/") ? String(path.dropFirst()) : path)
+        guard let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size < 512_000 else { return nil }
+        return try? Data(contentsOf: file)
+    }
+}
+
 // MARK: - Installed extensions (any macOS)
 
 struct InstalledExtension: Codable, Identifiable, Equatable {
@@ -224,10 +306,43 @@ final class ExtensionStore: ObservableObject {
         }
     }
 
+    /// Adds a Chrome extension saved as a file: a .crx (as the Web Store sends them) or a .zip of its folder.
     @MainActor
-    private func finishInstall(from staging: URL, id: String, source: String?) async {
-        defer { Self.discard(staging) }
-        guard FileManager.default.fileExists(atPath: staging.appendingPathComponent("manifest.json").path) else {
+    func install(fromFile url: URL) async {
+        guard !isWorking else { return }
+        isWorking = true
+        status = "Adding…"
+        statusIsError = false
+        do {
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            guard size < 200_000_000 else { throw ExtensionError("This extension is too large to add.") }
+            let zip = try await Task.detached(priority: .userInitiated) { () throws -> Data in
+                let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                return url.pathExtension.lowercased() == "crx" ? try Self.zipData(fromCRX: data) : data
+            }.value
+            let staging = try await Self.unpack(zip: zip)
+            // Named for the file, so adding a newer copy of the same file updates the one already added.
+            let path = SHA256.hash(data: Data(url.standardizedFileURL.path.utf8)).map { String(format: "%02x", $0) }.joined()
+            await finishInstall(from: staging, id: "file-" + path.prefix(12), source: nil)
+        } catch {
+            report("Couldn’t add that file: \(error.localizedDescription)", error: true)
+        }
+    }
+
+    /// Where an unpacked extension's manifest.json is: at the top, or in the one folder a .zip often wraps it in.
+    private static func manifestFolder(in staging: URL) -> URL? {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: staging.appendingPathComponent("manifest.json").path) { return staging }
+        let inside = ((try? fm.contentsOfDirectory(at: staging, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .filter { !$0.lastPathComponent.hasPrefix(".") && $0.lastPathComponent != "__MACOSX" }
+        guard inside.count == 1, fm.fileExists(atPath: inside[0].appendingPathComponent("manifest.json").path) else { return nil }
+        return inside[0]
+    }
+
+    @MainActor
+    private func finishInstall(from unpacked: URL, id: String, source: String?) async {
+        defer { Self.discard(unpacked) }
+        guard let staging = Self.manifestFolder(in: unpacked) else {
             report("That isn’t a browser extension (it has no manifest.json).", error: true)
             return
         }
@@ -414,6 +529,12 @@ final class ExtensionStore: ObservableObject {
         isWorking = false
         status = message
         statusIsError = error
+        // "Added …" goes after a while (it stayed under the list for good); a problem stays until the next try.
+        guard !error else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if let self, self.status == message, !self.isWorking { self.status = nil }
+        }
     }
 }
 

@@ -1,13 +1,17 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Settings › Extensions: what's added, with switches; add more from the Chrome Web Store, a
-/// folder, or the Safari extensions already on this Mac.
+/// Settings › Extensions: what's added, with switches; add more from the Chrome Web Store, a file or
+/// folder, the Chrome extensions already in your other browsers, or the Safari extensions on this Mac.
 struct ExtensionsPane: View {
     @ObservedObject private var store = ExtensionStore.shared
     @State private var webStoreLink = ""
     @State private var askingLink = false
     @State private var safari: [SafariExtensionInfo] = []
+    @State private var chrome: [ChromeExtensionInfo] = []
+    /// Add All going through the Chrome list, one by one.
+    @State private var addingAll = false
     /// Removing asks first: its files were deleted at once, from a right-click.
     @State private var removing: InstalledExtension?
 
@@ -23,8 +27,7 @@ struct ExtensionsPane: View {
                 ForEach(store.installed) { ext in
                     Toggle(isOn: Binding(get: { ext.enabled }, set: { store.setEnabled(ext, $0) })) {
                         HStack(spacing: 10) {
-                            IconTile(symbol: ext.isSafari ? "safari.fill" : "puzzlepiece.extension.fill",
-                                     color: ext.isSafari ? .blue : .orange, size: 26)
+                            ExtensionIcon(ext: ext)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(ext.name)
                                 // No "Version " left hanging for an extension that gives none.
@@ -45,20 +48,57 @@ struct ExtensionsPane: View {
                     .accessibilityAction(named: "Remove") { if !store.isWorking { removing = ext } }
                 }
                 HStack {
-                    Button("Add from Chrome Web Store…") { askingLink = true }
-                    Button("Add Unpacked Folder…") { addFolder() }
+                    Button("Add from Chrome Web Store…") { askForLink() }
+                    Button("Add from File…") { addFile() }
                     Spacer()
                     if store.isWorking { ProgressView().controlSize(.small).accessibilityLabel("Adding extension") }
                 }
                 .disabled(!ExtensionStore.isSupported || store.isWorking)
                 if let status = store.status {
-                    Text(status).font(.callout).foregroundStyle(store.statusIsError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    Label(status, systemImage: store.statusIsError ? "exclamationmark.triangle.fill" : (store.isWorking ? "arrow.down.circle" : "checkmark.circle.fill"))
+                        .font(.callout)
+                        .foregroundStyle(store.statusIsError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .transition(.opacity)
                 }
             } header: {
                 Text("Your extensions")
             } footer: {
-                Text("Right-click an extension to remove it. Its button lives under the puzzle piece in the toolbar.")
-                    .foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Right-click an extension to remove it. Its button lives under the puzzle piece in the toolbar.")
+                    Spacer()
+                    // The store's own pages offer to add an extension as you look at it.
+                    Button("Browse the Chrome Web Store") {
+                        LibraryWindow.open(URL(string: "https://chromewebstore.google.com/category/extensions")!, newTab: true)
+                    }
+                    .buttonStyle(.link)
+                }
+                .foregroundStyle(.secondary)
+            }
+            let fromChrome = chrome.filter { info in !store.installed.contains { $0.id == info.id } }
+            if !fromChrome.isEmpty, ExtensionStore.isSupported {
+                Section {
+                    ForEach(fromChrome) { info in
+                        SettingRow(title: info.name, detail: "In " + ListFormatter.localizedString(byJoining: info.browsers)) {
+                            Button("Add") { Task { await store.install(fromWebStore: info.id) } }
+                                .disabled(store.isWorking)
+                                .accessibilityLabel("Add \(info.name)")
+                        }
+                        .modifier(LeadingIcon(png: info.icon))
+                    }
+                } header: {
+                    HStack {
+                        Text("From your other browsers")
+                        Spacer()
+                        if fromChrome.count > 1 {
+                            Button(addingAll ? "Adding…" : "Add All") { addAll(fromChrome) }
+                                .controlSize(.small)
+                                .disabled(store.isWorking || addingAll)
+                        }
+                    }
+                } footer: {
+                    Text("Chrome Web Store extensions you have in another browser. Each is added fresh from the Web Store, and asks first.")
+                        .foregroundStyle(.secondary)
+                }
             }
             let available = safari.filter { info in info.kind == .webExtension && !store.installed.contains { $0.id == "safari-\(info.bundleID)" } }
             if !available.isEmpty {
@@ -68,9 +108,13 @@ struct ExtensionsPane: View {
                             Button("Add") { Task { await store.install(safari: info) } }.disabled(store.isWorking)
                                 .accessibilityLabel("Add \(info.name)")   // every row's button was read as a bare "Add"
                         } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(info.name)
-                                Text("From \(info.appName)").font(.callout).foregroundStyle(.secondary)
+                            HStack(spacing: 10) {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: info.appURL.path))
+                                    .resizable().interpolation(.high).frame(width: 26, height: 26).accessibilityHidden(true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(info.name)
+                                    Text("From \(info.appName)").font(.callout).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
@@ -79,12 +123,13 @@ struct ExtensionsPane: View {
                 }
             }
         }
-        .task { safari = await Task.detached { SafariExtensionFinder.find() }.value }
+        .task { await lookAround() }
+        .animation(.easeOut(duration: 0.2), value: store.status)
         // Looked for again when you come back to Ufolio: an app installed meanwhile (from the App Store,
         // say) didn't show its Safari extension here until Settings was opened afresh.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard SettingsWindow.model.isOpen else { return }   // the pane stays alive behind a closed Settings
-            Task { safari = await Task.detached { SafariExtensionFinder.find() }.value }
+            Task { await lookAround() }
         }
         .confirmationDialog("Remove “\(removing?.name ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             presenting: removing) { ext in
@@ -107,12 +152,71 @@ struct ExtensionsPane: View {
         }
     }
 
-    private func addFolder() {
+    /// The Safari extensions in your apps, and the Chrome ones in your other browsers.
+    private func lookAround() async {
+        async let found = Task.detached { SafariExtensionFinder.find() }.value
+        async let others = Task.detached { ChromeExtensionFinder.find() }.value
+        (safari, chrome) = await (found, others)
+    }
+
+    /// The link box, filled in already when you've just copied a Web Store link.
+    private func askForLink() {
+        let copied = NSPasteboard.general.string(forType: .string) ?? ""
+        webStoreLink = WebStoreLink.id(from: copied) != nil ? copied.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        askingLink = true
+    }
+
+    /// Each in turn, each asking first as it does alone; a Cancel skips that one and goes on.
+    private func addAll(_ list: [ChromeExtensionInfo]) {
+        addingAll = true
+        Task {
+            for info in list where !store.installed.contains(where: { $0.id == info.id }) {
+                await store.install(fromWebStore: info.id)
+            }
+            addingAll = false
+        }
+    }
+
+    /// A .crx or .zip, as Chrome extensions are saved, or an unpacked folder (a developer's).
+    private func addFile() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
-        panel.canChooseFiles = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.folder, .zip] + [UTType(filenameExtension: "crx")].compactMap { $0 }
         panel.prompt = "Add"
-        panel.message = "Choose the folder that holds the extension’s manifest.json."
-        if panel.runModal() == .OK, let url = panel.url { Task { await store.install(fromFolder: url) } }
+        panel.message = "Choose a .crx or .zip file, or the folder that holds an extension’s manifest.json."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+            Task { await store.install(fromFolder: url) }
+        } else {
+            Task { await store.install(fromFile: url) }
+        }
+    }
+}
+
+/// An extension's own icon once it's running, or a coloured tile until then (and for one switched off).
+private struct ExtensionIcon: View {
+    let ext: InstalledExtension
+    var body: some View {
+        if #available(macOS 15.4, *), let image = ExtensionManager.shared.contexts[ext.id]?.webExtension.icon(for: CGSize(width: 52, height: 52)) {
+            Image(nsImage: image).resizable().interpolation(.high).frame(width: 26, height: 26).accessibilityHidden(true)
+        } else {
+            IconTile(symbol: ext.isSafari ? "safari.fill" : "puzzlepiece.extension.fill", color: ext.isSafari ? .blue : .orange, size: 26)
+        }
+    }
+}
+
+/// An icon from PNG data before a row (a coloured tile when there's none).
+private struct LeadingIcon: ViewModifier {
+    let png: Data?
+    func body(content: Content) -> some View {
+        HStack(spacing: 10) {
+            if let png, let image = NSImage(data: png) {
+                Image(nsImage: image).resizable().interpolation(.high).frame(width: 26, height: 26).accessibilityHidden(true)
+            } else {
+                IconTile(symbol: "puzzlepiece.extension.fill", color: .orange, size: 26)
+            }
+            content
+        }
     }
 }
