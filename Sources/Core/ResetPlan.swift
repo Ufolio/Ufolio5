@@ -48,13 +48,25 @@ enum ResetPlan {
     }
 
     /// The files to remove, as full paths inside `support`. A name that would lead out of it
-    /// (a "..", a slash) is never included.
-    static func files(for items: [Item], in support: URL) -> [URL] {
+    /// (a "..", a slash) is never included. `present`: the names in `support`, for the copies of damaged files.
+    static func files(for items: [Item], in support: URL, present: [String] = []) -> [URL] {
         let base = support.standardizedFileURL
-        return items.flatMap(\.files).compactMap { name in
+        let names = items.flatMap(\.files)
+        return (names + damagedCopies(of: names, among: present)).compactMap { name in
             guard !name.isEmpty, !name.contains("/"), !name.contains(".."), name != "." else { return nil }
             let url = base.appendingPathComponent(name).standardizedFileURL
             return url.deletingLastPathComponent().path == base.path ? url : nil
+        }
+    }
+
+    /// The copies kept of a damaged file ("history.damaged-1765432100.json", see AppPaths.read): they hold what the
+    /// file did, so they go with it. A reset left them, and the history or bookmarks in them.
+    static func damagedCopies(of names: [String], among present: [String]) -> [String] {
+        let bases = Set(names.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) })
+        return present.filter { name in
+            guard name.hasSuffix(".json"), let mark = name.range(of: ".damaged-") else { return false }
+            let stamp = name[mark.upperBound...].dropLast(5)
+            return bases.contains(String(name[..<mark.lowerBound])) && !stamp.isEmpty && stamp.allSatisfy(\.isNumber)
         }
     }
 

@@ -118,7 +118,8 @@ enum ResetUfolio {
         // Only names ResetPlan lists, only directly inside Ufolio's own folder.
         let support = AppPaths.support
         if support.lastPathComponent.hasPrefix("Hush Browser") {
-            for file in ResetPlan.files(for: items, in: support) where FileManager.default.fileExists(atPath: file.path) {
+            let present = (try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? []
+            for file in ResetPlan.files(for: items, in: support, present: present) where FileManager.default.fileExists(atPath: file.path) {
                 do { try FileManager.default.removeItem(at: file) } catch {
                     NSLog("Ufolio: reset couldn't remove one of its files (\((error as NSError).code))")
                 }
