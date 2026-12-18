@@ -469,6 +469,7 @@ struct PerformancePane: View {
     @AppStorage(Prefs.preloadPages) private var headStart = true
     @AppStorage(Prefs.headStartNotices) private var headStartNotices = true
     @AppStorage(Prefs.clearCacheOnQuit) private var clearCache = true
+    @AppStorage(Prefs.autoOptimiser) private var autoOptimiser = true
     /// Low Power Mode, followed while the pane shows: switched on or off with Settings open, the pane kept
     /// saying what it said before (Glide's notes and greyed switches, or none).
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -502,6 +503,14 @@ struct PerformancePane: View {
                 if lowPower {
                     Text("Your Mac is in Low Power Mode, so Ufolio glides until it’s off.").foregroundStyle(.secondary)
                 }
+            }
+            Section {
+                SettingToggle(title: "Auto Optimiser",
+                              detail: "Ufolio keeps itself running smoothly as you browse: background pages that keep your Mac busy are rested, tabs sleep when your Mac runs hot, and saved page copies and spare memory are cleared while you’re away.",
+                              symbol: "wand.and.sparkles", color: .green, isOn: $autoOptimiser)
+                OptimiserHealth(on: autoOptimiser)
+            } header: {
+                Text("Auto Optimiser")
             }
             Section("Energy") {
                 // Glide always pauses them: the switch shows that rather than your own choice.
@@ -563,6 +572,97 @@ struct PerformancePane: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
+    }
+}
+
+/// Auto Optimiser's report: how Ufolio's doing (memory against its limit, saved page copies, heat, busy background
+/// pages), what the optimiser did lately, and Optimise Now.
+private struct OptimiserHealth: View {
+    let on: Bool
+    @ObservedObject private var optimiser = AutoOptimiser.shared
+
+    var body: some View {
+        let h = optimiser.health
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                gauge("Memory", h.memory > 0 ? h.memory.formatted(.byteCount(style: .memory)) : "—",
+                      fill: h.memoryLimit > 0 ? Double(h.memory) / Double(h.memoryLimit) : 0, symbol: "memorychip")
+                gauge("Page copies", h.cache.map { $0.formatted(.byteCount(style: .file)) } ?? "—",
+                      fill: h.cache.map { Double($0) / Double(PageCache.limit) } ?? 0, symbol: "internaldrive")
+                gauge("Heat", heat(h.thermal).text, fill: heat(h.thermal).fill, symbol: "thermometer.medium")
+                gauge("Busy tabs", "\(h.busyTabs)", fill: min(1, Double(h.busyTabs) / 3), symbol: "cpu")
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Group {
+                    if optimiser.checking { Text("Checking…") }
+                    else if let last = optimiser.lastCheck {
+                        // "Checked just now", then "1 min ago"…, kept current while it shows.
+                        TimelineView(.periodic(from: .now, by: 30)) { context in
+                            let ago = context.date.timeIntervalSince(last) < 60 ? "just now"
+                                : last.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
+                            Text("Checked \(ago)") + summary
+                        }
+                    } else { Text(on ? "First check in a moment" : "Off: nothing is checked") }
+                }
+                .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+                Button("Optimise Now") { optimiser.optimiseNow() }
+                    .disabled(optimiser.checking)
+            }
+            if !optimiser.actions.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(optimiser.actions) { action in
+                        Label {
+                            Text(action.text) + Text("  ") + Text(action.date, style: .time).foregroundStyle(.tertiary)
+                        } icon: {
+                            Image(systemName: action.symbol).foregroundStyle(.green)
+                        }
+                        .font(.callout)
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.vertical, 4)
+        .opacity(on ? 1 : 0.6)
+    }
+
+    private var summary: Text {
+        var parts: [String] = []
+        if optimiser.tabsRested > 0 { parts.append("\(optimiser.tabsRested) \(optimiser.tabsRested == 1 ? "tab" : "tabs") rested") }
+        if optimiser.bytesFreed > 0 { parts.append("\(optimiser.bytesFreed.formatted(.byteCount(style: .memory))) freed") }
+        return Text(parts.isEmpty ? "" : " · " + parts.joined(separator: " · ") + " since Ufolio opened")
+    }
+
+    private func heat(_ state: ProcessInfo.ThermalState) -> (text: String, fill: Double) {
+        switch state {
+        case .nominal: ("Cool", 0.15)
+        case .fair: ("Warm", 0.45)
+        case .serious: ("Hot", 0.8)
+        case .critical: ("Very hot", 1)
+        @unknown default: ("—", 0)
+        }
+    }
+
+    /// One reading: its symbol and name, the figure, and a bar that turns amber then red as it fills.
+    private func gauge(_ title: String, _ value: String, fill: Double, symbol: String) -> some View {
+        let f = max(0, min(1, fill.isFinite ? fill : 0))
+        let tint: Color = f > 0.9 ? .red : f > 0.7 ? .orange : .green
+        return VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: symbol).font(.caption).foregroundStyle(.secondary).labelStyle(.titleAndIcon)
+            Text(value).font(.system(size: 17, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.quaternary)
+                    Capsule().fill(tint.gradient).frame(width: max(4, g.size.width * f))
+                }
+            }
+            .frame(height: 4)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

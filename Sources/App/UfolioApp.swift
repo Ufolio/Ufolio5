@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         #endif
         watchMemory()
+        AutoOptimiser.shared.start()   // keeps Ufolio in good condition while you browse
         watchLeaving()
         _ = HistoryStore.shared           // read in the background now, ready for Sync and suggestions
         // The Privacy Report's 30 days are read off the main thread now, not on the first page load.
