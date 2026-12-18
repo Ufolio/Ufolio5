@@ -71,6 +71,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Web views whose page is on its way from Back or Forward: if it fails, the history stays as
     /// it was (an error page there would be a new entry, losing everything ahead).
     private var historyMoves: Set<ObjectIdentifier> = []
+    /// The click (or key) that last opened a link in a new tab with ⌘ or the middle button: each opens one.
+    private var clickUsedForNewTab = Date.distantPast
     private var pagePrefsSignature = ""
     /// The ⋯ menu's filler (the menu is filled each time it opens).
     /// Compact Mode: the strip along the top that brings the chrome back, whether it's showing,
@@ -1996,7 +1998,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // Middle-click on a link: a new tab behind, as in every browser (WebKit leaves it to the app, and it opened
         // in this tab, over the page you were on).
         if action.navigationType == .linkActivated, action.buttonNumber == 2, let url = action.request.url,
-           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+           ["http", "https"].contains(url.scheme?.lowercased() ?? ""), takeClickForNewTab() {
             decisionHandler(.cancel, preferences)
             openTab(url, select: action.modifierFlags.contains(.shift) != Prefs.bool(Prefs.newTabsActive))
             return
@@ -2004,7 +2006,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // ⌘-click: a new tab (⇧ makes it the one in front; ⌥ a new window), as Safari.
         if action.navigationType == .linkActivated, action.modifierFlags.contains(.command),
            Prefs.bool(Prefs.commandClickTabs), let url = action.request.url,
-           ["http", "https"].contains(url.scheme?.lowercased() ?? "") {   // never data:, file: or javascript: as a page of its own
+           ["http", "https"].contains(url.scheme?.lowercased() ?? ""),   // never data:, file: or javascript: as a page of its own
+           takeClickForNewTab() {
             decisionHandler(.cancel, preferences)
             let front = action.modifierFlags.contains(.shift) != Prefs.bool(Prefs.newTabsActive)
             if action.modifierFlags.contains(.option) { onNewWindow(url, front) } else { openTab(url, select: front) }
@@ -2070,6 +2073,16 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         let scriptsBlocked = siteOn && ShieldSettings.shared.effective(for: scriptHost, privately: isPrivate).scripts == .blockAll
         preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !scriptsBlocked
         decisionHandler(.allow, preferences)
+    }
+
+    /// A middle-click or ⌘-click opens a new tab only straight after a real click or key in this window, one tab for each:
+    /// a page's script can send the same clicks (`new MouseEvent("click", { metaKey: true })`), and it opened as many
+    /// tabs and windows as it liked, by itself, past the pop-up blocker. Otherwise the link opens as a plain click would.
+    private func takeClickForNewTab() -> Bool {
+        guard let input = (window as? BrowserWindow)?.lastInput, Date().timeIntervalSince(input) < 2,
+              input != clickUsedForNewTab else { return false }
+        clickUsedForNewTab = input
+        return true
     }
 
     /// Stops a page and asks first (a look-alike site, or a plain HTTP connection).
