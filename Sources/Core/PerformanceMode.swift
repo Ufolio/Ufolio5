@@ -70,8 +70,9 @@ enum PerformanceMode: String, CaseIterable, Identifiable {
     var headStart: Bool { self != .glide }
     /// Sound and video stop when you leave their tab.
     var pausesBackgroundMedia: Bool { self == .glide }
-    /// Pages may draw at up to 120 Hz on ProMotion displays (WebKit's usual is 60).
-    var fullFrameRate: Bool { self == .warp }
+    /// Pages may draw at up to 120 Hz on ProMotion displays (WebKit's usual is 60): Apple silicon MacBook Pros scroll
+    /// and animate at their screen's full rate in Cruise too (it was Warp alone). Glide, and Low Power Mode, keep 60.
+    var fullFrameRate: Bool { self != .glide }
     /// Link addresses are looked up, and pages fetch what they say comes next, before you click.
     var prefetches: Bool { self != .glide }
     /// 3D graphics on the energy-saving graphics chip, and background pages' timers slowing the
