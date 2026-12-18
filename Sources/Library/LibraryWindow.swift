@@ -67,6 +67,7 @@ enum LibraryWindow {
     static func forget(profile id: UUID) {
         controllers.removeValue(forKey: id)?.close()
         models[id] = nil
+        NSWindow.removeFrame(usingName: "Library \(id.uuidString)")   // where its window sat stayed in settings for good
     }
 
     /// The profile of the library window you're in (Personal from anywhere else). Its sheet counts too: Quick Look's
@@ -798,8 +799,16 @@ private struct BookmarkList: View {
             Divider()
             ForEach(BookmarkImport.chromeLikeFiles, id: \.browser) { source in
                 Button("Import from \(source.browser)") {
-                    guard let data = try? Data(contentsOf: source.file) else { message = "Ufolio couldn’t read \(source.browser)’s bookmarks."; return }
-                    imported(BookmarkImport.chrome(data), from: source.browser)
+                    // Read off the main thread, as a bookmarks file is: a big Chrome file held the whole app up.
+                    let file = source.file, browser = source.browser
+                    Task {
+                        let list = await Task.detached(priority: .userInitiated) { () -> [ImportedBookmark]? in
+                            guard let data = try? Data(contentsOf: file) else { return nil }
+                            return BookmarkImport.chrome(data)
+                        }.value
+                        guard let list else { message = "Ufolio couldn’t read \(browser)’s bookmarks."; return }
+                        imported(list, from: browser)
+                    }
                 }
             }
             if FileManager.default.isReadableFile(atPath: ArcSidebar.file.path) {

@@ -562,6 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard id != Profiles.personalID else { return }
         for controller in windows where controller.space.id == id { controller.window?.close() }
         MenuFiller.shared.forgetWindows(of: id)   // after closing: each closed window was just listed
+        LibraryWindow.forget(profile: id)   // its History & Bookmarks window stayed open, listing what was being deleted
         Profiles.remove(id)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ProfileSpace.erase(id) }
     }

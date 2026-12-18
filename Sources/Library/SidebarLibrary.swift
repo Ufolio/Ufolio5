@@ -76,7 +76,7 @@ struct SidebarLibraryView: View {
             place.wrappedValue = .save4Later
             return true
         }
-        .onAppear { model.refresh() }
+        // No refresh as it appears: LibraryCard.open() has just done one, and a second sorted all of History again.
         // The switch is kept for every window: switched in another window's card, this card's list
         // followed only when it next appeared, and the switch and the list disagreed.
         .onChange(of: placeRaw, initial: true) { _, raw in

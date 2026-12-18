@@ -65,7 +65,9 @@ struct UpdatesPane: View {
 
     /// Release notes as GitHub writes them, in Markdown: headings, bullets, bold and links. Shown as
     /// they came, the "## " and "**" were printed in the text.
-    static func readable(_ notes: String) -> AttributedString {
+    @MainActor static func readable(_ notes: String) -> AttributedString {
+        // Read once per release: the pane redraws at every percent of a download, and parsed them again each time.
+        if let last = lastReadable, last.notes == notes { return last.text }
         let lines = notes.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
             let trimmed = line.drop { $0 == " " }
             // A heading ("## Fixes"), not any line starting with "#" ("#123 fixed" kept its number).
@@ -74,8 +76,11 @@ struct UpdatesPane: View {
             return String(line)
         }
         let text = lines.joined(separator: "\n")
-        return (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        let readable = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        lastReadable = (notes, readable)
+        return readable
     }
+    @MainActor private static var lastReadable: (notes: String, text: AttributedString)?
 
     private var usesBeta: Bool { _ = beta; return Updater.channel == .beta }
 

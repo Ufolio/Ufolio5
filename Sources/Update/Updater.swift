@@ -192,7 +192,7 @@ final class Updater: ObservableObject {
                 request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
                 request.cachePolicy = .reloadIgnoringLocalCacheData
                 request.timeoutInterval = 20
-                let (data, response) = try await URLSession.shared.data(for: request)
+                let (data, response) = try await Self.session.data(for: request)
                 let http = response as? HTTPURLResponse
                 let status = http?.statusCode ?? 0
                 if status == 403 || status == 429 {
@@ -269,6 +269,18 @@ final class Updater: ObservableObject {
     /// When GitHub's API said it would answer again, after limiting this network.
     private var apiPausedUntil = Date.distantPast
 
+    /// Every question about updates (and the minimum version) goes through this: no cookies and no cache. Through
+    /// URLSession.shared, github.com's cookies were kept in a jar of Ufolio's own and sent with every check (an ID
+    /// for each copy), and a signature re-uploaded under the same version could come from the cache, still failing.
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
     /// From the API's answer: the newest release, with its files' addresses and fingerprint.
     /// `skipping`: versions that failed their checks (see `unverified`), passed over.
     private static func fromAPI(_ data: Data, beta: Bool, skipping: Set<String> = []) throws -> Found? {
@@ -317,7 +329,7 @@ final class Updater: ObservableObject {
         if beta {
             var request = URLRequest(url: URL(string: "\(site)/releases.atom")!, timeoutInterval: 20)
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
+            guard let (data, response) = try? await Self.session.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200, data.count < 2_000_000,
                   let feed = String(data: data, encoding: .utf8) else { return nil }
             let pattern = try NSRegularExpression(pattern: #"Repository/\d+/v([0-9A-Za-z.\-]+)</id>"#)
@@ -328,7 +340,7 @@ final class Updater: ObservableObject {
         } else {
             var request = URLRequest(url: URL(string: "\(site)/releases/latest")!, timeoutInterval: 20)
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            guard let (_, response) = try? await URLSession.shared.data(for: request, delegate: NoRedirects()),
+            guard let (_, response) = try? await Self.session.data(for: request, delegate: NoRedirects()),
                   let http = response as? HTTPURLResponse, (300..<400).contains(http.statusCode),
                   let location = http.value(forHTTPHeaderField: "Location"),
                   let target = URL(string: location, relativeTo: URL(string: site)),
@@ -344,7 +356,7 @@ final class Updater: ObservableObject {
         func ready(_ url: URL) async -> Bool {
             var head = URLRequest(url: url, timeoutInterval: 20)
             head.httpMethod = "HEAD"
-            return ((try? await URLSession.shared.data(for: head))?.1 as? HTTPURLResponse)?.statusCode == 200
+            return ((try? await Self.session.data(for: head))?.1 as? HTTPURLResponse)?.statusCode == 200
         }
         // Ufolio's own name first, then the old name older releases use.
         for name in ["UfolioBrowser", "HushBrowser"] {
@@ -443,7 +455,7 @@ final class Updater: ObservableObject {
             guard let sigURL = signatureURL else { throw UpdateError("This update isn’t signed.") }
             var sigRequest = URLRequest(url: sigURL)
             sigRequest.timeoutInterval = 20
-            let (sigData, sigResponse) = try await URLSession.shared.data(for: sigRequest)
+            let (sigData, sigResponse) = try await Self.session.data(for: sigRequest)
             guard (sigResponse as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError("This update’s signature couldn’t be downloaded.") }
             // Downloaded but not a signature at all: as bad as a wrong one.
             guard sigData.count < 1024,

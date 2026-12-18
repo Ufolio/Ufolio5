@@ -223,7 +223,11 @@ final class ExtensionStore: ObservableObject {
                 .init(name: "x", value: "id=\(id)&uc"),
             ]
             // To disk, then its size checked: read into memory, the whole download was held before the check.
-            let (file, response) = try await URLSession.shared.download(from: components.url!)
+            // With no cookies kept: through URLSession.shared, Google's were kept in a jar of Ufolio's own that no
+            // Shred, Forget or Reset clears, and sent with every extension added after.
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.finishTasksAndInvalidate() }
+            let (file, response) = try await session.download(from: components.url!)
             defer { try? FileManager.default.removeItem(at: file) }
             let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
             guard (response as? HTTPURLResponse)?.statusCode == 200, size > 0 else {

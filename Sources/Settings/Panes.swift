@@ -111,7 +111,11 @@ struct GeneralPane: View {
         }
         .onAppear { isDefault = DefaultBrowser.isDefault; homepageDraft = homepage }
         // Changed in System Settings while this was open: it still said the old answer when you came back.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in isDefault = DefaultBrowser.isDefault }
+        // Not with Settings closed (its panes stay alive): Launch Services was asked each time you came back to Ufolio.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if SettingsWindow.model.isOpen { isDefault = DefaultBrowser.isDefault }
+        }
+        .onChange(of: SettingsWindow.model.isOpen) { _, open in if open { isDefault = DefaultBrowser.isDefault } }
         .onChange(of: homepage) { _, saved in if !homepageFocused { homepageDraft = saved } }   // changed by Sync
     }
 

@@ -285,6 +285,8 @@ struct PasswordsPane: View {
         confirm("copy your password for \(login.host)") {
             guard unlocked else { return }
             AutofillWork.run({ PasswordVault.password(for: login) }) { password in
+                // Locked while it was read (you switched apps): not copied after all.
+                guard unlocked else { return }
                 guard let password else { problem = "That password couldn’t be read."; return }
                 // As The Vault copies: hidden from clipboard-history apps, cleared after 90 s, as Ufolio quits and as The
                 // Vault locks (copied here, it stayed after locking, and each copy added a watch for quitting).

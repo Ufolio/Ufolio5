@@ -11,11 +11,19 @@ enum SettingsWindow {
     private static var savedWatch: NSObjectProtocol?
     private static var lastSettings = NSDictionary()
 
-    /// Every setting's value now (the ones Prefs registers).
+    /// The settings "Saved" watches: the ones Prefs registers, and those Settings stores with no registered default
+    /// (Force Field's site defaults, its notices and HaGeZi, Private Browsing's engine, what Sync sends): switching
+    /// those flashed nothing. Listed once: it was gathered and sorted again at every settings write.
+    private static let watchedKeys: [String] = Array(Prefs.defaults.keys) + Array(Prefs.tabDefaults.keys) + [
+        Prefs.scriptPolicy, Prefs.fingerprintMode, Prefs.cookiePolicy, Prefs.privateSearchEngine, Prefs.autoplayWaits,
+        Prefs.siteForgottenNotices, KeptSites.key, "hagezi.level", "hagezi.popupAds",
+    ] + SyncKind.allCases.map { "sync.kind." + $0.rawValue }
+
+    /// Every setting's value now.
     private static func settingsNow() -> NSDictionary {
         let store = UserDefaults.standard
         var now: [String: Any] = [:]
-        for key in Prefs.defaults.keys.sorted() + Prefs.tabDefaults.keys.sorted() { now[key] = store.object(forKey: key) }
+        for key in watchedKeys { now[key] = store.object(forKey: key) }
         return NSDictionary(dictionary: now)
     }
 
@@ -106,6 +114,8 @@ final class SettingsModel {
     var saved = 0
     /// Goes up for ⌘F: Home, with the keyboard in its search.
     var searchRequest = 0
+    /// ⌘F from a pane, not yet taken up by Home's field (it appears only after the switch).
+    var searchPending = false
     var search = ""
 
     func open(_ pane: SettingsPane) {
@@ -281,7 +291,7 @@ struct SettingsRoot: View {
         .background {
             // ⌘F, from any pane: Home's search.
             Button("Search Settings") {
-                if !model.home { model.home = true }
+                if !model.home { model.home = true; model.searchPending = true }
                 model.searchRequest += 1
             }
             .keyboardShortcut("f").opacity(0).accessibilityHidden(true)
@@ -331,7 +341,8 @@ private struct SavedFlash: View {
             .opacity(shown ? 1 : 0)
             .allowsHitTesting(false)   // never in the way of a click
             .accessibilityHidden(!shown)
-            .onDisappear { flashing?.cancel() }
+            // Put away mid-flash, it isn't left showing "Saved" for good.
+            .onDisappear { flashing?.cancel(); shown = false }
             .onChange(of: count) { _, _ in flash() }
     }
 
@@ -501,7 +512,9 @@ private struct SettingsHome: View {
             .frame(maxWidth: .infinity)
         }
         .onChange(of: model.searchRequest) { _, _ in searching = true }
-        .task { if model.searchRequest > 0 { searching = true } }   // ⌘F from a pane: the field has only just appeared
+        // ⌘F from a pane: the field has only just appeared. Only that once: after any ⌘F, every later visit to Home put
+        // the keyboard in its search.
+        .task { if model.searchPending { model.searchPending = false; searching = true } }
     }
 
     // MARK: Parts
@@ -522,7 +535,10 @@ private struct SettingsHome: View {
                 .background(Color.white.opacity(0.08), in: Capsule())
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
                 .padding(.bottom, 14)
-                Text("\(Self.greeting).").font(.system(size: 34, weight: .heavy)).tracking(-1.1)
+                // Keeps up with the clock: left open, it said "Good evening" the next morning.
+                TimelineView(.everyMinute) { _ in
+                    Text("\(Self.greeting).").font(.system(size: 34, weight: .heavy)).tracking(-1.1)
+                }
                 Text(state.accent).font(.system(size: 34, weight: .heavy)).tracking(-1.1).foregroundStyle(state.colour)
                 Text(state.lede).font(.system(size: 14.5)).lineSpacing(3).foregroundStyle(Website.text2)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
@@ -546,7 +562,8 @@ private struct SettingsHome: View {
                 .focused($searching)
                 .onExitCommand { model.search = "" }   // Esc clears it
                 .onSubmit {
-                    // Return opens the first pane found.
+                    // Return opens the first pane found (with nothing typed, every pane matched and General opened).
+                    guard !model.search.trimmingCharacters(in: .whitespaces).isEmpty else { return }
                     if let first = SettingsPane.allCases.first(where: { $0.matches(model.search) }) { model.open(first) }
                 }
             if model.search.isEmpty {

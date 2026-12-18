@@ -227,7 +227,8 @@ final class UfolioSync: ObservableObject {
     /// Set Up New Sync, instead of pairing: starts afresh with a new code; your other Macs
     /// then need the new one.
     func startOver() async {
-        guard let folder = Self.folder else { return }
+        // iCloud Drive turned off meanwhile: said so (Set Up New Sync did nothing at all).
+        guard let folder = Self.folder else { status = .needsICloud; return }
         await Task.detached { SyncLock.startOver(in: folder) }.value
         // A round already under way holds the old key: it stops, and this Mac's file is written
         // again under the new one (unchanged, it was left sealed with the old key your Macs no longer had).

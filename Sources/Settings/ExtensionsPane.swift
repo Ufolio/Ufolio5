@@ -25,7 +25,8 @@ struct ExtensionsPane: View {
                     EmptyNote("No extensions yet.")
                 }
                 ForEach(store.installed) { ext in
-                    Toggle(isOn: Binding(get: { ext.enabled }, set: { store.setEnabled(ext, $0) })) {
+                    // Kept in the extensions' own file, not settings: "Saved" is told itself.
+                    Toggle(isOn: Binding(get: { ext.enabled }, set: { store.setEnabled(ext, $0); SettingsWindow.model.saved += 1 })) {
                         HStack(spacing: 10) {
                             ExtensionIcon(ext: ext)
                             VStack(alignment: .leading, spacing: 2) {
@@ -198,7 +199,8 @@ struct ExtensionsPane: View {
 private struct ExtensionIcon: View {
     let ext: InstalledExtension
     var body: some View {
-        if #available(macOS 15.4, *), let image = ExtensionManager.shared.contexts[ext.id]?.webExtension.icon(for: CGSize(width: 52, height: 52)) {
+        // Only once extensions have started: asking `shared` here started WebKit's extension system just to draw a tile.
+        if #available(macOS 15.4, *), ExtensionManager.isCreated, let image = ExtensionManager.shared.contexts[ext.id]?.webExtension.icon(for: CGSize(width: 52, height: 52)) {
             Image(nsImage: image).resizable().interpolation(.high).frame(width: 26, height: 26).accessibilityHidden(true)
         } else {
             IconTile(symbol: ext.isSafari ? "safari.fill" : "puzzlepiece.extension.fill", color: ext.isSafari ? .blue : .orange, size: 26)

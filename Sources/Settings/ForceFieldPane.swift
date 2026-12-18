@@ -110,7 +110,8 @@ struct ForceFieldPane: View {
                 // Only the lists Extra Block List looks after are left out: another HaGeZi list you added yourself
                 // (tif.txt, say) was in force but listed nowhere, so it couldn't be switched off or removed.
                 ForEach(blocker.lists.filter { !HaGeZi.isManaged($0) && !UBlockOrigin.isUBlock($0.sourceURL) }) { list in
-                    Toggle(isOn: Binding(get: { list.enabled }, set: { blocker.setEnabled(list, $0) })) {
+                    // Kept in the lists' own file, not settings: "Saved" is told itself.
+                    Toggle(isOn: Binding(get: { list.enabled }, set: { blocker.setEnabled(list, $0); SettingsWindow.model.saved += 1 })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(list.name)
                             Text("\(list.ruleCount.formatted()) \(list.ruleCount == 1 ? "rule" : "rules")").font(.callout).foregroundStyle(.secondary)
@@ -216,8 +217,11 @@ struct ForceFieldPane: View {
             }
         }
         .onAppear { kept = KeptSites.all().sorted() }
+        .onChange(of: SettingsWindow.model.isOpen) { _, open in if open { kept = KeptSites.all().sorted() } }   // kept or let go while closed
         // A site kept or let go from its Force Field panel shows up here without reopening the pane.
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            // Not with Settings closed (its panes stay alive): block counts are saved several times a second as you browse.
+            guard SettingsWindow.model.isOpen else { return }
             let now = KeptSites.all().sorted()
             if now != kept { kept = now }
         }
@@ -340,8 +344,9 @@ private struct UpdatesSection: View {
     }
 
     private func line(for record: UpdateCenter.Record?) -> String {
+        // A problem first: one that has never checked successfully said only "Not checked yet".
+        if let problem = record?.problem { return "Couldn’t check: \(problem)" }
         guard let record, let checked = record.checked else { return "Not checked yet" }
-        if let problem = record.problem { return "Couldn’t check: \(problem)" }
         var parts = ["Checked \(Self.ago(checked))"]
         if let changed = record.changed { parts.append("updated \(Self.ago(changed))") }
         return parts.joined(separator: " · ")

@@ -57,10 +57,10 @@ final class UpdateGate: ObservableObject {
     func check() async {
         var request = URLRequest(url: Self.source, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await Updater.session.data(for: request),
               (response as? HTTPURLResponse).map({ $0.statusCode == 200 }) ?? true, data.count < 10_000,
               // The signature is fetched fresh too: a cached older one wouldn't match a new file.
-              let (sigData, _) = try? await URLSession.shared.data(for: URLRequest(url: Self.source.appendingPathExtension("sig"),
+              let (sigData, _) = try? await Updater.session.data(for: URLRequest(url: Self.source.appendingPathExtension("sig"),
                   cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)),
               let sig = Data(base64Encoded: String(decoding: sigData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
               Signing.isSigned(Self.signingPrefix + data, signature: sig) else { return }   // can't tell: let them in
