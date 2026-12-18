@@ -552,9 +552,9 @@ private struct SettingsHome: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            SleekSaucer(beam: BlockingMode(rawValue: mode) != .off)
-                .frame(width: 170, height: 170)
-                .padding(.trailing, -10)
+            SetupMothership(on: BlockingMode(rawValue: mode) != .off)   // the set-up guide's mothership
+                .frame(width: 160, height: 187)
+                .padding(.trailing, -6)
                 .accessibilityHidden(true)
         }
     }

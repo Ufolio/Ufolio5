@@ -374,102 +374,10 @@ enum SlideOut {
 private struct CornerSaucer: View, Equatable {
     let on: Bool
     var body: some View {
-        // On, its dome and rim lights glow in the halo's colours over the stamp; off, it's grey.
-        CornerStamp(lit: on, glow: on ? AnyView(saucer(.lights)) : nil) { saucer(.hull) }
-    }
-
-    private func saucer(_ part: SleekSaucer.Part) -> some View {
-        SleekSaucer(beam: on, part: part).frame(width: 178, height: 178).offset(x: -26, y: 4)   // clear of the card's edge
-    }
-}
-
-/// Force Field's saucer, drawn for the frost (the sticker's cartoon outline looked clumsy greyed out): a slim
-/// brushed-metal hull with a raised deck, a glass dome with a highlight, a row of small lights round the rim, and,
-/// while it's guarding, a soft beam fading down beneath it. No outlines: shading alone. Still.
-struct SleekSaucer: View {
-    var beam = true
-    /// The saucer itself, or only what lights up on it (its dome and rim lights, in the halo's colours), drawn over it
-    /// at full strength while Force Field is on.
-    enum Part { case hull, lights }
-    var part: Part = .hull
-
-    var body: some View {
-        Canvas { context, size in
-            let w = size.width, h = size.height
-            let cx = w / 2, hullY = h * 0.5
-            let hull = CGRect(x: cx - w * 0.33, y: hullY - h * 0.075, width: w * 0.66, height: h * 0.15)
-            let deck = CGRect(x: cx - w * 0.22, y: hullY - h * 0.12, width: w * 0.44, height: h * 0.1)
-            let dome = CGRect(x: cx - w * 0.13, y: hullY - h * 0.27, width: w * 0.26, height: h * 0.26)
-
-            if part == .lights {
-                // The dome lit from inside: the halo's cyan, brightest low down where it meets the deck.
-                let centre = CGPoint(x: dome.midX, y: dome.midY + dome.height * 0.12)
-                var glass = Path()
-                glass.addArc(center: centre, radius: dome.width / 2, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
-                glass.closeSubpath()
-                let cyan = SlideOut.colours[5]
-                context.fill(glass, with: .radialGradient(Gradient(colors: [cyan.opacity(0.75), cyan.opacity(0.2)]),
-                                                          center: centre, startRadius: 0, endRadius: dome.width / 2))
-                // The rim lights, each in one of the halo's colours, with a soft glow of it round a white-hot centre.
-                let tints = [SlideOut.colours[1], SlideOut.colours[2], SlideOut.colours[4], SlideOut.colours[5], SlideOut.colours[0]]
-                for i in 0..<5 {
-                    let t = (Double(i) - 2) / 2.6
-                    let x = cx + CGFloat(t) * hull.width * 0.36
-                    let y = hullY + hull.height * 0.18 * CGFloat(1 - t * t * 0.6)
-                    context.fill(Path(ellipseIn: CGRect(x: x - 7, y: y - 7, width: 14, height: 14)),
-                                 with: .radialGradient(Gradient(colors: [tints[i].opacity(0.8), tints[i].opacity(0)]),
-                                                       center: CGPoint(x: x, y: y), startRadius: 0, endRadius: 7))
-                    context.fill(Path(ellipseIn: CGRect(x: x - 2.6, y: y - 2.6, width: 5.2, height: 5.2)), with: .color(tints[i]))
-                    context.fill(Path(ellipseIn: CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2)), with: .color(.white))
-                }
-                return
-            }
-
-            // The beam: from under the hull, widening and fading down.
-            if beam {
-                var cone = Path()
-                cone.move(to: CGPoint(x: cx - w * 0.12, y: hullY + h * 0.05))
-                cone.addLine(to: CGPoint(x: cx + w * 0.12, y: hullY + h * 0.05))
-                cone.addLine(to: CGPoint(x: cx + w * 0.32, y: h))
-                cone.addLine(to: CGPoint(x: cx - w * 0.32, y: h))
-                cone.closeSubpath()
-                context.fill(cone, with: .linearGradient(Gradient(colors: [.white.opacity(0.55), .white.opacity(0)]),
-                                                         startPoint: CGPoint(x: cx, y: hullY), endPoint: CGPoint(x: cx, y: h)))
-            }
-
-            // The dome: glass, the top half of a circle, lit from the upper left.
-            var glass = Path()
-            glass.addArc(center: CGPoint(x: dome.midX, y: dome.midY + dome.height * 0.12), radius: dome.width / 2,
-                         startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
-            glass.closeSubpath()
-            context.fill(glass, with: .linearGradient(Gradient(colors: [.white.opacity(0.95), .white.opacity(0.35)]),
-                                                      startPoint: CGPoint(x: dome.minX, y: dome.minY), endPoint: CGPoint(x: dome.maxX, y: dome.maxY)))
-            var shine = Path()
-            shine.addArc(center: CGPoint(x: dome.midX, y: dome.midY + dome.height * 0.12), radius: dome.width / 2 - 6,
-                         startAngle: .degrees(200), endAngle: .degrees(250), clockwise: false)
-            context.stroke(shine, with: .color(.white), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-
-            // The hull: a slim lens of brushed metal, light on top and darker underneath, with a raised deck.
-            context.fill(Path(ellipseIn: hull), with: .linearGradient(
-                Gradient(stops: [.init(color: Color(white: 0.98), location: 0), .init(color: Color(white: 0.78), location: 0.5),
-                                 .init(color: Color(white: 0.45), location: 1)]),
-                startPoint: CGPoint(x: cx, y: hull.minY), endPoint: CGPoint(x: cx, y: hull.maxY)))
-            context.fill(Path(ellipseIn: deck), with: .linearGradient(
-                Gradient(colors: [Color(white: 1), Color(white: 0.82)]),
-                startPoint: CGPoint(x: cx, y: deck.minY), endPoint: CGPoint(x: cx, y: deck.maxY)))
-            // A fine bright line where the deck meets the hull, so the two read as separate pieces.
-            context.stroke(Path(ellipseIn: deck.insetBy(dx: 1, dy: 1)), with: .color(.white.opacity(0.9)), lineWidth: 0.8)
-
-            // The lights round the rim: small, each with a soft glow.
-            for i in 0..<5 {
-                let t = (Double(i) - 2) / 2.6
-                let x = cx + CGFloat(t) * hull.width * 0.36
-                let y = hullY + hull.height * 0.18 * CGFloat(1 - t * t * 0.6)
-                context.fill(Path(ellipseIn: CGRect(x: x - 5, y: y - 5, width: 10, height: 10)), with: .color(.white.opacity(0.35)))
-                context.fill(Path(ellipseIn: CGRect(x: x - 2.2, y: y - 2.2, width: 4.4, height: 4.4)), with: .color(.white))
-            }
+        // The set-up guide's mothership, beaming while Force Field's on; off, its beam is out and it greys.
+        CornerStamp(lit: on) {
+            SetupMothership(on: on).frame(width: 106, height: 124).offset(x: -18, y: -4)   // in the head, clear of the card's edge and the counts
         }
-        .accessibilityHidden(true)
     }
 }
 
