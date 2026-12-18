@@ -17,7 +17,6 @@ enum ElementHider {
         let js = """
         (function (css) {
           var id = 'ufolio-hidden-elements', el = document.getElementById(id);
-          if (!css) { if (el) el.remove(); return; }
           if (!el) { el = document.createElement('style'); el.id = id; (document.head || document.documentElement).appendChild(el); }
           if (el.textContent !== css) el.textContent = css;
         })(\(jsonString(css)));
@@ -36,15 +35,36 @@ enum ElementHider {
         guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { NSSound.beep(); return }
         let site = Domains.site(host)
         webView.window?.makeFirstResponder(webView)
-        webView.callAsyncJavaScript(pickerScript, arguments: [:], in: nil, in: .defaultClient) { result in
+        webView.callAsyncJavaScript(selectorScript + pickerScript, arguments: [:], in: nil, in: .defaultClient) { result in
             guard case .success(let value) = result, let selector = value as? String, !selector.isEmpty else { return }
-            store.add(selector, site: site)
-            apply(in: webView, from: store)
-            // The site's other open pages too (they kept showing it until reloaded): every window using this store.
-            for window in AppDelegate.shared?.allWindows ?? [] where window.hiddenElements === store {
-                for other in window.container.webViews.values where other !== webView
-                    && other.url?.host.map(Domains.site) == site { apply(in: other, from: store) }
-            }
+            remember(selector, site: site, in: webView, store: store)
+        }
+    }
+
+    /// The page's right-click menu: Hide This Element hides what was under the pointer at once (the whole box it
+    /// sits in, as the picker would), kept for the site with the rest of Force Field's hidden elements. `point` is
+    /// in the web view's own coordinates.
+    static func hide(at point: NSPoint, in webView: WKWebView, into store: HiddenElements) {
+        guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { NSSound.beep(); return }
+        let site = Domains.site(host)
+        // The page's own CSS pixels: its zoom and any pinch scale the view's points.
+        let scale = max(webView.pageZoom * webView.magnification, 0.01)
+        let y = webView.isFlipped ? point.y : webView.bounds.height - point.y
+        let script = selectorScript + "var el = document.elementFromPoint(x, y); el = usable(el) ? boxOf(el) : null; return el ? selector(el) : '';"
+        webView.callAsyncJavaScript(script, arguments: ["x": point.x / scale, "y": y / scale], in: nil, in: .defaultClient) { result in
+            guard case .success(let value) = result, let selector = value as? String, !selector.isEmpty else { return NSSound.beep() }
+            remember(selector, site: site, in: webView, store: store)
+        }
+    }
+
+    /// Keeps `selector` hidden on `site` and hides it now, here and on the site's other open pages (they kept
+    /// showing it until reloaded): every window using this store.
+    private static func remember(_ selector: String, site: String, in webView: WKWebView, store: HiddenElements) {
+        store.add(selector, site: site)
+        apply(in: webView, from: store)
+        for window in AppDelegate.shared?.allWindows ?? [] where window.hiddenElements === store {
+            for other in window.container.webViews.values where other !== webView
+                && other.url?.host.map(Domains.site) == site { apply(in: other, from: store) }
         }
     }
 
@@ -53,6 +73,44 @@ enum ElementHider {
         let array = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
         return String(array.dropFirst().dropLast())
     }
+
+    /// How an element is named so it can be found again (an id where it has a steady one, else a short path of tags,
+    /// classes and positions), and the box a line of text or link sits in: shared by the picker and the menu item.
+    private static let selectorScript = """
+function steady(id) { return id && !/\\d{3,}|[:\\s]/.test(id) && id.length < 60; }
+function part(el) {
+  if (steady(el.id)) return '#' + CSS.escape(el.id);
+  var s = el.tagName.toLowerCase();
+  var classes = Array.from(el.classList).filter(function (c) { return c.length < 40 && !/\\d{3,}/.test(c); }).slice(0, 2);
+  if (classes.length) s += '.' + classes.map(CSS.escape).join('.');
+  var parent = el.parentElement;
+  if (parent) {
+    var same = Array.from(parent.children).filter(function (c) { return c.tagName === el.tagName; });
+    if (same.length > 1) s += ':nth-of-type(' + (same.indexOf(el) + 1) + ')';
+  }
+  return s;
+}
+function selector(el) {
+  var parts = [], node = el;
+  while (node && node.nodeType === 1 && node !== document.body && node !== document.documentElement && parts.length < 5) {
+    var p = part(node);
+    parts.unshift(p);
+    if (p.charAt(0) === '#') break;
+    node = node.parentElement;
+  }
+  return parts.join(' > ');
+}
+function usable(el) { return el && !(el.dataset && el.dataset.ufolioPicker) && el !== document.body && el !== document.documentElement; }
+// A line of text or a link is part of something: start from the whole box it sits in.
+function boxOf(el) {
+  while (usable(el) && el.parentElement && usable(el.parentElement)) {
+    var display = getComputedStyle(el).display;
+    if (display !== 'inline' && display !== 'contents') break;
+    el = el.parentElement;
+  }
+  return el;
+}
+"""
 
     /// Highlights what's under the pointer with a soft accent box and its name; a click resolves
     /// with a selector for it (an id where it has a steady one, else a short path of tags,
@@ -69,41 +127,9 @@ enum ElementHider {
       tip.style.cssText = 'position:fixed;pointer-events:none;z-index:' + z + ';font:600 11px -apple-system,system-ui;color:#fff;background:#0a84ff;padding:3px 7px;border-radius:5px;white-space:nowrap';
       hint.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:' + z + ';font:500 13px -apple-system,system-ui;color:#fff;background:rgba(30,30,32,.86);-webkit-backdrop-filter:blur(20px);padding:9px 16px;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none';
       hint.textContent = 'Click something to hide it · ↑ ↓ for more or less · Esc to stop';
+      box.dataset.ufolioPicker = tip.dataset.ufolioPicker = hint.dataset.ufolioPicker = '1';
       document.documentElement.append(box, tip, hint);
       var current = null;
-      function steady(id) { return id && !/\\d{3,}|[:\\s]/.test(id) && id.length < 60; }
-      function part(el) {
-        if (steady(el.id)) return '#' + CSS.escape(el.id);
-        var s = el.tagName.toLowerCase();
-        var classes = Array.from(el.classList).filter(function (c) { return c.length < 40 && !/\\d{3,}/.test(c); }).slice(0, 2);
-        if (classes.length) s += '.' + classes.map(CSS.escape).join('.');
-        var parent = el.parentElement;
-        if (parent) {
-          var same = Array.from(parent.children).filter(function (c) { return c.tagName === el.tagName; });
-          if (same.length > 1) s += ':nth-of-type(' + (same.indexOf(el) + 1) + ')';
-        }
-        return s;
-      }
-      function selector(el) {
-        var parts = [], node = el;
-        while (node && node.nodeType === 1 && node !== document.body && node !== document.documentElement && parts.length < 5) {
-          var p = part(node);
-          parts.unshift(p);
-          if (p.charAt(0) === '#') break;
-          node = node.parentElement;
-        }
-        return parts.join(' > ');
-      }
-      function usable(el) { return el && el !== box && el !== tip && el !== hint && el !== document.body && el !== document.documentElement; }
-      // A line of text or a link is part of something: start from the whole box it sits in.
-      function boxOf(el) {
-        while (usable(el) && el.parentElement && usable(el.parentElement)) {
-          var display = getComputedStyle(el).display;
-          if (display !== 'inline' && display !== 'contents') break;
-          el = el.parentElement;
-        }
-        return el;
-      }
       var stack = [];   // ↑ climbs to the parent, ↓ steps back down
       function target(e) {
         var el = document.elementFromPoint(e.clientX, e.clientY);

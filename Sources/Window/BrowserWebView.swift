@@ -33,6 +33,23 @@ final class BrowserWebView: WKWebView {
             menu.insertItem(asWindow, at: i)
             menu.insertItem(asTab, at: i)
         }
+        // Force Field's Hide This Element, for what you right-clicked: last, after the page's own items.
+        menuPoint = convert(event.locationInWindow, from: nil)
+        if let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+            if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
+            let hide = NSMenuItem(title: "Hide This Element", action: #selector(hideFromMenu(_:)), keyEquivalent: "")
+            hide.target = self
+            hide.toolTip = "Hides it on this site from now on. Force Field lists what’s hidden, to show it again."
+            menu.addItem(hide)
+        }
+    }
+
+    /// Where the menu was opened, in this view's coordinates.
+    private var menuPoint: NSPoint?
+
+    @objc private func hideFromMenu(_ sender: NSMenuItem) {
+        guard let point = menuPoint, let browser = BrowserWindowController.owning(self) else { return NSSound.beep() }
+        ElementHider.hide(at: point, in: self, into: browser.hiddenElements)
     }
 
     @objc private func openFromMenu(_ sender: NSMenuItem) {
