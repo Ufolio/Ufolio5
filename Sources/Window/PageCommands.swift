@@ -261,6 +261,7 @@ extension BrowserWindowController {
     /// A tab's right-click menu (along the top or in the sidebar).
     func tabMenu(_ id: TabID) -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false   // its own enabled states (AppKit turned the greyed-out items back on)
         let shown = visibleTabs
         let hasPage = pageURL(id) != nil, many = shown.count > 1
         func add(_ title: String, enabled: Bool = true, _ run: @escaping () -> Void) {

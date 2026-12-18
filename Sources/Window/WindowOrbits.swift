@@ -169,6 +169,7 @@ extension BrowserWindowController {
     /// An Orbit's right-click menu in the sidebar.
     func orbitMenu(_ id: OrbitID) -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false   // its own enabled states (AppKit turned the greyed-out items back on)
         let name = orbitStore.orbit(id)?.name ?? "Orbit"
         menu.addItem(ActionMenuItem(title: "Rename…") { [weak self] in
             guard let self else { return }

@@ -1468,7 +1468,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let d = UserDefaults.standard
         return [Prefs.tabLayout, Prefs.compactMode, Prefs.alwaysShowTabBar, Prefs.showBookmarkBar, Prefs.profilesEnabled]
             .map { "\(d.object(forKey: $0) ?? "-")" }.joined(separator: "|")
-            + "|\(d.double(forKey: Prefs.sideTabsWidth))|\(d.data(forKey: Profiles.key)?.hashValue ?? 0)|\(d.string(forKey: Profiles.key)?.hashValue ?? 0)"
+            + "|\(d.double(forKey: Prefs.sideTabsWidth))|\(d.data(forKey: Profiles.key)?.base64EncodedString() ?? "")|\(d.string(forKey: Profiles.key)?.hashValue ?? 0)"
     }
     private var layoutSettings: String?
 
@@ -2168,7 +2168,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         applySiteZoom(webView)
         let failed = PageError.committed(webView)   // "can't open this page": not a visit
         DownloadGate.arrived(webView)
-        if !isPrivate, !failed, let url = webView.url { space.history.record(url, title: "") }
+        if !isPrivate, !failed, let url = webView.url {
+            space.history.record(url, title: "")
+            Save4Later.shared.opened(url)   // a saved page opened any way: counted as read (it never was)
+        }
         if !failed, let url = webView.url, let id = tabID(of: webView) {
             if ["http", "https"].contains(url.scheme?.lowercased() ?? "") { noteHeadStartVisit(url, tab: id, ahead: false) }
             // Left for another site (or a page of Ufolio's own): coming back is a new visit.
