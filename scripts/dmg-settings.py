@@ -15,7 +15,7 @@ icon = os.path.join(app, "Contents", "Resources", "AppIcon.icns")  # the mounted
 
 # Window: matches the 640×420 background drawn by scripts/make-dmg-background.swift.
 background = defines["background"]  # noqa: F821
-window_rect = ((200, 140), (640, 420))
+window_rect = ((200, 140), (640, 448))   # 420 of picture, plus Finder's title bar
 default_view = "icon-view"
 show_status_bar = False
 show_tab_view = False
@@ -29,6 +29,6 @@ icon_size = 128
 text_size = 13
 arrange_by = None
 icon_locations = {
-    app_name: (170, 214),
-    "Applications": (470, 214),
+    app_name: (170, 250),
+    "Applications": (470, 250),
 }

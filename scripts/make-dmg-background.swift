@@ -1,6 +1,7 @@
-// Draws the background of the installer window (the "drag Ufolio into Applications" box): the
-// same night sky as Ufolio's setup guide, with a shooting star, two panes of glass for the icons
-// to sit on, and a glowing trail from Ufolio to Applications.
+// Draws the background of the installer window (the "drag Ufolio into Applications" box) as the website's hero:
+// black, with the website's own wallpaper (Resources/Wallpaper.svg, laid out as the site lays it), "Meet Ufolio,
+// the coolest browser yet." in its heavy white with "Ufolio" in its frosted green, and two panes of glass for the
+// icons, joined by a trail.
 // Usage: swift scripts/make-dmg-background.swift <output-folder>
 // Writes background.png (640×420) and background@2x.png; build-app.sh combines them.
 import AppKit
@@ -8,25 +9,21 @@ import AppKit
 let width: CGFloat = 640
 let height: CGFloat = 420
 // Icon centres, measured from the top-left like Finder does (must match scripts/dmg-settings.py).
-let appCenter = CGPoint(x: 170, y: 214)
-let applicationsCenter = CGPoint(x: 470, y: 214)
+let appCenter = CGPoint(x: 170, y: 250)
+let applicationsCenter = CGPoint(x: 470, y: 250)
 /// How far below an icon's centre Finder writes its name (128-point icons, 13-point names).
 let labelDrop: CGFloat = 83
-
-/// A small fixed random sequence (SplitMix64), so the sky is the same in every build.
-struct Seeded: RandomNumberGenerator {
-    var state: UInt64
-    mutating func next() -> UInt64 {
-        state &+= 0x9E3779B97F4A7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-        return z ^ (z >> 31)
-    }
-}
+/// The website's wallpaper, bundled with Ufolio for its start page.
+/// Run from the repository (as build-app.sh does), or found beside this script.
+let wallpaper = [URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Wallpaper.svg"),
+                 URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("../Resources/Wallpaper.svg")]
+    .lazy.compactMap { NSImage(contentsOf: $0.standardized) }.first
 
 func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> NSColor {
     NSColor(srgbRed: r, green: g, blue: b, alpha: a)
+}
+func hex(_ v: UInt32, _ a: CGFloat = 1) -> NSColor {
+    rgb(CGFloat((v >> 16) & 0xff) / 255, CGFloat((v >> 8) & 0xff) / 255, CGFloat(v & 0xff) / 255, a)
 }
 
 /// From the top-left (as Finder measures) to AppKit's bottom-left.
@@ -44,129 +41,70 @@ func render(scale: CGFloat) -> NSBitmapImageRep {
     let canvas = NSRect(x: 0, y: 0, width: width, height: height)
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    // The night: deep blue-black at the top, a little violet towards the horizon.
-    NSGradient(colorsAndLocations: (rgb(0.012, 0.016, 0.05), 0), (rgb(0.03, 0.04, 0.11), 0.55), (rgb(0.075, 0.06, 0.17), 1))!
-        .draw(in: canvas, angle: -90)
-
-    func glow(_ color: NSColor, at center: CGPoint, radius: CGFloat) {
-        let gradient = CGGradient(colorsSpace: space,
-                                  colors: [color.cgColor, color.withAlphaComponent(color.alphaComponent * 0.4).cgColor,
-                                           color.withAlphaComponent(0).cgColor] as CFArray,
-                                  locations: [0, 0.45, 1])!
-        let c = flip(center)
-        cg.drawRadialGradient(gradient, startCenter: c, startRadius: 0, endCenter: c, endRadius: radius, options: [])
-    }
-    // The nebula, and a faint glow along the horizon.
-    glow(rgb(0.52, 0.32, 0.95, 0.30), at: CGPoint(x: 110, y: 70), radius: 330)
-    glow(rgb(0.22, 0.45, 0.95, 0.24), at: CGPoint(x: 560, y: 380), radius: 340)
-    glow(rgb(0.38, 0.30, 0.80, 0.30), at: CGPoint(x: 320, y: 560), radius: 380)
-
-    // Stars: most white, a few faintly blue or warm, fewer low down.
-    var r = Seeded(state: 7)
-    for i in 0..<170 {
-        let x = CGFloat.random(in: 0...width, using: &r)
-        let y = pow(CGFloat.random(in: 0...1, using: &r), 1.3) * height
-        let size = CGFloat.random(in: 0.5...1.5, using: &r) * (i % 13 == 0 ? 1.6 : 1)
-        let brightness = CGFloat.random(in: 0.25...0.9, using: &r)
-        let tint = i % 9 == 0 ? rgb(0.78, 0.85, 1) : i % 11 == 0 ? rgb(1, 0.9, 0.78) : .white
-        let p = flip(CGPoint(x: x, y: y))
-        if size > 1.6 {
-            // The brightest few with a soft halo.
-            tint.withAlphaComponent(0.08).setFill()
-            NSBezierPath(ovalIn: NSRect(x: p.x - size * 2, y: p.y - size * 2, width: size * 4, height: size * 4)).fill()
+    // Black, and the website's wallpaper over it as the site lays it: 1600-point tiles, centred, from the top.
+    NSColor.black.setFill()
+    canvas.fill()
+    if let wallpaper {
+        let tile: CGFloat = 1600
+        var x = width / 2 - tile / 2
+        while x > 0 { x -= tile }
+        while x < width {
+            wallpaper.draw(in: NSRect(x: x, y: height - tile, width: tile, height: tile))
+            x += tile
         }
-        tint.withAlphaComponent(brightness).setFill()
-        NSBezierPath(ovalIn: NSRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size)).fill()
+    } else {
+        FileHandle.standardError.write("make-dmg-background: Resources/Wallpaper.svg not found\n".data(using: .utf8)!)
     }
 
-    // A shooting star high on the right, streaking down and to the left.
-    do {
-        let head = flip(CGPoint(x: 512, y: 46)), tail = flip(CGPoint(x: 612, y: 14))
-        let dx = head.x - tail.x, dy = head.y - tail.y, len = hypot(dx, dy)
-        let nx = -dy / len * 1.2, ny = dx / len * 1.2
-        let streak = CGMutablePath()
-        streak.move(to: tail)
-        streak.addLine(to: CGPoint(x: head.x + nx, y: head.y + ny))
-        streak.addLine(to: CGPoint(x: head.x - nx, y: head.y - ny))
-        streak.closeSubpath()
-        cg.saveGState()
-        cg.addPath(streak); cg.clip()
-        let fade = CGGradient(colorsSpace: space, colors: [rgb(1, 1, 1, 0).cgColor, rgb(0.75, 0.85, 1, 0.5).cgColor, rgb(1, 1, 1, 0.95).cgColor] as CFArray,
-                              locations: [0, 0.6, 1])!
-        cg.drawLinearGradient(fade, start: tail, end: head, options: [])
-        cg.restoreGState()
-        let halo = CGGradient(colorsSpace: space, colors: [rgb(0.8, 0.88, 1, 0.7).cgColor, rgb(0.8, 0.88, 1, 0).cgColor] as CFArray, locations: [0, 1])!
-        cg.drawRadialGradient(halo, startCenter: head, startRadius: 0, endCenter: head, endRadius: 7, options: [])
-        NSColor.white.setFill()
-        NSBezierPath(ovalIn: NSRect(x: head.x - 1.5, y: head.y - 1.5, width: 3, height: 3)).fill()
-    }
-
-    // Two panes of glass for the icons (and their names) to rest on.
+    // Two panes of glass for the icons and their names, as the website's cards: barely there, with a fine rim.
     func pane(around center: CGPoint) {
-        let rect = NSRect(x: center.x - 88, y: height - (center.y + 108), width: 176, height: 192)
-        let shape = NSBezierPath(roundedRect: rect, xRadius: 36, yRadius: 36)
-        // A soft shadow beneath, then the frosted body: lighter at the top, as glass catches light.
+        let rect = NSRect(x: center.x - 92, y: height - (center.y + 104), width: 184, height: 194)
+        let shape = NSBezierPath(roundedRect: rect, xRadius: 26, yRadius: 26)
         cg.saveGState()
-        cg.setShadow(offset: CGSize(width: 0, height: -10), blur: 30, color: rgb(0, 0, 0.04, 0.35).cgColor)
-        rgb(0.09, 0.09, 0.2, 0.5).setFill()
+        cg.setShadow(offset: CGSize(width: 0, height: -12), blur: 30, color: rgb(0, 0, 0, 0.6).cgColor)
+        rgb(0.06, 0.06, 0.07, 0.82).setFill()
         shape.fill()
         cg.restoreGState()
-        NSGradient(colors: [rgb(1, 1, 1, 0.11), rgb(1, 1, 1, 0.035), rgb(1, 1, 1, 0.05)])!.draw(in: shape, angle: -90)
-        // The bright rim: strongest along the top edge, fading round the sides.
+        NSGradient(colors: [rgb(1, 1, 1, 0.07), rgb(1, 1, 1, 0.02)])!.draw(in: shape, angle: -90)
         cg.saveGState()
-        shape.lineWidth = 2
         shape.addClip()
-        let rim = CGGradient(colorsSpace: space, colors: [rgb(1, 1, 1, 0.42).cgColor, rgb(1, 1, 1, 0.08).cgColor, rgb(1, 1, 1, 0.16).cgColor] as CFArray,
-                             locations: [0, 0.55, 1])!
-        cg.addPath(shape.cgPathCompat); cg.setLineWidth(2); cg.replacePathWithStrokedPath(); cg.clip()
+        let rim = CGGradient(colorsSpace: space, colors: [rgb(1, 1, 1, 0.26).cgColor, rgb(1, 1, 1, 0.07).cgColor, rgb(1, 1, 1, 0.1).cgColor] as CFArray,
+                             locations: [0, 0.6, 1])!
+        cg.addPath(shape.cgPathCompat); cg.setLineWidth(1.5); cg.replacePathWithStrokedPath(); cg.clip()
         cg.drawLinearGradient(rim, start: CGPoint(x: rect.midX, y: rect.maxY), end: CGPoint(x: rect.midX, y: rect.minY), options: [])
-        cg.restoreGState()
-        // A sheen across the upper part.
-        cg.saveGState()
-        shape.addClip()
-        let sheen = CGGradient(colorsSpace: space, colors: [rgb(1, 1, 1, 0.10).cgColor, rgb(1, 1, 1, 0).cgColor] as CFArray, locations: [0, 1])!
-        cg.drawRadialGradient(sheen, startCenter: CGPoint(x: rect.minX + 40, y: rect.maxY), startRadius: 0,
-                              endCenter: CGPoint(x: rect.minX + 40, y: rect.maxY), endRadius: 150, options: [])
         cg.restoreGState()
     }
     pane(around: appCenter)
     pane(around: applicationsCenter)
 
-    // A light tag behind each name: Finder writes the names in black over a picture, which
-    // vanished against the night.
+    // A white tag behind each name, as the website's white button: Finder writes the names in black over a picture.
     func nameTag(under center: CGPoint, width: CGFloat) {
         let rect = NSRect(x: center.x - width / 2, y: height - (center.y + labelDrop + 10), width: width, height: 20)
-        let tag = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
-        cg.saveGState()
-        cg.setShadow(offset: CGSize(width: 0, height: -2), blur: 8, color: rgb(0, 0, 0.05, 0.4).cgColor)
-        rgb(0.93, 0.93, 0.99, 0.94).setFill()
+        let tag = NSBezierPath(roundedRect: rect, xRadius: 7, yRadius: 7)
+        rgb(1, 1, 1, 0.96).setFill()
         tag.fill()
-        cg.restoreGState()
-        NSGradient(colors: [rgb(1, 1, 1, 0.5), rgb(1, 1, 1, 0)])!.draw(in: tag, angle: -90)
     }
     nameTag(under: appCenter, width: 106)
     nameTag(under: applicationsCenter, width: 92)
 
-    // The trail from Ufolio to Applications: glowing dots along a gentle arc, violet to blue,
-    // growing as they go, then an arrowhead.
-    let start = CGPoint(x: appCenter.x + 98, y: appCenter.y + 2), end = CGPoint(x: applicationsCenter.x - 104, y: applicationsCenter.y + 2)
-    let lift: CGFloat = 14
+    // The trail from Ufolio to Applications: dots along a gentle arc in the alien green, growing as they go,
+    // then an arrowhead.
+    let start = CGPoint(x: appCenter.x + 102, y: appCenter.y), end = CGPoint(x: applicationsCenter.x - 108, y: applicationsCenter.y)
     func point(_ t: CGFloat) -> CGPoint {
-        // A quadratic arc through the middle, raised by `lift`.
-        let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - lift * 2)
+        let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - 24)
         let a = 1 - t
         return CGPoint(x: a * a * start.x + 2 * a * t * mid.x + t * t * end.x,
                        y: a * a * start.y + 2 * a * t * mid.y + t * t * end.y)
     }
-    let dots = 13
+    let dots = 12
     for i in 0..<dots {
         let t = CGFloat(i) / CGFloat(dots)
         let p = flip(point(t))
-        let size = 2.2 + 2.4 * t
-        let colour = rgb(0.62 - 0.26 * t, 0.52 + 0.24 * t, 1, 0.45 + 0.5 * t)
-        let halo = CGGradient(colorsSpace: space, colors: [colour.withAlphaComponent(0.35 * t + 0.1).cgColor, colour.withAlphaComponent(0).cgColor] as CFArray,
+        let size = 2 + 2.4 * t
+        let colour = hex(0x6fe36a, 0.3 + 0.65 * t)
+        let halo = CGGradient(colorsSpace: space, colors: [hex(0x5fd95f, 0.3 * t + 0.05).cgColor, hex(0x5fd95f, 0).cgColor] as CFArray,
                               locations: [0, 1])!
-        cg.drawRadialGradient(halo, startCenter: p, startRadius: 0, endCenter: p, endRadius: size * 2.4, options: [])
+        cg.drawRadialGradient(halo, startCenter: p, startRadius: 0, endCenter: p, endRadius: size * 2.6, options: [])
         colour.setFill()
         NSBezierPath(ovalIn: NSRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size)).fill()
     }
@@ -178,34 +116,74 @@ func render(scale: CGFloat) -> NSBitmapImageRep {
         head.move(to: CGPoint(x: tip.x - wing * cos(angle - spread), y: tip.y - wing * sin(angle - spread)))
         head.line(to: tip)
         head.line(to: CGPoint(x: tip.x - wing * cos(angle + spread), y: tip.y - wing * sin(angle + spread)))
-        head.lineWidth = 3.2
+        head.lineWidth = 3
         head.lineCapStyle = .round
         head.lineJoinStyle = .round
         cg.saveGState()
-        cg.setShadow(offset: .zero, blur: 8, color: rgb(0.45, 0.75, 1, 0.9).cgColor)
-        rgb(0.62, 0.84, 1).setStroke()
+        cg.setShadow(offset: .zero, blur: 8, color: hex(0x5fd95f, 0.8).cgColor)
+        hex(0x9dfc95).setStroke()
         head.stroke()
         cg.restoreGState()
     }
 
-    func text(_ string: String, size: CGFloat, weight: NSFont.Weight, color: NSColor, y: CGFloat, kern: CGFloat = 0, glow: NSColor? = nil) {
-        let font = NSFont.systemFont(ofSize: size, weight: weight)
-        let style = NSMutableParagraphStyle()
-        style.alignment = .center
-        let attributed = NSAttributedString(string: string, attributes: [
-            .font: font, .foregroundColor: color, .paragraphStyle: style, .kern: kern,
-        ])
-        let h = attributed.size().height
+    // The headline, as the website's h1: 700 weight, tracked in by 0.045em, filled with a gradient.
+    let size: CGFloat = 46
+    let font = NSFont.systemFont(ofSize: size, weight: .bold)
+    let kern = -0.045 * size
+    func words(_ string: String) -> NSAttributedString {
+        NSAttributedString(string: string, attributes: [.font: font, .kern: kern, .foregroundColor: NSColor.white])
+    }
+    /// Draws `string` with its top-left at `origin` (AppKit space), its letters filled with `colors` from top to bottom.
+    func gradientText(_ string: String, at origin: CGPoint, colors: [NSColor], locations: [CGFloat], glow: NSColor? = nil) {
+        let line = CTLineCreateWithAttributedString(words(string))
+        let bounds = CTLineGetBoundsWithOptions(line, [])
+        if let glow {
+            // The soft green glow breathing behind "Ufolio" on the site: the word, blurred, under itself.
+            cg.saveGState()
+            cg.setShadow(offset: .zero, blur: 22, color: glow.cgColor)
+            cg.textPosition = origin
+            cg.setTextDrawingMode(.fill)
+            cg.setFillColor(glow.withAlphaComponent(0.45).cgColor)
+            let glowLine = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [.font: font, .kern: kern, .foregroundColor: glow.withAlphaComponent(0.45)]))
+            CTLineDraw(glowLine, cg)
+            cg.restoreGState()
+        }
         cg.saveGState()
-        if let glow { cg.setShadow(offset: .zero, blur: 18, color: glow.cgColor) }
-        attributed.draw(in: NSRect(x: 0, y: height - y - h / 2, width: width, height: h))
+        cg.textPosition = origin
+        cg.setTextDrawingMode(.clip)
+        CTLineDraw(line, cg)
+        let gradient = CGGradient(colorsSpace: space, colors: colors.map(\.cgColor) as CFArray, locations: locations)!
+        let top = origin.y + bounds.maxY, bottom = origin.y + bounds.minY
+        cg.drawLinearGradient(gradient, start: CGPoint(x: 0, y: top), end: CGPoint(x: 0, y: bottom), options: [])
         cg.restoreGState()
     }
+    func advance(_ string: String) -> CGFloat {
+        CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(words(string)), nil, nil, nil))
+    }
+    let white = [rgb(1, 1, 1), rgb(1, 1, 1), rgb(1, 1, 1, 0.72)]
+    let whiteStops: [CGFloat] = [0, 0.3, 1]
+    let green = [hex(0xb9ffb0), hex(0x6fe36a), hex(0x3fbf55)]
+    let greenStops: [CGFloat] = [0, 0.45, 1]
+    // Line one: "Meet " white, "Ufolio" green, "," white, centred together.
+    let one = advance("Meet ") + advance("Ufolio") + advance(",")
+    var x = (width - one) / 2
+    let baseline1 = height - 76, baseline2 = height - 126
+    gradientText("Meet ", at: CGPoint(x: x, y: baseline1), colors: white, locations: whiteStops)
+    x += advance("Meet ")
+    gradientText("Ufolio", at: CGPoint(x: x, y: baseline1), colors: green, locations: greenStops, glow: hex(0x5fd95f))
+    x += advance("Ufolio")
+    gradientText(",", at: CGPoint(x: x, y: baseline1), colors: white, locations: whiteStops)
+    let two = "the coolest browser yet."
+    gradientText(two, at: CGPoint(x: (width - advance(two)) / 2, y: baseline2), colors: white, locations: whiteStops)
 
-    text("Ufolio", size: 30, weight: .bold, color: rgb(0.97, 0.97, 1), y: 46, kern: 0.2, glow: rgb(0.55, 0.45, 1, 0.6))
-    text("The coolest web browser you’ll own.", size: 14.5, weight: .medium, color: rgb(0.80, 0.81, 0.93), y: 79)
-    text("Drag Ufolio into the Applications folder to install.", size: 13, weight: .regular, color: rgb(0.70, 0.72, 0.86), y: 352)
-    text("github.com/Ufolio/Ufolio5", size: 10.5, weight: .medium, color: rgb(0.5, 0.52, 0.66), y: height - 22, kern: 0.3)
+    // The instruction, in the website's secondary white.
+    let style = NSMutableParagraphStyle()
+    style.alignment = .center
+    let note = NSAttributedString(string: "Drag Ufolio into Applications to install.", attributes: [
+        .font: NSFont.systemFont(ofSize: 13.5, weight: .regular), .foregroundColor: rgb(1, 1, 1, 0.62),
+        .paragraphStyle: style, .kern: -0.2,
+    ])
+    note.draw(in: NSRect(x: 0, y: 22, width: width, height: 20))
 
     NSGraphicsContext.restoreGraphicsState()
     return rep
