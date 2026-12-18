@@ -35,11 +35,15 @@ final class StartPageModel: ObservableObject {
 
     /// Whether anything shows the Privacy Report (the Favourites sheet doesn't: it was worked out on every open).
     let showsReport: Bool
+    /// Whether Suggestions come from your history: not under a Private window's address field, where your
+    /// most visited sites were shown, as its start page says it keeps no history.
+    let suggests: Bool
 
-    init(space: ProfileSpace? = nil, showsReport: Bool = true) {
+    init(space: ProfileSpace? = nil, showsReport: Bool = true, suggests: Bool = true) {
         let space = space ?? .personal
         self.space = space
         self.showsReport = showsReport
+        self.suggests = suggests
         historyWatch = space.history.$entries
             .dropFirst()
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
@@ -69,7 +73,7 @@ final class StartPageModel: ObservableObject {
         // (None while History is still loading at launch, rather than from a half-read list.)
         // Scoring all of history takes a moment, so it's done off the main thread and the last
         // suggestions stay on screen until the new ones are ready.
-        guard space.history.isLoaded else { frequent = []; return }
+        guard suggests, space.history.isLoaded else { frequent = []; return }
         let entries = Array(space.history.entries.values)
         // Sites are grouped as a whole (accounts.google.com is Google), so a favourite's other
         // addresses don't come back as more tiles for it, and one site gets one tile.

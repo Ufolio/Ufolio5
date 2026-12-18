@@ -237,7 +237,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Your Favourites under the address field as you click in, as Safari's.
     var favouritesDropdown: FavouritesDropdown {
         if let madeDropdown { return madeDropdown }
-        let made = FavouritesDropdown(field: addressField, space: space) { [weak self] url, newTab in
+        let made = FavouritesDropdown(field: addressField, space: space, privately: isPrivate) { [weak self] url, newTab in
             guard let self else { return }
             if newTab { self.openTab(url, select: true) } else { self.go(to: url.absoluteString) }
         }
