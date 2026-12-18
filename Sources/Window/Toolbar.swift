@@ -9,6 +9,7 @@ extension NSToolbarItem.Identifier {
     static let extensions = Self("extensions")
     static let shield = Self("shield")
     static let newTab = Self("newTab")
+    static let home = Self("home")
     /// The ⋯ button: a menu of Ufolio's features (it took the Share button's place; Share is in it).
     static let more = Self("more")
     static let downloads = Self("downloads")
@@ -52,7 +53,8 @@ extension BrowserWindowController: NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // Force Field on its own, then a space starts the next group. (Sync is in Settings, not here.)
-        [.profile, .orbit, .backForward, .flexibleSpace, .address, .flexibleSpace, .shield, .space, .extensions, .downloads, .newTab, .more]
+        // Home on its own after Back and Forward (a space between, so it's a circle of its own, not part of their capsule).
+        [.profile, .orbit, .backForward, .space, .home, .flexibleSpace, .address, .flexibleSpace, .shield, .space, .extensions, .downloads, .newTab, .more]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.tabSidebar, .library, .tabSidebarSeparator]
@@ -226,6 +228,12 @@ extension BrowserWindowController: NSToolbarDelegate {
             return item
         case .newTab:
             return symbolItem(id.rawValue, "plus", "New Tab", #selector(newTab(_:)))
+        case .home:
+            // The start page, as Bookmarks › Show Start Page: this tab if it's already empty, otherwise a new one, so
+            // the page you're on stays where it is.
+            let item = symbolItem(id.rawValue, "house", "Home", #selector(showStartPage(_:)))
+            item.toolTip = "Show the start page"
+            return item
         case .more:
             return makeMoreItem()
         default:
