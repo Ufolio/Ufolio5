@@ -33,6 +33,16 @@ func registerTabWidthsTests() {
         expect(TabWidths.fit(count: 40, selected: 5, room: 100).shown == 5..<6, "no room at all: the selected tab alone")
     }
 
+    test("Tab row: the gaps between tabs count against the room (a crowded row ran past the bar's edge)") {
+        for count in [5, 13, 27, 40] {
+            let row = TabWidths.fit(count: count, selected: count / 2, room: 1000, gap: 2)
+            let n = row.shown.count
+            let overflow = n < count ? TabWidths.overflowButton + 6 : 0
+            let width = row.sizes.selected + Double(n - 1) * row.sizes.other + Double(n - 1) * 2 + overflow
+            expect(width <= 1001, "\(count) tabs fit in 1000 (took \(width))")
+        }
+    }
+
     test("Tab row: a width that isn't a number (mid-resize) never crashes") {
         expect(TabWidths.fit(count: 5, selected: 0, room: .nan).shown == 0..<5, "shows them all")
         expect(TabWidths.fit(count: 5, selected: 0, room: .infinity).shown == 0..<5, "shows them all")

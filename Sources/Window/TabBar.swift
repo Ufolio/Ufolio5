@@ -123,9 +123,9 @@ final class TabBar: NSView {
         if added {
             held = nil
         } else if after < before, pointerInRow, held == nil, overflowing.isEmpty,
-                  TabWidths.fit(count: after, selected: nil, room: room).shown.count == after {
+                  TabWidths.fit(count: after, selected: nil, room: room, gap: Double(Self.spacing)).shown.count == after {
             // A tab closed under the pointer: keep the sizes from before (they still fit).
-            held = TabWidths.widths(room: room, count: before)
+            held = TabWidths.widths(room: room - Double(Self.spacing) * Double(max(before - 1, 0)), count: before)
         }
         let changed = order != ids || selectedID != selected
         selectedID = selected
@@ -159,7 +159,8 @@ final class TabBar: NSView {
     /// resized it moves in steps of 8 points, so the tabs aren't all re-drawn at a new width every
     /// frame; it's exact again once you let go.
     private var room: Double {
-        let exact = Double(bounds.width - Self.leadingInset - 24 - CGFloat(order.filter(pinned.contains).count) * Self.pinnedWidth)
+        // Each pinned tab takes its gap too.
+        let exact = Double(bounds.width - Self.leadingInset - 24 - CGFloat(order.filter(pinned.contains).count) * (Self.pinnedWidth + Self.spacing))
         return inLiveResize ? (exact / 8).rounded(.down) * 8 : exact
     }
 
@@ -180,7 +181,7 @@ final class TabBar: NSView {
     private func arrange(animated: Bool) {
         let pins = order.filter(pinned.contains)
         let others = order.filter { !pinned.contains($0) }
-        let fit = TabWidths.fit(count: others.count, selected: selectedID.flatMap(others.firstIndex(of:)), room: room)
+        let fit = TabWidths.fit(count: others.count, selected: selectedID.flatMap(others.firstIndex(of:)), room: room, gap: Double(Self.spacing))
         let showing = Array(others[fit.shown])
         overflowing = Array(others[..<fit.shown.lowerBound] + others[fit.shown.upperBound...])
         let sizes = overflowing.isEmpty ? (held ?? fit.sizes) : fit.sizes

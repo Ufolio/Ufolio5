@@ -28,12 +28,15 @@ enum TabWidths {
     }
 
     /// Which of `count` tabs (pinned ones aside) show, and how wide.
-    static func fit(count: Int, selected: Int?, room: Double) -> (shown: Range<Int>, sizes: Sizes) {
-        let sizes = widths(room: room, count: count)
+    /// `gap`: the space between neighbouring tabs, part of the room too (left out, a crowded row ran past the bar's
+    /// edge: 27 tabs took 52 points more than they'd been given).
+    static func fit(count: Int, selected: Int?, room: Double, gap: Double = 0) -> (shown: Range<Int>, sizes: Sizes) {
+        let usable = room - gap * Double(max(count - 1, 0))
+        let sizes = widths(room: usable, count: count)
         let needed = count == 0 ? 0 : sizes.selected + Double(count - 1) * sizes.other
         // (A width that isn't a real number, mid-resize, would crash the sum below.)
-        guard room.isFinite, needed > room + 1, count > 1 else { return (0..<count, sizes) }
-        let capacity = max(1, min(count, Int((room - overflowButton - selectedOverflowing) / narrowest) + 1))
+        guard room.isFinite, needed > usable + 1, count > 1 else { return (0..<count, sizes) }
+        let capacity = max(1, min(count, Int((room - overflowButton - 6 - selectedOverflowing) / (narrowest + gap)) + 1))
         let current = min(max(selected ?? 0, 0), count - 1)
         let start = max(0, min(current - (capacity - 1) / 2, count - capacity))
         return (start..<start + capacity, Sizes(selected: selectedOverflowing, other: narrowest))
