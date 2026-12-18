@@ -120,9 +120,13 @@ struct VaultRoot: View {
         }
         // The wheel spins the bolts back, then the door swings open on its hinge.
         withAnimation(nil) { wheel += 270 }
+        // Locked again mid-swing (the Mac slept, Lock was chosen): the door stays shut and in sight. It was swung
+        // away regardless, leaving an empty hallway with no door to unlock until the window was closed.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard vault.state == .open else { wheel = 0; return }
             withAnimation(nil) { swing = -88; doorFade = 0 }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                guard vault.state == .open else { wheel = 0; swing = 0; doorFade = 1; return }
                 doorAway = true
                 swing = 0; doorFade = 1
                 finishOpening()

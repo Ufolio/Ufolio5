@@ -135,6 +135,8 @@ private struct VaultHealthView: View {
     @State private var lastChecked: Date?
     @State private var loaded = false
     @State private var offline = false
+    /// Which load is newest: a slower, older read finishing last put back what it found.
+    @State private var loads = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -252,6 +254,8 @@ private struct VaultHealthView: View {
     }
 
     private func load() {
+        loads += 1
+        let asked = loads
         AutofillWork.run({ () -> ([PasswordHealth.Report], Int, Date?) in
             guard !Vault.isLocked else { return ([], 0, nil) }
             let contents = Vault.read()
@@ -259,6 +263,7 @@ private struct VaultHealthView: View {
             return (PasswordHealth.reports(for: contents.logins, breaches: checks, breachKey: Vault.derivedKey(for: "breach fingerprints")), contents.logins.filter { !$0.password.isEmpty }.count,
                     checks.map(\.checked).max())
         }) { found in
+            guard asked == loads else { return }
             reports = found.0
             total = found.1
             lastChecked = found.2
@@ -291,6 +296,7 @@ private struct VaultCodesView: View {
     @State private var codes: [OneTimeCode] = []
     @State private var adding = false
     @State private var copied: UUID?
+    @State private var loads = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -377,7 +383,10 @@ private struct VaultCodesView: View {
     }
 
     private func load() {
+        loads += 1
+        let asked = loads
         AutofillWork.run({ Vault.isLocked ? [] : OneTimeCodes.all() }) { found in
+            guard asked == loads else { return }
             codes = found.sorted { ($0.issuer.isEmpty ? $0.host : $0.issuer).lowercased() < ($1.issuer.isEmpty ? $1.host : $1.issuer).lowercased() }
         }
     }
@@ -477,6 +486,7 @@ private struct AddCodeSheet: View {
 private struct VaultPasskeysView: View {
     private var vault: TheVault { TheVault.shared }
     @State private var passkeys: [Passkey] = []
+    @State private var loads = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -531,7 +541,10 @@ private struct VaultPasskeysView: View {
     }
 
     private func load() {
+        loads += 1
+        let asked = loads
         AutofillWork.run({ Vault.isLocked ? [] : PasskeyAuthenticator.all() }) { found in
+            guard asked == loads else { return }
             passkeys = found.sorted { $0.rpID < $1.rpID }
         }
     }
@@ -542,6 +555,7 @@ private struct VaultPasskeysView: View {
 private struct VaultDocumentsView: View {
     private var vault: TheVault { TheVault.shared }
     @State private var documents: [VaultDocument] = []
+    @State private var loads = 0
     @State private var selected: VaultDocument.ID?
     @State private var preview: NSImage?
     @State private var pdf: PDFDocument?
@@ -635,7 +649,10 @@ private struct VaultDocumentsView: View {
     }
 
     private func load() {
+        loads += 1
+        let asked = loads
         AutofillWork.run({ Vault.isLocked ? [] : VaultDocuments.all() }) { found in
+            guard asked == loads else { return }
             documents = found
             if let selected, !found.contains(where: { $0.id == selected }) { self.selected = nil; preview = nil; pdf = nil }
         }
@@ -796,9 +813,13 @@ struct VaultImportSheet: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         file = url
         problem = nil
+        // The last file's plan goes while this one is read: Import stayed on it, under the new file's name, and
+        // brought in the file you'd chosen against.
+        plan = nil
         AutofillWork.run({ () -> Result<VaultImport.Plan, Error> in
             Result { try VaultImport.plan(file: url, existing: Vault.read()) }
         }) { result in
+            guard file == url else { return }   // another file chosen since
             switch result {
             case .success(let found): plan = found
             case .failure(VaultImport.Problem.unsupported(let why)): plan = nil; problem = why

@@ -23,10 +23,13 @@ struct PINBoxes: View {
                 .focused(focused, equals: field)
                 .opacity(0.02)
                 .accessibilityLabel("4-digit code")
-                .onChange(of: pin) { _, new in
-                    let digits = String(new.filter { $0.isASCII && $0.isNumber }.prefix(4))
+                .onChange(of: pin) { old, new in
+                    let clean = { (s: String) in String(s.filter { $0.isASCII && $0.isNumber }.prefix(4)) }
+                    let digits = clean(new)
                     if digits != new { pin = digits }
-                    if digits.count == 4, new.count >= 4 { onComplete() }
+                    // Only as the fourth digit arrives: a key pressed in a full box (tidied away again) moved the
+                    // keyboard on to the next box, and a paste of more than four did so twice.
+                    if digits.count == 4, clean(old) != digits { onComplete() }
                 }
             HStack(spacing: 10) {
                 ForEach(0..<4, id: \.self) { i in

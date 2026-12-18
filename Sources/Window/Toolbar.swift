@@ -183,10 +183,12 @@ extension BrowserWindowController: NSToolbarDelegate {
             item.label = "Extensions"
             item.toolTip = "Extensions"
             extensionsButtonView = button
-            // Shown once you have an extension (straight away when you add your first).
-            item.isHidden = ExtensionStore.shared.installed.isEmpty
+            // Shown once you have an extension (straight away when you add your first). Never in a private or
+            // other-profile window: extensions don't run there, and its menu ran them on the Personal window's tab.
+            let personal = isPersonalWindow
+            item.isHidden = !personal || ExtensionStore.shared.installed.isEmpty
             extensionsWatch = ExtensionStore.shared.$installed.receive(on: DispatchQueue.main)
-                .sink { [weak item] list in item?.isHidden = list.isEmpty }
+                .sink { [weak item] list in item?.isHidden = !personal || list.isEmpty }
             return item
         case .profile:
             // Its menu glides out of the button (GlideMenu), as ⋯ does.

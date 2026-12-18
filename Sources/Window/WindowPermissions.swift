@@ -32,9 +32,32 @@ extension BrowserWindowController {
             decisionHandler(.grant)
         case .deny: decisionHandler(.deny)
         case .ask(let undecided):
-            let isNew = permissionQueue.enqueue(tab: id.raw, requester: requester, kinds: undecided, token: decisionHandler)
+            guard let isNew = enqueuePermission(tab: id, requester: requester, kinds: undecided, token: decisionHandler) else { return }
             updateCapture(id)   // its tab shows what's being asked
             if isNew, tabs.selectedID == id { showPermissionBar(for: id) }
+        }
+    }
+
+    /// How many WebKit answers a tab may have waiting on the bar; past it a page asking in a loop
+    /// is refused straight away rather than piling up handlers (and memory) until you answer.
+    private static let permissionWaitLimit = 16
+    private static var permissionsWaiting: [UUID: Int] = [:]
+
+    /// Queues `token` behind the bar, counted per tab; nil once the tab is at the limit, when it's answered at once
+    /// (`refused`, or Don't Allow). The count drops when the token is answered, however that happens.
+    func enqueuePermission(tab id: TabID, requester: PermissionRequester, kinds: Set<PermissionKind>,
+                           refused: (@MainActor () -> Void)? = nil,
+                           token: @escaping @MainActor (WKPermissionDecision) -> Void) -> Bool? {
+        let tab = id.raw
+        guard Self.permissionsWaiting[tab, default: 0] < Self.permissionWaitLimit else {
+            if let refused { refused() } else { token(.deny) }
+            return nil
+        }
+        Self.permissionsWaiting[tab, default: 0] += 1
+        return permissionQueue.enqueue(tab: tab, requester: requester, kinds: kinds) { decision in
+            let left = (Self.permissionsWaiting[tab] ?? 1) - 1
+            Self.permissionsWaiting[tab] = left > 0 ? left : nil
+            token(decision)
         }
     }
 

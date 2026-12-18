@@ -18,6 +18,8 @@ struct ThrowawayEmailPanel: View {
     /// The address being burnt, while mail.tm deletes it.
     @State private var burning: UUID?
     @State private var problem: String?
+    /// Which read of the list is newest: an older one finishing last put back an address just burnt.
+    @State private var loads = 0
     private var relative: RelativeDateTimeFormatter { Self.relative }
     private static let relative = RelativeDateTimeFormatter()
 
@@ -178,7 +180,10 @@ struct ThrowawayEmailPanel: View {
     }
 
     private func load() {
+        loads += 1
+        let asked = loads
         AutofillWork.run({ EmailAliases.all() }) { list in
+            guard asked == loads else { return }
             aliases = list
             loaded = true
             if let current = shown, !list.contains(where: { $0.id == current.id }) { shown = nil; opened = nil; messages = [] }

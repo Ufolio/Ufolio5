@@ -27,6 +27,10 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
     private var byDownload: [ObjectIdentifier: DownloadItem] = [:]
 
     func adopt(_ download: WKDownload) {
+        // From the first download, however it's saved: started only when a folder was chosen for one, a download
+        // that waited in the background to ask, or was saved straight to Downloads, never left the list after a day
+        // (Settings' Remove download items), and its part-file stayed in Downloads if Ufolio quit while it ran.
+        DownloadAutoRemover.start()
         download.delegate = self
         let item = DownloadItem(download: download, center: self)
         byDownload[ObjectIdentifier(download)] = item
@@ -141,9 +145,11 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
             }
             // A file the page made itself (blob:, data:) can't be fetched again for Resume: it's saved to Downloads
             // (it waited with no way to resume it, and was lost).
-            let taken = Set(items.filter { $0.state != .done }.compactMap { $0.file?.standardizedFileURL.path.lowercased() })
+            // Names compared as the disk does, accents either way included (as DownloadsFolder's): "Café.pdf" written
+            // two ways was two names here, and both downloads wrote to one file.
+            let taken = Set(items.filter { $0.state != .done }.compactMap { $0.file.map(DownloadsFolder.key) })
             let destination = DownloadNames.free(DownloadNames.safe(suggestedFilename), in: DownloadsFolder.systemDownloads) {
-                FileManager.default.fileExists(atPath: $0.path) || taken.contains($0.standardizedFileURL.path.lowercased())
+                FileManager.default.fileExists(atPath: $0.path) || taken.contains(DownloadsFolder.key($0))
             }
             item.started(file: destination, expected: response.expectedContentLength)
             return destination
@@ -221,9 +227,12 @@ final class DownloadItem: ObservableObject, Identifiable {
         store = download.webView?.configuration.websiteDataStore
         self.center = center
         source = download.originalRequest?.url
+        // Only a web address's last part: a data: address's is its whole contents (megabytes of base64 as the name),
+        // and a blob:'s a random identifier, until the file has its real name.
+        let web = source.flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
         // Made safe as a saved name is: an address can carry a right-to-left mark ("invoice\u{202E}fdp.command"
         // read "invoicedmmoc.pdf" in the list until the file had its real name).
-        name = source?.lastPathComponent.removingPercentEncoding.flatMap { $0.isEmpty || $0 == "/" ? nil : DownloadNames.safe($0) } ?? "Download"
+        name = web?.lastPathComponent.removingPercentEncoding.flatMap { $0.isEmpty || $0 == "/" ? nil : DownloadNames.safe($0) } ?? "Download"
         watch(download)
     }
 

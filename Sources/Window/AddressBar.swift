@@ -599,7 +599,9 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
             old.pageZoom = zoom > 0 ? zoom : 1
             old.frame = frame
             webView = old
-            stale = seen; reused = true
+            // Every earlier page's, not only the last one's: reused twice in quick succession (arrows down the list),
+            // the first page's late "cancelled" counted as the newest page failing, and it was let go.
+            stale = Array((stale + seen).suffix(16)); reused = true
         } else {
             discard()
             webView = WebViewFactory.make(store: store)

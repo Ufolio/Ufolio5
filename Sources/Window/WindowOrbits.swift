@@ -153,7 +153,7 @@ extension BrowserWindowController {
         guard orbitStore.orbits.count < OrbitStore.limit else {
             let alert = UfolioAlert()
             alert.symbol = "circle.grid.2x2.fill"
-            alert.messageText = "You have 12 Orbits already"
+            alert.messageText = "You have \(OrbitStore.limit) Orbits already"
             alert.informativeText = "Delete one in Settings › Tabs to make room for another."
             if let window { alert.beginSheetModal(for: window) } else { _ = alert.runModal() }
             return

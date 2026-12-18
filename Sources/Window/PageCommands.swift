@@ -222,6 +222,8 @@ extension BrowserWindowController {
 
     /// Mutes or unmutes one tab (the speaker on it, or Window › Mute Tab).
     func toggleMute(_ id: TabID) {
+        // A tab gone while its menu was open: nothing to mute (its id was kept in the muted list for good).
+        guard tabs.index(of: id) != nil else { return }
         let mute = !mutedTabs.contains(id)
         if mute { mutedTabs.insert(id) } else { mutedTabs.remove(id) }
         if let webView = webView(for: id) { WebKitExtras.setMuted(mute, webView) }
@@ -380,8 +382,13 @@ extension BrowserWindowController {
         let hasPage = selectedWebView?.url != nil
         switch item.action {
         case #selector(performFindAction(_:)), #selector(printPage(_:)), #selector(exportPDF(_:)), #selector(savePage(_:)),
-             #selector(duplicateTab(_:)):
+             #selector(duplicateTab(_:)), #selector(autofillForm(_:)):   // AutoFill Form was on over the start page, and beeped
             return hasPage
+        // Only with a web page open in this Orbit to bookmark (it was on with none, and beeped).
+        case #selector(addBookmarksForOpenTabs(_:)):
+            return visibleTabs.contains { tab in
+                (webView(for: tab.id)?.url ?? tab.url).map { ["http", "https"].contains($0.scheme ?? "") } == true
+            }
         case #selector(zoomIn(_:)) where readerStyleShown != nil: return readerStyleShown!.size < ReaderStyle.sizes.last!
         case #selector(zoomOut(_:)) where readerStyleShown != nil: return readerStyleShown!.size > ReaderStyle.sizes.first!
         case #selector(actualSize(_:)) where readerStyleShown != nil: return readerStyleShown!.size != 19

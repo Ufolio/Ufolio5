@@ -124,6 +124,8 @@ struct VaultFieldRow: View {
     @State private var shown = false
     @State private var loaded: String?
     @State private var copied = false
+    /// Copies so far: only the last one's timer puts the copy icon back (a second copy lost its tick early).
+    @State private var copies = 0
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -186,7 +188,9 @@ struct VaultFieldRow: View {
             VaultClipboard.copy(copyValue ?? value)
             if !shown, self.value == nil { loaded = nil }   // read only to copy: not kept on screen's state
             withAnimation(nil) { copied = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(nil) { copied = false } }
+            copies += 1
+            let copy = copies
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { if copies == copy { withAnimation(nil) { copied = false } } }
         }
     }
 }

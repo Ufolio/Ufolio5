@@ -117,6 +117,9 @@ enum PageTranslator {
             Task { @MainActor in
                 let status = await LanguageAvailability().status(from: source, to: target)
                 starting.remove(key)
+                // The tab or window closed while macOS was asked: nothing to translate into, and the helper left in a
+                // closed window was never taken away (a new window at the same address then said "Already translating").
+                guard window.isVisible, page.window === window else { return }
                 guard status != .unsupported else {
                     notify(.feature("translate", symbol: "translate", title: "Can’t translate \(languageName(source))",
                                     detail: "macOS can’t translate \(languageName(source)) into \(languageName(target)) yet."))

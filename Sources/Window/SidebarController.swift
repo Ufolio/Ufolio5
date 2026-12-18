@@ -107,6 +107,10 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         swipeMonitor = nil
     }
 
+    // A controller let go without disappearing first (its window torn down) took its monitor
+    // with it: every scroll in the app still ran through it.
+    deinit { if let swipeMonitor { NSEvent.removeMonitor(swipeMonitor) } }
+
     /// True when the event was a sideways trackpad swipe over the tabs (and so is used up here).
     private func swipe(_ event: NSEvent) -> Bool {
         guard event.window === view.window, event.hasPreciseScrollingDeltas, let tabsView, tabsView.superview != nil,

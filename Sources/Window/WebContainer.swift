@@ -198,21 +198,25 @@ final class WebContainer: NSView {
     /// each laid both pages out again, so the drag stuttered on busy pages.
     private func dragDivider(to x: CGFloat, done: Bool) {
         let room = frameView.bounds.width - Self.dividerWidth
-        guard room > 0 else { return }
-        if !dividerResizing {
-            dividerResizing = true
-            for side in sides { side.webView?.viewWillStartLiveResize() }
+        if room > 0 {
+            if dividerResizing.isEmpty {
+                dividerResizing = sides.compactMap(\.webView)
+                dividerResizing.forEach { $0.viewWillStartLiveResize() }
+            }
+            let left = frameView.convert(NSPoint(x: x, y: 0), from: self).x - Self.dividerWidth / 2
+            splitRatio = SplitLayout.clamped(Double(left / room))
         }
-        let left = frameView.convert(NSPoint(x: x, y: 0), from: self).x - Self.dividerWidth / 2
-        splitRatio = SplitLayout.clamped(Double(left / room))
         if done {
             layoutSubtreeIfNeeded()
-            dividerResizing = false
-            for side in sides { side.webView?.viewDidEndLiveResize() }
-            onRatioChanged(splitRatio)
+            // The very pages told it began, whatever the sides show now: a side closed or swapped mid-drag (or no room
+            // left to let go in) left a page in a live resize for good, its relayouts held back.
+            let told = dividerResizing
+            dividerResizing = []
+            told.forEach { $0.viewDidEndLiveResize() }
+            if room > 0 { onRatioChanged(splitRatio) }
         }
     }
-    private var dividerResizing = false
+    private var dividerResizing: [WKWebView] = []
 
     /// Split View opening, closing or its sides swapping: a quick cross-fade rather than a jump (still with Reduce Motion).
     private func crossFade() {

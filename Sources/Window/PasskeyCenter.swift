@@ -131,7 +131,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
                 alert.messageText = "Passkey Already Saved"
                 alert.informativeText = "The Vault already has a passkey for this account on \(request.rpID), so there’s no need to save another."
                 alert.addButton(withTitle: "OK")
-                self.boxes.setObject(alert, forKey: webView)
+                self.hold(alert, for: webView)
                 alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                     MainActor.assumeIsolated {
                         if let webView { self?.answered(alert, in: webView) }
@@ -155,7 +155,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
                 + " will be kept in The Vault. You’ll sign in with it instead of a password."
             alert.addButton(withTitle: replacing == nil ? "Save Passkey" : "Replace")
             alert.addButton(withTitle: "Cancel")
-            self.boxes.setObject(alert, forKey: webView)
+            self.hold(alert, for: webView)
             alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                 MainActor.assumeIsolated {
                     if let webView { self?.answered(alert, in: webView) }
@@ -217,7 +217,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
             }
             alert.addButton(withTitle: "Sign In")
             alert.addButton(withTitle: "Cancel")
-            self.boxes.setObject(alert, forKey: webView)
+            self.hold(alert, for: webView)
             alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                 MainActor.assumeIsolated {
                     if let webView { self?.answered(alert, in: webView) }
@@ -248,15 +248,29 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         declined.setObject(NSDate(timeIntervalSinceNow: 10), forKey: webView)
     }
 
+    /// A box up for a tab. Also tracked as the page's own boxes are, so closing the tab takes it down (answered
+    /// Cancel): it stayed up over the next tab, asking about a site no longer there.
+    private func hold(_ box: UfolioAlert, for webView: WKWebView) {
+        boxes.setObject(box, forKey: webView)
+        DialogGuard.track(box, for: webView)
+    }
+
     /// A box was answered: it's no longer the tab's (unless a newer one has taken its place).
     private func answered(_ box: UfolioAlert, in webView: WKWebView) {
+        DialogGuard.untrack(box, for: webView)
         if boxes.object(forKey: webView) === box { boxes.removeObject(forKey: webView) }
     }
 
     /// Still the same site in the tab (it may have moved on while The Vault was being unlocked).
     private func stillOn(_ origin: URL, _ webView: WKWebView) -> Bool {
         guard let url = webView.url else { return false }
-        return url.scheme == origin.scheme && url.host?.lowercased() == origin.host?.lowercased() && url.port == origin.port
+        // Ports as the origin's are, the scheme's own left out: a page at "https://site.com:443/" was never on its origin
+        // (which drops :443), and every passkey there was refused.
+        func port(_ url: URL) -> Int? {
+            let standard = ["https": 443, "http": 80][url.scheme?.lowercased() ?? ""]
+            return url.port == standard ? nil : url.port
+        }
+        return url.scheme == origin.scheme && url.host?.lowercased() == origin.host?.lowercased() && port(url) == port(origin)
     }
 
     /// A passkey's account as a box shows it (see PasswordVault.shownName).

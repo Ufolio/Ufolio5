@@ -283,9 +283,12 @@ extension BrowserWindowController {
         case .allow: fetch()
         case .deny: reply(.failure(.denied))
         case .ask(let undecided):
-            let isNew = permissionQueue.enqueue(tab: id.raw, requester: requester, kinds: undecided) { decision in
+            // Past the limit it's "unavailable", not Don't Allow: a watch asking every 15 seconds while the bar waits
+            // would otherwise end itself before you'd answered.
+            guard let isNew = enqueuePermission(tab: id, requester: requester, kinds: undecided,
+                                                refused: { reply(.failure(.unavailable)) }, token: { decision in
                 decision == .grant ? fetch() : reply(.failure(.denied))
-            }
+            }) else { return }
             updateCapture(id)
             if isNew, tabs.selectedID == id { showPermissionBar(for: id) }
         }

@@ -191,6 +191,10 @@ private struct SetupGuideView: View {
     @State private var isDefault = DefaultBrowser.isDefault
     @State private var imported: [String: Int] = [:]
     @State private var importMessage: String?
+    /// The other browsers' bookmark files, looked for once when the page shows (they were looked for on the disk at every redraw).
+    @State private var bookmarkSources: [(browser: String, file: URL)]?
+    /// The browser being read now, so a second click can't import it twice.
+    @State private var importing: String?
 
     private var still: Bool { Motion.guideStill }
 
@@ -288,9 +292,9 @@ private struct SetupGuideView: View {
     }
 
     private var bookmarkChoices: some View {
-        let sources = BookmarkImport.chromeLikeFiles
+        let sources = bookmarkSources ?? []
         return VStack(spacing: Design.Space.s) {
-            if sources.isEmpty {
+            if bookmarkSources != nil, sources.isEmpty {
                 Text("No other browser’s bookmarks were found. You can import a bookmarks file from the Library later.")
                     .font(.callout).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
             }
@@ -308,30 +312,45 @@ private struct SetupGuideView: View {
                     }
                 }
                 .buttonStyle(GuideButtonStyle(prominent: false))
-                .disabled(imported[source.browser] != nil)
+                .disabled(imported[source.browser] != nil || importing != nil)
             }
             if let importMessage {
                 Text(importMessage).font(.callout).foregroundStyle(.orange)
             }
         }
         .frame(width: 340)
+        .task {
+            guard bookmarkSources == nil else { return }
+            bookmarkSources = await Task.detached(priority: .userInitiated) { BookmarkImport.chromeLikeFiles }.value
+        }
     }
 
     private func importBookmarks(from source: (browser: String, file: URL)) {
-        guard let data = try? Data(contentsOf: source.file) else {
-            importMessage = "Ufolio couldn’t read \(source.browser)’s bookmarks."
-            return
+        guard importing == nil else { return }
+        importing = source.browser
+        importMessage = nil
+        let file = source.file
+        Task {
+            // Read off the main thread, as the Library does: a big Chrome file held the guide up.
+            let marks = await Task.detached(priority: .userInitiated) { () -> [ImportedBookmark]? in
+                guard let data = try? Data(contentsOf: file) else { return nil }
+                return BookmarkImport.chrome(data)
+            }.value
+            importing = nil
+            guard let marks else {
+                importMessage = "Ufolio couldn’t read \(source.browser)’s bookmarks."
+                return
+            }
+            // Nothing read at all (a damaged or empty file): said so, as the Library does. It said "Up to date",
+            // ticked, and the button was greyed, though nothing had come over.
+            guard !marks.isEmpty else {
+                importMessage = "Ufolio didn’t find any bookmarks to import from \(source.browser)."
+                return
+            }
+            // Into the profile you're using (it always went to Personal's).
+            let added = (MenuFiller.front?.space.bookmarks ?? .shared).importing(marks)
+            withAnimation(Motion.guideSpring) { imported[source.browser] = added }
         }
-        // Nothing read at all (a damaged or empty file): said so, as the Library does. It said "Up to date",
-        // ticked, and the button was greyed, though nothing had come over.
-        let marks = BookmarkImport.chrome(data)
-        guard !marks.isEmpty else {
-            importMessage = "Ufolio didn’t find any bookmarks to import from \(source.browser)."
-            return
-        }
-        // Into the profile you're using (it always went to Personal's).
-        let added = (MenuFiller.front?.space.bookmarks ?? .shared).importing(marks)
-        withAnimation(Motion.guideSpring) { imported[source.browser] = added }
     }
 
     // MARK: Back, the dots and Continue

@@ -75,7 +75,7 @@ enum DownloadsFolder {
 
     /// A file's path as the Mac's disks compare names: "Report.pdf" and "report.pdf" (or an accent written either
     /// way) are one file, and two downloads given them both wrote to it.
-    private static func key(_ url: URL) -> String {
+    static func key(_ url: URL) -> String {
         url.standardizedFileURL.path.precomposedStringWithCanonicalMapping.lowercased()
     }
 

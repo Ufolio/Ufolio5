@@ -1166,6 +1166,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             return onWebPage
         }
         if item.action == #selector(addToSave4Later(_:)) { return onWebPage && !isPrivate }
+        // Nothing on the clipboard to open: off (Edit › Paste and Go, and the address field's own menu, were on and beeped).
+        if item.action == #selector(pasteAndGo(_:)) {
+            return NSPasteboard.general.string(forType: .string)?.contains { !$0.isWhitespace } == true
+        }
         // Only on a web page, where they do something: on the start page or an empty tab they were on, and beeped.
         if [#selector(addBookmark(_:)), #selector(sharePage(_:)), #selector(hideElement(_:))].contains(item.action) { return onWebPage }
         return validatePageCommand(item) ?? true
@@ -1598,7 +1602,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let playing = "return Array.from(document.querySelectorAll('video')).some(v => !v.paused && !v.ended && v.readyState > 2 && v.offsetWidth > 150 && !v.muted && v.volume > 0 && !(v.loop && !v.controls) && (!(v.duration < 15)));"
         webView.callAsyncJavaScript(playing, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
             MainActor.assumeIsolated {
-                guard let self, let webView else { return }
+                // Closed (or its page let go) while the page answered: no video floats out of a tab that's gone.
+                guard let self, let webView, self.webView(for: id) === webView else { return }
                 if onlyIfAway && self.tabs.isOnScreen(id) { return }
                 guard case .success(let value) = result, (value as? Bool) == true else { otherwise(); return }
                 WebKitExtras.togglePictureInPicture(webView)
@@ -2227,9 +2232,14 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         alert.addButton(withTitle: Live.text("warning.goBack", "Go Back"))
         alert.addButton(withTitle: Live.text("warning.visit", "Visit Website"))
         alert.escapeGoesAhead = true   // Esc is Go Back too: it visited the site
+        // Taken down with its tab, as a page's own boxes are: it stayed up over the next tab, warning of a site no
+        // longer there. (Taken down, it answers with its last button, Visit Website: never acted on for a closed tab.)
+        DialogGuard.track(alert, for: webView)
         alert.beginSheetModal(for: window) { [weak self, weak webView] answer in
             MainActor.assumeIsolated {
                 guard let self, let webView else { return }
+                DialogGuard.untrack(alert, for: webView)
+                guard self.tabID(of: webView) != nil else { return }
                 guard answer == .alertSecondButtonReturn else {
                     // Go Back: off the error page behind the question, to the page before.
                     if PageError.isShowing(webView), webView.canGoBack { webView.goBack() }

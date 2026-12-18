@@ -318,8 +318,15 @@ extension BrowserWindowController {
 
     /// File › Share…: the system's picker, under the address field.
     @objc func sharePage(_ sender: Any?) {
-        guard let url = selectedWebView?.url, ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }
-        NSSharingServicePicker(items: [url]).show(relativeTo: addressField.bounds, of: addressField, preferredEdge: .minY)
+        guard let url = selectedWebView?.url, ["http", "https"].contains(url.scheme ?? ""), let page = selectedWebView else { NSSound.beep(); return }
+        // From the top of the page when the field is out of sight (Compact Mode with the toolbar tucked away, or the
+        // sidebar shut): a picker can't hang from a view that isn't on screen.
+        guard addressField.window == nil || addressField.isHiddenOrHasHiddenAncestor else {
+            NSSharingServicePicker(items: [url]).show(relativeTo: addressField.bounds, of: addressField, preferredEdge: .minY)
+            return
+        }
+        let top = NSRect(x: page.bounds.midX, y: page.isFlipped ? page.bounds.minY : page.bounds.maxY - 1, width: 1, height: 1)
+        NSSharingServicePicker(items: [url]).show(relativeTo: top, of: page, preferredEdge: page.isFlipped ? .maxY : .minY)
     }
 
     /// Bookmarks › Add Bookmarks for Open Tabs…: every page open here into a new folder you name.
