@@ -78,9 +78,14 @@ private struct FolderLabel: View {
         }
         .accessibilityLabel(title)
     }
-    private static func icon(_ path: String) -> NSImage {
+    /// Kept once read: the Finder was asked for each folder's icon again every time General redrew.
+    @MainActor private static var icons: [String: NSImage] = [:]
+    @MainActor private static func icon(_ path: String) -> NSImage {
+        if let known = icons[path] { return known }
         let image = NSWorkspace.shared.icon(forFile: path)
         image.size = NSSize(width: 16, height: 16)
+        if icons.count > 20 { icons.removeAll() }
+        icons[path] = image
         return image
     }
 }

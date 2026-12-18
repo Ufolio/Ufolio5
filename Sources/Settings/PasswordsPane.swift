@@ -37,6 +37,25 @@ struct PasswordsPane: View {
     /// The Vault set up: passwords and cards live there, behind its own door, not in this pane.
     @State private var vaultSetUp = Vault.isSetUp
 
+    /// Keeping The Vault open longer asks first: anyone at the Mac could set it to a day while it was locked, and it
+    /// then stayed open all day, through the screen locking, from your next unlock. A shorter time needs no asking.
+    private var unlockPeriod: Binding<String> {
+        Binding(get: { vaultUnlock }, set: { new in
+            let longer = (VaultUnlockPeriod(rawValue: new)?.duration ?? 0) > (VaultUnlockPeriod(rawValue: vaultUnlock)?.duration ?? 0)
+            guard longer else { vaultUnlock = new; return }
+            confirm("keep The Vault unlocked for longer") { vaultUnlock = new }
+        })
+    }
+    /// Asking less often before filling asks first, likewise (anyone at the Mac could switch it to Never).
+    private var fillLockChoice: Binding<String> {
+        Binding(get: { fillLock }, set: { new in
+            let order = UserAuth.FillLock.allCases
+            let rank = { (raw: String) in order.firstIndex { $0.rawValue == raw } ?? 0 }
+            guard rank(new) < rank(fillLock) else { fillLock = new; return }
+            confirm("ask less often before filling passwords") { fillLock = new }
+        })
+    }
+
     private var filtered: [SavedLogin] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()   // a stray space found nothing
         return q.isEmpty ? logins : logins.filter { $0.host.lowercased().contains(q) || $0.account.lowercased().contains(q) }
@@ -68,7 +87,7 @@ struct PasswordsPane: View {
 
             if vaultSetUp {
                 Section {
-                    Picker("Keep The Vault unlocked", selection: $vaultUnlock) {
+                    Picker("Keep The Vault unlocked", selection: unlockPeriod) {
                         ForEach(VaultUnlockPeriod.allCases) { Text($0.label).tag($0.rawValue) }
                     }
                 } footer: {
@@ -121,7 +140,7 @@ struct PasswordsPane: View {
 
             if !vaultSetUp {
             Section {
-                Picker("Ask for Touch ID or your Mac password before filling", selection: $fillLock) {
+                Picker("Ask for Touch ID or your Mac password before filling", selection: fillLockChoice) {
                     ForEach(UserAuth.FillLock.allCases) { Text($0.label).tag($0.rawValue) }
                 }
             } header: {
@@ -190,7 +209,9 @@ struct PasswordsPane: View {
         }
         .onDisappear(perform: lock)
         // The pane outlives its closed window, so closing Settings locks too.
-        .onChange(of: SettingsWindow.model.isOpen) { _, open in if !open { lock() } }
+        // Opened again, the sites you've said Never for since are listed (the pane outlives its window, so onAppear
+        // didn't come again and the list was as it was when Settings last closed).
+        .onChange(of: SettingsWindow.model.isOpen) { _, open in if open { neverSave = PasswordVault.neverSave } else { lock() } }
         // Locks again as soon as you switch to another app.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in if !asking { lock() } }
         // And when the Mac sleeps or its screen locks, as The Vault does: Ufolio stays the active app then, so

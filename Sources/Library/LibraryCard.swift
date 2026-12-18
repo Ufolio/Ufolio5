@@ -191,6 +191,13 @@ final class LibraryCard: NSView {
         if newWindow == nil { stopWatching() }
         super.viewWillMove(toWindow: newWindow)
     }
+
+    /// Back in a window while still out (its page moved to another window): it watches again, or neither a click on
+    /// the page nor Esc put it away.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, isOpen, clickMonitor == nil { watchClicksAndKeys() }
+    }
 }
 
 /// The card itself: Liquid Glass on macOS 26 (as the toolbar and tabs are), so it floats over the page as the

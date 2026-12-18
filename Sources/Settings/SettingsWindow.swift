@@ -231,11 +231,11 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .search: "engine google duckduckgo bing ecosia suggestions private head start preload history bookmarks open tabs"
         case .profiles: "profile work school personal separate cookies history favourites"
         case .sync: "icloud pairing code macs devices bookmarks history tabs settings"
-        case .performance: "memory sleep tabs head start preload cache media energy memory saver warp cruise glide low power battery clear disk notices sound video"
+        case .performance: "memory sleep tabs head start preload cache media energy memory saver warp cruise glide low power battery clear disk notices sound video auto optimiser optimise optimize optimise now heat hot thermal busy tabs page copies speed"
         case .extensions: "safari web extension add-on chrome web store unpacked"
         case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting shred keep hidden elements milestone pop-up autoplay videos notices busy tabs forgotten miners ad walls chat widgets crypto app"
         case .privacy: "tracking https links redirects amp look-alike fraud javascript website data cookies http warning global privacy control reset erase"
-        case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save"
+        case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save keep unlocked unlock hour hours day"
         case .websites: "camera microphone location permissions allow deny ask websites"
         case .updates: "update version beta channel automatic install download release notes"
         case .shortcuts: "keyboard command click shift option control switch tabs favourites orbits reopen undo new tab new window keys"
@@ -642,7 +642,9 @@ private struct SettingsHome: View {
     private var updatesLine: (text: String, ok: Bool) {
         if !updates.running.isEmpty { return ("Checking…", true) }
         let records = updates.records.values
-        if records.contains(where: { $0.problem != nil }) { return ("Couldn’t check", false) }
+        // Only sources still checked: one switched off kept its last problem, and Home said so for good.
+        let failing = updates.sources.contains { !$0.isSwitchedOff && updates.records[$0.id]?.problem != nil }
+        if failing { return ("Couldn’t check", false) }
         guard let last = records.compactMap(\.checked).max() else { return ("Not checked yet", true) }
         if Date().timeIntervalSince(last) < 60 { return ("Checked just now", true) }
         let ago = Self.relative.localizedString(for: last, relativeTo: Date())
@@ -785,6 +787,8 @@ struct SidebarSearchField: NSViewRepresentable {
         return field
     }
     func updateNSView(_ field: NSSearchField, context: Context) {
+        // The binding of now: the one kept from making the field could be an older view's, and typing went there.
+        context.coordinator.text = $text
         if field.stringValue != text { field.stringValue = text }
     }
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }

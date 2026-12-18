@@ -55,6 +55,14 @@ struct ProfilesPane: View {
             }
         }
         .onAppear { profiles = Profiles.all() }
+        // A profile added, renamed or deleted from the toolbar's profile button (or by Sync) while this showed, or while
+        // Settings was closed (its panes stay alive, so onAppear never came again), wasn't listed until a restart.
+        .onChange(of: SettingsWindow.model.isOpen) { _, open in if open { profiles = Profiles.all() } }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            guard SettingsWindow.model.isOpen else { return }   // block counts are saved several times a second as you browse
+            let now = Profiles.all()
+            if now != profiles { profiles = now }
+        }
         // File › New Window in Profile shows or hides as the switch moves. It used to wait for a browser
         // window's toolbar to notice, so with only Settings open the menu stayed as it was.
         .onChange(of: enabled) { MainMenu.refreshProfileItem() }
