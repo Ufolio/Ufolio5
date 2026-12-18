@@ -148,8 +148,11 @@ enum OneTimeCodes {
 
     /// The codes for a site you're signing in to (its whole site, so "login.example.com" finds example.com's).
     static func codes(for host: String) -> [OneTimeCode] {
-        let site = Domains.site(host)
-        return all().filter { Domains.site($0.host) == site }
+        // Without a port (a server on this Mac keeps its own): Domains.site takes a name with a colon whole, so the code
+        // for login.example.com:8443 never came up on example.com:8443.
+        func site(_ name: String) -> String { Domains.site(PasswordVault.withoutPort(name) ?? name) }
+        let wanted = site(host)
+        return all().filter { site($0.host) == wanted }
     }
 
     @discardableResult

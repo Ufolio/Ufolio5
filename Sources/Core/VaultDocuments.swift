@@ -30,6 +30,9 @@ enum VaultDocuments {
     /// you can delete it, but Ufolio never deletes your files for you.
     static func add(contentsOf file: URL, notes: String = "") throws -> VaultDocument {
         guard Vault.isSetUp, !Vault.isLocked else { throw Problem.locked }
+        // Turned down before it's read: a film was read whole into memory (off a network drive, where it can't be
+        // mapped) only to be refused.
+        if let size = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > largest { throw Problem.tooLarge }
         let data: Data
         do { data = try Data(contentsOf: file, options: .mappedIfSafe) } catch { throw Problem.unreadable }
         let type = (try? file.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.identifier

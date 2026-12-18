@@ -83,10 +83,14 @@ enum BookmarkImport {
     }
 
     private static func attribute(_ name: String, in tag: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: name + #"\s*=\s*"([^"]*)""#, options: .caseInsensitive),
+        // HREF's made once: made afresh for every link, a file of thousands of bookmarks compiled thousands.
+        let made: NSRegularExpression? = name == "HREF" ? hrefPattern
+            : (try? NSRegularExpression(pattern: name + #"\s*=\s*"([^"]*)""#, options: .caseInsensitive))
+        guard let regex = made,
               let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)) else { return nil }
         return (tag as NSString).substring(with: match.range(at: 1))
     }
+    private static let hrefPattern = try? NSRegularExpression(pattern: #"HREF\s*=\s*"([^"]*)""#, options: .caseInsensitive)
 
     /// HTML's character codes in a title or address, named (&amp;) or numbered (&#8217; &#x2019;),
     /// read in one pass so an escaped "&amp;#39;" stays as written.

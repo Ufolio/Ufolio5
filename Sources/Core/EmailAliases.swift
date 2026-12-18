@@ -193,9 +193,10 @@ enum EmailAliases {
                     j += 1
                     while j < tag.count, space.contains(tag[j]) { j += 1 }
                     if j < tag.count, tag[j] == UInt8(ascii: "\"") || tag[j] == UInt8(ascii: "'") {
-                        let start = j + 1
+                        // Up to the quote it opened with: an address in double quotes with an apostrophe in it was cut off there.
+                        let quote = tag[j], start = j + 1
                         var end = start
-                        while end < tag.count, tag[end] != UInt8(ascii: "\""), tag[end] != UInt8(ascii: "'") { end += 1 }
+                        while end < tag.count, tag[end] != quote { end += 1 }
                         if end < tag.count, end > start { return Array(tag[start..<end]) }
                     }
                 }
@@ -214,18 +215,20 @@ enum EmailAliases {
     /// The most likely confirmation code in an email: 4 to 8 digits standing on their own, nearest to
     /// a word like "code". Shown with a Copy button; never filled anywhere without you.
     static func confirmationCode(in text: String) -> String? {
-        let pattern = try! NSRegularExpression(pattern: "(?<![\\d£$€.,:/-])\\d{4,8}(?![\\d,:/-]|\\.\\d|%)")
         let ns = text as NSString
-        let matches = pattern.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        let matches = codePattern.matches(in: text, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return nil }
-        let keywords = try! NSRegularExpression(pattern: "code|verif|confirm|one.?time|otp|pin", options: .caseInsensitive)
-        let hints = keywords.matches(in: text, range: NSRange(location: 0, length: ns.length)).map(\.range.location)
+        let hints = codeKeywords.matches(in: text, range: NSRange(location: 0, length: ns.length)).map(\.range.location)
         guard !hints.isEmpty else { return matches.count == 1 ? ns.substring(with: matches[0].range) : nil }
         let best = matches.min { a, b in
             hints.map { abs($0 - a.range.location) }.min()! < hints.map { abs($0 - b.range.location) }.min()!
         }!
         return ns.substring(with: best.range)
     }
+
+    // Made once: they were compiled again for every email opened.
+    private static let codePattern = try! NSRegularExpression(pattern: "(?<![\\d£$€.,:/-])\\d{4,8}(?![\\d,:/-]|\\.\\d|%)")
+    private static let codeKeywords = try! NSRegularExpression(pattern: "code|verif|confirm|one.?time|otp|pin", options: .caseInsensitive)
 
     private static func signIn(_ alias: EmailAlias) async throws -> String {
         let answer = try await call("POST", "token", body: ["address": alias.address, "password": alias.password])

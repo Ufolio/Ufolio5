@@ -36,7 +36,9 @@ struct PasswordRules: Equatable {
             case "required":
                 // "required: upper, lower" means one of either; separate lines mean one of each.
                 let set = classes(value)
-                if !set.isEmpty { rules.required.append(set) }
+                // Each once, and no more than 16: a page repeating "required: upper;" thousands of times had every
+                // one of 200 tries make a password that long, holding Ufolio up.
+                if !set.isEmpty, !rules.required.contains(set), rules.required.count < 16 { rules.required.append(set) }
             case "allowed":
                 rules.allowed.formUnion(classes(value))
             case "minlength":

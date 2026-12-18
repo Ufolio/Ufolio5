@@ -172,7 +172,10 @@ enum SyncLock {
 
     /// A code typed on this Mac: kept if it opens your other Macs' pairing.
     static func pair(with typed: String, in folder: URL) -> Bool {
-        guard let code = normalized(typed), let data = try? Data(contentsOf: pairingFile(in: folder)),
+        // Not read whole when it's far bigger than a pairing can be, as in `state`.
+        let file = pairingFile(in: folder)
+        guard ((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) <= 65_536 else { return false }
+        guard let code = normalized(typed), let data = try? Data(contentsOf: file),
               let pairing = try? JSONDecoder().decode(Pairing.self, from: data), opens(pairing, with: code) != nil else { return false }
         save(code)
         return true

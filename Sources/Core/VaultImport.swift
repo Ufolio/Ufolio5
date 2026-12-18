@@ -318,11 +318,19 @@ enum VaultImport {
     /// The dates exports use: Firefox's milliseconds since 1970, or ISO 8601.
     static func date(_ text: String) -> Date? {
         guard !text.isEmpty else { return nil }
-        if let ms = Double(text), ms > 1_000_000_000_000 { return Date(timeIntervalSince1970: ms / 1000) }
-        if let s = Double(text), s > 1_000_000_000 { return Date(timeIntervalSince1970: s) }
-        let iso = ISO8601DateFormatter()
-        if let d = iso.date(from: text) { return d }
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return iso.date(from: text)
+        // Never one past tomorrow ("inf", microseconds read as milliseconds): it won every conflict for ever after,
+        // and one that wasn't a real number couldn't be saved, so the whole import failed.
+        func plausible(_ d: Date) -> Date? { d.timeIntervalSince1970.isFinite && d < Date().addingTimeInterval(86_400) ? d : nil }
+        if let ms = Double(text), ms > 1_000_000_000_000 { return plausible(Date(timeIntervalSince1970: ms / 1000)) }
+        if let s = Double(text), s > 1_000_000_000 { return plausible(Date(timeIntervalSince1970: s)) }
+        if let d = iso.date(from: text) { return plausible(d) }
+        return isoFractional.date(from: text).flatMap(plausible)
     }
+    // Made once: two were made for every row of an export with dates (thousands, for a big Bitwarden file).
+    private static let iso = ISO8601DateFormatter()
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
 }

@@ -135,8 +135,11 @@ enum PasskeyAuthenticator {
         // Written by hand, in the standard's order, so it's exactly what sites expect to parse.
         // An IPv6 address is written in brackets, as browsers write the origin ("https://[::1]:8443").
         let host = origin.host.map { $0.contains(":") && !$0.hasPrefix("[") ? "[\($0)]" : $0 } ?? ""
-        let originText = origin.scheme.map { scheme in
-            "\(scheme)://\(host)" + (origin.port.map { ":\($0)" } ?? "")
+        // As browsers serialise an origin: lower case, and no port when it's the scheme's own (an address written with
+        // ":443" gave "https://example.com:443", which sites turn down as another origin).
+        let originText = origin.scheme.map { $0.lowercased() }.map { scheme in
+            let usual = (scheme == "https" && origin.port == 443) || (scheme == "http" && origin.port == 80)
+            return "\(scheme)://\(host.lowercased())" + (usual ? "" : origin.port.map { ":\($0)" } ?? "")
         } ?? ""
         let json = "{\"type\":\"\(type)\",\"challenge\":\"\(base64url(challenge))\",\"origin\":\"\(originText)\",\"crossOrigin\":false}"
         return Data(json.utf8)

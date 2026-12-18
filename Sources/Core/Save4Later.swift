@@ -141,7 +141,18 @@ enum Save4LaterPhotos {
             let data: Data
             switch source {
             case .data(let given): data = given
-            case .url(let url): guard let (fetched, _) = try? await session.data(from: url) else { return }; data = fetched
+            case .url(let url):
+                // At most 30 MB, read as it comes: an address that never stopped sending filled memory until Ufolio quit.
+                let most = 30_000_000
+                guard let (bytes, response) = try? await session.bytes(from: url), response.expectedContentLength <= most else { return }
+                var fetched = Data()
+                do {
+                    for try await byte in bytes {
+                        fetched.append(byte)
+                        if fetched.count > most { return }
+                    }
+                } catch { return }
+                data = fetched
             }
             guard let image = CGImageSourceCreateWithData(data as CFData, nil),
                   let thumb = CGImageSourceCreateThumbnailAtIndex(image, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,

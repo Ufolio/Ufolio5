@@ -65,6 +65,7 @@ enum PasswordHealth {
     /// its password is still the one that was checked (changing it cleared nothing until the next check).
     static func reports(for logins: [Vault.Login], breaches: [BreachCheck.Result], breachKey: SymmetricKey? = nil,
                         now: Date = Date(), includeHealthy: Bool = false) -> [Report] {
+        func site(_ host: String) -> String { Domains.site(PasswordVault.withoutPort(host) ?? host) }
         var byPassword: [String: [Vault.Login]] = [:]
         for login in logins where !login.password.isEmpty { byPassword[login.password, default: []].append(login) }
         let yearAgo = now.addingTimeInterval(-365 * 24 * 3600)
@@ -75,15 +76,16 @@ enum PasswordHealth {
             let stillSame = breachKey.map { found?.fingerprint == BreachCheck.fingerprint(login.password, key: $0) } ?? true
             let seen = stillSame ? (found?.timesSeen ?? 0) : 0
             if seen > 0 { issues.append(.breached) }
-            // The same password on two addresses of one site (www and login, say) isn't reuse.
-            let others = (byPassword[login.password] ?? []).filter { Domains.site($0.host) != Domains.site(login.host) }
+            // The same password on two addresses of one site (www and login, say) isn't reuse. Nor on one of its ports
+            // (example.com:8443): Domains.site takes a name with a colon whole, so that was called reuse.
+            let others = (byPassword[login.password] ?? []).filter { site($0.host) != site(login.host) }
             if !others.isEmpty { issues.append(.reused) }
             let strength = strength(of: login.password, host: login.host, account: login.account)
             if strength == .weak { issues.append(.weak) }
             if login.modified < yearAgo { issues.append(.old) }
             guard includeHealthy || !issues.isEmpty else { continue }
             out.append(Report(host: login.host, account: login.account, issues: issues.sorted(), strength: strength,
-                              sharedWith: Array(Set(others.map { Domains.site($0.host) })).sorted(), timesBreached: seen))
+                              sharedWith: Array(Set(others.map { site($0.host) })).sorted(), timesBreached: seen))
         }
         return out.sorted { a, b in
             let wa = a.issues.first ?? .old, wb = b.issues.first ?? .old
