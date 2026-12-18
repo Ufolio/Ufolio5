@@ -34,8 +34,10 @@ enum ForgetOnClose {
             MainActor.assumeIsolated {
                 // Sites still open come back with the session next time, so they aren't closed:
                 // clearing them at launch would sign you out of the tabs being restored. They're
-                // owed only when the session won't be reopened.
-                let reopens = Prefs.string(Prefs.opensWith) == "lastSession" && !Prefs.bool(Prefs.autoShredOnQuit)
+                // owed only when the session won't be reopened. Restart to Update reopens it whatever Ufolio opens
+                // with (see restoreLastSession): every open tab of a site to forget came back signed out.
+                let reopens = (Prefs.string(Prefs.opensWith) == "lastSession" || UserDefaults.standard.bool(forKey: Updater.restoreOnceKey))
+                    && !Prefs.bool(Prefs.autoShredOnQuit)
                 let owed = ForgetPolicy.owedAtQuit(open: reopens ? [] : openSites(), waiting: Set(waiting.keys)) { shouldForget($0) && mayClear($0) }
                 if owed.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(owed, forKey: quitKey) }
             }
