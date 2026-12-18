@@ -168,10 +168,7 @@ final class ReaderView: NSView, WKNavigationDelegate {
         decisionHandler(.allow)
     }
 
-    private static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
-    }
+    private static func escape(_ s: String) -> String { PageError.escaped(s) }
 
     private static func page(_ a: ReaderArticle, url: URL, style: ReaderStyle) -> String {
         let minutes = max(1, Int((Double(a.words) / 230).rounded()))

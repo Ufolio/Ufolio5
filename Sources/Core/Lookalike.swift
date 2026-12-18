@@ -286,7 +286,7 @@ enum Lookalike {
     private static let neighbours: [Character: String] = [
         "q": "wa", "w": "qeas", "e": "wrsd", "r": "etdf", "t": "ryfg", "y": "tugh", "u": "yihj", "i": "uojkl", "o": "ipkl0",
         "p": "ol", "a": "qwsz", "s": "awedxz", "d": "serfcx", "f": "drtgvc", "g": "ftyhbv", "h": "gyujnb", "j": "huikmn",
-        "k": "jiolm", "l": "kopi1", "z": "asx", "x": "zsdc", "c": "xdfv", "v": "cfgb", "b": "vghn", "n": "bhjmr", "m": "njkn",
+        "k": "jiolm", "l": "kopi1", "z": "asx", "x": "zsdc", "c": "xdfv", "v": "cfgb", "b": "vghn", "n": "bhjmr", "m": "njk",
     ]
 
     /// Whether `visited` is `real` with one typo-squatter's slip (the two already differ by one).

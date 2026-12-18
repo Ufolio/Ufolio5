@@ -47,9 +47,9 @@ extension BrowserWindowController {
         // A light check, a few times a second, only while the chrome is out.
         var away = 0
         compactWatch?.invalidate()
-        compactWatch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        compactWatch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self else { timer.invalidate(); return }   // its window's gone: it stops with it
                 away = self.chromeInUse ? 0 : away + 1
                 if away >= 3 { self.tuckChromeAway() }   // gone about three quarters of a second
             }

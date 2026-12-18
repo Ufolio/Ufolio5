@@ -68,7 +68,9 @@ final class Favicons {
                             return Self.shrink(data, side: 32)
                         }.value
                         self.loading.remove(key)
-                        guard let small else { return }
+                        // One that can't be read is left alone for a while, as a fetched one is (it was tried again
+                        // on every page of the site).
+                        guard let small else { self.missing[key] = Date(); return }
                         self.cache.setObject(NSImage(cgImage: small, size: NSSize(width: 16, height: 16)), forKey: key as NSString)
                         done()
                     }
