@@ -18,10 +18,18 @@ enum SetupGuide {
     private static var closeWatch: NSObjectProtocol?
     private static let closing = GuideClosing()
 
-    /// Shows the guide if Ufolio hasn't been set up on this Mac yet (or UFOLIO_SETUP_TEST=1).
-    static func showIfNeeded() {
-        let asked = TestHooks.value("UFOLIO_SETUP_TEST") == "1"
-        guard asked || !Prefs.bool(Prefs.hasOnboarded) else { return }
+    /// What opens Ufolio's windows once the guide is done, the first time: until then the guide is all there is
+    /// (it was shown over an empty browser window, frosted).
+    private static var whenDone: (() -> Void)?
+    static var isOpen: Bool { window != nil }
+
+    /// Ufolio hasn't been set up on this Mac yet (or UFOLIO_SETUP_TEST=1).
+    static var isNeeded: Bool { TestHooks.value("UFOLIO_SETUP_TEST") == "1" || !Prefs.bool(Prefs.hasOnboarded) }
+
+    /// The first time Ufolio opens: the guide alone, in the middle of the screen, and `then` (the windows) once
+    /// it's done. Closing it quits, as before.
+    static func showAlone(then open: @escaping () -> Void) {
+        whenDone = open
         show()
     }
 
@@ -130,6 +138,8 @@ enum SetupGuide {
 
     fileprivate static func close() {
         UserDefaults.standard.set(true, forKey: Prefs.hasOnboarded)
+        // The first time: Ufolio's window opens now, as the guide fades.
+        if let open = whenDone { whenDone = nil; open() }
         guard let window else { return }
         Motion.fadeOut(window, guide: true) { window.close() }
     }

@@ -108,10 +108,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // another app meanwhile would save an empty one over yours) and links opened meanwhile wait their turn.
         ContentBlocker.shared.whenReady { [self] in
             let open = { [self] in
+                // The first time Ufolio opens: the setup guide alone, and the window once it's done.
+                if SetupGuide.isNeeded {
+                    SetupGuide.showAlone { [self] in
+                        launched = true
+                        let restored = restoreLastSession()
+                        if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
+                    }
+                    return
+                }
                 launched = true
                 let restored = restoreLastSession()
                 if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
-                SetupGuide.showIfNeeded()   // over the first window, the first time Ufolio opens
             }
             if shredding { whenShredded = open } else { open() }
         }
