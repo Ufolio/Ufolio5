@@ -51,8 +51,11 @@ enum Rollback {
         let manager = FileManager.default
         guard manager.fileExists(atPath: oldFolder.path) else { return }
         let oldApp = oldFolder.appendingPathComponent("Ufolio Browser.app").path
-        if manager.fileExists(atPath: folder.path) { try? manager.removeItem(at: oldFolder) }
-        else { try? manager.moveItem(at: oldFolder, to: folder) }
+        if manager.fileExists(atPath: folder.path) {
+            // A whole copy of the app, deleted away from the main thread: it held up launch, before the first window.
+            let old = oldFolder
+            DispatchQueue.global(qos: .utility).async { try? FileManager.default.removeItem(at: old) }
+        } else { try? manager.moveItem(at: oldFolder, to: folder) }
         DispatchQueue.global(qos: .utility).async {
             let forget = Process()
             forget.executableURL = URL(fileURLWithPath: "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
@@ -92,7 +95,6 @@ enum Rollback {
     /// opens it.
     private static func restoreAfterQuitting() -> Bool {
         let target = Bundle.main.bundleURL.path
-        let script = FileManager.default.temporaryDirectory.appendingPathComponent("ufolio-rollback-\(UUID().uuidString).sh")
         let source = """
         #!/bin/bash
         PID="$1"; TARGET="$2"; PREV="$3"
@@ -100,7 +102,7 @@ enum Rollback {
         echo "$(date): going back to the previous version"
         for i in $(seq 1 150); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
         # The kept copy is put back only if it's still intact and signed, as a new one is before it's installed.
-        if ! codesign --verify --deep --strict "$PREV" 2>/dev/null; then echo "the previous version failed its signature check; not going back"; open "$TARGET"; rm -f "$0"; exit 0; fi
+        if ! codesign --verify --deep --strict "$PREV" 2>/dev/null; then echo "the previous version failed its signature check; not going back"; open "$TARGET"; exit 0; fi
         BROKEN="$TARGET.broken-$(date +%s)"
         if mv "$TARGET" "$BROKEN" && mv "$PREV" "$TARGET"; then
           rm -rf "$BROKEN"
@@ -109,13 +111,14 @@ enum Rollback {
         fi
         xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null
         open "$TARGET"
-        rm -f "$0"
         """
         do {
-            try source.write(to: script, atomically: true, encoding: .utf8)
+            // Handed to bash as it is, as the updater's installer is: written to a file first, a full disk (or a
+            // temporary folder that couldn't be written) left Go Back doing nothing, and the version that wouldn't
+            // start carried on opening.
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [script.path, String(ProcessInfo.processInfo.processIdentifier), target, previousApp.path]
+            process.arguments = ["-c", source, "rollback.sh", String(ProcessInfo.processInfo.processIdentifier), target, previousApp.path]
             try process.run()
             return true
         } catch {

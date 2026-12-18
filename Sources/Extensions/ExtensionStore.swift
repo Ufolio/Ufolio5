@@ -29,16 +29,19 @@ enum SafariExtensionFinder {
                 let plugins = app.appendingPathComponent("Contents/PlugIns")
                 guard let appexes = try? fm.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil) else { continue }
                 for appex in appexes where appex.pathExtension == "appex" {
-                    guard let bundle = Bundle(url: appex), let info = bundle.infoDictionary,
+                    // Its Info.plist read as it is now: Bundle(url:) hands back the bundle it made the first time, with
+                    // that time's Info.plist, so an app updated since Settings first looked was listed as it had been.
+                    guard let info = NSDictionary(contentsOf: appex.appendingPathComponent("Contents/Info.plist")) as? [String: Any],
                           let point = (info["NSExtension"] as? [String: Any])?["NSExtensionPointIdentifier"] as? String,
-                          let id = bundle.bundleIdentifier else { continue }
+                          let id = info["CFBundleIdentifier"] as? String else { continue }
                     let kind: SafariExtensionInfo.Kind
                     switch point {
                     case "com.apple.Safari.web-extension": kind = .webExtension
                     case "com.apple.Safari.content-blocker": kind = .contentBlocker
                     default: continue
                     }
-                    let name = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? appex.deletingPathExtension().lastPathComponent
+                    let name = ExtensionName.shown((info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String),
+                                                   or: appex.deletingPathExtension().lastPathComponent)
                     found.append(SafariExtensionInfo(bundleID: id, name: name, appName: app.deletingPathExtension().lastPathComponent,
                                                      appURL: app, appexURL: appex, kind: kind))
                 }
@@ -95,7 +98,8 @@ enum ChromeExtensionFinder {
                           // Edge's own store can't be fetched from it. Nor themes, which Ufolio doesn't use.
                           (manifest["update_url"] as? String)?.contains("clients2.google.com") == true,
                           manifest["theme"] == nil else { continue }
-                    let name = localized(manifest["name"] as? String ?? "", in: files, locale: manifest["default_locale"] as? String)
+                    let raw = localized(manifest["name"] as? String ?? "", in: files, locale: manifest["default_locale"] as? String)
+                    let name = ExtensionName.shown(raw, or: "")
                     guard !name.isEmpty else { continue }
                     found[id] = ChromeExtensionInfo(id: id, name: name, browsers: [browser.name], icon: icon(manifest, in: files))
                 }
@@ -260,7 +264,7 @@ final class ExtensionStore: ObservableObject {
         statusIsError = false
         do {
             let ext = try await WKWebExtension(appExtensionBundle: bundle)
-            let name = ext.displayName ?? info.name
+            let name = ExtensionName.shown(ext.displayName, or: ExtensionName.shown(info.name, or: info.appName))
             guard await ExtensionManager.shared.confirmInstall(ext, name: name) else {
                 report("“\(name)” wasn’t added.", error: false)
                 return
@@ -362,7 +366,7 @@ final class ExtensionStore: ObservableObject {
             // extension never stalls the windows.
             try await Task.detached(priority: .userInitiated) { try FolderSafety.check(staging) }.value
             let ext = try await WKWebExtension(resourceBaseURL: staging)
-            let name = ext.displayName ?? "Extension"
+            let name = ExtensionName.shown(ext.displayName, or: "Extension")
             guard await ExtensionManager.shared.confirmInstall(ext, name: name) else {
                 report("“\(name)” wasn’t added.", error: false)
                 return
@@ -546,6 +550,28 @@ final class ExtensionStore: ObservableObject {
             try? await Task.sleep(for: .seconds(8))
             if let self, self.status == message, !self.isWorking { self.status = nil }
         }
+    }
+}
+
+/// An extension's name as Ufolio shows it (Add Extension's question, the access prompts, Settings and the toolbar's
+/// menu): one line of at most 60 characters, without control characters or the marks that turn text round. The name is
+/// the extension's own words: one with line breaks wrote a paragraph of its own into Add Extension's question (“…
+/// doesn’t ask for any special access.”), pushing what it really asked for down out of sight, and one with a
+/// right-to-left mark read as something else.
+enum ExtensionName {
+    private static let turning: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
+    /// The joiners stay: they hold emoji and the letters of many scripts together.
+    private static let joiners: Set<UInt32> = [0x200C, 0x200D]
+
+    static func shown(_ raw: String?, or fallback: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        for scalar in (raw ?? "").unicodeScalars where !turning.contains(scalar.value) {
+            let hidden = CharacterSet.controlCharacters.contains(scalar) && !joiners.contains(scalar.value)
+            scalars.append(hidden || CharacterSet.newlines.contains(scalar) ? " " : scalar)
+        }
+        let name = String(scalars).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !name.isEmpty else { return fallback }
+        return name.count > 60 ? String(name.prefix(59)) + "…" : name
     }
 }
 

@@ -87,14 +87,15 @@ final class Updater: ObservableObject {
         updateNotice = $state.receive(on: RunLoop.main).sink { state in
             MainActor.assumeIsolated {
                 guard !NoticeBoard.shared.showingSample else { return }
+                let notice: NoticeBoard.Update?
                 switch state {
-                case .downloading(let version, let progress):
-                    NoticeBoard.shared.update = .init(version: version, progress: min(progress, 0.99))
-                case .ready(let version):
-                    NoticeBoard.shared.update = .init(version: version, progress: 1)
-                default:
-                    NoticeBoard.shared.update = nil
+                case .downloading(let version, let progress): notice = .init(version: version, progress: min(progress, 0.99))
+                case .ready(let version): notice = .init(version: version, progress: 1)
+                default: notice = nil
                 }
+                // Only a change is written: every check (idle, checking, up to date) set it to nothing again, and each
+                // write redrew the notices of every window.
+                if NoticeBoard.shared.update != notice { NoticeBoard.shared.update = notice }
             }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
@@ -179,6 +180,10 @@ final class Updater: ObservableObject {
                 }
             }
         }
+        // With an update already waiting, what this look finds (nothing newer, or a failure) isn't shown: "up to date"
+        // flashed in, put the waiting one back a moment later, and in between every window's update notice went and
+        // came back and Auto Install's countdown started over.
+        func settle(_ next: State) { if waiting == nil { state = next } }
         if waiting == nil { state = .checking }
         do {
             // HUSH_UPDATE_API lets a test point Hush at a local fake server; normal users never set it.
@@ -209,9 +214,9 @@ final class Updater: ObservableObject {
                     guard status == 200 || status == 404 else { throw UpdateError("GitHub didn’t answer properly (error \(status)).") }
                     lastChecked = Date()
                     UserDefaults.standard.set(lastChecked, forKey: "updates.lastChecked")
-                    if status == 404 { state = .upToDate; return } // nothing published yet
+                    if status == 404 { settle(.upToDate); return } // nothing published yet
                     found = try Self.fromAPI(data, beta: beta, skipping: skipped)
-                    if found == nil { state = .upToDate; return }
+                    if found == nil { settle(.upToDate); return }
                 }
             }
             if found == nil {
@@ -224,14 +229,14 @@ final class Updater: ObservableObject {
                 UserDefaults.standard.set(lastChecked, forKey: "updates.lastChecked")
                 found = fallback
             }
-            guard let found else { state = .upToDate; return }
+            guard let found else { settle(.upToDate); return }
             let version = found.version
-            guard AppVersion.isNewer(version, than: waiting ?? currentVersion) else { state = .upToDate; return }
+            guard AppVersion.isNewer(version, than: waiting ?? currentVersion) else { settle(.upToDate); return }
             // A version that didn't start and was rolled back is skipped until a newer one is out. Not when
             // this version is too old to use any more: skipping the only update there was locked you out.
             // (Nor during the warning before that: Update Now said it couldn't download.)
             if UserDefaults.standard.string(forKey: Rollback.skipKey) == version, UpdateGate.shared.state == .ok {
-                state = .upToDate
+                settle(.upToDate)
                 return
             }
             guard let link = found.asset, Self.isTrustedDownload(link) else {
@@ -256,7 +261,7 @@ final class Updater: ObservableObject {
                 if state == .upToDate || state == .idle { state = failure }
             }
         } catch {
-            state = userInitiated ? .failed(error.localizedDescription) : .idle
+            settle(userInitiated ? .failed(error.localizedDescription) : .idle)
         }
     }
 

@@ -26,7 +26,6 @@ final class AutoOptimiser: ObservableObject {
         var memory: Int64 = 0
         var memoryLimit: UInt64 = 0
         var cache: Int64?
-        var liveTabs = 0
         var busyTabs = 0
         var thermal: ProcessInfo.ThermalState = .nominal
     }
@@ -108,7 +107,6 @@ final class AutoOptimiser: ObservableObject {
         var health = self.health
         let usage = MemoryUsage.now()
         health.memory = usage.bytes
-        health.liveTabs = usage.liveTabs
         health.memoryLimit = MemoryLimit.bytes(chosenGB: Prefs.double(Prefs.memoryLimitGB), installed: ProcessInfo.processInfo.physicalMemory,
                                                share: PerformanceMode.current.memoryShare)
         health.thermal = ProcessInfo.processInfo.thermalState
@@ -193,9 +191,12 @@ final class AutoOptimiser: ObservableObject {
             // Sleep checks each tab for unsent typing first (and leaves it awake if there is), so only the tabs
             // that did go to sleep are counted and told, a moment later: every one was counted and named, asleep or not.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                let rested = tabs.filter { $0.window.webView(for: $0.id) == nil }
+                // Still open: a tab closed in that second has no page either, and was counted as rested.
+                let rested = tabs.filter { $0.window.tabs.index(of: $0.id) != nil && $0.window.webView(for: $0.id) == nil }
                 guard let first = rested.first else { return }
-                let host = first.window.tabs.tabs.first { $0.id == first.id }?.url?.host.map(Domains.site) ?? "A page"
+                // Never a private window's site: Settings' list (kept until Ufolio quits) named where you'd been in one.
+                let host = first.window.isPrivate ? "A private page"
+                    : first.window.tabs.tabs.first { $0.id == first.id }?.url?.host.map(Domains.site) ?? "A page"
                 let optimiser = AutoOptimiser.shared
                 optimiser.tabsRested += rested.count
                 optimiser.note(rested.count == 1 ? "Rested \(host), which was keeping your Mac busy in the background"
@@ -213,15 +214,18 @@ final class AutoOptimiser: ObservableObject {
         // No windows: nothing to cool down (it said pages loaded ahead were let go, every 5 minutes, with none open).
         guard acting, !windows.isEmpty, Date().timeIntervalSince(lastThermalAction) > 300 else { return false }
         lastThermalAction = Date()
-        let before = windows.reduce(0) { $0 + $1.container.webViews.count }
+        // The tabs awake now, each by its window: counted afterwards as rested only if still open and asleep. (The
+        // number of pages before and after counted tabs closed meanwhile as rested, and tabs opened as none.)
+        let awake = windows.map { (window: $0, ids: Array($0.container.webViews.keys)) }
         for window in windows {
             window.headStart.discard()
             window.sleepTabs(keepRecent: max(2, PerformanceMode.current.keepAwake / 2), idleAfter: 180)
         }
         // Sleep checks for unsent typing first, so the count settles a moment later.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            let after = windows.reduce(0) { $0 + $1.container.webViews.count }
-            let rested = max(0, before - after)
+            let rested = awake.reduce(0) { sum, entry in
+                sum + entry.ids.filter { entry.window.tabs.index(of: $0) != nil && entry.window.webView(for: $0) == nil }.count
+            }
             AutoOptimiser.shared.tabsRested += rested
             AutoOptimiser.shared.note(rested > 0 ? "Your Mac was running hot: \(rested) tab\(rested == 1 ? "" : "s") rested to cool it down"
                                              : "Your Mac was running hot: pages loaded ahead were let go", symbol: "thermometer.medium")

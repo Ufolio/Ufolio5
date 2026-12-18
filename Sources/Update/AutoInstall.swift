@@ -71,6 +71,7 @@ final class AutoInstall {
             // you quit). Looked at again in a minute.
             if DownloadCenter.shared.items.contains(where: { $0.state == .running }) {
                 let timer = Timer(fire: Date().addingTimeInterval(60), interval: 0, repeats: false) { _ in MainActor.assumeIsolated { AutoInstall.shared.review() } }
+                timer.tolerance = 10   // the Mac can fold it into another wake-up, as the deadline's
                 RunLoop.main.add(timer, forMode: .common)
                 deadline = timer
                 return
@@ -78,14 +79,14 @@ final class AutoInstall {
             installSoon()
         case .wait(let until):
             stopCountdown()
-            board.installsOn = until
+            if board.installsOn != until { board.installsOn = until }   // a write redraws every window's notice
             let timer = Timer(fire: until, interval: 0, repeats: false) { _ in MainActor.assumeIsolated { AutoInstall.shared.review() } }
             timer.tolerance = 60
             RunLoop.main.add(timer, forMode: .common)
             deadline = timer
         case .whenYouChoose:
             stopCountdown()
-            board.installsOn = nil
+            if board.installsOn != nil { board.installsOn = nil }
         }
     }
 

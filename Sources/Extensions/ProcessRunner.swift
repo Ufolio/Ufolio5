@@ -11,22 +11,27 @@ enum ProcessRunner {
     /// A tool still running after `timeout` seconds is stopped (and fails), so a hung one can't leave
     /// "Downloading…" up for good with every later install refused.
     static func run(_ tool: String, _ arguments: [String], timeout: TimeInterval = 120) async throws -> Result {
-        try await Task.detached(priority: .userInitiated) {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: tool)
-            process.arguments = arguments
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
-            try process.run()
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
-                if process.isRunning { process.terminate() }
+        // Waited for on a dispatch queue, not in a task: blocked inside one, it held one of the few threads every task
+        // in Ufolio shares (hashing an update, reading Sync's files, loading extensions) for as long as the tool ran,
+        // up to two minutes for codesign on a whole app.
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Result, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: tool)
+                process.arguments = arguments
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                process.standardError = FileHandle.nullDevice
+                do { try process.run() } catch { continuation.resume(throwing: error); return }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                    if process.isRunning { process.terminate() }
+                }
+                // Read before waiting, so a chatty tool can't fill the pipe and stall.
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                continuation.resume(returning: Result(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self)))
             }
-            // Read before waiting, so a chatty tool can't fill the pipe and stall.
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return Result(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
-        }.value
+        }
     }
 }
 

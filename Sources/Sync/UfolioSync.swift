@@ -48,10 +48,8 @@ final class UfolioSync: ObservableObject {
     }
     private var kinds: Set<SyncKind> { Set(SyncKind.allCases.filter(syncs)) }
 
-    var deviceName: String {
-        get { UserDefaults.standard.string(forKey: Key.name) ?? Self.computerName }
-        set { UserDefaults.standard.set(String(newValue.prefix(60)), forKey: Key.name); localChanged = true; syncSoon(after: 1) }
-    }
+    /// This Mac's name on your other Macs: one saved under "sync.name", else the Mac's own.
+    var deviceName: String { UserDefaults.standard.string(forKey: Key.name) ?? Self.computerName }
     private var deviceID: String {
         // Tied to this Mac's hardware: copied to a new Mac by Migration Assistant, the ID came too, and the
         // two Macs wrote the same file over each other. A copy gets an ID of its own; the pairing stays.
@@ -381,8 +379,10 @@ final class UfolioSync: ObservableObject {
             switch found.lock {
             case .ready: break
             case .needsCode:
-                macsInCloud = found.macs
-                status = .needsCode
+                // Written only when changed: a round runs every 45 seconds while Ufolio waits for the code, and each
+                // write redrew Settings › Sync, pairing field and all.
+                if macsInCloud != found.macs { macsInCloud = found.macs }
+                if status != .needsCode { status = .needsCode }
                 return
             case .waiting:
                 // iCloud hasn't brought the pairing down yet: tried again, less and less often, and said so after

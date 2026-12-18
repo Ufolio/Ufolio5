@@ -176,7 +176,8 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     }
 
     /// Shows what an extension wants before it's added, as Safari and Chrome do.
-    func confirmInstall(_ ext: WKWebExtension, name: String) async -> Bool {
+    func confirmInstall(_ ext: WKWebExtension, name raw: String) async -> Bool {
+        let name = ExtensionName.shown(raw, or: "Extension")
         let lines = accessLines(permissions: ext.requestedPermissions, patterns: ext.allRequestedMatchPatterns)
         let message = lines.isEmpty ? "This extension doesn’t ask for any special access."
             : "It will be able to:\n" + lines.map { "• " + $0 }.joined(separator: "\n")
@@ -213,7 +214,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     /// it. Yes grants it and remembers; no leaves it without, and it asks again after a relaunch.
     private func askForMoreAccess(_ id: String, context: WKWebExtensionContext) {
         guard let extra = unapproved.removeValue(forKey: id) else { return }
-        let name = context.webExtension.displayName ?? "This extension"
+        let name = ExtensionName.shown(context.webExtension.displayName, or: "This extension")
         var lines = accessLines(permissions: extra.permissions, patterns: extra.patterns)
         if lines.isEmpty { lines = (extra.permissions.map(\.rawValue) + extra.patterns.map(\.string)).sorted() }
         guard ask(title: "“\(name)” wants more access since it was updated",
@@ -288,7 +289,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
         completionHandler(window.extensionTab(id), nil)
     }
 
-    /// windows.create: the pages open as tabs in the front window.
+    /// windows.create: a new window with the pages (web and extension pages only), in Personal.
     func webExtensionController(_ controller: WKWebExtensionController, openNewWindowUsing configuration: WKWebExtension.WindowConfiguration,
                                 for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping ((any WKWebExtensionWindow)?, (any Error)?) -> Void) {
@@ -309,7 +310,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     func webExtensionController(_ controller: WKWebExtensionController, promptForPermissionMatchPatterns matchPatterns: Set<WKWebExtension.MatchPattern>,
                                 in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping (Set<WKWebExtension.MatchPattern>, Date?) -> Void) {
-        let name = extensionContext.webExtension.displayName ?? "An extension"
+        let name = ExtensionName.shown(extensionContext.webExtension.displayName, or: "An extension")
         // In the same words as adding it. Patterns with no plain host (file pages, say) left the
         // question ending "access to:" and nothing after it.
         var lines = accessLines(permissions: [], patterns: matchPatterns)
@@ -327,7 +328,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     func webExtensionController(_ controller: WKWebExtensionController, promptForPermissions permissions: Set<WKWebExtension.Permission>,
                                 in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping (Set<WKWebExtension.Permission>, Date?) -> Void) {
-        let name = extensionContext.webExtension.displayName ?? "An extension"
+        let name = ExtensionName.shown(extensionContext.webExtension.displayName, or: "An extension")
         // In words, as when it was added: it listed WebKit's own names ("webNavigation, clipboardRead").
         let described = permissions.filter { !accessLines(permissions: [$0], patterns: []).isEmpty }
         let lines = accessLines(permissions: described, patterns: []) + permissions.subtracting(described).map { "Use “\($0.rawValue)”" }.sorted()
@@ -343,9 +344,11 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     func webExtensionController(_ controller: WKWebExtensionController, promptForPermissionToAccess urls: Set<URL>,
                                 in tab: (any WKWebExtensionTab)?, for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping (Set<URL>, Date?) -> Void) {
-        let name = extensionContext.webExtension.displayName ?? "An extension"
+        let name = ExtensionName.shown(extensionContext.webExtension.displayName, or: "An extension")
         let hosts = Set(urls.compactMap { $0.host?.lowercased() })
-        let yes = ask(title: "Allow “\(name)” on this site?", message: hosts.sorted().joined(separator: ", "),
+        // Addresses with no host (a file on your Mac) are named in full: the question had nothing under it to say where.
+        let places = hosts.isEmpty ? urls.map(\.absoluteString).sorted().prefix(4).map { String($0.prefix(120)) } : hosts.sorted()
+        let yes = ask(title: "Allow “\(name)” on this site?", message: places.joined(separator: ", "),
                       yes: "Allow", icon: extensionContext.webExtension.icon(for: CGSize(width: 64, height: 64)))
         // Kept, as the other answers are: it was asked again after every relaunch.
         if yes, !hosts.isEmpty {
