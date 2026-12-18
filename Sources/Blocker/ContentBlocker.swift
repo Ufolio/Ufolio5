@@ -681,7 +681,7 @@ final class ContentBlocker: ObservableObject {
                 // measured, so a server that never stopped sending kept filling it.
                 let limit = 60_000_000
                 let tooLarge = NSError(domain: "Ufolio", code: 413, userInfo: [NSLocalizedDescriptionKey: "That list is too large."])
-                let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                let (bytes, response) = try await Self.listSession.bytes(for: request)
                 // An error page isn't read at all (it was downloaded in full first, then turned away).
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                     throw NSError(domain: "Ufolio", code: http.statusCode, userInfo: [
@@ -706,6 +706,15 @@ final class ContentBlocker: ObservableObject {
             }
         }
     }
+
+    /// Lists are downloaded with 20 minutes in all to arrive. The request's own minute is only the wait between bytes:
+    /// a server sending one now and then kept the download going for ever, and every list (and Update Now) waited
+    /// behind it until Ufolio quit.
+    private static let listSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForResource = 20 * 60
+        return URLSession(configuration: config)
+    }()
 
     /// Refreshes web lists more than a week old, one at a time, spaced out so nothing slows down.
     func updateStaleLists() {
