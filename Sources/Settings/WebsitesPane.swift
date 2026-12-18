@@ -45,10 +45,11 @@ private struct WebsitesSections: View {
                 .frame(maxWidth: .infinity)
             }
             Section {
-                if rows.isEmpty {
+                let listed = rows   // gathered and sorted once a redraw (it was twice)
+                if listed.isEmpty {
                     EmptyNote("Sites that ask to use your \(noun) will appear here.")
                 } else {
-                    ForEach(rows, id: \.requester) { row in
+                    ForEach(listed, id: \.requester) { row in
                         SiteRow(requester: row.requester, answer: Binding(
                             get: { row.answer },
                             set: { answer in withAnimation(Motion.smooth) { store.set(answer, kind, for: row.requester) } }))

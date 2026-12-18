@@ -32,6 +32,9 @@ enum LibraryWindow {
         // Opened afresh, it starts with no search: ⌘Y showed "Search Results" for whatever was typed
         // the last time the window was open, with History seemingly gone.
         if let window = controller?.window, !window.isVisible, !window.isMiniaturized { model.search = "" }
+        // Moving to another place sorts it already when it shows (or, the first time, before there's a window to say
+        // otherwise): the refresh below sorted all of History a second time, ⌘Y's first opening included.
+        let sorted = place.map { $0 != model.place } == true && model.isShowing()
         if let place { model.place = place }
         if controller == nil {
             let hosting = NSHostingController(rootView: LibraryRoot(model: model).brandTint())
@@ -57,7 +60,7 @@ enum LibraryWindow {
         }
         // Each time, so a profile renamed since is named in it.
         controller?.window?.title = space.isPersonal ? "History & Bookmarks" : "History & Bookmarks — \(space.profile.name)"
-        model.refresh()
+        if !sorted { model.refresh() }
         controller?.showWindow(nil)
         controller?.window?.makeKeyAndOrderFront(nil)
         return model
@@ -240,7 +243,15 @@ final class LibraryModel: ObservableObject {
             // Showing History or closed tabs, a bookmark change needs only the sidebar's folders: it
             // re-sorted all of History each time.
             if self.place.isBookmarks { self.refreshSoon(0.05) }
-            else { DispatchQueue.main.async { self.folders = self.bookmarkStore.folders } }   // once it has changed
+            // Once it has changed, and only while it shows (it's read afresh as it opens) and when the folders did change:
+            // put away, every bookmark added from a browser window redrew this window's sidebar unseen.
+            else {
+                DispatchQueue.main.async {
+                    guard self.isShowing() else { return }
+                    let now = self.bookmarkStore.folders
+                    if self.folders != now { self.folders = now }
+                }
+            }
         }.store(in: &watch)
         historyStore.$entries.dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated { if self?.place == .history { self?.refreshSoon(0.5) } }
@@ -257,7 +268,10 @@ final class LibraryModel: ObservableObject {
 
     func refresh() {
         let store = bookmarkStore
-        folders = store.folders
+        // Each list set only when it differs: set every time, each History change (every page you visit, with this
+        // open) redrew the sidebar and the bookmark list for nothing.
+        let nowFolders = store.folders
+        if folders != nowFolders { folders = nowFolders }
         // The folder shown went (undone, or removed by Sync): back to Favourites rather than an
         // empty list for a folder the sidebar no longer has.
         if case .folder(let name) = place, !folders.contains(name) { place = .favourites; return }
@@ -270,16 +284,18 @@ final class LibraryModel: ObservableObject {
             // A search looks through every folder, as Safari's does.
             // Favourites are the bookmarks in no folder or a folder named for them (as imported).
             let inPlace: (Bookmark) -> Bool = folder == nil ? { BookmarkStore.isFavouritesFolder($0.folder) } : { $0.folder == folder }
+            // Set even when it's the same: the slide-out card lists every folder from the store itself, and redraws
+            // with this (skipped, a bookmark added to a folder would wait to be listed until the card next opened).
             bookmarks = q.isEmpty ? store.items.filter(inPlace) : store.items.filter { matches($0.title, $0.url) }
-            days = []
+            if !days.isEmpty { days = [] }
         case .recentlyClosed:
-            bookmarks = []
-            days = []
+            if !bookmarks.isEmpty { bookmarks = [] }
+            if !days.isEmpty { days = [] }
         case .history:
             // Filtering, sorting and grouping up to tens of thousands of pages happens off the
             // main thread, so typing in the search field never stutters.
-            bookmarks = []
-            sortingHistory = true
+            if !bookmarks.isEmpty { bookmarks = [] }
+            if !sortingHistory { sortingHistory = true }
             let entries = historyStore.entries, since = span.start ?? .distantPast, ticket = generation, cap = HistoryStore.maxEntries
             // The glance shows only with no search: every key typed in the search went through all of History for it
             // again, and asked for the Privacy Report on the main thread.
@@ -298,8 +314,8 @@ final class LibraryModel: ObservableObject {
                 guard let self, self.generation == ticket else { return }
                 self.listedIDs = sorted.ids
                 self.days = sorted.days.days
-                self.historyTotal = sorted.days.total
-                if let glance = sorted.glance { self.glance = glance }
+                if self.historyTotal != sorted.days.total { self.historyTotal = sorted.days.total }
+                if let glance = sorted.glance, glance != self.glance { self.glance = glance }
                 self.sortingHistory = false
             }
         }
@@ -733,6 +749,11 @@ private struct BookmarkList: View {
     @State private var icons = 0
     @AppStorage("library.bookmarksGrid") private var grid = false
     @Environment(\.undoManager) private var undo
+    /// The other browsers' bookmark files there are to import, looked for as the list appears: looked for in the ⋯
+    /// menu itself, that was four file checks on the main thread at every redraw (each key typed in the search,
+    /// each click on a row).
+    @State private var importSources: [(browser: String, file: URL)] = []
+    @State private var canImportArc = false
 
     var body: some View {
         Group {
@@ -788,6 +809,10 @@ private struct BookmarkList: View {
                 moreMenu
             }
         }
+        .onAppear {
+            importSources = BookmarkImport.chromeLikeFiles
+            canImportArc = FileManager.default.isReadableFile(atPath: ArcSidebar.file.path)
+        }
         .sheet(item: $editing) { mark in EditBookmark(bookmark: mark, model: model) }
         .sheet(item: $preview) { url in PagePreview(url: url) }
         .sheet(isPresented: $tidying) { TidyUp(model: model) }
@@ -801,7 +826,7 @@ private struct BookmarkList: View {
             Button("Open All in New Tabs") { LibraryWindow.open(all: model.bookmarks.map(\.url)) }
                 .disabled(model.bookmarks.isEmpty)
             Divider()
-            ForEach(BookmarkImport.chromeLikeFiles, id: \.browser) { source in
+            ForEach(importSources, id: \.browser) { source in
                 Button("Import from \(source.browser)") {
                     // Read off the main thread, as a bookmarks file is: a big Chrome file held the whole app up.
                     let file = source.file, browser = source.browser
@@ -815,7 +840,7 @@ private struct BookmarkList: View {
                     }
                 }
             }
-            if FileManager.default.isReadableFile(atPath: ArcSidebar.file.path) {
+            if canImportArc {
                 Button("Import from Arc…") {
                     let result = ArcImporter.run(space: model.space, undo: undo)
                     message = result.detail
@@ -990,7 +1015,11 @@ private struct EditBookmark: View {
         _address = State(initialValue: bookmark.url.absoluteString)
     }
 
-    private var url: URL? { AddressInput.isAddress(address) ? AddressInput.resolve(address, search: Prefs.searchURL(for:)) : nil }
+    private var url: URL? {
+        // Left as it was, its own address: a bookmarklet (javascript:…) isn't an address as typed, so it couldn't be renamed.
+        if address == bookmark.url.absoluteString { return bookmark.url }
+        return AddressInput.isAddress(address) ? AddressInput.resolve(address, search: Prefs.searchURL(for:)) : nil
+    }
 
     var body: some View {
         Form {
@@ -1008,7 +1037,9 @@ private struct EditBookmark: View {
                     if let url { model.changeBookmarks("Edit Bookmark", undo: undo) { model.bookmarkStore.update(bookmark.id, title: name, url: url) } }
                     dismiss()
                 }
-                .disabled(url == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                // A name only if it had one: an untitled bookmark (listed by its site, as imported ones can be) couldn't
+                // have its address changed without making one up.
+                .disabled(url == nil || (title.trimmingCharacters(in: .whitespaces).isEmpty && !bookmark.title.isEmpty))
             }
         }
     }
@@ -1113,6 +1144,9 @@ private enum LinkChecker {
                 group.addTask { (mark, await isDead(mark.url, session)) }
             }
             for await (mark, gone) in group {
+                // Tidy Up put away mid-check: no more sites are asked. Its checks were cancelled, but each one still
+                // waiting was started in turn, through the whole of your bookmarks.
+                if Task.isCancelled { group.cancelAll(); break }
                 done += 1
                 await progress(done)
                 if gone { found.append(mark) }
@@ -1259,7 +1293,9 @@ private struct HistoryList: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Pages you visited are removed from History, and from your other Macs if Sync is on. Cookies and website data stay. All History can’t be undone.")
+            // Sync is Personal's: another profile's History never leaves this Mac, so it isn't cleared anywhere else.
+            Text("Pages you visited are removed from History" + (model.space.isPersonal ? ", and from your other Macs if Sync is on" : "")
+                 + ". Cookies and website data stay. All History can’t be undone.")
         }
     }
 
@@ -1506,7 +1542,7 @@ private struct RecentlyClosedList: View {
     /// Takes tabs off the list; Undo puts them back, and Redo takes them off again (Edit › Redo stayed
     /// greyed after an Undo here, as it wasn't in the rest of this window).
     private static func take(_ list: [RecentlyClosed.Tab], from closed: RecentlyClosed, undo: UndoManager?) {
-        list.forEach(closed.remove)
+        drop(list, from: closed)
         let name = list.count > 1 ? "Remove Closed Tabs" : "Remove Closed Tab"
         // Put back among any closed since, newest first, rather than the list as it was (which lost those).
         undo?.registerUndo(withTarget: closed) { store in
@@ -1525,7 +1561,7 @@ private struct RecentlyClosedList: View {
         let profile = model.space.id   // in a window of this library's profile
         if AppDelegate.shared?.frontNormalWindow(in: profile) == nil, !list.isEmpty {
             AppDelegate.shared?.openWindow(list.map { Optional($0.url) }, profile: profile).window?.makeKeyAndOrderFront(nil)
-            list.forEach(closed.remove)
+            Self.drop(list, from: closed)
             return
         }
         for tab in list.reversed() {
@@ -1534,8 +1570,14 @@ private struct RecentlyClosedList: View {
                 browser.reopen(tab)
                 browser.window?.makeKeyAndOrderFront(nil)
             }
-            closed.remove(tab)
         }
+        Self.drop(list, from: closed)
+    }
+
+    /// Off the list in one change: taken one at a time, Reopen All redrew the list and wrote it to disk once for each tab.
+    private static func drop(_ list: [RecentlyClosed.Tab], from closed: RecentlyClosed) {
+        guard !list.isEmpty else { return }
+        closed.restore(closed.tabs.filter { !list.contains($0) })
     }
 }
 

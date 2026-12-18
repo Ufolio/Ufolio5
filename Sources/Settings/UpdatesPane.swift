@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Software Update: this version, checking and installing, and the update channel.
+/// Settings › Updates: this version, checking and installing, and the update channel.
 struct UpdatesPane: View {
     @ObservedObject private var updater = Updater.shared
     @AppStorage(Prefs.autoInstallUpdates) private var autoInstall = true
@@ -76,7 +76,12 @@ struct UpdatesPane: View {
             return String(line)
         }
         let text = lines.joined(separator: "\n")
-        let readable = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        let parsed = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
+        // Web links only: the notes come from GitHub, and a javascript:, file: or app link in them opened as any link
+        // does, with a click.
+        let readable = parsed.transformingAttributes(\.link) { link in
+            if let url = link.value, !["http", "https"].contains(url.scheme?.lowercased() ?? "") { link.value = nil }
+        }
         lastReadable = (notes, readable)
         return readable
     }

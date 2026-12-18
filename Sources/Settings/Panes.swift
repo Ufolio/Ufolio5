@@ -31,7 +31,10 @@ private struct HomepageShortcuts: View {
     }
 
     private func look() {
-        currentPage = AppDelegate.shared?.frontNormalWindow?.selectedWebView?.url
+        // A web page only: a blob: or data: page (a PDF a site made, say) became a homepage that opened nothing, and
+        // one as long as a whole picture was kept in settings (and synced).
+        let page = AppDelegate.shared?.frontNormalWindow?.selectedWebView?.url
+        currentPage = page.flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
         // The bookmarks of the profile you're browsing in, not always Personal's.
         let front = MenuFiller.front?.space.bookmarks ?? .shared
         if front !== store { store = front }
@@ -742,6 +745,10 @@ struct PrivacyPane: View {
     @AppStorage(Prefs.warnHTTP) private var warnHTTP = false
     @AppStorage(Prefs.javaScript) private var javaScript = true
     @State private var showData = false
+    /// The profile whose data the sheet lists, fixed as it opens: worked out again whenever the pane redrew (a setting
+    /// changed by Sync, say), another window's profile could come in under the sheet, and Remove went to that
+    /// profile's data with the first one's list.
+    @State private var dataSpace: ProfileSpace?
 
     /// Force Field's Cookies default, read as ShieldSettings does (the older switch until it's chosen).
     private var cookies: CookiePolicy {
@@ -794,13 +801,16 @@ struct PrivacyPane: View {
             }
             Section("Website data") {
                 LabeledContent("Cookies and data saved by websites") {
-                    Button("Manage Website Data…") { showData = true }
+                    Button("Manage Website Data…") {
+                        dataSpace = AppDelegate.shared?.frontNormalWindow?.space ?? .personal
+                        showData = true
+                    }
                 }
             }
             ResetUfolioSection()   // Reset Ufolio… (SettingsExtras.swift)
         }
         // The profile you're browsing in, as Websites and Orbits use: each keeps its own data.
-        .sheet(isPresented: $showData) { WebsiteDataSheet(space: AppDelegate.shared?.frontNormalWindow?.space ?? .personal) }
+        .sheet(isPresented: $showData) { WebsiteDataSheet(space: dataSpace ?? .personal) }
     }
 }
 

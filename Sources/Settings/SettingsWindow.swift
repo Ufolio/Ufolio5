@@ -417,23 +417,15 @@ private struct SettingsTabs: View {
         .help("Home")
     }
 
-    /// A tab: a symbol (or, with none, Ufolio's own icon) over its name.
-    private func tab(_ title: String, symbol: String?, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
+    /// A tab: its symbol over its name. (Home, the one tab drawn with Ufolio's icon, is `homeTab`.)
+    private func tab(_ title: String, symbol: String, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Group {
-                    if let symbol {
-                        Image(systemName: symbol)
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(selected ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.secondary))
-                    } else {
-                        Image(nsImage: NSApp.applicationIconImage)
-                            .resizable().interpolation(.high).frame(width: 24, height: 24)
-                            .opacity(selected ? 1 : 0.75)
-                    }
-                }
-                .frame(height: 22)
-                .accessibilityHidden(true)
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(selected ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.secondary))
+                    .frame(height: 22)
+                    .accessibilityHidden(true)
                 Text(title)
                     .font(.system(size: 11, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? .primary : .secondary)

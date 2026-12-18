@@ -260,13 +260,15 @@ struct PasswordsPane: View {
                 Button("Add Password…") { editing = .new }
                 Button("Lock", action: lock)
             }
+            // Filtered once a redraw (it was twice: every saved password lowercased and searched again for each).
+            let shown = filtered
             if logins.isEmpty {
                 EmptyNote("No saved passwords yet. Ufolio offers to save one when you sign in to a website.")
-            } else if filtered.isEmpty {
+            } else if shown.isEmpty {
                 // A search that matched nothing left a blank list, as if every password had gone.
                 EmptyNote("No passwords match “\(search.trimmingCharacters(in: .whitespaces))”.")
             }
-            ForEach(filtered) { login in
+            ForEach(shown) { login in
                 LoginRow(login: login, revealed: revealed[login.id], copied: copiedID == login.id,
                          onReveal: { toggleReveal(login) }, onCopy: { copy(login) },
                          onEdit: { editing = .edit(login) }, onDelete: { deletingLogin = login })

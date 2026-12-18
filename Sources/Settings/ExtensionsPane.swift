@@ -14,6 +14,8 @@ struct ExtensionsPane: View {
     @State private var addingAll = false
     /// Removing asks first: its files were deleted at once, from a right-click.
     @State private var removing: InstalledExtension?
+    /// The Safari and Chrome extensions on this Mac are being looked for.
+    @State private var looking = false
 
     var body: some View {
         SettingsPage(pane: .extensions) {
@@ -134,7 +136,8 @@ struct ExtensionsPane: View {
         }
         .confirmationDialog("Remove “\(removing?.name ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             presenting: removing) { ext in
-            Button("Remove", role: .destructive) { store.remove(ext) }
+            // Not if an install has started since it asked (Add All's next one): an install reads the list after its awaits.
+            Button("Remove", role: .destructive) { if !store.isWorking { store.remove(ext) } }
             Button("Cancel", role: .cancel) {}
         } message: { ext in
             Text(ext.isSafari ? "It stays on your Mac in its app, and you can add it again here."
@@ -165,6 +168,11 @@ struct ExtensionsPane: View {
 
     /// The Safari extensions in your apps, and the Chrome ones in your other browsers.
     private func lookAround() async {
+        // One look at a time: switching apps back and forth started a scan of every browser's extensions each time,
+        // and an older, slower one could land after a newer one.
+        guard !looking else { return }
+        looking = true
+        defer { looking = false }
         async let found = Task.detached { SafariExtensionFinder.find() }.value
         async let others = Task.detached { ChromeExtensionFinder.find() }.value
         (safari, chrome) = await (found, others)

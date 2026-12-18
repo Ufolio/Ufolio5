@@ -180,9 +180,11 @@ struct SidebarLibraryView: View {
                     ForEach(favourites) { row($0.title, $0.url) }
                 }
             }
+            // Gathered by folder once: each folder went through every bookmark again, at every redraw.
+            let byFolder = Dictionary(grouping: store.items, by: \.folder)
             ForEach(store.otherFolders, id: \.self) { folder in
                 Section(folder) {
-                    ForEach(store.items.filter { $0.folder == folder }) { row($0.title, $0.url) }
+                    ForEach(byFolder[folder] ?? []) { row($0.title, $0.url) }
                 }
             }
         }
@@ -280,10 +282,12 @@ enum Save4LaterDrop {
             Task { @MainActor in
                 let url = await load(URL.self, from: provider)
                 let isPhoto = provider.hasItemConformingToTypeIdentifier(UTType.image.identifier)
-                let picture = isPhoto ? await data(UTType.image.identifier, from: provider) : nil
-                let name = await data("public.url-name", from: provider).flatMap { String(data: $0, encoding: .utf8) }
+                // The page decides what a drag carries: a picture of at most 30 MB (as one fetched by its address is; a
+                // bigger one is fetched that way, with the same limit), and a title no longer than a list row could show.
+                let picture = isPhoto ? await data(UTType.image.identifier, from: provider).flatMap { $0.count <= 30_000_000 ? $0 : nil } : nil
+                let name = await data("public.url-name", from: provider).map { String(decoding: $0.prefix(4_000), as: UTF8.self) }
                 guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-                Save4Later.shared.add(url, title: name ?? "", photo: isPhoto, picture: picture)
+                Save4Later.shared.add(url, title: String((name ?? "").prefix(500)), photo: isPhoto, picture: picture)
             }
         }
         return true
