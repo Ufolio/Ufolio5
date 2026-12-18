@@ -278,6 +278,12 @@ final class HistoryStore: ObservableObject {
         if !isLoaded { clearedBeforeLoad = true; removedBeforeLoad = [] }
         removals = [:]; restorations = [:]
         entries = [:]
+        // A file that couldn't be read is never saved over, so it kept every page cleared: they all came back once it
+        // could be read again. All of it is what's asked to go now.
+        if unreadable, let file, (try? FileManager.default.removeItem(at: file)) != nil {
+            unreadable = false
+            isLoaded = true
+        }
         save()
     }
 
