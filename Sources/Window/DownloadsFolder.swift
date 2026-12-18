@@ -34,9 +34,9 @@ enum DownloadsFolder {
         // (the file isn't there until it starts writing), and the second failed.
         // Nor a stopped or failed one's, which still owns its name: Clear bins its part-file by that name, and
         // binned a new, whole "report.pdf" that had taken it once the part-file had gone.
-        let taken = Set(DownloadCenter.shared.items.filter { $0.state != .done }.compactMap { $0.file?.standardizedFileURL.path })
+        let taken = Set(DownloadCenter.shared.items.filter { $0.state != .done }.compactMap { $0.file.map(key) })
         guard location == .ask else {
-            return DownloadNames.free(name, in: folder) { FileManager.default.fileExists(atPath: $0.path) || taken.contains($0.standardizedFileURL.path) }
+            return DownloadNames.free(name, in: folder) { FileManager.default.fileExists(atPath: $0.path) || taken.contains(key($0)) }
         }
         // A tab in the background doesn't put a save box over the page you're on (it read as that site asking:
         // "Statement.pdf.command" over your bank). It stops instead, and Resume in Downloads asks again.
@@ -55,18 +55,28 @@ enum DownloadsFolder {
         guard answer == .OK, let url = panel.url else { return nil }
         // Read again now you've answered: a download saved from another window while this box was up holds its name
         // too, and Replace binned the file it had started writing.
-        let takenNow = Set(DownloadCenter.shared.items.filter { $0.state != .done }.compactMap { $0.file?.standardizedFileURL.path })
-        // A name another download in the list holds (one still writing, or stopped): never replaced, a
-        // number added instead. Replacing binned a file WebKit was still writing.
-        if takenNow.contains(url.standardizedFileURL.path) {
-            return DownloadNames.free(url.lastPathComponent, in: url.deletingLastPathComponent()) {
-                FileManager.default.fileExists(atPath: $0.path) || takenNow.contains($0.standardizedFileURL.path)
+        let takenNow = Set(DownloadCenter.shared.items.filter { $0.state != .done }.compactMap { $0.file.map(key) })
+        let free = {
+            DownloadNames.free(url.lastPathComponent, in: url.deletingLastPathComponent()) {
+                FileManager.default.fileExists(atPath: $0.path) || takenNow.contains(key($0))
             }
         }
+        // A name another download in the list holds (one still writing, or stopped): never replaced, a
+        // number added instead. Replacing binned a file WebKit was still writing.
+        if takenNow.contains(key(url)) { return free() }
         // The panel asked whether to replace a file already there: it goes to the Bin (never
-        // deleted outright), as WebKit won't write over it.
-        if FileManager.default.fileExists(atPath: url.path) { try? FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+        // deleted outright), as WebKit won't write over it. A disk with no Bin (a network drive, a stick):
+        // saved under a free name instead (the download failed).
+        if FileManager.default.fileExists(atPath: url.path) {
+            do { try FileManager.default.trashItem(at: url, resultingItemURL: nil) } catch { return free() }
+        }
         return url
+    }
+
+    /// A file's path as the Mac's disks compare names: "Report.pdf" and "report.pdf" (or an accent written either
+    /// way) are one file, and two downloads given them both wrote to it.
+    private static func key(_ url: URL) -> String {
+        url.standardizedFileURL.path.precomposedStringWithCanonicalMapping.lowercased()
     }
 
     /// Settings' "Other…": a folder chosen in an open panel, or nil if cancelled.

@@ -149,7 +149,9 @@ extension ArcSidebar {
     /// Arc's Favourites Ufolio's Favourites. Anything already here is skipped.
     func apply(to orbits: OrbitStore, bookmarks: BookmarkStore) -> ArcImportSummary {
         var summary = ArcImportSummary()
-        var marks: [ImportedBookmark] = []
+        // Arc's Favourites first: a page in a Space's folder too was kept there only (the first copy wins), and never
+        // became a Favourite.
+        var marks: [ImportedBookmark] = favourites.map { ImportedBookmark(title: $0.title, url: $0.url, folder: nil) }
         var folderNames = Set<String>()
         for space in spaces {
             let before = orbits.orbits.count
@@ -167,7 +169,6 @@ extension ArcSidebar {
                 for page in folder.pages { marks.append(ImportedBookmark(title: page.title, url: page.url, folder: name)) }
             }
         }
-        for page in favourites { marks.append(ImportedBookmark(title: page.title, url: page.url, folder: nil)) }
         var seen = Set(bookmarks.items.map { BookmarkStore.key($0.url) })
         for mark in marks where seen.insert(BookmarkStore.key(mark.url)).inserted {
             if let folder = mark.folder, folder.contains(" › ") { folderNames.insert(folder) }

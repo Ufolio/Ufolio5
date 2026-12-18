@@ -360,7 +360,10 @@ struct SiteTile: View {
 
     var body: some View {
         let _ = model.icons   // redraws as icons arrive
-        Button { model.onOpen(site.url, NSEvent.modifierFlags.contains(.command)) } label: {
+        Button {
+            resting?.cancel()   // clicked before the rest: nothing to load ahead now (as a Favourites bar chip)
+            model.onOpen(site.url, NSEvent.modifierFlags.contains(.command))
+        } label: {
             VStack(spacing: 9) {
                 SiteArtwork(url: site.url, title: site.title)
                 .frame(width: 66, height: 66)
@@ -390,6 +393,7 @@ struct SiteTile: View {
                 model.onRest(nil)
             }
         }
+        .onDisappear { resting?.cancel() }
         .animation(Motion.spring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
@@ -422,7 +426,10 @@ private struct SuggestionCard: View {
 
     var body: some View {
         let _ = model.icons
-        Button { model.onOpen(site.url, NSEvent.modifierFlags.contains(.command)) } label: {
+        Button {
+            resting?.cancel()   // clicked before the rest: nothing to load ahead now (as a Favourites bar chip)
+            model.onOpen(site.url, NSEvent.modifierFlags.contains(.command))
+        } label: {
             VStack(alignment: .leading, spacing: 0) {
                 SiteArtwork(url: site.url, title: site.title)
                 .frame(width: 52, height: 52)
@@ -472,6 +479,7 @@ private struct SuggestionCard: View {
                 model.onRest(nil)
             }
         }
+        .onDisappear { resting?.cancel() }
         .animation(Motion.spring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }

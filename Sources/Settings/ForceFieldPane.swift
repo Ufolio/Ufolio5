@@ -30,6 +30,7 @@ struct ForceFieldPane: View {
     @AppStorage(Prefs.siteForgottenNotices) private var forgottenNotices = true
     @AppStorage(Prefs.autoplayWaits) private var autoplayWaits = false
     @ObservedObject private var hidden = HiddenElements.shared
+    @ObservedObject private var siteShields = ShieldSettings.shared
     @State private var kept: [String] = KeptSites.all().sorted()
     @AppStorage("hagezi.level") private var hagezi = "none"
     // Off until chosen, as HaGeZi.isWanted reads it, so the switch shows what's in force.
@@ -45,7 +46,8 @@ struct ForceFieldPane: View {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(BlockingMode.allCases) { option in
                         ChoiceCard(title: option.label, detail: option.detail, symbol: symbol(option), color: color(option),
-                                   selected: mode == option.rawValue) { mode = option.rawValue }
+                                   // As BlockingMode.current reads it: an unknown stored value had no card chosen.
+                                   selected: (BlockingMode(rawValue: mode) ?? .strict) == option) { mode = option.rawValue }
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -153,8 +155,11 @@ struct ForceFieldPane: View {
                 SettingToggle(title: "Shred a site when I close it",
                               detail: "A site’s cookies and website data are cleared a while after its last tab closes. Sites you keep, and the accounts you sign in to them with, are never touched.",
                               symbol: "xmark.bin.fill", color: .orange, isOn: $forget)
-                if forget {
-                    Picker("When to shred", selection: $forgetAfter) {
+                // Also when only single sites are set to forget (from their Force Field settings): it's when they go too.
+                if forget || siteShields.sites.values.contains(where: { $0.forgetOnClose == "on" }) {
+                    // As ForgetPolicy reads it: an unknown stored value showed a blank choice.
+                    Picker("When to shred", selection: Binding(get: { ForgetPolicy.choices.contains(forgetAfter) ? forgetAfter : ForgetPolicy.defaultDelay },
+                                                               set: { forgetAfter = $0 })) {
                         Text("After 1 minute").tag(60.0)
                         Text("After 10 minutes").tag(600.0)
                         Text("After 1 hour").tag(3600.0)

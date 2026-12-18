@@ -9,6 +9,9 @@ struct OrbitsSection: View {
     @State private var editing: Orbit?
     @State private var adding = false
     @State private var deleting: Orbit?
+    /// The Orbits the sheet or alert was opened for: another profile's window coming to the front meanwhile changed
+    /// `store`, and the edit or delete went to an Orbit of that profile.
+    @State private var target: (store: OrbitStore, space: ProfileSpace)?
 
     init(space: ProfileSpace) {
         self.space = space
@@ -38,10 +41,10 @@ struct OrbitsSection: View {
                             .help("Move Down")
                             .accessibilityLabel("Move \(orbit.name) Down")
                     }
-                    Button("Edit…") { editing = orbit }
+                    Button("Edit…") { target = (store, space); editing = orbit }
                         .accessibilityLabel("Edit \(orbit.name)")
                     if store.orbits.count > 1 {
-                        Button("Delete…", role: .destructive) { deleting = orbit }
+                        Button("Delete…", role: .destructive) { target = (store, space); deleting = orbit }
                             .accessibilityLabel("Delete \(orbit.name)")
                     }
                 }
@@ -55,31 +58,36 @@ struct OrbitsSection: View {
                      + (profileNote(space).map { " " + $0 } ?? ""))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("New Orbit…") { adding = true }
+                Button("New Orbit…") { target = (store, space); adding = true }
                     .disabled(store.orbits.count >= OrbitStore.limit)
             }
         }
         .sheet(item: $editing) { orbit in
             OrbitEditor(title: "Edit Orbit", orbit: orbit) { changed in
-                store.rename(orbit.id, to: changed.name)
-                store.setIcon(orbit.id, changed.icon)
-                store.setColour(orbit.id, changed.colour)
+                (target?.store ?? store).edit(orbit.id, name: changed.name, icon: changed.icon, colour: changed.colour)
             }
         }
         .sheet(isPresented: $adding) {
             OrbitEditor(title: "New Orbit", orbit: Orbit(id: OrbitID(), name: "", icon: Orbit.symbols[store.orbits.count % Orbit.symbols.count], colour: .orange)) { made in
-                store.add(name: made.name, icon: made.icon, colour: made.colour)
+                (target?.store ?? store).add(name: made.name, icon: made.icon, colour: made.colour)
             }
         }
         .alert("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete", role: .destructive) {
-                if let id = deleting?.id { OrbitActions.delete(id, in: space, store: store) }
+                if let id = deleting?.id { OrbitActions.delete(id, in: target?.space ?? space, store: target?.store ?? store) }
                 deleting = nil
             }
             Button("Cancel", role: .cancel) { deleting = nil }
         } message: {
-            Text("Its open tabs move to the next Orbit, and its pinned tabs are unpinned.")
+            // By name: the last Orbit's tabs go to the one before it, not "the next".
+            Text("Its open tabs move to \(heirName), and its pinned tabs are unpinned.")
         }
+    }
+
+    private var heirName: String {
+        let orbits = target?.store ?? store
+        guard let id = deleting?.id, let heir = orbits.heir(of: id) else { return "the next Orbit" }
+        return "“\(orbits.resolve(heir).name)”"
     }
 
     private func move(_ orbit: Orbit, by offset: Int) {

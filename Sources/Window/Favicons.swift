@@ -40,7 +40,10 @@ final class Favicons {
     /// After a page loads: its icon, if this site's isn't known yet. `done` runs when one arrives.
     func load(from webView: WKWebView, done: @escaping @MainActor () -> Void) {
         guard let pageURL = webView.url, let key = Self.key(pageURL), cache.object(forKey: key as NSString) == nil,
-              (missing[key].map { Date().timeIntervalSince($0) > 300 } ?? true), loading.insert(key).inserted else { return }
+              (missing[key].map { Date().timeIntervalSince($0) > 300 } ?? true) else { return }
+        // Already being fetched (two tabs of one site loading together): told as well once it's in (the second tab
+        // kept the globe).
+        guard loading.insert(key).inserted else { waiting[key, default: []].append(done); return }
         // The page's own icon (the one nearest 32 pixels), else the site's /favicon.ico.
         let script = """
         // Only icons meant for now (sites give separate light and dark icons with media queries).
@@ -69,21 +72,25 @@ final class Favicons {
                             guard let data = try? Data(contentsOf: url) else { return nil }
                             return Self.shrink(data, side: 32)
                         }.value
-                        self.loading.remove(key)
+                        let others = self.finished(key)
                         // One that can't be read is left alone for a while, as a fetched one is (it was tried again
                         // on every page of the site).
                         guard let small else { self.missing[key] = Date(); return }
                         self.cache.setObject(NSImage(cgImage: small, size: NSSize(width: 16, height: 16)), forKey: key as NSString)
                         done()
+                        others.forEach { $0() }
                     }
                     return
                 }
-                guard let target = href.flatMap(URL.init(string:)) ?? fallback,
-                      ["http", "https"].contains(target.scheme?.lowercased() ?? "") else { self.loading.remove(key); return }
+                // Only a web address is fetched; anything else (a blob:, an SVG written into the page) falls back to
+                // /favicon.ico (it was given up on, and the site had no icon).
+                let web = { (url: URL) in ["http", "https"].contains(url.scheme?.lowercased() ?? "") }
+                guard let target = href.flatMap(URL.init(string:)).flatMap({ web($0) ? $0 : nil }) ?? fallback,
+                      web(target) else { _ = self.finished(key); return }
                 Task { @MainActor in
                     let image = await self.fetch(target)
-                    self.loading.remove(key)
-                    if let image { self.cache.setObject(image, forKey: key as NSString); done() } else {
+                    let others = self.finished(key)
+                    if let image { self.cache.setObject(image, forKey: key as NSString); done(); others.forEach { $0() } } else {
                         // Old misses go (they're retried after 5 minutes anyway): the list grew by every site without an icon.
                         if self.missing.count > 500 { self.missing = self.missing.filter { Date().timeIntervalSince($0.value) < 300 } }
                         self.missing[key] = Date()
@@ -91,6 +98,15 @@ final class Favicons {
                 }
             }
         }
+    }
+
+    /// Others waiting on a site's icon already being fetched, by site.
+    private var waiting: [String: [@MainActor () -> Void]] = [:]
+
+    /// The site's fetch is over: whoever else was waiting on it.
+    private func finished(_ key: String) -> [@MainActor () -> Void] {
+        loading.remove(key)
+        return waiting.removeValue(forKey: key) ?? []
     }
 
     /// Downloads and shrinks it to 32×32 pixels (16 points at 2x), so hundreds of tabs cost almost

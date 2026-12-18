@@ -104,8 +104,9 @@ private struct Chip: View {
     @State private var editing = false
     @State private var resting: Task<Void, Never>?
 
-    /// A favourite saved without a name (a page that had no title) goes by its site: its chip was an icon alone.
-    private var name: String { bookmark.title.isEmpty ? TileIcons.host(bookmark.url) : bookmark.title }
+    /// A favourite saved without a name (a page that had no title) goes by its site: its chip was an icon alone. So does
+    /// one named only in spaces, and a name loses characters that turned it round.
+    private var name: String { StartPageModel.named(bookmark.title, or: TileIcons.host(bookmark.url)) }
 
     var body: some View {
         HStack(spacing: 5) {
@@ -160,7 +161,7 @@ private struct FolderChip: View {
 
     var body: some View {
         Menu {
-            ForEach(marks) { mark in Button(mark.title.isEmpty ? TileIcons.host(mark.url) : mark.title) { open(mark.url, NSEvent.modifierFlags.contains(.command)) } }
+            ForEach(marks) { mark in Button(StartPageModel.named(mark.title, or: TileIcons.host(mark.url))) { open(mark.url, NSEvent.modifierFlags.contains(.command)) } }
             if marks.isEmpty { Text("Empty") }
             if marks.count > 1 {
                 Divider()

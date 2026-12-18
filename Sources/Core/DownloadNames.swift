@@ -6,18 +6,26 @@ enum DownloadNames {
     /// or hide it ("../", "/", ":", a leading dot), and never empty.
     private static let bidiMarks: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
 
+    /// The joiners: kept, as they hold emoji (a family, a flag) and the letters of many scripts together.
+    private static let joiners: Set<UInt32> = [0x200C, 0x200D]
+
     static func safe(_ suggested: String) -> String {
-        var name = (suggested as NSString).lastPathComponent
+        var scalars = String.UnicodeScalarView()
+        // Control and invisible format characters go, but not the joiners (they were taken out too, and split emoji
+        // and words in Persian, Hindi and more).
+        scalars.append(contentsOf: (suggested as NSString).lastPathComponent.unicodeScalars
+            .filter { !CharacterSet.controlCharacters.contains($0) || joiners.contains($0.value) })
+        var name = String(scalars)
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
-            .components(separatedBy: .controlCharacters).joined()
             // Nor a line or paragraph separator: it put the rest of the name on a line of its own, out of sight where a
             // name gets one line ("photo.jpg\u{2028}.command" read "photo.jpg").
             .components(separatedBy: .newlines).joined(separator: " ")
             // Nor the marks that turn text round: "invoice\u{202E}fdp.exe" showed as "invoiceexe.pdf".
             .filter { !$0.unicodeScalars.contains { bidiMarks.contains($0.value) } }
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        while name.hasPrefix(".") { name.removeFirst() }
+        // Space after the dots goes too: ". report.pdf" was saved as " report.pdf".
+        while name.hasPrefix(".") { name.removeFirst(); name = name.trimmingCharacters(in: .whitespacesAndNewlines) }
         if name.isEmpty { name = "Download" }
         // Long names: keep the end (the extension) and stay within what the disk allows (255 bytes,
         // which Chinese or Japanese names reach in far fewer characters), cut between characters.

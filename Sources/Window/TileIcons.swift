@@ -96,7 +96,9 @@ final class TileIcons {
 
     func load(_ url: URL, keep: Bool = true, done: @escaping @MainActor () -> Void) {
         let host = Self.host(url)
-        guard !host.isEmpty, icon(for: url) == nil, loading.insert(host).inserted else { return }
+        guard !host.isEmpty, icon(for: url) == nil else { return }
+        // Already being fetched: told as well once it's in (a second tile for the site never heard, and kept its letter).
+        guard loading.insert(host).inserted else { fetchers[host, default: []].append(done); return }
         let none = folder.appendingPathComponent("\(host).noicon")
         if let date = (try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date,
            Date().timeIntervalSince(date) < 7 * 86_400 { loading.remove(host); return }
@@ -104,6 +106,7 @@ final class TileIcons {
         Task { @MainActor in
             defer { loading.remove(host) }
             let (found, answered) = await fetch(host)
+            let waiting = fetchers.removeValue(forKey: host) ?? []
             guard asked == generation else { return }   // cleared meanwhile
             guard let image = found else {
                 // Only a site that answered and has no icon is left alone for a week: offline,
@@ -122,8 +125,11 @@ final class TileIcons {
                 }
             }
             done()
+            waiting.forEach { $0() }
         }
     }
+    /// Others asking for an icon already being fetched, by host.
+    private var fetchers: [String: [@MainActor () -> Void]] = [:]
 
     /// Clear History: the icons kept for sites go too, so the folder doesn't list where you've been.
     func removeAll() {

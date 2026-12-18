@@ -11,7 +11,10 @@ struct WebsitesPane: View {
         let _ = frontChanges
         let space = AppDelegate.shared?.frontNormalWindow?.space ?? .personal
         WebsitesSections(store: space.permissions, profile: profileNote(space))
-            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in frontChanges += 1 }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in
+                // Not with Settings closed (its panes stay alive): every window you clicked rebuilt it unseen.
+                if SettingsWindow.model.isOpen { frontChanges += 1 }
+            }
     }
 }
 

@@ -21,10 +21,12 @@ enum LibraryWindow {
         return model
     }
 
-    /// Opens the library of `space`, or of the front window's profile.
+    /// Opens the library of `space`, or of the library window you're in, or of the front window's profile.
     @discardableResult
     static func show(_ place: LibraryModel.Place? = nil, space given: ProfileSpace? = nil) -> LibraryModel {
-        let space = given ?? AppDelegate.shared?.frontNormalWindow?.space ?? .personal
+        // The library window you're in first: from a Work one, History › Clear History… cleared Personal's.
+        let space = given ?? controllers.first(where: { $0.value.window?.isKeyWindow == true }).flatMap { models[$0.key]?.space }
+            ?? AppDelegate.shared?.frontNormalWindow?.space ?? .personal
         let model = model(for: space)
         var controller = controllers[space.id]
         // Opened afresh, it starts with no search: ⌘Y showed "Search Results" for whatever was typed
@@ -39,7 +41,6 @@ enum LibraryWindow {
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.toolbarStyle = .unified
-            window.title = space.isPersonal ? "History & Bookmarks" : "History & Bookmarks — \(space.profile.name)"
             window.isRestorable = false
             window.minSize = NSSize(width: 640, height: 420)
             window.setContentSize(NSSize(width: 860, height: 580))
@@ -54,10 +55,18 @@ enum LibraryWindow {
             // Closed, it stops re-sorting History as you browse (it's sorted afresh when it opens again).
             model.isShowing = { [weak made] in made?.window.map { $0.isVisible || $0.isMiniaturized } ?? false }
         }
+        // Each time, so a profile renamed since is named in it.
+        controller?.window?.title = space.isPersonal ? "History & Bookmarks" : "History & Bookmarks — \(space.profile.name)"
         model.refresh()
         controller?.showWindow(nil)
         controller?.window?.makeKeyAndOrderFront(nil)
         return model
+    }
+
+    /// A deleted profile's library goes with it (its window stayed open, showing History and Bookmarks that were gone).
+    static func forget(profile id: UUID) {
+        controllers.removeValue(forKey: id)?.close()
+        models[id] = nil
     }
 
     /// The profile of the library window you're in (Personal from anywhere else). Its sheet counts too: Quick Look's
@@ -183,12 +192,13 @@ final class LibraryModel: ObservableObject {
 
     /// History's Clear sheet (also opened by History › Clear History…).
     @Published var clearingHistory = false
-    @Published var place: Place = .favourites { didSet { if place != oldValue { selection = []; historySelection = []; refresh() } } }
+    // Sorted only while it's showing (it's sorted afresh as it opens): a card put away re-sorted all of History.
+    @Published var place: Place = .favourites { didSet { if place != oldValue { selection = []; historySelection = []; if isShowing() { refresh() } } } }
     @Published var search = "" { didSet { if search != oldValue { refreshSoon() } } }
     /// Spaces alone aren't a search (the lists ignore them): the window said "Search Results" or
     /// "No Results" over everything.
     var searchIsEmpty: Bool { search.trimmingCharacters(in: .whitespaces).isEmpty }
-    @Published var span: Span = .all { didSet { if span != oldValue { refresh() } } }
+    @Published var span: Span = .all { didSet { if span != oldValue, isShowing() { refresh() } } }
     @Published private(set) var glance = Glance()
     @Published var selection: Set<UUID> = []
     @Published var historySelection: Set<String> = []
@@ -322,7 +332,9 @@ final class LibraryModel: ObservableObject {
             }
         }
         glance.sitesThisWeek = sites.count
-        glance.topSites = sites.values.sorted { $0.visits > $1.visits }.prefix(5).map(\.page)
+        // Ties by name: sites visited as often swapped places each time History was sorted.
+        glance.topSites = sites.sorted { $0.value.visits != $1.value.visits ? $0.value.visits > $1.value.visits : $0.key < $1.key }
+            .prefix(5).map(\.value.page)
         return glance
     }
 
@@ -343,6 +355,8 @@ final class LibraryModel: ObservableObject {
     func changeBookmarks(_ name: String, undo: UndoManager?, _ change: () -> Void) {
         let before = bookmarkStore.snapshot
         change()
+        // Nothing changed (a page that was a Favourite already): no Undo that does nothing.
+        guard bookmarkStore.items != before.items || bookmarkStore.emptyFolders != before.emptyFolders else { return }
         registerBookmarks(before, name: name, undo: undo)
     }
 
@@ -386,7 +400,7 @@ final class LibraryModel: ObservableObject {
         forgetPermissions(site: site, undo: undo)
         // Its closed tabs too: the start page and History › Recently Closed went on naming it (and reopening one put
         // it back in History).
-        clearClosedTabs(undo: undo) { $0.clear(site: site) }
+        clearClosedTabs(name: "Forget \(site)", undo: undo) { $0.clear(site: site) }
         TileIcons.shared.remove(site: site)   // its kept icons told where you'd been
         undo?.setActionName("Forget \(site)")   // a site with no History left Edit › Undo with no name
     }
@@ -408,12 +422,13 @@ final class LibraryModel: ObservableObject {
         for host in Set(cleared.map { TileIcons.host($0.url) }) where !host.isEmpty && !left.contains(host) {
             TileIcons.shared.remove(site: host)
         }
-        clearClosedTabs(undo: undo) { $0.clear(since: start) }
+        clearClosedTabs(name: "Clear History", undo: undo) { $0.clear(since: start) }
     }
 
     /// Undo brings the closed tabs back too (only the history came back, and they'd gone for good),
     /// and Redo clears them again. Tabs closed since stay at the top, and a page is listed once.
-    private func clearClosedTabs(undo: UndoManager?, _ clear: @escaping (RecentlyClosed) -> Void) {
+    /// Named too: with only closed tabs to clear (no History in the span), Edit › Undo had no name.
+    private func clearClosedTabs(name: String, undo: UndoManager?, _ clear: @escaping (RecentlyClosed) -> Void) {
         let closed = closedStore.tabs
         clear(closedStore)
         guard closedStore.tabs != closed else { return }   // nothing cleared: no Undo that does nothing
@@ -422,8 +437,10 @@ final class LibraryModel: ObservableObject {
             let since = self.closedStore.tabs.filter { !closed.contains($0) }
             let urls = Set(since.map(\.url))
             self.closedStore.restore(since + closed.filter { !urls.contains($0.url) })
-            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.clearClosedTabs(undo: undo, clear) }   // Redo
+            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.clearClosedTabs(name: name, undo: undo, clear) }   // Redo
+            undo?.setActionName(name)
         }
+        undo?.setActionName(name)
     }
 }
 
@@ -838,10 +855,15 @@ private struct BookmarkList: View {
         panel.allowedContentTypes = [.html]
         panel.message = "Choose a bookmarks file exported from Safari, Firefox or another browser."
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else {
-            message = "Ufolio couldn’t read that file."; return
+        // Read off the main thread: a big file held the whole app up while it was read.
+        Task {
+            let list = await Task.detached(priority: .userInitiated) { () -> [ImportedBookmark]? in
+                guard let text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else { return nil }
+                return BookmarkImport.html(text)
+            }.value
+            guard let list else { message = "Ufolio couldn’t read that file."; return }
+            imported(list, from: url.deletingPathExtension().lastPathComponent)
         }
-        imported(BookmarkImport.html(text), from: url.deletingPathExtension().lastPathComponent)
     }
 
     private func exportFile() {
@@ -986,11 +1008,12 @@ private struct TidyUp: View {
     @State private var checked = 0
     @State private var checking = false
     @State private var checker: Task<Void, Never>?
+    /// Worked out as bookmarks change, not on every tick of the check: it went through them all each time.
+    @State private var duplicates: Set<UUID> = []
     @Environment(\.dismiss) private var dismiss
     @Environment(\.undoManager) private var undo
 
     var body: some View {
-        let duplicates = model.bookmarkStore.duplicateIDs
         VStack(alignment: .leading, spacing: 16) {
             Text("Tidy Up Bookmarks").font(.title3.weight(.semibold))
             row(symbol: "square.on.square", title: duplicates.isEmpty ? "No duplicates" : count(duplicates.count, "duplicate", "duplicates"),
@@ -1031,6 +1054,7 @@ private struct TidyUp: View {
         }
         // Closed mid-check, it stopped: it went on visiting every bookmarked site unseen.
         .onDisappear { checker?.cancel() }
+        .onReceive(model.bookmarkStore.$items) { duplicates = BookmarkStore.duplicateIDs(in: $0) }
     }
 
     private var deadTitle: String {
@@ -1256,7 +1280,8 @@ private struct HistoryList: View {
             model.changeBookmarks("Add to Favourites", undo: undo) {
                 // Newest first, as listed (a Set has no order: they landed on the Favourites bar every which way).
                 let entries = listed(ids).compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }
-                for e in entries { model.bookmarkStore.addFavourite(url: e.url, title: e.title) }
+                // An untitled page by its site's name, as listed (it was a Favourite with no name).
+                for e in entries { model.bookmarkStore.addFavourite(url: e.url, title: e.title.isEmpty ? (e.url.host?.strippingWWW ?? e.url.absoluteString) : e.title) }
             }
         }
         Button(ids.count > 1 ? "Copy Addresses" : "Copy Address") { copyAddresses(urls(ids)) }

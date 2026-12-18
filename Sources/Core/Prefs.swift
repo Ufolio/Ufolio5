@@ -272,6 +272,3 @@ enum BlockingMode: String, CaseIterable, Identifiable {
     }
     static var current: BlockingMode { BlockingMode(rawValue: Prefs.string(Prefs.blockingMode)) ?? .strict }   // Ufolio's default (an unknown value fell to Standard)
 }
-
-
-/// Tidies away what features removed from Hush left behind.

@@ -50,29 +50,35 @@ final class PageBlockedDomains: ObservableObject {
             self.flushScheduled = false
             var latest = self.recent
             for (host, identifier) in self.pending {
-                self.table = Self.adding(host, by: identifier, to: self.table)
+                Self.add(host, by: identifier, to: &self.table)   // in place: the table was copied for every block
                 latest.removeAll { $0.host == host }
                 latest.insert(Recent(host: host, ad: BuiltInRules.category(of: identifier) == .ads), at: 0)
             }
             if latest.count > 4 { latest.removeLast(latest.count - 4) }
             if latest != self.recent { self.recent = latest }
             self.pending.removeAll()
-            self.entries = Self.sorted(self.table)
+            // Only when it changed (a full table leaves new sites out): the same list was published again.
+            let entries = Self.sorted(self.table)
+            if entries != self.entries { self.entries = entries }
         }
     }
 
     /// One more blocked request, counted against its site; a new site once the table is full is left out.
     nonisolated static func adding(_ host: String, by identifier: String, to table: [String: Entry], limit: Int = limit) -> [String: Entry] {
-        let domain = Domains.site(host)
-        guard table[domain] != nil || table.count < limit else { return table }
         var t = table
-        var entry = t[domain] ?? Entry(domain: domain)
+        add(host, by: identifier, to: &t, limit: limit)
+        return t
+    }
+
+    nonisolated static func add(_ host: String, by identifier: String, to table: inout [String: Entry], limit: Int = limit) {
+        let domain = Domains.site(host)
+        guard table[domain] != nil || table.count < limit else { return }
+        var entry = table[domain] ?? Entry(domain: domain)
         entry.count += 1
         let category = BuiltInRules.category(of: identifier)
         if category == .ads { entry.ads += 1 }
         if category == .lists { entry.viaFilterList = true }
-        t[domain] = entry
-        return t
+        table[domain] = entry
     }
 
     nonisolated static func sorted(_ table: [String: Entry]) -> [Entry] {
@@ -156,7 +162,7 @@ final class SiteAllowances: ObservableObject {
         if privately {
             session[site] = list
         } else {
-            session[site] = nil
+            // What's saved only: a private window's own choices for the site were wiped too.
             saved[site] = list.isEmpty ? nil : list
             UserDefaults.standard.set(saved, forKey: Self.key)
         }
@@ -165,10 +171,11 @@ final class SiteAllowances: ObservableObject {
 
     /// The last Stealth window closed: what it let through goes with it.
     func stealthEnded() {
-        let sites = Array(session.keys)
-        guard !sites.isEmpty else { return }
+        guard !session.isEmpty else { return }
         session = [:]
-        sites.forEach(applied(to:))
+        // Once, and private tabs only: each site's tabs in every window were set up again, a site at a time.
+        AllowRules.shared.prune(keeping: inUse)
+        ContentBlocker.shared.reconfigure { _, privately in privately }
     }
 
     /// Every set of companies some site lets through, in any window.
@@ -290,18 +297,17 @@ final class AllowRules: @unchecked Sendable {
         return nil
     }
 
-    private func baseJSON(_ identifier: String) -> String? {
-        if let builtIn = BuiltInRules.allCases.first(where: { $0.identifier == identifier }) { return builtIn.json }
-        if identifier.hasPrefix("ufolio-remote-") { return RemoteRules.shared.ruleJSON }
-        return nil
-    }
-
     private func compile(_ id: String, from base: String, letting domains: Set<String>) {
-        guard !compiling.contains(id), !failed.contains(id), let store, let baseJSON = baseJSON(base) else { return }
+        guard !compiling.contains(id), !failed.contains(id), let store else { return }
+        // Which list, found here; a built-in list's rules are written out away from the main thread too (they were
+        // built here, as the page started). The rules pack's are read here, where it's kept.
+        let builtIn = BuiltInRules.allCases.first { $0.identifier == base }
+        let remote = builtIn == nil && base.hasPrefix("ufolio-remote-") ? RemoteRules.shared.ruleJSON : nil
+        guard builtIn != nil || remote != nil else { return }
         compiling.insert(id)
         // The list is read and written out again away from the main thread: it was done there, as the page started.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let json = Self.merged(baseJSON, letting: domains) else {
+            guard let baseJSON = builtIn?.json ?? remote, let json = Self.merged(baseJSON, letting: domains) else {
                 DispatchQueue.main.async { self?.compiling.remove(id); self?.failed.insert(id) }
                 return
             }

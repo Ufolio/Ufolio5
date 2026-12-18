@@ -78,7 +78,7 @@ struct ProfilesPane: View {
             }
             Button("Cancel", role: .cancel) { deleting = nil }
         } message: {
-            Text("Its windows close, and its history, Favourites, cookies and website data are deleted from this Mac. This can’t be undone.")
+            Text("Its windows close, and its history, bookmarks, Orbits, website permissions, cookies and website data are deleted from this Mac. This can’t be undone.")
         }
     }
 }

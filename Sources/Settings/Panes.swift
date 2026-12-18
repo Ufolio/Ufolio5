@@ -185,7 +185,8 @@ struct AppearancePane: View {
                               isOn: $useMacAccent)
                 // No tile: the pane's other rows have none, so this one lined up with nothing.
                 SettingToggle(title: "Pop playing videos out into Picture in Picture when you switch tabs", isOn: $pip)
-                SettingToggle(title: "Also when you switch apps or minimise the window", isOn: $pipAway)
+                // Shown off while the switch above is: it read on, though nothing pops out with that off.
+                SettingToggle(title: "Also when you switch apps or minimise the window", isOn: pip ? $pipAway : .constant(false))
                     .disabled(!pip)
             }
             Section("Motion and zoom") {
@@ -349,7 +350,10 @@ struct TabsPane: View {
                 SettingToggle(title: "Ask before closing a tab playing Picture in Picture", detail: "Or a window with one.", isOn: $askPiP)
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in frontChanges += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeMainNotification)) { _ in
+            // Not with Settings closed (its panes stay alive): every window you clicked rebuilt it unseen.
+            if SettingsWindow.model.isOpen { frontChanges += 1 }
+        }
     }
 }
 
@@ -415,18 +419,6 @@ struct SearchPane: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        }
-    }
-}
-
-/// A site's icon from the icon cache (a globe until one is known).
-private struct SiteIcon: View {
-    let host: String
-    var body: some View {
-        if let icon = Favicons.shared.icon(for: URL(string: "https://\(host)")) {
-            Image(nsImage: icon).resizable().interpolation(.high)
-        } else {
-            Image(systemName: "globe").foregroundStyle(.secondary)
         }
     }
 }

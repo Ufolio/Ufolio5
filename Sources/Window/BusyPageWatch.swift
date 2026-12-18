@@ -44,16 +44,16 @@ enum BusyPageWatch {
         // work may well be that tab's.
         let inUse = windows.reduce(into: Set<pid_t>()) { $0.formUnion($1.busyProcessIDs()) }
         var pages = windows.flatMap { $0.backgroundPages() }
-            .filter { $0.pid > 0 && !inUse.contains($0.pid) && !ignored.contains($0.id) }
+            .filter { $0.pid > 0 && !inUse.contains($0.pid) }
             .map { Page(id: $0.id, pid: $0.pid, url: $0.url) }
-        // Two background tabs sharing a process can't be told apart, so neither is blamed.
+        // Two background tabs sharing a process can't be told apart, so neither is blamed. Ignored tabs are left out
+        // after this: left out first, a tab sharing a process with a busy ignored one was blamed for its work.
         let perProcess = Dictionary(grouping: pages, by: \.pid)
-        pages.removeAll { perProcess[$0.pid]?.count ?? 0 > 1 }
+        pages.removeAll { perProcess[$0.pid]?.count ?? 0 > 1 || ignored.contains($0.id) }
         // Closed, woken, gone to sleep or now busy: their record goes.
         let ids = Set(pages.map(\.id))
         watched = watched.filter { ids.contains($0.key) }
         warned = warned.filter { id, _ in windows.contains { $0.tabs.index(of: id) != nil } }
-        ignored = ignored.filter { id in windows.contains { $0.tabs.index(of: id) != nil } }   // closed tabs' piled up all session
         ignored = ignored.filter { id in windows.contains { $0.tabs.index(of: id) != nil } }   // closed tabs' went with them
         guard !pages.isEmpty else { return }
 

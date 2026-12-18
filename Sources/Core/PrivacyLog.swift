@@ -171,6 +171,8 @@ final class PrivacyLog {
     /// Forgets everything (Settings › Privacy › Clear History also clears this).
     func clear() {
         days = [:]; pairCounts = [:]; prunedTo = nil; totals = nil
+        // Cleared on purpose: written down even if the file couldn't be read (it never was, so the old log came back).
+        unreadable = false
         scheduleSave()
     }
 

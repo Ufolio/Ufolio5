@@ -122,7 +122,8 @@ final class MenuFiller: NSObject, NSMenuDelegate {
     }
 
     private func pageItem(_ entry: HistoryEntry) -> NSMenuItem {
-        page(entry.title.isEmpty ? TileIcons.host(entry.url) : entry.title, entry.url)
+        // A title of spaces alone, or one with characters that turn it round, by its site or cleaned (a blank or reversed row).
+        page(StartPageModel.named(entry.title, or: TileIcons.host(entry.url)), entry.url)
     }
 
     /// A page to open in the window in front, with its icon.
@@ -163,7 +164,7 @@ final class MenuFiller: NSObject, NSMenuDelegate {
         for tab in closed.prefix(20) {
             // Named by its site when it closed before it had a title (a blank row), and reopened as a tab, in its
             // own Orbit, leaving the list (it replaced the page you were on, and stayed listed).
-            let item = page(tab.title.isEmpty ? TileIcons.host(tab.url) : tab.title, tab.url)
+            let item = page(StartPageModel.named(tab.title, or: TileIcons.host(tab.url)), tab.url)
             item.action = #selector(BrowserWindowController.reopenClosedFromMenu(_:))
             item.representedObject = tab
             menu.addItem(item)
@@ -180,7 +181,7 @@ final class MenuFiller: NSObject, NSMenuDelegate {
             return
         }
         for mark in marks.prefix(40) {
-            let item = page(mark.title.isEmpty ? TileIcons.host(mark.url) : mark.title, mark.url)
+            let item = page(StartPageModel.named(mark.title, or: TileIcons.host(mark.url)), mark.url)
             item.action = #selector(BrowserWindowController.openBookmarkFromMenu(_:))   // Settings › Tabs › bookmarks in new tabs
             menu.addItem(item)
         }
@@ -211,7 +212,14 @@ final class MenuFiller: NSObject, NSMenuDelegate {
 
     @objc func toggleToolbarInFullScreen(_ sender: Any?) {
         let defaults = UserDefaults.standard
-        defaults.set(!defaults.bool(forKey: Self.toolbarInFullScreenKey), forKey: Self.toolbarInFullScreenKey)
+        let always = !defaults.bool(forKey: Self.toolbarInFullScreenKey)
+        defaults.set(always, forKey: Self.toolbarInFullScreenKey)
+        // Already in full screen: now, not only the next time (the toolbar went on hiding until you left full screen).
+        // The toolbar may only hide along with the menu bar.
+        var options = NSApp.presentationOptions
+        guard options.contains(.fullScreen), options.contains(.autoHideMenuBar) else { return }
+        if always { options.remove(.autoHideToolbar) } else { options.insert(.autoHideToolbar) }
+        if options != NSApp.presentationOptions { NSApp.presentationOptions = options }
     }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {

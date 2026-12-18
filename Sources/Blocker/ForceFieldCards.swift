@@ -74,6 +74,8 @@ struct QuickSwitches: View {
     private var defaults: Shields { ShieldSettings.defaults }
 
     var body: some View {
+        // Read once: each button worked out the site's settings again, several times over.
+        let now = self.now
         HStack(spacing: 8) {
             button("shield.lefthalf.filled", "Strict", "Strict blocking", now.blocking == .strict) {
                 // Off goes back to your default (as This site's switch does), not always to Standard.

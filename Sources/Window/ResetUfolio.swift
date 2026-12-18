@@ -64,9 +64,19 @@ enum ResetUfolio {
     static func perform(_ items: [ResetPlan.Item]) {
         guard !resetting else { return }
         resetting = true
+        // Passwords first: the vault can refuse a change just now, and the reset went ahead saying they'd gone.
+        if items.contains(.passwords), !emptyVault() {
+            resetting = false
+            let alert = UfolioAlert()
+            alert.symbol = "exclamationmark.triangle.fill"
+            alert.messageText = "Saved passwords couldn’t be deleted just now"
+            alert.informativeText = "Nothing was reset. Try again in a moment."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+            return
+        }
         NSLog("Ufolio: resetting to how it was first opened")
         AppDelegate.shared?.allWindows.forEach { $0.headStart.discard() }
-        if items.contains(.passwords) { emptyVault() }
         let once = Once()
         let finish: @MainActor @Sendable () -> Void = { if !once.done { once.done = true; finishReset(items) } }
         // Never held up for long: the rest goes ahead after 10 seconds whatever WebKit has left.
@@ -81,16 +91,16 @@ enum ResetUfolio {
     @MainActor private final class Once { var done = false }
 
     /// Saved passwords and cards: emptied inside Ufolio's own vault. Its older items still in the
-    /// keychain (read by name only, never changed) are hidden, so they don't come back.
-    private static func emptyVault() {
+    /// keychain (read by name only, never changed) are hidden, so they don't come back. False if the vault refused.
+    private static func emptyVault() -> Bool {
         // The Vault: everything in it goes, its door too (set it up again afterwards).
         if Vault.isSetUp {
             TheVault.shared.eraseEverything()
-            return
+            return true
         }
         let oldLogins = Vault.keychainLogins().map(\.id)
         let oldCards = Vault.keychainCards().map { "card\u{0}" + $0.id.uuidString }
-        Vault.update { contents in
+        return Vault.update { contents in
             // Those already moved in from the keychain are still there too (moving never deletes
             // the keychain's copy), and keychainLogins leaves them out: hidden as well, or they
             // came back after the reset, old password and all.
@@ -114,6 +124,7 @@ enum ResetUfolio {
         HistoryStore.shared.save(waiting: true)
         BookmarkStore.shared.saveNow(waiting: true)
         PrivacyLog.shared.saveNow(waiting: true)
+        RecentlyClosed.shared.flush()   // its emptied list written after its file had gone, putting it back
 
         // Only names ResetPlan lists, only directly inside Ufolio's own folder.
         let support = AppPaths.support

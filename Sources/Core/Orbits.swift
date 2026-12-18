@@ -109,6 +109,15 @@ final class OrbitStore: ObservableObject {
 
     func setColour(_ id: OrbitID, _ colour: Profile.Tint) { change(id) { $0.colour = colour } }
 
+    /// Name, icon and colour in one change (Settings › Edit Orbit saved, and told every window, three times over).
+    func edit(_ id: OrbitID, name: String, icon: String, colour: Profile.Tint) {
+        change(id) { orbit in
+            if let clean = Self.clean(name) { orbit.name = clean }
+            if !icon.isEmpty { orbit.icon = icon }
+            orbit.colour = colour
+        }
+    }
+
     /// The Orbit that takes a deleted one's open tabs: the next, or the one before if it's last.
     func heir(of id: OrbitID) -> OrbitID? {
         guard orbits.count > 1, let i = index(of: id) else { return nil }

@@ -233,11 +233,14 @@ private struct SidebarLibraryRow: View {
     let title: String
     let url: URL
     let open: (URL, Bool) -> Void
+    /// Bumped when a saved icon has been read from disk (off the main thread: each row read its PNG on the main
+    /// thread as the list scrolled), so the row draws it.
+    @State private var arrived = 0
 
     var body: some View {
         Button { open(url, NSEvent.modifierFlags.contains(.command)) } label: {
             HStack(spacing: 8) {
-                Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) ?? Favicons.placeholder)
+                Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) { arrived += 1 } ?? Favicons.placeholder)
                     .resizable().interpolation(.high).frame(width: 16, height: 16)
                     .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                     .foregroundStyle(.secondary)
@@ -308,6 +311,8 @@ enum SidebarPlace: Int {
 private struct Save4LaterRow: View {
     let item: Save4Later.Item
     let open: (URL, Bool) -> Void
+    /// Bumped when a saved icon has been read from disk (off the main thread), so the row draws it.
+    @State private var arrived = 0
 
     var body: some View {
         Button { go(newTab: NSEvent.modifierFlags.contains(.command)) } label: {
@@ -327,7 +332,7 @@ private struct Save4LaterRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .accessibilityHidden(true)
                 } else {
-                    Image(nsImage: Favicons.shared.icon(for: item.url) ?? TileIcons.shared.icon(for: item.url) ?? Favicons.placeholder)
+                    Image(nsImage: Favicons.shared.icon(for: item.url) ?? TileIcons.shared.icon(for: item.url) { arrived += 1 } ?? Favicons.placeholder)
                         .resizable().interpolation(.high).frame(width: 16, height: 16)
                         .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                         .padding(.top, 2)

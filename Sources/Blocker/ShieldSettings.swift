@@ -70,10 +70,18 @@ final class ShieldSettings: ObservableObject {
 
     @Published private(set) var sites: [String: SiteOverrides] = [:]
 
+    /// The saved settings are there but couldn't be read: never saved over, so one bad read doesn't lose every
+    /// site's settings.
+    private var unreadable = false
+
     private init() {
-        if let text = UserDefaults.standard.string(forKey: Self.sitesKey), let data = text.data(using: .utf8),
-           let saved = try? JSONDecoder().decode([String: SiteOverrides].self, from: data) {
-            sites = saved
+        // "" is what's saved for no sites at all.
+        if let text = UserDefaults.standard.string(forKey: Self.sitesKey), !text.isEmpty {
+            if let saved = try? JSONDecoder().decode([String: SiteOverrides].self, from: Data(text.utf8)) {
+                sites = saved
+            } else {
+                unreadable = true
+            }
         }
     }
 
@@ -105,7 +113,8 @@ final class ShieldSettings: ObservableObject {
     /// Changes made from a Stealth window: until Ufolio quits only, never written down.
     @Published private(set) var sessionSites: [String: SiteOverrides] = [:]
     /// The last Stealth window closed: the site settings it changed go with it.
-    func stealthEnded() { if !sessionSites.isEmpty { sessionSites = [:]; ContentBlocker.shared.refresh() } }
+    /// Private tabs only: every tab in every window was set up again.
+    func stealthEnded() { if !sessionSites.isEmpty { sessionSites = [:]; ContentBlocker.shared.reconfigure { _, privately in privately } } }
 
     func effective(for host: String?, privately: Bool = false) -> Shields {
         var result = Self.defaults
@@ -137,6 +146,7 @@ final class ShieldSettings: ObservableObject {
         }
         sites[key] = o.isEmpty ? nil : o
         save()
+        Self.reconfigure(key)
     }
 
     /// Back to Settings for this site; from a private window, only what was changed there.
@@ -145,10 +155,21 @@ final class ShieldSettings: ObservableObject {
         // From a private window, a site with saved settings gets an empty set standing in front of them, as
         // update() keeps one. Dropping the private set let the saved ones show through, so Use Settings for This
         // Site did nothing there and stayed on screen.
-        sessionSites[key] = privately && sites[key] != nil ? SiteOverrides() : nil
-        guard !privately else { Self.reconfigurePrivate(key); return }
+        // From a normal window, only what's saved: a private window's own settings for the site were wiped too.
+        guard !privately else {
+            sessionSites[key] = sites[key] != nil ? SiteOverrides() : nil
+            Self.reconfigurePrivate(key)
+            return
+        }
         sites[key] = nil
         save()
+        Self.reconfigure(key)
+    }
+
+    /// Sets up again the site's tabs now: the rules re-applied from the saved setting wait a moment, so closing the
+    /// card and loading the page again at once got the old ones.
+    private static func reconfigure(_ key: String) {
+        ContentBlocker.shared.reconfigure { host, _ in host.map(Self.key) == key }
     }
 
     /// Sets up again the private tabs on one site (by its key).
@@ -157,6 +178,7 @@ final class ShieldSettings: ObservableObject {
     }
 
     private func save() {
+        guard !unreadable else { return }
         // Saved as text: Hush Guard watches this setting and re-applies rules when it changes.
         let text = (try? JSONEncoder().encode(sites)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
         UserDefaults.standard.set(sites.isEmpty ? "" : text, forKey: Self.sitesKey)

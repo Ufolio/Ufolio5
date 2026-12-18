@@ -7,7 +7,8 @@ import SwiftUI
 struct ForceFieldPanel: View {
     let host: String?
     var icon: NSImage? = nil
-    @ObservedObject var page: PageBlockCount
+    /// Not observed: the cards under it watch the counts themselves, so the whole panel isn't redrawn with every block.
+    let page: PageBlockCount
     let onToggle: (Bool) -> Void
     /// Opened from a private window: what you change here lasts until Ufolio quits, never saved.
     var isPrivate = false
@@ -26,7 +27,9 @@ struct ForceFieldPanel: View {
     enum Scope: Hashable { case page, today, allTime }
     @State private var scope: Scope = .page
     @Environment(\.colorScheme) private var scheme
-    @ObservedObject private var stats = BlockStats.shared
+    /// Not observed here: only the tiles and the day's chart show it (StatsObserver), and the whole panel was redrawn
+    /// with every block counted anywhere.
+    private var stats: BlockStats { BlockStats.shared }
     @ObservedObject private var siteShields = ShieldSettings.shared
 
     init(host: String?, icon: NSImage? = nil, page: PageBlockCount, isPrivate: Bool = false, onToggle: @escaping (Bool) -> Void,
@@ -43,10 +46,18 @@ struct ForceFieldPanel: View {
     }
 
     /// Also with Protection set to Off and this site not set otherwise: nothing is blocked, and the card said it was on.
+    /// With ads and trackers off, only when nothing else blocks either: Strict, annoyances, chat widgets, miners and
+    /// your own filter lists still did, and the card said Force Field was off.
     private var everywhereOff: Bool {
-        (!Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled))
-            || (BlockingMode.current == .off && ShieldSettings.shared.effective(for: host, privately: isPrivate).blocking == .off)
+        let blocking = ShieldSettings.shared.effective(for: host, privately: isPrivate).blocking
+        if BlockingMode.current == .off && blocking == .off { return true }
+        guard !Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled) else { return false }
+        return blocking == .off
+            || (blocking != .strict && !Prefs.bool(Prefs.blockAnnoyances) && !Prefs.bool(Prefs.blockChatWidgets)
+                && !Prefs.bool(Prefs.blockMiners) && !ContentBlocker.shared.lists.contains { $0.enabled && !$0.isOutdated })
     }
+    /// Force Field turned off on this site by Ufolio itself (the Live pack), while it fixes a problem there.
+    private var fixing: Bool { host.map { !Live.isOn("forceField", host: ContentBlocker.normalize($0)) } ?? false }
     private var lowered: Bool { loweredChoice ?? visit.lowered }
 
     var body: some View {
@@ -55,7 +66,7 @@ struct ForceFieldPanel: View {
             if liveState == .on {
                 PageCounts(page: page, blocked: page.blocked)
             } else {
-                LiveCard(page: page, blocked: page.blocked, state: liveState)
+                LiveCard(page: page, blocked: page.blocked, state: liveState, fixing: fixing)
             }
             scopePicker
             scopeContent
@@ -182,8 +193,8 @@ struct ForceFieldPanel: View {
     @ViewBuilder private var scopeContent: some View {
         switch shownScope {
         case .page: JustNowList(blocked: page.blocked)
-        case .today: dayChart
-        case .allTime: tiles
+        case .today: StatsObserver { dayChart }
+        case .allTime: StatsObserver { tiles }
         }
     }
 
@@ -297,11 +308,13 @@ struct ForceFieldPanel: View {
             if showSite, let host {
                 if shieldsUp {
                     SiteSwitches(host: host, isPrivate: isPrivate, onChange: onSiteChange)
-                    SiteToolsRow(host: host, tools: tools, isPrivate: isPrivate, onChange: onSiteChange)
                 } else {
-                    Text("Turn Force Field back on to change this site’s settings.")
+                    Text(fixing ? "Ufolio has turned Force Field off on this site while it fixes a problem here."
+                                : "Turn Force Field back on to change this site’s settings.")
                         .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                 }
+                // With Force Field off here too: Show Hidden Items, Shred Site and Keep Data couldn't be reached.
+                SiteToolsRow(host: host, tools: tools, isPrivate: isPrivate, onChange: onSiteChange)
             }
         }
     }
@@ -322,7 +335,8 @@ struct ForceFieldPanel: View {
             if host != nil {
                 PanelIconButton(symbol: "eye.slash", help: "Hide an Element…", action: tools.hideElement)
             }
-            if host != nil, let page = visit.pageURL {
+            // Not from a private window: the report opens in your default browser, which keeps the site in its History.
+            if host != nil, !isPrivate, let page = visit.pageURL {
                 PanelIconButton(symbol: "exclamationmark.bubble", help: "Report a Broken Site") {
                     if BrokenSiteReport.open(page) { BrokenSiteReport.announceOpened() } else { NSSound.beep() }
                 }
@@ -331,6 +345,13 @@ struct ForceFieldPanel: View {
         .padding(.horizontal, 2)
     }
 
+}
+
+/// Redraws what it holds as the counts change; the panel around it doesn't watch them.
+private struct StatsObserver<Content: View>: View {
+    @ObservedObject private var stats = BlockStats.shared
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }
 
 /// What every slide-out card shares, kept here (not with the cards in Window) so the tests, which build Core and
@@ -679,26 +700,32 @@ struct SiteSwitches: View {
     private var site: String { Domains.site(host) }
 
     var body: some View {
+        // Read once for the whole card: each switch worked out the site's settings and your defaults again.
+        let now = self.now, defaults = self.defaults
+        // JavaScript off everywhere (Settings): this site's switch said it was on, and changed nothing.
+        let javaScriptEverywhere = Prefs.bool(Prefs.javaScript)
         VStack(alignment: .leading, spacing: 8) {
             Text("On \(site)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 4)
             VStack(spacing: 0) {
                 row("shield.lefthalf.filled", .red, "Strict blocking", "Also social widgets and tracking pings",
-                    binding(\.blocking, on: .strict, off: defaults.blocking == .strict ? .standard : defaults.blocking) { $0 == .strict })
+                    binding(\.blocking, now, on: .strict, off: defaults.blocking == .strict ? .standard : defaults.blocking) { $0 == .strict })
                 Divider().padding(.leading, 48)
-                row("curlybraces", .orange, "Block other companies’ scripts", nil, scriptsFromOthers)
+                row("curlybraces", .orange, "Block other companies’ scripts", nil, scriptsFromOthers(now))
                     .disabled(now.scripts == .blockAll)
                 Divider().padding(.leading, 48)
-                row("bolt.slash.fill", .yellow, "Turn off JavaScript", "Fast and private; many sites won’t work", javaScriptOff)
+                row("bolt.slash.fill", .yellow, "Turn off JavaScript", "Fast and private; many sites won’t work",
+                    javaScriptEverywhere ? javaScriptOff(now, defaults) : .constant(true))
+                    .disabled(!javaScriptEverywhere)
                 Divider().padding(.leading, 48)
                 row("touchid", .pink, "Fingerprint protection", nil,
-                    binding(\.fingerprinting, on: defaults.fingerprinting == .off ? .standard : defaults.fingerprinting, off: .off) { $0 != .off })
+                    binding(\.fingerprinting, now, on: defaults.fingerprinting == .off ? .standard : defaults.fingerprinting, off: .off) { $0 != .off })
                 Divider().padding(.leading, 48)
                 row("hand.raised.fill", .teal, "Block other companies’ cookies", nil,
-                    binding(\.cookies, on: defaults.cookies == .allowAll ? .blockThirdParty : defaults.cookies, off: .allowAll) { $0 != .allowAll })
+                    binding(\.cookies, now, on: defaults.cookies == .allowAll ? .blockThirdParty : defaults.cookies, off: .allowAll) { $0 != .allowAll })
                 Divider().padding(.leading, 48)
-                row("clock.arrow.circlepath", .blue, "Forget when closed", "Signs you out once its last tab closes", forget)
+                row("clock.arrow.circlepath", .blue, "Forget when closed", "Signs you out once its last tab closes", forget(now, defaults))
                 Divider().padding(.leading, 48)
-                row("play.slash.fill", .purple, "Videos wait for a click", "Nothing plays by itself until you click the page", autoplay)
+                row("play.slash.fill", .purple, "Videos wait for a click", "Nothing plays by itself until you click the page", autoplay(now, defaults))
             }
             .guardCard()
             if !store.overrides(for: host, privately: isPrivate).isEmpty {
@@ -729,7 +756,7 @@ struct SiteSwitches: View {
     }
 
     /// A switch for one setting: on and off mean these values; matching Settings clears the change.
-    private func binding<T: RawRepresentable & Equatable>(_ path: KeyPath<Shields, T>, on: T, off: T,
+    private func binding<T: RawRepresentable & Equatable>(_ path: KeyPath<Shields, T>, _ now: Shields, on: T, off: T,
                                                           isOn: @escaping (T) -> Bool) -> Binding<Bool> where T.RawValue == String {
         Binding(get: { isOn(now[keyPath: path]) }, set: { value in set(path, value ? on : off) })
     }
@@ -748,20 +775,20 @@ struct SiteSwitches: View {
         onChange()
     }
 
-    private var scriptsFromOthers: Binding<Bool> {
+    private func scriptsFromOthers(_ now: Shields) -> Binding<Bool> {
         Binding(get: { now.scripts != .allow }, set: { set(\.scripts, $0 ? ScriptPolicy.blockThirdParty : .allow) })
     }
-    private var javaScriptOff: Binding<Bool> {
+    private func javaScriptOff(_ now: Shields, _ defaults: Shields) -> Binding<Bool> {
         Binding(get: { now.scripts == .blockAll },
                 set: { set(\.scripts, $0 ? ScriptPolicy.blockAll : (defaults.scripts == .blockAll ? .allow : defaults.scripts)) })
     }
-    private var autoplay: Binding<Bool> {
+    private func autoplay(_ now: Shields, _ defaults: Shields) -> Binding<Bool> {
         Binding(get: { now.autoplayWaits }, set: { value in
             store.update(host, privately: isPrivate) { $0.autoplayWaits = value == defaults.autoplayWaits ? nil : (value ? "on" : "off") }
             onChange()
         })
     }
-    private var forget: Binding<Bool> {
+    private func forget(_ now: Shields, _ defaults: Shields) -> Binding<Bool> {
         Binding(get: { now.forgetOnClose }, set: { value in
             store.update(host, privately: isPrivate) { $0.forgetOnClose = value == defaults.forgetOnClose ? nil : (value ? "on" : "off") }
             onChange()

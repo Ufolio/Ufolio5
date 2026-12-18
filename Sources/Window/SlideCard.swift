@@ -118,6 +118,9 @@ final class SlideCard: NSView {
             guard let self, !self.isOpen else { return }
             self.isHidden = true
             self.card.alphaValue = 1
+            // Put away, it stops watching what it showed (the panel kept redrawing for every change while hidden).
+            // Every way to open it sets its content first (showForceField).
+            self.host?.rootView = AnyView(EmptyView())
         }
         if Motion.guideStill {
             done()
@@ -178,5 +181,12 @@ final class SlideCard: NSView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil { stopWatching() }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// Put back in a window while still out: clicks and Esc are watched again (they stopped as it left, and the card
+    /// then couldn't be put away by a click on the page or Esc).
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, isOpen, clickMonitor == nil { watchClicksAndKeys() }
     }
 }

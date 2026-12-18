@@ -57,6 +57,7 @@ final class BookmarkStore: ObservableObject {
         // (Add Bookmarks for Open Tabs made folders with pages missing).
         guard !items.contains(where: { Self.key($0.url) == Self.key(url) && (folder == nil || $0.folder == folder) }) else { return false }
         items.append(Bookmark(title: title, url: url, folder: folder))
+        if let folder, emptyFolders.contains(folder) { emptyFolders.removeAll { $0 == folder } }   // not empty now
         save()
         return true
     }
@@ -204,14 +205,18 @@ final class BookmarkStore: ObservableObject {
         var known = Set(items.map { Self.key($0.url) })
         let new = marks.filter { known.insert(Self.key($0.url)).inserted }
         items += new.map { Bookmark(title: $0.title, url: $0.url, folder: $0.folder) }
+        // Folders with bookmarks in them now aren't empty: kept as empty, one emptied by Sync later stayed.
+        let filled = Set(new.compactMap(\.folder))
+        if emptyFolders.contains(where: filled.contains) { emptyFolders.removeAll(where: filled.contains) }
         if !new.isEmpty { save() }
         return new.count
     }
 
     /// Bookmarks of a page bookmarked already, higher up: the ones Tidy Up removes.
-    var duplicateIDs: Set<UUID> {
+    var duplicateIDs: Set<UUID> { Self.duplicateIDs(in: items) }
+    static func duplicateIDs(in items: [Bookmark]) -> Set<UUID> {
         var seen = Set<String>()
-        return Set(items.filter { !seen.insert(Self.key($0.url)).inserted }.map(\.id))
+        return Set(items.filter { !seen.insert(key($0.url)).inserted }.map(\.id))
     }
 
     /// Ufolio Sync: puts the merged bookmarks in place.

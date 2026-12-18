@@ -10,6 +10,8 @@ struct LiveCard: View {
     let page: PageBlockCount
     let blocked: PageBlockedDomains
     let state: State
+    /// Off here because Ufolio turned it off while it fixes a problem with the site (the switch can't turn it on).
+    var fixing = false
 
     var body: some View {
         resting
@@ -44,7 +46,8 @@ struct LiveCard: View {
     private var restingDetail: String {
         switch state {
         case .lowered: "Ads and trackers load until you leave this site. Force Field comes back on by itself."
-        case .offHere: "Ads and trackers load here. Turn the switch back on to block them."
+        case .offHere: fixing ? "Ufolio has turned Force Field off on this site while it fixes a problem here."
+                              : "Ads and trackers load here. Turn the switch back on to block them."
         case .offEverywhere: "Ad and tracker blocking are off in Settings › Force Field."
         case .on: ""
         }

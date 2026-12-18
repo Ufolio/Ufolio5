@@ -122,7 +122,13 @@ final class HistoryStore: ObservableObject {
                 if let start = self.clearedSinceBeforeLoad {
                     let gone = loaded.values.filter { $0.lastVisit >= start }.map(\.id)
                     for id in gone { loaded[id] = nil }
-                    self.remove(ids: Set(gone))   // noted for Sync, as any cleared page is
+                    // Noted for Sync, as any cleared page is. Not through remove(ids:): these were never in `entries`, so
+                    // nothing was noted, and a page visited again since the clear lost that visit.
+                    let now = Date()
+                    var removed = self.removals, back = self.restorations
+                    for id in gone where self.entries[id] == nil { removed[id] = now; back[id] = nil }
+                    self.removals = removed
+                    self.restorations = back
                 }
                 for id in self.removedBeforeLoad { loaded[id] = nil }
                 self.clearedBeforeLoad = false

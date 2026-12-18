@@ -121,14 +121,25 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         // Resume in Downloads is you asking: its save box comes over the window in front, whichever tab it came from.
         // A minimised window’s page isn’t on screen either: its save box came up over the window you were using.
         let shown = item.resumedByYou || (page.map { $0.window?.isVisible == true && !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.width > 0 } ?? false)
-        let window = item.resumedByYou ? (NSApp.keyWindow ?? page?.window) : page?.window
+        // The main window, not the key one: that's the Downloads pop-up's, and the save box came down from it.
+        let window = item.resumedByYou ? (NSApp.mainWindow ?? page?.window) : page?.window
         item.resumedByYou = false
         if !shown, DownloadsFolder.location == .ask {
             // A tab in the background asks nothing over the page you're on: it waits in Downloads, stopped, and Resume
             // asks where to save it. (It was dropped from the list, as if you'd cancelled: gone without a trace.)
-            item.waitingToAsk()
-            refresh()
-            return nil
+            if ["http", "https"].contains(item.source?.scheme?.lowercased() ?? "") {
+                item.waitingToAsk()
+                refresh()
+                return nil
+            }
+            // A file the page made itself (blob:, data:) can't be fetched again for Resume: it's saved to Downloads
+            // (it waited with no way to resume it, and was lost).
+            let taken = Set(items.filter { $0.state != .done }.compactMap { $0.file?.standardizedFileURL.path.lowercased() })
+            let destination = DownloadNames.free(DownloadNames.safe(suggestedFilename), in: DownloadsFolder.systemDownloads) {
+                FileManager.default.fileExists(atPath: $0.path) || taken.contains($0.standardizedFileURL.path.lowercased())
+            }
+            item.started(file: destination, expected: response.expectedContentLength)
+            return destination
         }
         guard let destination = await DownloadsFolder.destination(for: DownloadNames.safe(suggestedFilename), window: window, shown: shown) else {
             // You cancelled the save panel: it leaves the list (it stayed, marked "Failed", as if something went wrong).
@@ -333,7 +344,9 @@ final class DownloadItem: ObservableObject, Identifiable {
         }
         if let resumeData {
             self.resumeData = nil
-            webView.resumeDownload(fromResumeData: resumeData) { download in adopt(download) }
+            // Carried on into its own file, with no save box to answer: Resume's mark goes now (it stayed, and a later
+            // save box for it came over whichever window was in front).
+            webView.resumeDownload(fromResumeData: resumeData) { [weak self] download in self?.resumedByYou = false; adopt(download) }
         } else if let source, ["http", "https"].contains(source.scheme?.lowercased() ?? "") {
             // Starting again from nothing: the broken first copy goes (it was left beside the new "name 2"), and lets go
             // of its name, or the new copy, finding it still held by this download, was saved as "name 2" all the same.

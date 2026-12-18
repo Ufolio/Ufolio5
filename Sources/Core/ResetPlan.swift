@@ -26,7 +26,8 @@ enum ResetPlan {
             switch self {
             case .history: ["history.json", "recently-closed.json", "privacy-report.json"]
             case .websiteData: ["SitePermissions.json", "Tile Icons"]
-            case .settings: ["Filters", "Profiles", "sync-state.json", "sync-pairing-code"]
+            // The pairing code's last good copy too (SyncLock's "….pairing"): it outlived a reset.
+            case .settings: ["Filters", "Profiles", "sync-state.json", "sync-pairing-code", "sync-pairing-code.pairing"]
             case .session: ["Session.json"]
             // Save4Later's pages too: they outlived a reset, every page you'd kept to read still listed.
             case .bookmarks: ["bookmarks.json", "Save4Later.json", "Save4Later Photos"]

@@ -269,9 +269,12 @@ private struct OrbitDot: View {
 /// An AppKit menu's items shown as a SwiftUI context menu (the tab's menu is built in AppKit).
 private struct ContextMenuBridge: View {
     let menu: NSMenu?
-    /// Items enabled as the menu would enable them (validateMenuItem), and hidden ones left out: an item meant to be
-    /// hidden showed, and a checked item lost its checkmark.
+    /// Items enabled as the menu has them, and hidden ones left out: an item meant to be hidden showed, and a checked
+    /// item lost its checkmark.
     private var items: [NSMenuItem] {
+        // Enabled as built: the menus set each item's state by hand, and update() with autoenabling turned every one
+        // back on (Delete Orbit… with one Orbit, Close Tabs to the Right on the last tab).
+        menu?.autoenablesItems = false
         menu?.update()
         return (menu?.items ?? []).filter { !$0.isHidden }
     }

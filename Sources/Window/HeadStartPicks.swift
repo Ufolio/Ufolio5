@@ -21,9 +21,11 @@ enum HeadStartPicks {
     @MainActor static func warmList(space: ProfileSpace) -> [URL] {
         let frequent = space.history.entries.values
             .filter { $0.url.scheme?.lowercased() == "https" }
-            // Not a site set to be forgotten when closed: warming it at launch put its cookies back for nothing.
-            .filter { !ForgetOnClose.shouldForget(Domains.site($0.url.host ?? "")) }
             .map { [now = Date()] in ($0.url, $0.score(at: now)) }
+            // Only pages scoring enough to be picked are looked up: every page in History was, each against its site's settings.
+            .filter { $0.1 >= HeadStartPlan.minimumScore }
+            // Not a site set to be forgotten when closed: warming it at launch put its cookies back for nothing.
+            .filter { !ForgetOnClose.shouldForget(Domains.site($0.0.host ?? "")) }
         return HeadStartPlan.warmList(favourites: space.bookmarks.favourites.map(\.url)
             .filter { !ForgetOnClose.shouldForget(Domains.site($0.host ?? "")) }, frequent: frequent)
     }
@@ -58,9 +60,10 @@ enum HeadStartPicks {
             let host = TileIcons.host(mark.url)
             guard seen.insert(host).inserted else { continue }
             let used = visits[host] ?? 0
-            // (An untitled favourite goes by its site: its notice had a blank for the name.)
+            // (An untitled favourite goes by its site: its notice had a blank for the name. So does one named only in
+            // spaces, and its name loses any characters that would have turned it round.)
             // A favourite you never open still ranks by its place in the bar, behind ones you do.
-            scored.append((Pick(url: mark.url, title: mark.title.isEmpty ? host : mark.title, frequent: used >= 3), used + 1.5 / Double(i + 1)))
+            scored.append((Pick(url: mark.url, title: StartPageModel.named(mark.title, or: host), frequent: used >= 3), used + 1.5 / Double(i + 1)))
         }
         // The 20 best pages, scored once each (as many pages of one site may be among them).
         let frequent = space.history.entries.values
@@ -86,6 +89,7 @@ enum HeadStartPicks {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { path in
             monitor.cancel()
+            monitor.pathUpdateHandler = nil   // it held the monitor, and the monitor it: neither ever went
             guard path.status == .satisfied, !path.isExpensive, !path.isConstrained else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated(work) }
         }
@@ -123,7 +127,8 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
         let w = shared
         for url in urls {
             let site = Domains.site(url.host ?? "")
-            guard !site.isEmpty, Date().timeIntervalSince(warmed[site] ?? .distantPast) > 1800,
+            // https only, and never a sign-out or "remove" page (as HeadStartPlan): the start page's picks weren't checked.
+            guard url.scheme?.lowercased() == "https", !PageRules.hasSideEffects(url), !site.isEmpty, Date().timeIntervalSince(warmed[site] ?? .distantPast) > 1800,
                   !w.queue.contains(where: { Domains.site($0.host ?? "") == site }) else { continue }
             w.queue.append(url)
         }
