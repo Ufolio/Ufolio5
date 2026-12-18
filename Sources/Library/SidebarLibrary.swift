@@ -141,7 +141,7 @@ struct SidebarLibraryView: View {
 
     private static func emblem(_ place: SidebarPlace) -> String {
         switch place {
-        case .bookmarks: "book.closed.fill"
+        case .bookmarks: "star.fill"   // the bookmark star, as in the address field
         case .save4Later: "tray.and.arrow.down.fill"
         case .history: "clock.fill"
         }

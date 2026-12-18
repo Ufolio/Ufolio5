@@ -373,10 +373,15 @@ enum SlideOut {
 /// card's counts change several times a second, and the stamp's big blur redrawn with them flickered).
 private struct CornerSaucer: View, Equatable {
     let on: Bool
+    @Environment(\.colorScheme) private var scheme
+    static func == (a: Self, b: Self) -> Bool { a.on == b.on }
     var body: some View {
         // The set-up guide's mothership, beaming while Force Field's on; off, its beam is out and it greys.
         CornerStamp(lit: on) {
-            SetupMothership(on: on).frame(width: 106, height: 124).offset(x: -18, y: -4)   // in the head, clear of the card's edge and the counts
+            // The scene itself (SetupMothership's StillArt lives with the windows, which the tests don't build).
+            MothershipScene(on: on, t: nil, light: scheme == .light)
+                .aspectRatio(384.0 / 448.0, contentMode: .fit)
+                .frame(width: 106, height: 124).offset(x: -18, y: -4)   // in the head, clear of the card's edge and the counts
         }
     }
 }

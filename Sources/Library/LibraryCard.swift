@@ -43,7 +43,10 @@ final class LibraryCard: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard isOpen else { return nil }
         // `point` is in the container's coordinates; the card's frame is in this view's.
-        return card.frame.contains(convert(point, from: superview)) ? super.hitTest(point) : nil
+        // Anywhere on the card is the card's: its empty spots (between rows, its margins) found nothing under them
+        // and let the click through to the page behind.
+        guard card.frame.contains(convert(point, from: superview)) else { return nil }
+        return super.hitTest(point) ?? card
     }
 
     // MARK: Showing it
