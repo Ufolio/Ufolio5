@@ -1,0 +1,214 @@
+import Foundation
+import WebKit
+
+/// uBlock Origin's filter lists and scriptlets, straight from its GitHub repositories, kept up to date by the Update
+/// Center (see UpdateCenter):
+///
+/// - Its lists (uBlockOrigin/uAssets: uBlock filters, Privacy, Quick fixes, Badware risks) become Force Field rules
+///   like any web list, their "!#include" files put together and their "!#if" lines worked out first.
+/// - Its scriptlets (gorhill/uBlock, src/js/resources) are small functions that run inside a page before its own
+///   code, defusing ads and anti-adblock from within: the lists say which ones each site gets, and with what. This is
+///   what keeps YouTube's newest tricks covered within hours, as uBlock Origin's Quick fixes list is updated.
+///
+/// Scriptlets run inside the page's own JavaScript (or beside it, for the ones uBlock runs in an isolated world) on
+/// the main frame of the sites the lists name, and nowhere else. They come unsigned from uBlock's GitHub, as the owner
+/// chose. uBlock Origin is GPLv3, by Raymond Hill and contributors, as Ufolio is.
+@MainActor
+final class UBlockOrigin: ObservableObject {
+    static let shared = UBlockOrigin()
+
+    struct List: Identifiable, Sendable {
+        let id: String
+        let name: String
+        /// Made into Force Field rules (Unbreak is only read for its scriptlet exceptions: WebKit can't let one list's
+        /// exceptions undo another's rules).
+        let blocks: Bool
+        var url: URL { URL(string: "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/\(id).txt")! }
+    }
+
+    nonisolated static let lists: [List] = [
+        List(id: "filters", name: "uBlock filters", blocks: true),
+        List(id: "quick-fixes", name: "uBlock filters – Quick fixes", blocks: true),
+        List(id: "privacy", name: "uBlock filters – Privacy", blocks: true),
+        List(id: "badware", name: "uBlock filters – Badware risks", blocks: true),
+        List(id: "unbreak", name: "uBlock filters – Unbreak", blocks: false),
+    ]
+
+    static var isOn: Bool { Prefs.bool(Prefs.uBlockOrigin) }
+
+    /// One of uBlock's lists (by its address on GitHub).
+    nonisolated static func isUBlock(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        return url.host == "raw.githubusercontent.com" && url.path.hasPrefix("/uBlockOrigin/uAssets/")
+    }
+    /// The list Quick fixes is: uBlock updates it several times a day, so it's fetched far more often.
+    nonisolated static func isQuickFixes(_ url: URL?) -> Bool { isUBlock(url) && url?.lastPathComponent == "quick-fixes.txt" }
+
+    // MARK: State
+
+    /// The scriptlets, by name ("json-prune.js", "safe-self.fn"), and the other names they go by.
+    private var catalog: [String: UBlockScriptlet] = [:]
+    private var aliases: [String: String] = [:]
+    private var index = UBlockCore.Index()
+    /// Each site's scripts, made once (a page load asks for them as it starts).
+    private var made: [String: (signature: String, scripts: [WKUserScript])] = [:]
+    @Published private(set) var scriptletCount = 0
+    @Published private(set) var filterCount = 0
+
+    private let folder = AppPaths.support.appendingPathComponent("uBlock Origin", isDirectory: true)
+    private var modulesFolder: URL { folder.appendingPathComponent("scriptlets", isDirectory: true) }
+    private var listsFolder: URL { folder.appendingPathComponent("lists", isDirectory: true) }
+    private var catalogFile: URL { folder.appendingPathComponent("scriptlets.json") }
+    private let world = WKContentWorld.world(name: "ufolio-ublock")
+
+    private init() {
+        try? FileManager.default.createDirectory(at: listsFolder, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: modulesFolder, withIntermediateDirectories: true)
+    }
+
+    /// What was downloaded last time, read in the background at launch; open tabs on sites with scriptlets are set up
+    /// again once it's in.
+    func load() {
+        let catalogFile = catalogFile, listsFolder = listsFolder
+        Task.detached(priority: .utility) {
+            let saved = (try? Data(contentsOf: catalogFile)).flatMap { try? JSONDecoder().decode([UBlockScriptlet].self, from: $0) } ?? []
+            let texts = Self.lists.compactMap { try? String(contentsOf: listsFolder.appendingPathComponent("\($0.id).txt"), encoding: .utf8) }
+            await MainActor.run {
+                self.use(catalog: saved, lists: texts)
+                // Its lists in Force Field even with "Keep lists up to date" off (added once; kept fresh by updates).
+                self.keepListsInPlace(reconfiguring: false)
+            }
+        }
+    }
+
+    private func use(catalog list: [UBlockScriptlet]?, lists texts: [String]?) {
+        if let list {
+            catalog = Dictionary(list.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+            aliases = [:]
+            for s in list { for a in s.aliases { aliases[a] = s.name } }
+            scriptletCount = list.filter { !$0.name.hasSuffix(".fn") }.count
+        }
+        let aliases = aliases, listsFolder = listsFolder
+        Task.detached(priority: .utility) {
+            // Read here, off the main thread: uBlock filters alone is megabytes.
+            let texts = texts ?? Self.lists.compactMap { try? String(contentsOf: listsFolder.appendingPathComponent("\($0.id).txt"), encoding: .utf8) }
+            let index = UBlockCore.Index(lists: texts, aliases: aliases)
+            await MainActor.run {
+                self.index = index
+                self.filterCount = index.count
+                self.made = [:]
+                ContentBlocker.shared.reconfigure { host in !self.signature(for: host).isEmpty }
+            }
+        }
+    }
+
+    // MARK: Pages
+
+    /// What decides a site's scriptlets: a tab is set up again only when it changes between pages.
+    func signature(for host: String?) -> String {
+        guard Self.isOn, Prefs.bool(Prefs.adBlockEnabled), let host, !catalog.isEmpty else { return "" }
+        return entry(for: host).signature
+    }
+
+    /// The scripts for a page on `host` (none with uBlock Origin or ad blocking switched off).
+    func scripts(for host: String?) -> [WKUserScript] {
+        guard Self.isOn, Prefs.bool(Prefs.adBlockEnabled), let host, !catalog.isEmpty else { return [] }
+        return entry(for: host).scripts
+    }
+
+    private func entry(for host: String) -> (signature: String, scripts: [WKUserScript]) {
+        let host = ContentBlocker.normalize(host)
+        if let known = made[host] { return known }
+        let calls = index.scriptlets(for: host)
+        var scripts: [WKUserScript] = []
+        if !calls.isEmpty {
+            // uBlock's own lists are the ones it trusts with its "trusted" scriptlets, and they're the only lists here.
+            let code = UBlockCore.code(for: calls, catalog: catalog, trusted: true)
+            if let main = code.main { scripts.append(WKUserScript(source: main, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)) }
+            if let isolated = code.isolated { scripts.append(WKUserScript(source: isolated, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world)) }
+        }
+        let result = (calls.map { $0.joined(separator: "\u{1}") }.joined(separator: "\u{2}"), scripts)
+        if made.count > 300 { made.removeAll() }
+        made[host] = result
+        return result
+    }
+
+    // MARK: Lists
+
+    /// The lists in Force Field while uBlock Origin is on (added the first time, or switched back on), and gone
+    /// while it's off.
+    func keepListsInPlace(reconfiguring: Bool = true) {
+        let blocker = ContentBlocker.shared
+        for list in Self.lists where list.blocks {
+            let installed = blocker.lists.first { $0.sourceURL == list.url }
+            if Self.isOn, installed == nil { blocker.importFromWeb(list.url, name: list.name) }
+            if !Self.isOn, let installed { blocker.remove(installed) }
+        }
+        if !Self.isOn { blocker.cancelWaiting { Self.isUBlock($0) } }
+        guard reconfiguring else { return }
+        made = [:]
+        ContentBlocker.shared.reconfigure { _ in true }
+    }
+
+    /// A list's text from GitHub with its "!#include" files put in (beside it, one level) and "!#if" lines worked out,
+    /// saved for the scriptlets too. Force Field's own list downloads come here for uBlock's lists.
+    nonisolated func fetchList(_ url: URL) async throws -> Data {
+        let top = try await Self.download(url, limit: 30_000_000)
+        var (text, includes) = UBlockCore.preprocess(top)
+        for name in includes {
+            let included = try await Self.download(url.deletingLastPathComponent().appendingPathComponent(name), limit: 30_000_000)
+            text += "\n" + UBlockCore.preprocess(included).text   // includes don't nest in uBlock's lists
+        }
+        let id = url.deletingPathExtension().lastPathComponent
+        let file = AppPaths.support.appendingPathComponent("uBlock Origin/lists/\(id).txt")
+        let old = try? String(contentsOf: file, encoding: .utf8)
+        if old != text {
+            try? Data(text.utf8).write(to: file, options: .atomic)
+            await MainActor.run { self.use(catalog: nil, lists: nil) }
+        }
+        return Data(text.utf8)
+    }
+
+    private nonisolated static func download(_ url: URL, limit: Int) async throws -> String {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw UBlockError("GitHub didn’t send \(url.lastPathComponent).") }
+        guard data.count < limit else { throw UBlockError("\(url.lastPathComponent) is too large.") }
+        guard let text = String(data: data, encoding: .utf8) else { throw UBlockError("\(url.lastPathComponent) isn’t text.") }
+        return text
+    }
+
+    // MARK: Updating (the Update Center calls these)
+
+    /// uBlock's scriptlet code, fetched again: every module the scriptlets use, from src/js on GitHub. Taken only if
+    /// it all runs and holds the scriptlets; otherwise the last good copy stays. True if anything changed.
+    func updateScriptlets() async throws -> Bool {
+        guard Self.isOn else { return false }
+        let base = URL(string: "https://raw.githubusercontent.com/gorhill/uBlock/master/src/js/")!
+        var modules: [String: String] = [:]
+        var queue = ["resources/scriptlets.js"]
+        while let path = queue.popLast() {
+            guard modules[path] == nil else { continue }
+            guard modules.count < 120 else { throw UBlockError("uBlock’s scriptlets ask for too many files.") }
+            let text = try await Self.download(base.appendingPathComponent(path), limit: 2_000_000)
+            modules[path] = text
+            queue += UBlockCore.imports(of: text, at: path)
+        }
+        let list = try await Task.detached(priority: .utility) { try UBlockCore.catalog(from: modules) }.value
+        let data = try JSONEncoder().encode(list)
+        guard (try? Data(contentsOf: catalogFile)) != data else { return false }
+        try data.write(to: catalogFile, options: .atomic)
+        use(catalog: list, lists: nil)
+        return true
+    }
+
+    /// Unbreak: read only for its scriptlet exceptions (the other lists come with Force Field's list updates).
+    func updateUnbreak() async throws -> Bool {
+        guard Self.isOn, let list = Self.lists.first(where: { !$0.blocks }) else { return false }
+        let file = listsFolder.appendingPathComponent("\(list.id).txt")
+        let before = try? Data(contentsOf: file)
+        _ = try await fetchList(list.url)
+        return (try? Data(contentsOf: file)) != before
+    }
+}

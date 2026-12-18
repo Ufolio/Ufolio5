@@ -36,7 +36,6 @@ final class RemoteRules {
     private let signingPrefix = Data("ufolio-forcefield\n".utf8)
     private var savedFile: URL { AppPaths.support.appendingPathComponent("forcefield.json") }
     private var savedSignature: URL { AppPaths.support.appendingPathComponent("forcefield.json.sig") }
-    private var timer: Timer?
     private var checking = false
     private var retryPending = false
 
@@ -144,23 +143,18 @@ final class RemoteRules {
 
     // MARK: Updating
 
-    /// Checks a couple of minutes after launch, then every 4 hours while Ufolio stays open.
+    /// The pack as saved, in force from launch. (The Update Center checks for newer ones: see UpdateCenter.)
     func startUpdates() {
         apply(changed: false)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 100) {
-            self.checkForUpdate()
-            self.timer = Timer.scheduledTimer(withTimeInterval: 4 * 3_600, repeats: true) { [weak self] _ in
-                self?.checkForUpdate()
-            }
-            self.timer?.tolerance = 600
-        }
     }
 
-    func checkForUpdate() {
-        guard !checking else { return }
+    /// `done`: whether a newer pack was found and taken.
+    func checkForUpdate(done: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        guard !checking else { return DispatchQueue.main.async { MainActor.assumeIsolated { done(false) } } }
         checking = true
         Task { @MainActor in
-            defer { checking = false }
+            var changed = false
+            defer { checking = false; done(changed) }
             func fetch(_ file: String) async -> Data? {
                 var request = URLRequest(url: Self.url(file), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
                 request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
@@ -179,6 +173,7 @@ final class RemoteRules {
                 NSLog("Ufolio: a Force Field rules update didn't match its signature; trying again shortly")
                 return retry(after: 10 * 60)
             }
+            changed = true
             // Taken (and saved) only once its rules have compiled: a pack WebKit refuses leaves the working one in
             // place, rather than replacing it with nothing on this launch and every one after.
             let take = { [self] in

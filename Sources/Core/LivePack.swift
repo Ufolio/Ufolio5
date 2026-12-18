@@ -44,7 +44,6 @@ final class LivePack: @unchecked Sendable {
     var pack: Pack { lock.withLock { current } }
     static let signingPrefix = Data("ufolio-live\n".utf8)
     private static let floorKey = "livePackNewestVersion"
-    private var timer: Timer?
     private var checking = false
     /// A check that didn't get through (offline, GitHub slow, or a pack and signature from two different publishes)
     /// is tried once more soon, rather than 4 hours later: a kill switch can't wait that long.
@@ -144,24 +143,21 @@ final class LivePack: @unchecked Sendable {
 
     // MARK: Updating
 
-    /// Checks a couple of minutes after launch, then every 4 hours while Ufolio stays open.
-    func startUpdates() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 110) { [self] in
-            checkForUpdate()
-            timer = Timer.scheduledTimer(withTimeInterval: 4 * 3_600, repeats: true) { [weak self] _ in self?.checkForUpdate() }
-            timer?.tolerance = 600
-        }
-    }
-
-    func checkForUpdate() {
+    /// Called by the Update Center (see UpdateCenter). `done`: whether a newer pack was taken.
+    func checkForUpdate(done: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) {
         let start: Bool = lock.withLock {
             if checking { return false }
             checking = true
             return true
         }
-        guard start else { return }
+        guard start else { return DispatchQueue.main.async { MainActor.assumeIsolated { done(false) } } }
         Task {
-            defer { lock.withLock { checking = false } }
+            var changed = false
+            defer {
+                lock.withLock { checking = false }
+                let took = changed
+                Task { @MainActor in done(took) }
+            }
             guard let data = await Self.fetch("live.json") else { return retry(after: 15 * 60) }
             guard let next = try? JSONDecoder().decode(Pack.self, from: data), next.version > pack.version else { return }
             guard let sigData = await Self.fetch("live.json.sig"),
@@ -172,6 +168,7 @@ final class LivePack: @unchecked Sendable {
                 NSLog("Ufolio: a PushQuick pack didn't match its signature; trying again shortly")
                 return retry(after: 10 * 60)
             }
+            changed = true
             if let savedFile, let savedSignature {
                 try? data.write(to: savedFile, options: .atomic)
                 try? sigData.write(to: savedSignature, options: .atomic)

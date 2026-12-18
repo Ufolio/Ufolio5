@@ -66,9 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProfileSpace.removeOrphanedStores()
         BrowserWindow.opened = Date()
         HaGeZi.retireHushlist()
-        ContentBlocker.shared.startListUpdates()
-        YouTubeAds.startUpdates()
-        RemoteRules.shared.startUpdates()   // Force Field's rules pack from GitHub
+        RemoteRules.shared.startUpdates()   // Force Field's rules pack, as saved
+        UBlockOrigin.shared.load()   // uBlock Origin's scriptlets, as last downloaded
+        UpdateCenter.shared.start()   // and everything kept up to date from here (see UpdateCenter)
         NSApp.mainMenu = MainMenu.make()
         #if UFOLIO_TESTS
         if let i = CommandLine.arguments.firstIndex(of: "--measure-scroll"), i + 1 < CommandLine.arguments.count,
@@ -86,7 +86,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         watchMemory()
         watchLeaving()
-        LivePack.shared.startUpdates()   // PushQuick (see LivePack.swift)
         _ = HistoryStore.shared           // read in the background now, ready for Sync and suggestions
         // The Privacy Report's 30 days are read off the main thread now, not on the first page load.
         DispatchQueue.global(qos: .utility).async { _ = PrivacyLog.shared }

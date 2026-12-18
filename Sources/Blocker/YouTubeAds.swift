@@ -40,7 +40,6 @@ final class YouTubeAds {
 
     private(set) var script: WKUserScript?
     private var version = 0
-    private var timer: Timer?
 
     private init(name: String, world: WKContentWorld) {
         self.name = name
@@ -77,29 +76,15 @@ final class YouTubeAds {
 
     // MARK: Updating
 
-    /// Checks a couple of minutes after launch, then every 4 hours while Ufolio stays open.
-    /// (Static, so launching doesn't load the script: the first YouTube page does.)
-    static func startUpdates() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
-            for script in [shared, shield] {
-                script.checkForUpdate()
-                // Every 4 hours: YouTube changes how ads arrive often, and a fix pushed to GitHub
-                // used to take up to a day to reach a copy left open. (A tiny request each time.)
-                script.timer = Timer.scheduledTimer(withTimeInterval: 4 * 3_600, repeats: true) { _ in
-                    script.checkForUpdate()
-                }
-                script.timer?.tolerance = 600
-            }
-        }
-    }
-
     private var checking = false
 
-    func checkForUpdate() {
-        guard !checking, Prefs.bool(Prefs.adBlockEnabled) else { return }
+    /// Called by the Update Center (see UpdateCenter). `done`: whether a newer, signed script was taken.
+    func checkForUpdate(done: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        guard !checking, Prefs.bool(Prefs.adBlockEnabled) else { return DispatchQueue.main.async { MainActor.assumeIsolated { done(false) } } }
         checking = true
         Task { @MainActor in
-            defer { checking = false }
+            var changed = false
+            defer { checking = false; done(changed) }
             var request = URLRequest(url: remote, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
             request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
             guard let (data, response) = try? await URLSession.shared.data(for: request),
@@ -119,6 +104,7 @@ final class YouTubeAds {
             try? data.write(to: savedFile, options: .atomic)
             try? sigData.write(to: savedSignature, options: .atomic)
             use(source, version: newVersion)
+            changed = true
             ContentBlocker.shared.reconfigure(where: Self.applies(to:))   // open YouTube tabs get it on their next page
         }
     }

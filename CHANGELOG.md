@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- UBLOCK ORIGIN IN FORCE FIELD: uBlock Origin's filter lists and its scriptlets, straight from its GitHub. The scriptlets run inside the sites its lists name and defuse ads and anti-adblock from within, YouTube's newest tricks included, usually within hours of uBlock's fix. One switch in Settings › Force Field
+- UPDATE CENTER: everything Force Field downloads to keep up now runs on one schedule in the background. uBlock's scriptlets and Quick fixes are checked several times a day, every filter list daily (it was weekly), and Ufolio's own rules every 2 hours. A failed check is retried within half an hour, and a Mac that has been asleep catches up when it wakes. Settings › Force Field › Updates shows when each was last checked and updated, with Check Now
+
 ## 5.0.0-beta.12
 
 - THROWAWAY EMAIL, ITS OWN SLIDE-OUT: from the ⋯ menu, your throwaway addresses, each one's inbox and its emails, with the code or confirmation link ready to copy or open. New email shows up by itself, an address copies as plain text, and Burn Address deletes one and its email for good when you're done. It has nothing to do with The Vault any more: no password to open it, and addresses last until you quit

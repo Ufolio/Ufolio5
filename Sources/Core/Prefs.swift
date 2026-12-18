@@ -48,6 +48,8 @@ enum Prefs {
     static let blockAnnoyances = "blockAnnoyances"
     static let blockChatWidgets = "blockChatWidgets"
     static let autoUpdateLists = "autoUpdateLists"
+    /// Settings › Force Field › uBlock Origin: its filter lists and scriptlets, straight from its GitHub (on by default).
+    static let uBlockOrigin = "uBlockOrigin"
     static let fingerprintProtection = "fingerprintProtection"
     static let deAMP = "deAMP"
     static let cleanLinks = "cleanLinks"
@@ -156,7 +158,7 @@ enum Prefs {
         adBlockEnabled: true, trackerBlockEnabled: true, hideCookieBanners: true, collapseAdSpace: true,
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,
         fraudWarning: true, blockPopups: true, blockAnnoyances: true, blockChatWidgets: false,
-        autoUpdateLists: true, fingerprintProtection: true, deAMP: true, cleanLinks: true, debounceLinks: true, forgetOnClose: false, sessionTrackingGuard: true, autoShredOnQuit: false, blockingMode: "strict",
+        autoUpdateLists: true, uBlockOrigin: true, fingerprintProtection: true, deAMP: true, cleanLinks: true, debounceLinks: true, forgetOnClose: false, sessionTrackingGuard: true, autoShredOnQuit: false, blockingMode: "strict",
         forgetAfter: 600, adWallRemover: true, hideAppBanners: true, blockMiners: true, heavyPageWarning: true,
         lookalikeWarning: true, warnHTTP: false, minimumFontSize: 0, tabHighlightsLinks: false, styleSheet: "", developerFeatures: false,
         showFullAddress: false, autoPictureInPicture: true, autoPictureInPictureAway: true, preloadPages: true,

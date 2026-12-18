@@ -404,6 +404,7 @@ final class ContentBlocker: ObservableObject {
         func down(_ h: String?) -> Bool { h.map { isShieldsDown($0, privately: privately) } ?? false }
         if down(old) != down(host) || shields.effective(for: old, privately: privately) != shields.effective(for: host, privately: privately)
             || YouTubeAds.applies(to: old) != YouTubeAds.applies(to: host)
+            || MainActor.assumeIsolated({ UBlockOrigin.shared.signature(for: old) != UBlockOrigin.shared.signature(for: host) })
             || PageCleanups.siteFixDiffers(old, host)
             || allowsPlainHTTP(old, privately: privately) != allowsPlainHTTP(host, privately: privately)
             || SiteAllowances.shared.domains(for: old, privately: privately) != SiteAllowances.shared.domains(for: host, privately: privately) {
@@ -517,6 +518,10 @@ final class ContentBlocker: ObservableObject {
                     // Either can be switched off remotely by the rules pack, if one ever misbehaves.
                     if RemoteRules.shared.isOn("youtubeShield"), let shield = YouTubeAds.shield.script { controller.addUserScript(shield) }
                     if RemoteRules.shared.isOn("youtubeAds"), let script = YouTubeAds.shared.script { controller.addUserScript(script) }
+                }
+                // uBlock Origin's scriptlets for this site (YouTube's newest ad tricks among them), before its own code.
+                if Prefs.bool(Prefs.adBlockEnabled) {
+                    MainActor.assumeIsolated { UBlockOrigin.shared.scripts(for: host) }.forEach(controller.addUserScript)
                 }
                 // Ad walls and "open in app" banners (see PageCleanups), each switchable remotely.
                 if let cleanups = PageCleanups.script(adWall: Prefs.bool(Prefs.adWallRemover) && Live.isOn("adWall", host: host),
@@ -691,6 +696,12 @@ final class ContentBlocker: ObservableObject {
         isWorking = true; downloading = url; removedWhileDownloading = nil; statusIsError = false; status = "Downloading…"   // straight away, so a second click can't slip in
         Task {
             do {
+                // uBlock Origin's lists come in several files, put together (and kept for its scriptlets).
+                if UBlockOrigin.isUBlock(url) {
+                    let data = try await UBlockOrigin.shared.fetchList(url)
+                    await importList(data: data, name: name ?? url.lastPathComponent, source: url)
+                    return
+                }
                 var request = URLRequest(url: url)
                 request.timeoutInterval = 60
                 // Read as it arrives and stopped past 60 MB: the whole answer used to be held in memory before it was
@@ -732,13 +743,13 @@ final class ContentBlocker: ObservableObject {
         return URLSession(configuration: config)
     }()
 
-    /// Refreshes web lists more than a week old, one at a time, spaced out so nothing slows down.
+    /// Refreshes web lists past `freshFor`, one at a time, spaced out so nothing slows down (the Update Center asks hourly).
     func updateStaleLists() {
         guard Prefs.bool(Prefs.autoUpdateLists) else { return }
         // A HaGeZi level you no longer want isn't fetched again (it would only be removed).
         let stale = lists.filter {
-            $0.enabled && $0.sourceURL != nil && Date().timeIntervalSince($0.updatedAt) > 7 * 86_400
-                && Date().timeIntervalSince($0.triedAt ?? .distantPast) > 86_400
+            $0.enabled && $0.sourceURL != nil && Date().timeIntervalSince($0.updatedAt) > Self.freshFor($0.sourceURL)
+                && Date().timeIntervalSince($0.triedAt ?? .distantPast) > Self.freshFor($0.sourceURL)
                 && !(HaGeZi.isManaged($0) && !HaGeZi.isWanted($0.sourceURL))
         }
         for (i, list) in stale.prefix(10).enumerated() {
@@ -754,14 +765,13 @@ final class ContentBlocker: ObservableObject {
         }
     }
 
-    private var listTimer: Timer?
 
-    /// Checks shortly after launch, then once a day while Hush stays open.
-    func startListUpdates() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak self] in self?.updateStaleLists() }
-        listTimer = Timer.scheduledTimer(withTimeInterval: 86_400, repeats: true) { [weak self] _ in self?.updateStaleLists() }
-        listTimer?.tolerance = 3_600
+    /// How long a web list counts as up to date: a day (it was a week, while the lists change daily), and three hours
+    /// for uBlock Origin's Quick fixes, which it updates as sites change their tricks.
+    static func freshFor(_ source: URL?) -> TimeInterval {
+        UBlockOrigin.isQuickFixes(source) ? 3 * 3_600 : 86_400
     }
+
 
     func update(_ list: FilterList) {
         guard let source = list.sourceURL else { return }

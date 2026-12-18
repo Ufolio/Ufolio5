@@ -104,10 +104,12 @@ struct ForceFieldPane: View {
                 Text("Lists by HaGeZi, downloaded from GitHub. Bigger lists block more but take a little longer to set up.")
                     .foregroundStyle(.secondary)
             }
+            UBlockSection(blocker: blocker)
+            UpdatesSection()
             Section {
                 // Only the lists Extra Block List looks after are left out: another HaGeZi list you added yourself
                 // (tif.txt, say) was in force but listed nowhere, so it couldn't be switched off or removed.
-                ForEach(blocker.lists.filter { !HaGeZi.isManaged($0) }) { list in
+                ForEach(blocker.lists.filter { !HaGeZi.isManaged($0) && !UBlockOrigin.isUBlock($0.sourceURL) }) { list in
                     Toggle(isOn: Binding(get: { list.enabled }, set: { blocker.setEnabled(list, $0) })) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(list.name)
@@ -128,7 +130,7 @@ struct ForceFieldPane: View {
                 if let status = blocker.status {
                     Text(status).font(.callout).foregroundStyle(blocker.statusIsError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                 }
-                SettingToggle(title: "Keep lists up to date", detail: "Refreshes HaGeZi and other web lists once a week, in the background.",
+                SettingToggle(title: "Keep lists up to date", detail: "Refreshes every web list daily in the background, and uBlock Origin’s Quick fixes every 3 hours.",
                               symbol: "arrow.triangle.2.circlepath", color: .green, isOn: $keepUpdated)
                 BlockListStatusRow(blocker: blocker)   // last updated, rules in force, Update Now
             } header: {
@@ -263,4 +265,87 @@ struct ForceFieldPane: View {
         panel.prompt = "Import"
         if panel.runModal() == .OK, let url = panel.url { blocker.importFile(url) }
     }
+}
+
+
+/// uBlock Origin's lists and scriptlets, from its GitHub, with one switch.
+private struct UBlockSection: View {
+    @ObservedObject var blocker: ContentBlocker
+    @ObservedObject private var ublock = UBlockOrigin.shared
+    @AppStorage(Prefs.uBlockOrigin) private var on = true
+
+    var body: some View {
+        Section {
+            SettingToggle(title: "uBlock Origin",
+                          detail: "Its filter lists and scriptlets, straight from its GitHub: what keeps YouTube’s and other sites’ newest ad tricks covered within hours.",
+                          symbol: "hand.raised.fill", color: .red,
+                          isOn: Binding(get: { on }, set: { value in
+                              on = value
+                              UBlockOrigin.shared.keepListsInPlace()
+                              if value { UpdateCenter.shared.checkNow() }
+                          }))
+            if on {
+                let lists = blocker.lists.filter { UBlockOrigin.isUBlock($0.sourceURL) }
+                let rules = lists.reduce(0) { $0 + $1.ruleCount }
+                LabeledContent("In force") {
+                    Text(lists.isEmpty ? "Downloading…"
+                         : "\(lists.count) lists · \(rules.formatted()) rules · \(ublock.filterCount.formatted()) scriptlet filters")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("uBlock Origin")
+        } footer: {
+            Text("uBlock Origin is by Raymond Hill and contributors (GPLv3). Its scriptlets run inside the pages its lists name, before the page’s own code.")
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The Update Center: each source, when it was last checked and last changed, and Check Now.
+private struct UpdatesSection: View {
+    @ObservedObject private var center = UpdateCenter.shared
+
+    var body: some View {
+        Section {
+            ForEach(center.sources) { source in
+                let record = center.records[source.id]
+                // Redrawn each minute, so "5 minutes ago" stays true while the pane is open.
+                TimelineView(.everyMinute) { _ in
+                SettingRow(symbol: source.symbol, color: .indigo, title: source.name, detail: line(for: record)) {
+                    if center.running.contains(source.id) {
+                        ProgressView().controlSize(.small).accessibilityLabel("Checking \(source.name)")
+                    } else if record?.problem != nil {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            .help(record?.problem ?? "").accessibilityLabel("Couldn’t check: \(record?.problem ?? "")")
+                    }
+                }
+                }
+                .help(source.detail)
+            }
+            HStack {
+                Spacer()
+                Button(center.running.isEmpty ? "Check Now" : "Checking…") { center.checkNow() }
+                    .disabled(!center.running.isEmpty)
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            Text("Ufolio keeps Force Field up to date by itself, in the background. Nothing here needs an app update.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func line(for record: UpdateCenter.Record?) -> String {
+        guard let record, let checked = record.checked else { return "Not checked yet" }
+        if let problem = record.problem { return "Couldn’t check: \(problem)" }
+        var parts = ["Checked \(Self.ago(checked))"]
+        if let changed = record.changed { parts.append("updated \(Self.ago(changed))") }
+        return parts.joined(separator: " · ")
+    }
+    /// "just now" for the last minute (rather than "in 0 seconds"), then "5 minutes ago" and so on.
+    private static func ago(_ date: Date) -> String {
+        Date().timeIntervalSince(date) < 60 ? "just now" : relative.localizedString(for: date, relativeTo: Date())
+    }
+    private static let relative: RelativeDateTimeFormatter = { let f = RelativeDateTimeFormatter(); f.unitsStyle = .full; return f }()
 }
