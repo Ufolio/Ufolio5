@@ -71,9 +71,11 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         clear(in: data)
     }
 
-    /// A download that has ended, if its private window has closed: out of the list.
+    /// A download that has ended, if its private window has closed: out of the list. One that failed takes its
+    /// part-file to the Bin, as Clear does: nothing could resume it now, and it stayed in Downloads under its real name.
     private func dropIfLeft(_ item: DownloadItem) {
         guard item.dropWhenDone else { return }
+        Self.trashPartial(item)
         items.removeAll { $0 === item }
     }
 
