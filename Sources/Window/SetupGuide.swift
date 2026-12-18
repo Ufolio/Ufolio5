@@ -214,7 +214,7 @@ private struct SetupGuideView: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .ignoresSafeArea()
-        .background(SetupSky())
+        .background(WebsiteSky().ignoresSafeArea())   // the website's own wallpaper, on black, as the start page
 
         .foregroundStyle(.white)
     }
@@ -224,34 +224,32 @@ private struct SetupGuideView: View {
     @ViewBuilder private func page(_ step: Step) -> some View {
         switch step {
         case .welcome:
-            StepPage(title: nil, detail: "The coolest browser you’ll ever own. Let’s get you set up: it only takes a minute.", pictureHeight: 350) {
-                VStack(spacing: 0) {
-                    SetupMothership().frame(height: 290)
-                    AlienTitle(text: "Ufolio", size: 54)
-                }
+            StepPage(title: [("Meet ", false), ("Ufolio", true), (",\nthe coolest browser yet.", false)],
+                     detail: "Let’s get you set up: it only takes a minute.", pictureHeight: 250, titleSize: 44) {
+                SetupMothership()
             } extra: {
                 EmptyView()
             }
         case .bookmarks:
-            StepPage(title: "Bring your bookmarks", detail: "Ufolio can beam up your bookmarks from another browser. Nothing else is taken, and nothing leaves your Mac.") {
+            StepPage(title: [("Bring your ", false), ("bookmarks", true)], detail: "Ufolio can beam up your bookmarks from another browser. Nothing else is taken, and nothing leaves your Mac.") {
                 BeamUp(symbol: "star.fill")
             } extra: {
                 bookmarkChoices
             }
         case .search:
-            StepPage(title: "Choose your search engine", detail: "Used when you type something that isn’t an address. You can change it in Settings at any time.", pictureHeight: 150) {
+            StepPage(title: [("Choose your ", false), ("search engine", true)], detail: "Used when you type something that isn’t an address. You can change it in Settings at any time.", pictureHeight: 150) {
                 SetupMothership()
             } extra: {
                 Choices(selection: $engine, options: SearchEngine.allCases.map { ($0.rawValue, $0.name, nil) })
             }
         case .forceField:
-            StepPage(title: "Switch on Force Field", detail: "Ufolio’s beam blocks ads and trackers before they load, so pages are faster and nobody follows you about.", pictureHeight: 160) {
+            StepPage(title: [("Switch on ", false), ("Force Field", true)], detail: "Ufolio’s beam blocks ads and trackers before they load, so pages are faster and nobody follows you about.", pictureHeight: 160) {
                 GuardIllustration(on: blocking != BlockingMode.off.rawValue)
             } extra: {
                 Choices(selection: $blocking, options: [BlockingMode.standard, .strict].map { ($0.rawValue, $0.label, $0.detail) })
             }
         case .look:
-            StepPage(title: "Make it yours", detail: "Tabs along the top, as in Safari, or down the side, with room for many.", pictureHeight: 160) {
+            StepPage(title: [("Make it ", false), ("yours", true)], detail: "Tabs along the top, as in Safari, or down the side, with room for many.", pictureHeight: 160) {
                 HStack(spacing: Design.Space.l) {
                     LayoutPicture(side: false, chosen: layout == TabLayout.top.rawValue && !compact) {
                         layout = TabLayout.top.rawValue; compact = false
@@ -262,7 +260,7 @@ private struct SetupGuideView: View {
                 EmptyView()
             }
         case .updates:
-            StepPage(title: "Keep Ufolio up to date", detail: "New versions download quietly in the background, checked against Ufolio’s signature. Important security fixes always install straight away.", pictureHeight: 160) {
+            StepPage(title: [("Keep Ufolio ", false), ("up to date", true)], detail: "New versions download quietly in the background, checked against Ufolio’s signature. Important security fixes always install straight away.", pictureHeight: 160) {
                 BeamUp(symbol: "arrow.down")
             } extra: {
                 Choices(selection: Binding(get: { autoInstall ? "auto" : "choose" }, set: { autoInstall = $0 == "auto" }),
@@ -270,12 +268,12 @@ private struct SetupGuideView: View {
                                   ("choose", "Let me choose when", "Ufolio tells you when one is ready.")])
             }
         case .defaultBrowser:
-            StepPage(title: "Make Ufolio your browser", detail: "Links from Mail, Messages and other apps then open here.") {
+            StepPage(title: [("Make Ufolio ", false), ("your browser", true)], detail: "Links from Mail, Messages and other apps then open here.") {
                 BeamUp(symbol: "link")
             } extra: {
                 if isDefault {
                     Label("Ufolio is your default browser", systemImage: "checkmark.circle.fill")
-                        .font(.headline).foregroundStyle(.green)
+                        .font(.headline).foregroundStyle(GuideHeadline.green)
                 } else {
                     Button("Use Ufolio as Default Browser") { DefaultBrowser.set { isDefault = DefaultBrowser.isDefault } }
                         .buttonStyle(GuideButtonStyle(prominent: false))
@@ -283,7 +281,7 @@ private struct SetupGuideView: View {
                 }
             }
         case .done:
-            StepPage(title: "Ready for lift-off", detail: "Everything here can be changed in Settings, and this guide is in Settings › General if you’d like it again.", pictureHeight: 300) {
+            StepPage(title: [("Ready for ", false), ("lift-off", true)], detail: "Everything here can be changed in Settings, and this guide is in Settings › General if you’d like it again.", pictureHeight: 300) {
                 SetupMothership()
             } extra: {
                 EmptyView()
@@ -307,7 +305,7 @@ private struct SetupGuideView: View {
                         Spacer()
                         if let count = imported[source.browser] {
                             Label(count == 0 ? "Up to date" : "\(count) added", systemImage: "checkmark")
-                                .font(.callout).foregroundStyle(.green)
+                                .font(.callout).foregroundStyle(GuideHeadline.green)
                         }
                     }
                 }
@@ -368,7 +366,7 @@ private struct SetupGuideView: View {
             HStack(spacing: 7) {
                 ForEach(Step.allCases, id: \.self) { s in
                     Capsule()
-                        .fill(.white.opacity(s == step ? 0.9 : 0.25))
+                        .fill(s == step ? AnyShapeStyle(GuideHeadline.green) : AnyShapeStyle(.white.opacity(0.25)))
                         .frame(width: s == step ? 18 : 7, height: 7)
                 }
             }
@@ -398,10 +396,12 @@ private struct SetupGuideView: View {
 
 /// One page: its picture, title and line, then what to choose.
 private struct StepPage<Picture: View, Extra: View>: View {
-    let title: String?
+    /// The headline in pieces; the `true` ones in the website's green.
+    let title: [(String, Bool)]
     let detail: String
     /// Smaller on pages with a list to choose from, so it all fits.
     var pictureHeight: CGFloat = 220
+    var titleSize: CGFloat = 34
     @ViewBuilder let picture: Picture
     @ViewBuilder let extra: Extra
 
@@ -409,11 +409,13 @@ private struct StepPage<Picture: View, Extra: View>: View {
         VStack(spacing: Design.Space.l) {
             Spacer(minLength: 16)
             picture.frame(height: pictureHeight)
-            VStack(spacing: Design.Space.s) {
-                if let title { Text(title).font(.system(size: 26, weight: .bold, design: .rounded)) }
+            VStack(spacing: 10) {
+                GuideHeadline(pieces: title, size: titleSize)
                 Text(detail)
-                    .font(.title3)
-                    .foregroundStyle(.white.opacity(0.72))
+                    .font(.system(size: 16))
+                    .tracking(-0.2)
+                    .lineSpacing(2)
+                    .foregroundStyle(.white.opacity(0.62))   // the website's second white
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
                     .fixedSize(horizontal: false, vertical: true)
@@ -445,7 +447,7 @@ private struct Choices: View {
                         Spacer()
                         Image(systemName: selection == option.id ? "checkmark.circle.fill" : "circle")
                             .font(.title3)
-                            .foregroundStyle(.white.opacity(selection == option.id ? 0.95 : 0.3))
+                            .foregroundStyle(selection == option.id ? AnyShapeStyle(GuideHeadline.green) : AnyShapeStyle(.white.opacity(0.3)))
                             .contentTransition(.symbolEffect(.replace))
                     }
                     .padding(.horizontal, 14)
@@ -490,8 +492,7 @@ private struct LayoutPicture: View {
     /// The page: an inset card, as in the window itself.
     private var pageCard: some View {
         RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.17, blue: 0.48), GuardPalette.night],
-                                 startPoint: .top, endPoint: .bottom))
+            .fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.06)], startPoint: .top, endPoint: .bottom))
             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
     }
 
@@ -524,8 +525,7 @@ private struct LayoutPicture: View {
                 }
                 .padding(5)
                 .frame(width: 180, height: 120)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(chosen ? 0.2 : 0.08)))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(chosen ? 0.35 : 0.12), lineWidth: 0.5))
+                .modifier(GuideGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), lit: chosen))
                 Text(side ? "Vertical" : "Original").font(.callout.weight(.medium))
             }
         }
@@ -566,47 +566,68 @@ private struct GuideButtonStyle: ButtonStyle {
     }
 }
 
-/// The guide's glass: flat frosted, the sky showing softly through. `lit`: the chosen row or the
-/// button to go on, a little brighter.
+/// The guide's glass: Liquid Glass on macOS 26 (flat frost before it), the wallpaper showing through. `lit`: the
+/// chosen row or the button to go on, tinted the website's green.
 private struct GuideGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     let lit: Bool
 
     func body(content: Content) -> some View {
-        content
-            .background(shape.fill(.white.opacity(lit ? 0.18 : 0.08)))
-            .overlay(shape.strokeBorder(.white.opacity(lit ? 0.22 : 0.12), lineWidth: 0.5))
-            .animation(Motion.guideHover, value: lit)
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(lit ? Glass.regular.tint(GuideHeadline.glow.opacity(0.42)).interactive() : Glass.regular.interactive(), in: shape)
+                .overlay(shape.strokeBorder(lit ? GuideHeadline.glow.opacity(0.5) : .clear, lineWidth: 1))
+                .animation(Motion.guideHover, value: lit)
+        } else {
+            content
+                .background(shape.fill(lit ? AnyShapeStyle(GuideHeadline.glow.opacity(0.22)) : AnyShapeStyle(.white.opacity(0.08))))
+                .overlay(shape.strokeBorder(lit ? GuideHeadline.glow.opacity(0.5) : .white.opacity(0.12), lineWidth: 0.5))
+                .animation(Motion.guideHover, value: lit)
+        }
     }
 }
 
-/// A scatter of stars, the same every time (the guide's sky, and the start page's).
-struct SetupStars: View {
+/// A page's headline, as the website's: heavy white fading a little towards its foot, tracked in, with its green
+/// words in the frosted green "Ufolio" has on the site and the same soft glow behind them.
+private struct GuideHeadline: View {
+    let pieces: [(String, Bool)]
+    let size: CGFloat
+
+    static let green = LinearGradient(colors: [Color(red: 0.725, green: 1, blue: 0.69), Color(red: 0.435, green: 0.89, blue: 0.416),
+                                               Color(red: 0.247, green: 0.749, blue: 0.333)],
+                                      startPoint: .top, endPoint: .bottom)
+    static let glow = Color(red: 0.373, green: 0.851, blue: 0.373)
+    private static let white = LinearGradient(stops: [.init(color: .white, location: 0.3), .init(color: .white.opacity(0.72), location: 1)],
+                                              startPoint: .top, endPoint: .bottom)
+
+    /// The pieces joined, each in its colour (`glowOnly`: the green words alone, for the glow under them).
+    private func text(glowOnly: Bool) -> Text {
+        pieces.reduce(Text("")) { line, piece in
+            let part = Text(piece.0)
+            if glowOnly { return line + part.foregroundStyle(piece.1 ? Self.glow : .clear) }
+            return line + (piece.1 ? part.foregroundStyle(Self.green) : part.foregroundStyle(Self.white))
+        }
+    }
+
     var body: some View {
-        Canvas { ctx, size in
-            for i in 0..<60 {
-                let d = Double(i)
-                let x = (d * 0.618).truncatingRemainder(dividingBy: 1) * size.width
-                let y = (d * 0.377 + 0.05).truncatingRemainder(dividingBy: 1) * size.height
-                let r = 0.5 + (d * 0.29).truncatingRemainder(dividingBy: 1.1)
-                ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r * 2, height: r * 2)),
-                         with: .color(.white.opacity(0.25 + (d * 0.13).truncatingRemainder(dividingBy: 0.5))))
+        text(glowOnly: false)
+            .font(.system(size: size, weight: .bold))
+            .tracking(-0.045 * size)
+            .lineSpacing(-size * 0.1)
+            .multilineTextAlignment(.center)
+            .background {
+                text(glowOnly: true)
+                    .font(.system(size: size, weight: .bold))
+                    .tracking(-0.045 * size)
+                    .lineSpacing(-size * 0.1)
+                    .multilineTextAlignment(.center)
+                    .blur(radius: 18)
+                    .opacity(0.5)
             }
-        }
-    }
-}
-
-/// The guide's backdrop: deep space with a violet glow and a scatter of stars.
-private struct SetupSky: View {
-    var body: some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.16, green: 0.10, blue: 0.36), GuardPalette.night],
-                           startPoint: .top, endPoint: .bottom)
-            EllipticalGradient(colors: [GuardPalette.violet.opacity(0.3), .clear],
-                               center: .init(x: 0.5, y: 0.3), startRadiusFraction: 0, endRadiusFraction: 0.6)
-            SetupStars()
-        }
-        .ignoresSafeArea()
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(pieces.map(\.0).joined().replacingOccurrences(of: "\n", with: " "))
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
