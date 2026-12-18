@@ -555,12 +555,14 @@ final class ContentBlocker: ObservableObject {
         let h = Self.normalize(host)
         if !Live.isOn("forceField", host: h) { return true }   // PushQuick site fix: Force Field off here
         let covers = { (site: String) in h == site || h.hasSuffix("." + site) }
-        if privately, sessionShieldsUp.contains(where: covers) { return false }
-        return shieldsDown.contains(where: covers) || (privately && sessionShieldsDown.contains(where: covers))
+        return shieldsDown.contains { covers($0) && !(privately && sessionShieldsUp.contains($0)) }
+            || (privately && sessionShieldsDown.contains(where: covers))
     }
 
-    /// Sites Force Field was switched back ON for from a Stealth window, though off in the saved list: Stealth only,
-    /// until it ends. (Switching it on there used to take the site off the saved list, for normal windows too.)
+    /// Entries of the saved list switched back ON from a Stealth window: Stealth only, until it ends. (Switching it on
+    /// there used to take the site off the saved list, for normal windows too.) The saved entries themselves, as a
+    /// normal window's switch takes them off: only the page's own host was kept, so switched on from news.bbc.co.uk,
+    /// the rest of bbc.co.uk stayed off in Stealth, though the card said on.
     private var sessionShieldsUp: Set<String> = []
 
     /// Sites Force Field was switched off for from a Stealth window: until Ufolio quits only,
@@ -585,7 +587,7 @@ final class ContentBlocker: ObservableObject {
             .map(ObjectIdentifier.init))
         if up && privately {
             sessionShieldsDown = sessionShieldsDown.filter { !(h == $0 || h.hasSuffix("." + $0)) }
-            if isShieldsDown(h, privately: true) { sessionShieldsUp.insert(h) }   // off in the saved list: on here only
+            sessionShieldsUp.formUnion(shieldsDown.filter { h == $0 || h.hasSuffix("." + $0) })   // off in the saved list: on here only
         } else if up {
             shieldsDown.removeAll { h == $0 || h.hasSuffix("." + $0) }
             sessionShieldsDown = sessionShieldsDown.filter { !(h == $0 || h.hasSuffix("." + $0)) }

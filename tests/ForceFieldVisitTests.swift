@@ -17,6 +17,20 @@ func registerForceFieldVisitTests() {
         expect(shields.overrides(for: host, privately: true).isEmpty && allow.domains(for: host, privately: true).isEmpty
                && !ContentBlocker.shared.isShieldsDown(host, privately: true), "all gone with the last private window")
     }
+    test("Force Field switched back on in a private window covers the whole site, there only") {
+        let site = "stealth-on-test.example", blocker = ContentBlocker.shared
+        defer { blocker.setShields(true, for: site); blocker.stealthEnded() }
+        blocker.setShields(false, for: site)
+        blocker.setShields(true, for: "news." + site, privately: true)
+        expect(!blocker.isShieldsDown("www." + site, privately: true) && !blocker.isShieldsDown("news." + site, privately: true),
+               "on for the site's other pages in private windows too")
+        expect(blocker.isShieldsDown("www." + site), "still off in normal windows")
+        blocker.setShields(false, for: site, privately: true)
+        expect(blocker.isShieldsDown("news." + site, privately: true), "off again in private windows")
+        blocker.setShields(true, for: site, privately: true)
+        blocker.stealthEnded()
+        expect(blocker.isShieldsDown("news." + site, privately: true), "the saved choice back once private windows are gone")
+    }
     test("report a broken site: only the scheme and host are sent, encoded") {
         let page = URL(string: "https://Shop.Example.co.uk/basket/checkout?token=secret&name=Ann#pay")!
         guard let url = BrokenSiteReport.url(for: page, version: "5.0.0-beta.5"),
