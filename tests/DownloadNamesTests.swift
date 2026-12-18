@@ -7,6 +7,7 @@ func registerDownloadNamesTests() {
         expect(DownloadNames.safe("a:b.txt") == "a-b.txt", "no colons")
         expect(DownloadNames.safe("   ") == "Download", "never empty")
         expect(DownloadNames.safe("invoice\u{202E}fdp.exe") == "invoicefdp.exe", "no right-to-left override hiding the real extension")
+        expect(DownloadNames.safe("photo.jpg\u{2028}.command") == "photo.jpg .command", "no line separator hiding the real extension")
         let safe = DownloadNames.safe(String(repeating: "x", count: 300) + ".zip")
         expect(safe.hasSuffix(".zip") && safe.utf8.count <= 200, "long names keep their extension")
         let cjk = DownloadNames.safe(String(repeating: "報告", count: 100) + ".pdf")

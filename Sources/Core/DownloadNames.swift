@@ -11,6 +11,9 @@ enum DownloadNames {
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .components(separatedBy: .controlCharacters).joined()
+            // Nor a line or paragraph separator: it put the rest of the name on a line of its own, out of sight where a
+            // name gets one line ("photo.jpg\u{2028}.command" read "photo.jpg").
+            .components(separatedBy: .newlines).joined(separator: " ")
             // Nor the marks that turn text round: "invoice\u{202E}fdp.exe" showed as "invoiceexe.pdf".
             .filter { !$0.unicodeScalars.contains { bidiMarks.contains($0.value) } }
             .trimmingCharacters(in: .whitespacesAndNewlines)
