@@ -1907,6 +1907,14 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         return true
     }
 
+    /// Hosts Force Field's https upgrade leaves on plain http (BuiltInRules' httpsUpgrade): IP addresses, one-word names
+    /// and home-network names.
+    private static func leftOnHTTP(_ host: String) -> Bool {
+        let name = host.lowercased()
+        return !name.contains(".") || name.contains(":") || name.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") }
+            || ["localhost", "local", "test", "lan", "home", "home.arpa", "internal"].contains { name == $0 || name.hasSuffix("." + $0) }
+    }
+
     private func restoreShields(_ webView: WKWebView) {
         ContentBlocker.shared.update(webView.configuration.userContentController, forHost: webView.url?.host)
         lowerAgainIfStayed(webView)
@@ -2028,7 +2036,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             // Upgraded to https by Force Field: if the secure page won't open, fallBackToHTTP offers
             // the plain one (and warns first then, rather than here).
             let local = AddressInput.isLocal(url.host ?? "")
+            // Only what Force Field's rule really takes to https: a server at a public IP address (or a .test site) was
+            // counted as upgraded, so it opened over plain http unwarned, even with Warn before HTTP on.
             let upgraded = Prefs.bool(Prefs.httpsUpgrade) && !ContentBlocker.shared.allowsPlainHTTP(url.host, privately: isPrivate) && !local
+                && !Self.leftOnHTTP(url.host ?? "")
             if scheme == "http", upgraded { upgrading[ObjectIdentifier(webView)] = url } else { upgrading[ObjectIdentifier(webView)] = nil }
             if scheme == "http", !upgraded, !local, Prefs.bool(Prefs.warnHTTP), !allowedThisRun.contains(site) {
                 decisionHandler(.cancel, preferences)
