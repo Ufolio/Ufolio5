@@ -1195,7 +1195,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                              let added = store.installed.contains { $0.id == extensionID }
                              self?.notices.show(.extensionDone(extensionID, added: added, failed: store.statusIsError, status: store.status))
                          }
-                     }])
+                     }],
+                     // Closed with its ×: not offered again once the page has its name (it came straight back).
+                     onDismiss: { [weak self] in if self?.offeredExtension?.id == extensionID { self?.offeredExtension?.named = true } })
     }
 
     private func showMilestone(_ milestone: Int) {
