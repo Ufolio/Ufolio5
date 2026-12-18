@@ -60,9 +60,11 @@ enum LibraryWindow {
         return model
     }
 
-    /// The profile of the library window you're in (Personal from anywhere else).
+    /// The profile of the library window you're in (Personal from anywhere else). Its sheet counts too: Quick Look's
+    /// Open in New Tab opened a Work page in a Personal window, with Personal's cookies.
     private static var keyProfile: UUID {
-        controllers.first { $0.value.window?.isKeyWindow == true }?.key ?? Profiles.personalID
+        controllers.first { $0.value.window.map { $0.isKeyWindow || $0.attachedSheet?.isKeyWindow == true } == true }?.key
+            ?? Profiles.personalID
     }
 
     /// Opens a page in the front browser window (a new one if there's none).
