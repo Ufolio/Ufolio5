@@ -1041,8 +1041,10 @@ enum BuiltInRules: String, CaseIterable {
             // one-word names (http://router, http://nas:5000) and home-network names. Routers,
             // printers and NAS boxes rarely have https, and used to fail to open at all.
             rules = [[
-                "trigger": ["url-filter": "^http://", "unless-domain": ["localhost", "*.local", "*.localhost", "*.test",
-                                                                       "*.lan", "*.home", "*.home.arpa", "*.internal"]] as [String: Any],
+                // WebKit's "*" is "this domain and its subdomains" ("*local"): "*.local" named a domain ".local" and
+                // exempted nothing, so nas.local and router.lan were sent to https and didn't open.
+                "trigger": ["url-filter": "^http://", "unless-domain": ["*localhost", "*local", "*test",
+                                                                       "*lan", "*home", "*home.arpa", "*internal"]] as [String: Any],
                 "action": ["type": "make-https"],
             ], [
                 "trigger": ["url-filter": #"^http://[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+[:/]"#],

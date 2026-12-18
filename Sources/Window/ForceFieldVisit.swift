@@ -29,7 +29,7 @@ extension BrowserWindowController {
     /// still on that site, so Force Field goes back down. It used to stay up, the pop-up saying it was raised.
     func lowerAgainIfStayed(_ webView: WKWebView) {
         guard let id = tabID(of: webView), let site = pendingRaise.removeValue(forKey: id) else { return }
-        guard let host = webView.url?.host, Domains.site(host) == site else { return }
+        guard let host = committedURL(webView)?.host, Domains.site(host) == site else { return }   // (not a download's)
         loweredVisits.lower(id, on: host)
         ContentBlocker.shared.setLowered(true, for: webView.configuration.userContentController)
     }

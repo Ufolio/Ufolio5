@@ -131,8 +131,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// A page going away: nothing about its addresses is kept (a later view could be given the same identity).
     private func forgetAddresses(_ webView: WKWebView) {
         let key = ObjectIdentifier(webView)
-        committedURLs[key] = nil; askedURLs[key] = nil; provisional.remove(key)
+        committedURLs[key] = nil; askedURLs[key] = nil; provisional.remove(key); latestMainRequest[key] = nil
     }
+    /// Each page's newest main-frame load allowed: an older one's "cancelled" arriving after it (another link clicked
+    /// before the first page came) isn't taken as this one failing.
+    private var latestMainRequest: [ObjectIdentifier: URL] = [:]
 
     /// The address to show for a page: see `committedURLs`.
     /// The address of the page really in the web view now (not one still loading).
@@ -1642,8 +1645,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webView.evaluateJavaScript(Self.sleepCheck, in: nil, in: .defaultClient) { [weak self] result in
                 MainActor.assumeIsolated {
                     let answer = (try? result.get()) as? [Any]
-                    if (answer?.last as? Bool) == true { self?.sleepDeclined[id] = Date(); return }   // unsent typing: left awake
-                    self?.putToSleep(id, scrollY: (answer?.first as? Double) ?? 0)
+                    guard let self, self.tabs.index(of: id) != nil else { return }   // closed meanwhile: nothing kept for it
+                    if (answer?.last as? Bool) == true { self.sleepDeclined[id] = Date(); return }   // unsent typing: left awake
+                    self.putToSleep(id, scrollY: (answer?.first as? Double) ?? 0)
                 }
             }
         }
@@ -1724,6 +1728,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         observations[id] = nil; audioWatchers[id] = nil
         loweredVisits.raise(id)   // a new web view for the tab starts with Force Field up
         if let webView = container.webView(for: id) {
+            if pickWhenLoaded == ObjectIdentifier(webView) { pickWhenLoaded = nil }
             lastCleaned[ObjectIdentifier(webView)] = nil; upgrading[ObjectIdentifier(webView)] = nil
             historyMoves.remove(ObjectIdentifier(webView)); crashedAt[ObjectIdentifier(webView)] = nil
         }
@@ -1877,6 +1882,12 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// A link followed that never became a page (it failed, or was stopped): the page still
     /// showing gets its own site's Force Field rules back.
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        // A load cut short by a newer one: the newer one's state stays (it took the new site's Force Field rules, its
+        // https fallback and its lowered visit away, the page arriving with the old site's rules).
+        let failure = error as NSError
+        if failure.code == NSURLErrorCancelled, let failing = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+           let latest = latestMainRequest[ObjectIdentifier(webView)], failing != latest { return }
+        if pickWhenLoaded == ObjectIdentifier(webView) { pickWhenLoaded = nil }   // never popping up on some later load
         provisional.remove(ObjectIdentifier(webView))
         askedURLs[ObjectIdentifier(webView)] = nil
         restoreShields(webView)
@@ -1925,7 +1936,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 
     private func restoreShields(_ webView: WKWebView) {
-        ContentBlocker.shared.update(webView.configuration.userContentController, forHost: webView.url?.host)
+        // The page that stays, not the download's address (still provisional here): a file from a CDN put the CDN's
+        // rules on the page and raised a lowered visit for good.
+        ContentBlocker.shared.update(webView.configuration.userContentController, forHost: committedURL(webView)?.host)
         lowerAgainIfStayed(webView)
     }
 
@@ -2083,6 +2096,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             && !ContentBlocker.shared.isLowered(webView.configuration.userContentController)
         let scriptsBlocked = siteOn && ShieldSettings.shared.effective(for: scriptHost, privately: isPrivate).scripts == .blockAll
         preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !scriptsBlocked
+        if mainFrame, action.targetFrame != nil, let url = action.request.url { latestMainRequest[ObjectIdentifier(webView)] = url }
         decisionHandler(.allow, preferences)
     }
 

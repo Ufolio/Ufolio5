@@ -83,7 +83,10 @@ enum CleanLinks {
             guard url.path.hasPrefix(rule.path) else { continue }
             var target: String?
             if rule.params.isEmpty {
-                target = components.percentEncodedQuery?.removingPercentEncoding   // href.li/?https://…
+                // href.li/?https://…: as it is, decoded only when it's encoded as a whole ("https%3A…"). Decoding it all
+                // turned its own %26 and %3D into real separators (?q=a%26b opened ?q=a&b).
+                let query = components.percentEncodedQuery
+                target = query?.lowercased().hasPrefix("http%3a") == true ? query?.removingPercentEncoding : query
             } else {
                 target = rule.params.lazy.compactMap { name in components.queryItems?.first { $0.name == name }?.value }.first
             }

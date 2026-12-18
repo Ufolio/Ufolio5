@@ -122,7 +122,7 @@ enum Lookalike {
     /// on the brand's own sites. The brand's name alone on a free host (paypal.github.io) isn't
     /// flagged here, as the brands keep real pages there.
     private static func brandElsewhere(in host: String, site: String) -> Match? {
-        guard !brandsOwn.contains(site) else { return nil }
+        guard !brandsOwn.contains(site), !topicHosts.contains(site) else { return nil }
         let decodedHost = Punycode.decodeHost(host.lowercased())
         let decodedSite = Punycode.decodeHost(site)
         // The labels in front of the site, then the site's own name when it's hyphenated.
@@ -217,7 +217,12 @@ enum Lookalike {
                                                   "discord.gift", "discord.new",
                                                   // Theirs, with the name and a word.
                                                   "google-analytics.com", "youtube-nocookie.com", "paypal-objects.com",
-                                                  "paypal-community.com", "amazon-adsystem.com"]
+                                                  "paypal-community.com", "amazon-adsystem.com",
+                                                  // Their shop and design sites.
+                                                  "netflix.shop", "spotify.design"]
+    /// Sites whose subdomains are topics, named after anything (apple.stackexchange.com, roblox.fandom.com): a brand's
+    /// name in front of them is the topic, not a disguise.
+    private static let topicHosts: Set<String> = ["stackexchange.com", "fandom.com", "wikia.org", "js.org", "slashdot.org"]
 
     /// Characters that look alike, mapped to the letter they imitate.
     private static let confusables: [Character: String] = [

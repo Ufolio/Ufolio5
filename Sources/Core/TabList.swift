@@ -172,7 +172,8 @@ final class TabList {
         let pages = Set(orbit.pinned.map(\.id))
         let gone = { (tab: TabState) in tab.orbit == orbit.id && tab.pinnedPage.map { !pages.contains($0) } == true }
         // Never one in the split, even if it was never selected: it may be on screen beside it.
-        tabs.removeAll { gone($0) && $0.lastSelected == .distantPast && $0.id != selectedID && split?.contains($0.id) != true }
+        // Nor one woken in the background (by an extension): its page is open, and went on playing with no tab.
+        tabs.removeAll { gone($0) && $0.lastSelected == .distantPast && $0.isSuspended && $0.id != selectedID && split?.contains($0.id) != true }
         if let split, index(of: split.left) == nil || index(of: split.right) == nil { self.split = nil }
         for i in tabs.indices where gone(tabs[i]) { tabs[i].pinnedPage = nil }
         let have = Set(tabs.compactMap(\.pinnedPage))

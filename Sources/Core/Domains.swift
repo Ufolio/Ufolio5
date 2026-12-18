@@ -20,6 +20,8 @@ enum Domains {
         "nip.io", "sslip.io", "repl.co", "replit.app", "github.dev", "surge.sh", "carrd.co", "webflow.io",
         "framer.app", "framer.website", "weebly.com", "square.site", "godaddysites.com", "translate.goog",
         "googleusercontent.com", "azurestaticapps.net", "amplifyapp.com", "deno.dev", "railway.app", "up.railway.app",
+        // Switching Force Field off on one Read the Docs project switched it off on all of them.
+        "readthedocs.io", "notion.site", "itch.io", "gitbook.io",
     ]
     /// Shared hosts three (or four) labels long ("x.s3.amazonaws.com", "x.blogspot.co.uk", "x.web.core.windows.net").
     static let threePartSuffixes: Set<String> = [
