@@ -81,6 +81,31 @@ enum LibraryWindow {
         if newTab, !browser.selectedTabIsEmpty { browser.openTab(url, select: true) } else { browser.go(to: url.absoluteString) }
         browser.window?.makeKeyAndOrderFront(nil)
     }
+
+    /// Several pages at once (Open in New Tabs, Open All), each in a new tab in their order: the first is shown and
+    /// the rest wait behind it, asleep past your most recent tabs, as the Favourites bar's do. Each was brought to the
+    /// front in turn, so a folder of a hundred loaded a hundred pages together.
+    static func open(all urls: [URL]) {
+        guard urls.count > 1, let app = AppDelegate.shared else { if let url = urls.first { open(url, newTab: true) }; return }
+        let profile = keyProfile
+        var after: TabID?
+        let browser: BrowserWindowController
+        if let front = app.frontNormalWindow(in: profile) {
+            browser = front
+        } else {
+            browser = app.openWindow([urls[0]], profile: profile)   // a window of its own, with the first
+            after = browser.tabs.selectedID
+        }
+        for url in after == nil ? urls[...] : urls.dropFirst() {
+            if after == nil, browser.selectedTabIsEmpty {   // into an empty New Tab, as one page opens
+                browser.go(to: url.absoluteString)
+                after = browser.tabs.selectedID
+            } else {
+                after = browser.openTab(url, select: after == nil, after: after)
+            }
+        }
+        browser.window?.makeKeyAndOrderFront(nil)
+    }
 }
 
 @MainActor
@@ -710,7 +735,7 @@ private struct BookmarkList: View {
                 .contextMenu(forSelectionType: UUID.self) { ids in
                     menu(for: ids)
                 } primaryAction: { ids in
-                    for mark in marks(ids) { LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: ids.count > 1)) }
+                    open(ids)
                 }
                 .onDeleteCommand { delete(model.selection) }
                 .onKeyPress(.space) { preview = marks(model.selection).first?.url; return preview == nil ? .ignored : .handled }
@@ -751,7 +776,7 @@ private struct BookmarkList: View {
 
     private var moreMenu: some View {
         Menu {
-            Button("Open All in New Tabs") { model.bookmarks.forEach { LibraryWindow.open($0.url, newTab: true) } }
+            Button("Open All in New Tabs") { LibraryWindow.open(all: model.bookmarks.map(\.url)) }
                 .disabled(model.bookmarks.isEmpty)
             Divider()
             ForEach(BookmarkImport.chromeLikeFiles, id: \.browser) { source in
@@ -830,6 +855,13 @@ private struct BookmarkList: View {
 
     private func marks(_ ids: Set<UUID>) -> [Bookmark] { model.bookmarks.filter { ids.contains($0.id) } }
 
+    /// One where Settings says, or several in new tabs.
+    private func open(_ ids: Set<UUID>) {
+        let list = marks(ids)
+        if list.count > 1 { LibraryWindow.open(all: list.map(\.url)) }
+        else if let mark = list.first { LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: false)) }
+    }
+
     /// Only what's listed: a bookmark selected and then hidden by a search was moved unseen.
     private func shown(_ ids: Set<UUID>) -> Set<UUID> { ids.intersection(model.bookmarks.map(\.id)) }
 
@@ -842,8 +874,8 @@ private struct BookmarkList: View {
 
     @ViewBuilder private func menu(for ids: Set<UUID>) -> some View {
         if !ids.isEmpty {
-            Button("Open") { marks(ids).forEach { LibraryWindow.open($0.url, newTab: TabHabits.bookmarkInNewTab(asked: ids.count > 1)) } }
-            Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { marks(ids).forEach { LibraryWindow.open($0.url, newTab: true) } }
+            Button("Open") { open(ids) }
+            Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { LibraryWindow.open(all: marks(ids).map(\.url)) }
             if ids.count == 1, let mark = marks(ids).first { Button("Quick Look") { preview = mark.url } }
             Divider()
             if ids.count == 1, let mark = marks(ids).first { Button("Edit…") { editing = mark } }
@@ -1125,7 +1157,7 @@ private struct HistoryList: View {
                 .contextMenu(forSelectionType: String.self) { ids in
                     if !ids.isEmpty { menu(for: ids) }
                 } primaryAction: { ids in
-                    urls(ids).forEach { LibraryWindow.open($0, newTab: ids.count > 1) }
+                    open(ids)
                 }
                 .onDeleteCommand { delete(model.historySelection) }
                 .onKeyPress(.space) { preview = urls(model.historySelection).first; return preview == nil ? .ignored : .handled }
@@ -1216,8 +1248,8 @@ private struct HistoryList: View {
     }
 
     @ViewBuilder private func menu(for ids: Set<String>) -> some View {
-        Button("Open") { urls(ids).forEach { LibraryWindow.open($0, newTab: ids.count > 1) } }
-        Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { urls(ids).forEach { LibraryWindow.open($0, newTab: true) } }
+        Button("Open") { open(ids) }
+        Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { LibraryWindow.open(all: urls(ids)) }
         if ids.count == 1, let url = urls(ids).first { Button("Quick Look") { preview = url } }
         Divider()
         Button("Add to Favourites") {
@@ -1239,6 +1271,12 @@ private struct HistoryList: View {
     /// copied or added to Favourites unseen.
     private func listed(_ ids: Set<String>) -> Set<String> {
         ids.intersection(model.listedIDs)
+    }
+
+    /// One in place of the page you're on, or several in new tabs.
+    private func open(_ ids: Set<String>) {
+        let list = urls(ids)
+        if list.count > 1 { LibraryWindow.open(all: list) } else if let url = list.first { LibraryWindow.open(url, newTab: false) }
     }
 
     private func delete(_ ids: Set<String>) {
