@@ -113,7 +113,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let shownUser = PasswordVault.shownName(userName), shownDisplay = PasswordVault.shownName(displayName)
         let algorithms = (request.body["algorithms"] as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.intValue }
         AutofillWork.run({ PasskeyAuthenticator.all() }) { [weak webView] saved in
-            guard let webView, let window = webView.window, !request.turn.over, !webView.isHiddenOrHasHiddenAncestor else { reply(["error": "NotAllowedError"]); return }
+            // Still that site's page: the tab could have moved on while the passkeys were read (its box came up over the next site).
+            guard let webView, let window = webView.window, !request.turn.over, !webView.isHiddenOrHasHiddenAncestor,
+                  self.stillOn(request.origin, webView) else { reply(["error": "NotAllowedError"]); return }
             let made: (Passkey, PasskeyAuthenticator.Registration)
             do {
                 made = try PasskeyAuthenticator.register(origin: request.origin, rpID: request.rpID, rpName: request.string("rpName"),
@@ -187,7 +189,8 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let allowed = request.ids("allow")
         AutofillWork.run({ PasskeyAuthenticator.candidates(rpID: request.rpID, origin: request.origin, allowed: allowed, in: PasskeyAuthenticator.all()) }) {
             [weak webView] found in
-            guard let webView, let window = webView.window, !request.turn.over, !webView.isHiddenOrHasHiddenAncestor else { reply(["error": "NotAllowedError"]); return }
+            guard let webView, let window = webView.window, !request.turn.over, !webView.isHiddenOrHasHiddenAncestor,
+                  self.stillOn(request.origin, webView) else { reply(["error": "NotAllowedError"]); return }
             // None for this site: the page carries on as if Ufolio weren't there (a security key, say).
             guard !found.isEmpty else { reply(["fallback": true]); return }
             let alert = UfolioAlert()

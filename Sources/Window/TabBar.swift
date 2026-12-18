@@ -477,6 +477,8 @@ final class OverflowButton: NSView {
     }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
+    /// Hidden under the pointer (the last hidden tab chosen from it), it heard no exit and came back lit.
+    override func viewDidHide() { super.viewDidHide(); hovering = false }
     override func mouseDown(with event: NSEvent) { onClick() }
     override func accessibilityPerformPress() -> Bool { onClick(); return true }
 }
@@ -890,6 +892,13 @@ final class HoverIconButton: NSView {
     }
     override func mouseEntered(with event: NSEvent) { hovering = true; image.contentTintColor = tint == .secondaryLabelColor ? .labelColor : tint }
     override func mouseExited(with event: NSEvent) { hovering = false; image.contentTintColor = tint }   // its own colour back (a playing speaker's accent)
+    /// Hidden under the pointer (a tab's close button as the pointer leaves the tab), it hears no exit: it came back
+    /// lit, as if the pointer were on it.
+    override func viewDidHide() {
+        super.viewDidHide()
+        if pressed { Motion.press(image, down: false) }   // nor still dipped
+        if hovering || pressed { hovering = false; pressed = false; image.contentTintColor = tint }
+    }
     override func mouseDown(with event: NSEvent) { pressed = true; Motion.press(image, down: true) }
     override func mouseUp(with event: NSEvent) {
         pressed = false

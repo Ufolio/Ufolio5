@@ -297,6 +297,11 @@ final class TheVault {
     /// asks for Touch ID only once a showing, not again straight after you said no or came back from recovery.
     var quickAskedThisShowing = false
 
+    /// Bumped as The Vault's window closes: the door's boxes are emptied (a code or password typed and left there stayed
+    /// in memory, and on the door, for as long as Ufolio ran).
+    private(set) var windowClosings = 0
+    func windowClosed() { windowClosings += 1 }
+
     /// Offered once, after you've had to type your codes to fill something: Touch ID where the Mac
     /// has it, otherwise remembering The Vault on this Mac (your Mac's password instead of codes).
     private func offerTouchID() {
@@ -369,6 +374,10 @@ final class TheVault {
     /// The Vault is erased for good (forgotten codes and no recovery key): it can be set up again, empty.
     func eraseEverything() {
         Vault.eraseEverything()
+        // Erased while open (Reset Ufolio, which then leaves without quitting's clean-up): a password copied from it
+        // stayed on the clipboard for good, as locking would have cleared it.
+        VaultClipboard.clearIfOurs()
+        UserAuth.lock()
         UserDefaults.standard.removeObject(forKey: Self.guessesKey)
         UserDefaults.standard.removeObject(forKey: Self.waitKey)
         wrongGuesses = 0

@@ -284,8 +284,18 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-        let ok = ["http", "https", "about", "blob", "data"].contains(action.request.url?.scheme?.lowercased() ?? "")
-        preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript)
+        let scheme = action.request.url?.scheme?.lowercased() ?? ""
+        // Nor on to plain http or a look-alike site (a redirect, a script), as Head Start turns them away: fetched
+        // unseen, with your cookies, and no warning anyone could see.
+        let unasked = (action.targetFrame?.isMainFrame ?? true)
+            && (scheme == "http" || Lookalike.check(host: action.request.url?.host ?? "") != nil)
+        let ok = ["http", "https", "about", "blob", "data"].contains(scheme) && !unasked
+        // A site set to Force Field's "Block all" scripts runs none here either, as in a tab or Head Start (its scripts
+        // ran each time it was fetched ahead).
+        let host = (action.targetFrame?.isMainFrame ?? true) ? action.request.url?.host : webView.url?.host
+        let blocked = host.map { !ContentBlocker.shared.isShieldsDown($0, privately: false)
+            && ShieldSettings.shared.effective(for: $0, privately: false).scripts == .blockAll } ?? false
+        preferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !blocked
         decisionHandler(ok ? .allow : .cancel, preferences)
     }
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,

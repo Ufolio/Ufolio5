@@ -20,6 +20,8 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     /// A match Find selected is still the page's selection: emptying the field clears only that,
     /// never text you'd selected yourself.
     private var findSelected = false
+    /// What the count shown was counted for.
+    private var counted: (text: String, page: ObjectIdentifier, url: URL?)?
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 36))
@@ -64,6 +66,7 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         guard !text.isEmpty, let webView = webView() else {
             count.stringValue = ""
             webKitFound = nil
+            counted = nil
             // Emptied: the last match is no longer highlighted (it stayed selected, as if still found).
             if findSelected {
                 findSelected = false
@@ -89,6 +92,10 @@ final class FindBar: NSView, NSSearchFieldDelegate {
 
     /// "12 matches": counted in the page's text a moment after you stop typing.
     private func countMatches(_ text: String, in webView: WKWebView) {
+        // Next and Previous (Return, ⌘G) on the same words, same page: the count stands. Each press read the whole
+        // page's text again, laying out a long page every time.
+        if let counted, counted.text == text, counted.page == ObjectIdentifier(webView), counted.url == webView.url,
+           !count.stringValue.isEmpty { return }
         countWork?.cancel()
         let work = DispatchWorkItem { [weak self, weak webView] in
             let script = "(function(q){var t=(document.body&&document.body.innerText||'').toLowerCase();var n=0,i=0;q=q.toLowerCase();while((i=t.indexOf(q,i))!==-1){n++;i+=q.length;if(n>9999)break}return n})(q)"
@@ -97,6 +104,7 @@ final class FindBar: NSView, NSSearchFieldDelegate {
             webView?.callAsyncJavaScript("return " + script, arguments: ["q": text], in: nil, in: .defaultClient) { result in
                 MainActor.assumeIsolated {
                     guard let self, self.field.stringValue == text, let n = try? result.get() as? Int else { return }
+                    if let webView { self.counted = (text, ObjectIdentifier(webView), webView.url) }
                     // Only a count that agrees with WebKit's search is shown: otherwise just whether it found it.
                     let webKit = self.webKitFound.flatMap { $0.text == text ? $0.found : nil }
                     if webKit == false { self.count.stringValue = "Not found"; return }
@@ -130,6 +138,7 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         countWork?.cancel()
         count.stringValue = ""
         webKitFound = nil
+        counted = nil
         // Only the match Find selected goes, from the page Find searched (Reader's, when it's up): closing it cleared
         // whatever you'd selected yourself, and with Reader up the hidden page's instead of the highlight you saw.
         if findSelected {
@@ -144,6 +153,7 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         countWork?.cancel()
         count.stringValue = ""
         webKitFound = nil
+        counted = nil
         findSelected = false
     }
 

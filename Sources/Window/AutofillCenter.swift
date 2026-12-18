@@ -227,7 +227,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
 
     /// UFOLIO_AUTOFILL_TRACE: notes each step of offering to save (test builds only).
     private static let trace = TestHooks.value("UFOLIO_AUTOFILL_TRACE") != nil
-    static func note(_ text: String) { if trace { FileHandle.standardError.write(Data(("autofill: " + text + "\n").utf8)) } }
+    /// Written only when tracing: the line was built (the message's body read, its web view looked up) for every
+    /// message from every page, focus and all, whether or not anyone was tracing.
+    static func note(_ text: @autoclosure () -> String) { if trace { FileHandle.standardError.write(Data(("autofill: " + text() + "\n").utf8)) } }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         Self.note("message \((message.body as? [String: Any])?["type"] ?? "?") main=\(message.frameInfo.isMainFrame) known=\(message.webView.flatMap { pages.object(forKey: $0) } != nil)")

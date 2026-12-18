@@ -138,6 +138,9 @@ enum SetupGuide {
 
     fileprivate static func close() {
         UserDefaults.standard.set(true, forKey: Prefs.hasOnboarded)
+        // Done: a window coming forward now (the first time's, opening below) isn't frosted, nor the fading guide
+        // brought back in front of it.
+        if let watch = keyWatch { NotificationCenter.default.removeObserver(watch); keyWatch = nil }
         // The first time: Ufolio's window opens now, as the guide fades.
         if let open = whenDone { whenDone = nil; open() }
         guard let window else { return }

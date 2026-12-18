@@ -24,7 +24,9 @@ final class FavouritesDropdown {
     /// The sheet's heights as measured (see place()), by what was in it and its width.
     private var heights: [String: CGFloat] = [:]
     /// The field it's lined up under, watched for moving (the sidebar shown or hidden) as well as the window resizing.
-    private var anchorWatch: NSObjectProtocol?
+    /// Let go with the dropdown: a closed window's watcher stayed with the notification centre for the rest of the session.
+    nonisolated(unsafe) private var anchorWatch: NSObjectProtocol?
+    deinit { if let anchorWatch { NotificationCenter.default.removeObserver(anchorWatch) } }
     private weak var watchedAnchor: NSView?
     /// What it lines up under: the field's capsule (taller than the field itself, whose edge it overlapped).
     var anchor: () -> NSView? = { nil }

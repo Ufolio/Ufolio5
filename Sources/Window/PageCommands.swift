@@ -359,7 +359,13 @@ extension BrowserWindowController {
         }
         guard !ids.isEmpty else { return }
         tabs.markSuspended(ids)
-        if !saved.frame.isEmpty { window?.setFrame(from: saved.frame) }
+        // Kept on a screen here too: set again as saved, a window from a screen since unplugged went back off it.
+        if !saved.frame.isEmpty, let window {
+            window.setFrame(from: saved.frame)
+            if let screen = window.screen ?? NSScreen.main {
+                window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: false)
+            }
+        }
         let selected = ids[min(max(saved.selected, 0), ids.count - 1)]
         currentOrbit = tab(selected)?.orbit ?? first
         tabs.ensurePinned(shownOrbit, now: Date())   // pinned since, or never opened in this window

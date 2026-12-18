@@ -93,15 +93,15 @@ enum ResetUfolio {
     /// Saved passwords and cards: emptied inside Ufolio's own vault. Its older items still in the
     /// keychain (read by name only, never changed) are hidden, so they don't come back. False if the vault refused.
     private static func emptyVault() -> Bool {
-        EmailAliases.forgetAll()   // kept outside The Vault, so not erased with it
         // The Vault: everything in it goes, its door too (set it up again afterwards).
         if Vault.isSetUp {
             TheVault.shared.eraseEverything()
+            EmailAliases.forgetAll()   // kept outside The Vault, so not erased with it
             return true
         }
         let oldLogins = Vault.keychainLogins().map(\.id)
         let oldCards = Vault.keychainCards().map { "card\u{0}" + $0.id.uuidString }
-        return Vault.update { contents in
+        let emptied = Vault.update { contents in
             // Those already moved in from the keychain are still there too (moving never deletes
             // the keychain's copy), and keychainLogins leaves them out: hidden as well, or they
             // came back after the reset, old password and all.
@@ -112,6 +112,9 @@ enum ResetUfolio {
             for key in oldLogins + oldCards + moved where !hidden.contains(key) { hidden.append(key) }
             contents.hiddenKeychain = hidden
         }
+        // Only once the vault has taken the change: refused, the box says nothing was reset, and the addresses stayed.
+        if emptied { EmailAliases.forgetAll() }
+        return emptied
     }
 
     private static func finishReset(_ items: [ResetPlan.Item]) {
@@ -141,6 +144,8 @@ enum ResetUfolio {
         Rollback.launchSucceeded()   // leaving like this isn't a failed launch (its state is kept)
         if items.contains(.settings) { resetSettings() }
         UserDefaults.standard.synchronize()
+        // Leaving with exit(), quitting's clean-up never runs: a password copied from The Vault stayed on the clipboard.
+        VaultClipboard.clearIfOurs()
         relaunch()
     }
 

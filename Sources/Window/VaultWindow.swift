@@ -55,6 +55,7 @@ final class VaultWindowController: NSWindowController, NSWindowDelegate {
             TheVault.shared.quickAskedThisShowing = false
             // Closed without unlocking: a fill waiting for it is dropped, not done some time later.
             TheVault.shared.forgetWaiting()
+            TheVault.shared.windowClosed()
         }
     }
 
@@ -249,6 +250,8 @@ private struct UnlockPanel: View {
             if Vault.touchIDIsOn { vault.quickUnlock() }
         }
         .modifier(WaitEnds(tick: $waitTick))
+        // The window closed: what was typed isn't kept for the next time it opens.
+        .onChange(of: vault.windowClosings) { _, _ in pin = ""; password = "" }
     }
 
     /// Bumped as a wait for another try ends, so Unlock comes back on by itself.
@@ -343,6 +346,7 @@ private struct RecoverPanel: View {
         }
         .onAppear { focus = .recovery }
         .modifier(WaitEnds(tick: $waitTick))
+        .onChange(of: vault.windowClosings) { _, _ in recovery = ""; pin = ""; confirmPIN = ""; password = ""; confirm = "" }
         .alert("Erase The Vault?", isPresented: $erasing) {
             Button("Erase Everything", role: .destructive) { TheVault.shared.eraseEverything() }
             Button("Cancel", role: .cancel) {}
@@ -414,6 +418,7 @@ private struct SetUpPanel: View {
         }
         .transition(.opacity)
         .animation(nil, value: step)
+        .onChange(of: vault.windowClosings) { _, _ in pin = ""; confirmPIN = ""; password = ""; confirm = "" }
     }
 
     private var welcome: some View {

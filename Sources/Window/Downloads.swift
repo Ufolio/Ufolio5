@@ -81,8 +81,15 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
 
     /// Recomputed at most every tenth of a second by the items, never for every packet.
     func refresh() {
-        (progress, indeterminate) = Self.progress(of: items)
+        // Only what changed is published: each set, even to the same value, redrew every window's button and list.
+        // (A download ending still redraws the list, for its Clear button, when the ring reads the same.)
+        let now = Self.progress(of: items)
+        let running = items.reduce(0) { $0 + ($1.state == .running ? 1 : 0) }
+        if running != lastRunning { lastRunning = running; objectWillChange.send() }
+        if progress != now.progress { progress = now.progress }
+        if indeterminate != now.indeterminate { indeterminate = now.indeterminate }
     }
+    private var lastRunning = 0
 
     /// How far a window's own downloads have got (its profile's, or its private window's): a
     /// private window's download never fills the ring in a normal window, nor one profile's in
@@ -322,7 +329,8 @@ final class DownloadItem: ObservableObject, Identifiable {
         guard state == .running, let download else { return }
         state = .stopped
         download.cancel { [weak self] data in
-            Task { @MainActor in self?.resumeData = data }
+            // Nothing to carry on from: what the failure had saved stays (set to nil, Resume started again from nothing).
+            Task { @MainActor in if let data { self?.resumeData = data } }
         }
         center?.refresh()
     }

@@ -176,13 +176,15 @@ struct VaultFieldRow: View {
     }
 
     private func reveal() {
-        if shown { shown = false; return }
+        // Hidden again: a password read for showing isn't kept on (Copy reads it afresh).
+        if shown { shown = false; if value == nil { loaded = nil }; return }
         withValue { _ in shown = true }
     }
 
     private func copy() {
         withValue { value in
             VaultClipboard.copy(copyValue ?? value)
+            if !shown, self.value == nil { loaded = nil }   // read only to copy: not kept on screen's state
             withAnimation(nil) { copied = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(nil) { copied = false } }
         }

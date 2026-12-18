@@ -1038,10 +1038,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         button.toolTip = "Bookmark This Page"
         button.action = { [weak self] in self?.toggleStar() }
         starWatch = space.bookmarks.$items.dropFirst().receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.updateStar() } }
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.bookmarkKeys = nil; self?.updateStar() } }
         return button
     }()
     private var starWatch: AnyCancellable?
+    /// Every bookmark's key, worked out once per change to the bookmarks: the star asked every bookmark again on each
+    /// title change and load of the page in front (thousands of addresses parsed, on a chat site every few seconds).
+    private var bookmarkKeys: Set<String>?
 
     /// The page in front, if it's one that can be bookmarked.
     private var bookmarkablePage: URL? {
@@ -1052,8 +1055,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func updateStar() {
         let page = bookmarkablePage
         starButton.isHidden = page == nil || addressField.isEditing
-        let key = page.map(BookmarkStore.key)
-        let marked = key != nil && space.bookmarks.items.contains { BookmarkStore.key($0.url) == key }
+        let keys = bookmarkKeys ?? Set(space.bookmarks.items.map { BookmarkStore.key($0.url) })
+        bookmarkKeys = keys
+        let marked = page.map { keys.contains(BookmarkStore.key($0)) } ?? false
         starButton.setSymbol(marked ? "star.fill" : "star", label: marked ? "Remove Bookmark" : "Bookmark This Page")
         starButton.tint = marked ? .systemYellow : .secondaryLabelColor
         starButton.toolTip = marked ? "Remove Bookmark" : "Bookmark This Page"
@@ -1064,6 +1068,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let key = BookmarkStore.key(page)
         let marked = space.bookmarks.items.filter { BookmarkStore.key($0.url) == key }
         if marked.isEmpty { addBookmark(nil) } else { space.bookmarks.remove(ids: Set(marked.map(\.id))) }
+        bookmarkKeys = nil   // changed just now: the watch hears of it a moment later
         updateStar()
     }
 

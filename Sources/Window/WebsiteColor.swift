@@ -36,8 +36,13 @@ enum WebsiteColor {
             if sampled.removeValue(forKey: id) != nil { done() }
             return
         }
+        reading[id, default: 0] += 1
         webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
             MainActor.assumeIsolated {
+                // The tab closed or slept meanwhile (forget has run): nothing is kept for a page that's gone. Its entry
+                // stayed for good, ready for the next web view made at the same address.
+                guard let count = reading[id] else { return }
+                reading[id] = count > 1 ? count - 1 : nil
                 let answer = try? result.get() as? String
                 // Scrolled down (back to a page, or a tab woken): the top isn't in view, so what was read stays.
                 if answer == "keep" { return }
@@ -51,7 +56,13 @@ enum WebsiteColor {
     }
 
     /// A tab's web view has gone: its colour goes too.
-    static func forget(_ webView: WKWebView) { sampled.removeValue(forKey: ObjectIdentifier(webView)) }
+    static func forget(_ webView: WKWebView) {
+        sampled.removeValue(forKey: ObjectIdentifier(webView))
+        reading.removeValue(forKey: ObjectIdentifier(webView))
+    }
+
+    /// Reads under way, by page: an answer for a page forgotten since is dropped.
+    private static var reading: [ObjectIdentifier: Int] = [:]
 
     /// The colour last read along the top of each page, and the site it was read on.
     private static var sampled: [ObjectIdentifier: (host: String?, color: NSColor?)] = [:]
