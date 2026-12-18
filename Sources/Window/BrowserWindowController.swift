@@ -1931,7 +1931,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Opens a link meant for another app once you say so (the app's name and the site asking are shown).
-    private func offerOtherApp(_ url: URL, from webView: WKWebView) {
+    private func offerOtherApp(_ url: URL, from webView: WKWebView, frame: WKFrameInfo) {
         // Only from the page you're looking at, just after you clicked or typed: a script's a.click() or form.submit()
         // in a loop (or in a background tab) asked again and again.
         guard let id = tabID(of: webView), container.shownTabIDs.contains(id), window?.isKeyWindow == true,
@@ -1940,7 +1940,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
         let alert = UfolioAlert()
         alert.messageText = "Open “\(name)”?"
-        alert.informativeText = "\(webView.url?.host ?? "This page") wants to open \(name)."
+        // Who really asked: a frame inside the page (an ad, say) was named as the page you're on.
+        let page = webView.url?.host ?? "This page"
+        let asker = frame.isMainFrame ? page : frame.securityOrigin.host.isEmpty ? "Something on \(page)" : frame.securityOrigin.host
+        alert.informativeText = "\(asker) wants to open \(name)."
         alert.icon = NSWorkspace.shared.icon(forFile: app.path)
         alert.addButton(withTitle: "Open")
         alert.addButton(withTitle: "Cancel")
@@ -1973,7 +1976,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
            // Nor an extension's own pages (its Options, or a tab it opens): they were stopped, and offered to "another app".
            !["http", "https", "about", "blob", "data", "file", "javascript", "webkit-extension"].contains(scheme) {
             decisionHandler(.cancel, preferences)
-            if action.navigationType == .linkActivated || action.navigationType == .formSubmitted { offerOtherApp(url, from: webView) }
+            if action.navigationType == .linkActivated || action.navigationType == .formSubmitted { offerOtherApp(url, from: webView, frame: action.sourceFrame) }
             return
         }
         // <a download> and the like.
