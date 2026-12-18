@@ -2361,6 +2361,16 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     }
 }
 
+extension BrowserWindowController {
+    /// Facebook or X hid `n` ads from the feed (FeedAds): counted as ads blocked, on the page's card and in the totals.
+    func noteFeedAds(_ n: Int, in webView: WKWebView) {
+        for _ in 0..<n { BlockStats.shared.record("hush-ads-feed") }
+        guard let id = tabID(of: webView) else { return }
+        if blockCounts[id] == nil { blockCounts[id] = PageBlockCount() }
+        for _ in 0..<n { blockCounts[id]?.note(ad: true) }
+    }
+}
+
 // MARK: Force Field button
 
 extension BrowserWindowController {

@@ -36,7 +36,7 @@ final class LivePack: @unchecked Sendable {
     /// The features a switch or a site fix can turn off.
     static let features: Set<String> = [
         "headStart", "autoPiP", "suggestions", "lookalike", "cleanLinks", "extensions", "sync", "forceField",
-        "adWall", "appBanners",
+        "adWall", "appBanners", "feedAds",
     ]
 
     private let lock = NSLock()

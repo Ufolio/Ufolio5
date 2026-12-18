@@ -90,6 +90,7 @@ work in `sites` to turn a feature off on one site only.
 | `forceField` | Force Field (only in `sites`: turns it off on one site that breaks) |
 | `adWall` | Removing “turn off your ad blocker” walls |
 | `appBanners` | Hiding “Open in app” banners and sheets |
+| `feedAds` | Hiding sponsored posts in Facebook’s feed and promoted posts on X |
 
 ## Site fixes (`sites`)
 

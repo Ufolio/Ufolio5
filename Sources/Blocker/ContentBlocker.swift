@@ -406,6 +406,7 @@ final class ContentBlocker: ObservableObject {
         func down(_ h: String?) -> Bool { h.map { isShieldsDown($0, privately: privately) } ?? false }
         if down(old) != down(host) || shields.effective(for: old, privately: privately) != shields.effective(for: host, privately: privately)
             || YouTubeAds.applies(to: old) != YouTubeAds.applies(to: host)
+            || FeedAds.applies(to: old) != FeedAds.applies(to: host) || Live.isOn("feedAds", host: old) != Live.isOn("feedAds", host: host)
             || MainActor.assumeIsolated({ UBlockOrigin.shared.signature(for: old) != UBlockOrigin.shared.signature(for: host) })
             || PageCleanups.siteFixDiffers(old, host)
             || allowsPlainHTTP(old, privately: privately) != allowsPlainHTTP(host, privately: privately)
@@ -524,6 +525,10 @@ final class ContentBlocker: ObservableObject {
                 // uBlock Origin's scriptlets for this site (YouTube's newest ad tricks among them), before its own code.
                 if Prefs.bool(Prefs.adBlockEnabled) {
                     MainActor.assumeIsolated { UBlockOrigin.shared.scripts(for: host) }.forEach(controller.addUserScript)
+                }
+                // Facebook's and X's ads in the feed, posts of their own that no list can stop (FeedAds).
+                if Prefs.bool(Prefs.adBlockEnabled), FeedAds.applies(to: host), Live.isOn("feedAds", host: host) {
+                    controller.addUserScript(FeedAds.script)
                 }
                 // Ad walls and "open in app" banners (see PageCleanups), each switchable remotely.
                 if let cleanups = PageCleanups.script(adWall: Prefs.bool(Prefs.adWallRemover) && Live.isOn("adWall", host: host),
