@@ -65,7 +65,9 @@ final class StartPageModel: ObservableObject {
     func reload() {
         let marks = space.bookmarks.favourites
         // A favourite saved without a name goes by its site (its tile had no name under it, and VoiceOver read nothing).
-        favourites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: Self.named($0.title, or: TileIcons.host($0.url)), url: $0.url, bookmark: $0) }
+        let sites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: Self.named($0.title, or: TileIcons.host($0.url)), url: $0.url, bookmark: $0) }
+        // Only when they changed: the same list set again redrew the tiles, and the address drop-down placed itself again.
+        if sites != favourites { favourites = sites }
         // The Privacy Report is Personal's: other profiles' start pages showed its numbers as their own.
         if showsReport { report = space.profile.isPersonal ? PrivacyLog.shared.report() : PrivacyLog.Report() }
         for site in favourites { TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() } }

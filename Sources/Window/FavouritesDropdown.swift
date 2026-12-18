@@ -24,6 +24,9 @@ final class FavouritesDropdown {
     /// on every click into the address field).
     private var stale = true
     private var changes: AnyCancellable?
+    /// What measures the sheet's height for a width (see place()), and the heights it has given.
+    private lazy var measurer = NSHostingController(rootView: FavouritesDropdownView(model: model))
+    private var heights: [String: CGFloat] = [:]
     /// The field it's lined up under, watched for moving (the sidebar shown or hidden) as well as the window resizing.
     private var anchorWatch: NSObjectProtocol?
     private weak var watchedAnchor: NSView?
@@ -93,8 +96,16 @@ final class FavouritesDropdown {
         // never resizes the panel by itself), and asking it opened the panel 0 points tall: there, but invisible.
         // Measured afresh each time: a kept measurement came out short, and the sheet cut off its top and bottom.
         var view = FavouritesDropdownView(model: model)
+        // One measuring view, kept (a new one was built for every try, up to four each time it came out: the lag
+        // as it appeared), and each answer kept for exactly what was measured: the sites, their names, the width.
         func measured() -> CGFloat {
-            ceil(NSHostingController(rootView: view).sizeThatFits(in: NSSize(width: width, height: screen.height)).height)
+            let key = "\(width)|\(view.rows)|\(view.showsFrequent)|" + (model.favourites + model.frequent).map { $0.url.absoluteString + $0.title }.joined(separator: "|")
+            if let known = heights[key] { return known }
+            measurer.rootView = view
+            let height = ceil(measurer.sizeThatFits(in: NSSize(width: width, height: screen.height)).height)
+            if heights.count > 20 { heights.removeAll() }
+            heights[key] = height
+            return height
         }
         var fits = measured()
         // Too tall for a small screen, or for a window low on it: fewer rows of Favourites, then Favourites alone. It
@@ -115,6 +126,7 @@ final class FavouritesDropdown {
         if glow.frame != glowFrame { glow.setFrame(glowFrame, display: false) }
         if glow.parent == nil { window.addChildWindow(glow, ordered: .above) }
         glow.orderFront(nil)
+        glow.contentView?.displayIfNeeded()   // drawn now, with the sheet, not a moment after it (or not at all)
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
         watchMoves(of: shape)
         let appearing = !isShown
@@ -191,7 +203,7 @@ struct FavouritesDropdownView: View {
 
     private func section(_ title: String, _ sites: [StartPageModel.Site]) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(title).font(.title2.bold())
+            Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4)   // as Settings' headings
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.gap, alignment: .top),
                                      count: min(Self.across, max(1, sites.count))),
                       alignment: .leading, spacing: 16) {
@@ -229,27 +241,21 @@ struct AuroraGlow: View {
         shape.strokeBorder(aurora, lineWidth: 1).opacity(0.75).allowsHitTesting(false)
     }
 
-    /// Rings at fixed distances out from the edge, each fainter as a 15-point blur fades along a straight edge. A blur
-    /// of the sheet's shape faded away at the rounded corners (less of the shape is near them), leaving them unlit.
-    private static let step: CGFloat = 2, spread: CGFloat = 34
-    private static func strength(_ distance: CGFloat) -> Double { 0.5 * erfc(Double(distance) / (15 * 2.0.squareRoot())) }
-
+    /// One wide ring of the colours just outside the edge, blurred into a glow and drawn once into a single picture
+    /// (`drawingGroup`). It was 17 rings, each blurred and masked: slow to draw as the sheet came out (a stutter), and
+    /// at times not drawn by the time the sheet showed, so the glow came and went. A blurred ring, unlike a blurred
+    /// sheet, lights the rounded corners as brightly as the straight edges.
     var body: some View {
-        ZStack {
-            ForEach(0..<Int(Self.spread / Self.step), id: \.self) { i in
-                let d = CGFloat(i) * Self.step
-                shape.inset(by: -d - Self.step / 2).stroke(Self.aurora, lineWidth: Self.step + 0.5)
-                    .opacity(Self.strength(d + Self.step / 2))
-            }
-        }
-            .blur(radius: 2)   // smooths the rings into one glow
+        shape.inset(by: -7).stroke(Self.aurora, lineWidth: 14)
+            .blur(radius: 14)
             .saturation(1.3)
-            .opacity(0.52)
+            .opacity(0.5)
             .mask {
                 Rectangle().padding(-Self.reach)
                     .overlay(shape.blendMode(.destinationOut))
                     .compositingGroup()
             }
             .padding(Self.reach)
+            .drawingGroup()
     }
 }
