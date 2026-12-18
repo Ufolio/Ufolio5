@@ -16,12 +16,6 @@ struct SafariExtensionInfo: Identifiable {
     let appexURL: URL
     let kind: Kind
     var id: String { bundleID }
-
-    /// The content blocker's rules, if the app ships them as a file Hush can read.
-    var blockerList: URL? {
-        let file = appexURL.appendingPathComponent("Contents/Resources/blockerList.json")
-        return FileManager.default.fileExists(atPath: file.path) ? file : nil
-    }
 }
 
 enum SafariExtensionFinder {
@@ -93,11 +87,18 @@ final class ExtensionStore: ObservableObject {
     private init() {
         folder = AppPaths.support.appendingPathComponent("Extensions", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let saved = AppPaths.load([InstalledExtension].self, from: listFile)
-        if let saved { installed = saved }
+        var readProperly = true
+        switch AppPaths.read([InstalledExtension].self, from: listFile) {
+        case .found(let saved): installed = saved
+        case .none: break
+        case .damaged: readProperly = false
+        // There but couldn't be opened (locked, iCloud not ready): never written over. Adding one extension
+        // saved a one-item list over the real one, and the next launch then deleted every other extension.
+        case .unreadable: readProperly = false; unreadable = true
+        }
         // Files of extensions that are no longer installed (left behind otherwise). Only when the
         // list was read properly, so a damaged list can never cost you your extensions.
-        if saved != nil || !FileManager.default.fileExists(atPath: listFile.path) {
+        if readProperly {
             let ids = Set(installed.map(\.id))
             for item in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
             where (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true && !ids.contains(item.lastPathComponent) {
@@ -110,11 +111,13 @@ final class ExtensionStore: ObservableObject {
         folder.appendingPathComponent(ext.id, isDirectory: true)
     }
 
+    /// The list on disk couldn't be opened at launch: it's left as it is until Ufolio opens again.
+    private var unreadable = false
+
     private func save() {
+        guard !unreadable else { return }
         if let data = try? JSONEncoder().encode(installed) { try? data.write(to: listFile, options: .atomic) }
     }
-
-    static func webStoreID(from text: String) -> String? { WebStoreLink.id(from: text) }
 
     // MARK: Installing
 
@@ -122,7 +125,7 @@ final class ExtensionStore: ObservableObject {
     func install(fromWebStore text: String) async {
         // One at a time (checked first, so an error below can't mark a running install as done).
         guard !isWorking else { return }
-        guard let id = Self.webStoreID(from: text) else {
+        guard let id = WebStoreLink.id(from: text) else {
             report("That doesn’t look like a Chrome Web Store link. Open the extension’s page in the Web Store and copy its address.", error: true)
             return
         }
@@ -335,8 +338,10 @@ final class ExtensionStore: ObservableObject {
         }
         // Nor one that unpacks far larger than it downloads ("…, 123456 bytes uncompressed, …" ends the listing):
         // it was only measured once unpacked, by which time it could have filled the disk.
-        if let match = details.output.range(of: #"([0-9]+) bytes uncompressed"#, options: .regularExpression),
-           let unpacked = Int(details.output[match].prefix { $0.isNumber }), unpacked > 500_000_000 {
+        // Read from the totals line, the listing's last: the first match could be an entry named "1 bytes uncompressed".
+        let totals = details.output.split(whereSeparator: \.isNewline).last { $0.contains(" bytes uncompressed") } ?? ""
+        if let match = totals.range(of: #"[0-9]+ bytes uncompressed"#, options: .regularExpression),
+           let unpacked = Int(totals[match].prefix { $0.isNumber }), unpacked > 500_000_000 {
             throw ExtensionError("This extension is too large to add.")
         }
         let unzip = try await ProcessRunner.run("/usr/bin/ditto", ["-x", "-k", zipFile.path, temp.path])

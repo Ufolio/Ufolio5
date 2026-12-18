@@ -14,7 +14,7 @@ extension BrowserWindowController {
         guard let id = tabID(of: webView),
               // A sandboxed frame has no origin of its own: it's refused (it was taken for the page, and got the
               // camera you'd allowed the page).
-              let asking = Self.url(of: frame.securityOrigin),
+              let asking = frame.securityOrigin.address,
               let requester = PermissionRequester.make(frame: asking, top: committedURL(webView)) else {
             decisionHandler(.deny)
             return
@@ -145,5 +145,4 @@ extension BrowserWindowController {
     }
 
     /// A security origin as a URL (WebKit gives the asking frame's origin, not its address).
-    private static func url(of origin: WKSecurityOrigin) -> URL? { origin.address }
 }

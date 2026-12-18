@@ -664,7 +664,9 @@ final class Updater: ObservableObject {
         [ -d "$PREV" ] || exit 0
         echo "Ufolio $NEWVERSION closed again"
         ANSWER=$(osascript -e 'display dialog "Ufolio '"$NEWVERSION"' closed by itself twice as it opened. Go back to Ufolio '"$OLDVERSION"', which worked? Ufolio will skip '"$NEWVERSION"' until a newer version comes out." with title "Ufolio Browser" buttons {"Try Again", "Go Back"} default button "Go Back" with icon caution' -e 'button returned of result' 2>/dev/null)
-        if [ "$ANSWER" = "Go Back" ]; then
+        if [ "$ANSWER" = "Go Back" ] && ! codesign --verify --deep --strict "$PREV" 2>/dev/null; then
+          echo "the previous version failed its signature check; not going back"
+        elif [ "$ANSWER" = "Go Back" ]; then
           BROKEN="$TARGET.broken-$(date +%s)"
           if mv "$TARGET" "$BROKEN" && mv "$PREV" "$TARGET"; then rm -rf "$BROKEN"; else [ -d "$BROKEN" ] && [ ! -d "$TARGET" ] && mv "$BROKEN" "$TARGET"; fi
           xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null
@@ -695,9 +697,6 @@ final class Updater: ObservableObject {
     private static func discard(_ folder: URL) {
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: folder) }
     }
-
-
-
 
     /// Runs a system tool without blocking the main thread.
     private static func run(_ tool: String, _ args: [String]) async throws {

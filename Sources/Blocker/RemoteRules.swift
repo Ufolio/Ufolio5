@@ -50,6 +50,12 @@ final class RemoteRules {
         }
     }
 
+    /// The newest pack this Mac has ever taken: one older is refused, even once the saved copy has gone (set aside
+    /// after it wouldn't compile, or the folder cleared). Without it an old, validly signed pack (a stale cache, a
+    /// reverted branch) could come back, with its switches.
+    private static let floorKey = "forceFieldRulesNewestVersion"
+    private static var floor: Int { UserDefaults.standard.integer(forKey: floorKey) }
+
     private init() {
         var best = Self.builtIn()
         // A downloaded copy is checked again every launch: a file changed on disk isn't trusted.
@@ -164,7 +170,7 @@ final class RemoteRules {
             }
             guard let data = await fetch("forcefield.json") else { return retry(after: 15 * 60) }
             guard let next = try? JSONDecoder().decode(Pack.self, from: data),
-                  next.version > pack.version else { return }   // nothing newer (an older copy is never taken back)
+                  next.version > pack.version, next.version >= Self.floor else { return }   // nothing newer (an older copy is never taken back)
             guard let sigData = await fetch("forcefield.json.sig"),
                   let signature = String(data: sigData, encoding: .utf8) else { return retry(after: 15 * 60) }
             guard isSigned(data, signature: signature) else {
@@ -179,6 +185,7 @@ final class RemoteRules {
                 try? data.write(to: savedFile, options: .atomic)
                 try? sigData.write(to: savedSignature, options: .atomic)
                 pack = next
+                UserDefaults.standard.set(max(next.version, Self.floor), forKey: Self.floorKey)
             }
             guard let json = Self.ruleJSON(for: next) else { take(); apply(); return }
             let id = "ufolio-remote-\(next.version)"

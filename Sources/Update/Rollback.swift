@@ -99,6 +99,8 @@ enum Rollback {
         exec >> "$HOME/Library/Logs/Ufolio Browser Update.log" 2>&1
         echo "$(date): going back to the previous version"
         for i in $(seq 1 150); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
+        # The kept copy is put back only if it's still intact and signed, as a new one is before it's installed.
+        if ! codesign --verify --deep --strict "$PREV" 2>/dev/null; then echo "the previous version failed its signature check; not going back"; open "$TARGET"; rm -f "$0"; exit 0; fi
         BROKEN="$TARGET.broken-$(date +%s)"
         if mv "$TARGET" "$BROKEN" && mv "$PREV" "$TARGET"; then
           rm -rf "$BROKEN"

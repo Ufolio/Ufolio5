@@ -51,8 +51,10 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
             let origin = message.frameInfo.securityOrigin
             guard let webView = message.webView,
                   let browser = BrowserWindowController.owning(webView),
-                  let frame = Self.url(of: origin),
-                  let requester = PermissionRequester.make(frame: frame, top: webView.url), requester.isSecure,
+                  let frame = origin.address,
+                  // The page really showing (as the camera's): mid-navigation webView.url is already the next one,
+                  // so a request from the page going was shown as the arriving site's.
+                  let requester = PermissionRequester.make(frame: frame, top: browser.committedURL(webView)), requester.isSecure,
                   // A secure frame inside a plain http page doesn't count: what it learned could be read by the page.
                   requester.topSite.map({ PermissionRequester(origin: $0, topSite: nil).isSecure }) ?? true else {
                 return replyHandler(body["op"] as? String == "state" ? "denied" : ["error": 1], nil)
@@ -79,7 +81,6 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    private static func url(of origin: WKSecurityOrigin) -> URL? { origin.address }
 
     /// `navigator.geolocation`, answered by Ufolio: the same calls and errors as the standard, so
     /// maps and "near me" pages work as they do in Safari. `navigator.permissions` says what you've
