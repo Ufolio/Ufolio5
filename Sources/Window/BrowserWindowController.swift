@@ -304,11 +304,17 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
     /// ⋯ › Throwaway Email: its slide-out, or away again if it's out. Force Field's goes, so only one is out at a time.
     @objc func showThrowawayEmail(_ sender: Any?) {
-        if emailCard.isOpen { emailCard.close(); return }
-        if madeForceFieldCard?.isOpen == true { forceFieldCard.close() }
+        if emailCard.isOpen || emailCard.justClosedFromToolbar { emailCard.close(); return }
+        closeSlideOuts(except: emailCard)
         emailCard.setContent(ThrowawayEmailPanel())
         container.layoutSubtreeIfNeeded()
         emailCard.open()
+    }
+    /// Only one slide-out is out at a time: opening one puts the others away.
+    func closeSlideOuts(except keep: NSView? = nil) {
+        if let card = container.libraryCard, card !== keep, card.isOpen { card.close() }
+        if let card = container.forceFieldCard, card !== keep, card.isOpen { card.close() }
+        if let card = container.emailCard, card !== keep, card.isOpen { card.close() }
     }
     lazy var downloadsPopover = ToolbarPopover()
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
@@ -952,7 +958,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// The book button (and Bookmarks › Show Bookmarks): the card slides out, or away.
     @objc func toggleSidebarLibrary(_ sender: Any?) {
-        if libraryCard.isOpen { libraryCard.close(); return }
+        if libraryCard.isOpen || libraryCard.justClosedFromToolbar { libraryCard.close(); return }
+        closeSlideOuts(except: libraryCard)   // one at a time
         container.layoutSubtreeIfNeeded()   // its frame is the page's before it moves
         libraryCard.open()
         showLibraryButton(open: true)
@@ -2292,9 +2299,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
 
 extension BrowserWindowController {
     @objc func showForceField(_ sender: Any?) {
-        if forceFieldCard.isOpen { forceFieldCard.close(); return }
+        if forceFieldCard.isOpen || forceFieldCard.justClosedFromToolbar { forceFieldCard.close(); return }
         guard prepareForceField() else { return }
-        if madeEmailCard?.isOpen == true { emailCard.close() }   // one slide-out at a time
+        closeSlideOuts(except: forceFieldCard)
         shieldSiteChanged = []
         BlockStats.shared.rollHours()   // the 24 hours up to now (the card is made ahead, so its own update came once)
         container.layoutSubtreeIfNeeded()   // its frame is the page's before it moves

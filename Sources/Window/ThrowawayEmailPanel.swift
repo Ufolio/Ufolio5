@@ -15,7 +15,8 @@ struct ThrowawayEmailPanel: View {
     @State private var found: (code: String?, link: URL?) = (nil, nil)
     @State private var making = false
     @State private var problem: String?
-    private let relative = RelativeDateTimeFormatter()
+    private var relative: RelativeDateTimeFormatter { Self.relative }
+    private static let relative = RelativeDateTimeFormatter()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -30,6 +31,16 @@ struct ThrowawayEmailPanel: View {
         .frame(width: SlideOut.width)
         .onAppear(perform: load)
         .onReceive(NotificationCenter.default.publisher(for: EmailAliases.changed)) { _ in load() }
+        // While an inbox is out, new email turns up by itself (a code arriving meant pressing Check each time). Stops as
+        // the card goes away.
+        .task(id: shown?.id) {
+            guard let id = shown?.id else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled, let alias = shown, alias.id == id, opened == nil, !checking else { continue }
+                check(alias, quietly: true)
+            }
+        }
     }
 
     // MARK: The addresses
@@ -71,7 +82,7 @@ struct ThrowawayEmailPanel: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
-                            Button("Copy Address") { VaultClipboard.copy(alias.address) }
+                            Button("Copy Address") { copyAddress(alias.address) }
                             Divider()
                             Button("Delete Address…", role: .destructive) { confirmDelete(alias) }
                         }
@@ -87,10 +98,10 @@ struct ThrowawayEmailPanel: View {
     private func inbox(_ alias: EmailAlias) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button { shown = nil; messages = [] } label: { Label("Addresses", systemImage: "chevron.left") }
+                Button { shown = nil; messages = []; problem = nil } label: { Label("Addresses", systemImage: "chevron.left") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                 Spacer()
-                PanelIconButton(symbol: "doc.on.doc", help: "Copy Address") { VaultClipboard.copy(alias.address) }
+                PanelIconButton(symbol: "doc.on.doc", help: "Copy Address") { copyAddress(alias.address) }
                 PanelIconButton(symbol: "arrow.clockwise", help: "Check for New Email") { check(alias) }.disabled(checking)
             }
             Text(alias.address).font(.headline).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -129,7 +140,7 @@ struct ThrowawayEmailPanel: View {
 
     private func message(_ m: AliasMessage, in alias: EmailAlias) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button { opened = nil } label: { Label("Inbox", systemImage: "chevron.left") }
+            Button { opened = nil; problem = nil } label: { Label("Inbox", systemImage: "chevron.left") }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
             Text(m.subject).font(.headline).fixedSize(horizontal: false, vertical: true)
             Text("From \(m.fromName.isEmpty ? m.from : "\(m.fromName) <\(m.from)>")").font(.caption).foregroundStyle(.secondary)
@@ -149,6 +160,12 @@ struct ThrowawayEmailPanel: View {
 
     // MARK: Work
 
+    /// An address isn't a secret: copied as any text is (The Vault's copy wiped it after 90 seconds, mid sign-up).
+    private func copyAddress(_ address: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(address, forType: .string)
+    }
+
     private func load() {
         AutofillWork.run({ EmailAliases.all() }) { list in
             aliases = list
@@ -165,7 +182,8 @@ struct ThrowawayEmailPanel: View {
         check(alias)
     }
 
-    private func check(_ alias: EmailAlias) {
+    /// `quietly`: the check every few seconds, which says nothing if mail.tm is busy (it said so every 10 seconds).
+    private func check(_ alias: EmailAlias, quietly: Bool = false) {
         checking = true
         Task { @MainActor in
             defer { if shown?.id == alias.id || shown == nil { checking = false } }
@@ -173,12 +191,13 @@ struct ThrowawayEmailPanel: View {
                 let list = try await Task.detached { try await EmailAliases.messages(for: alias) }.value
                 if shown?.id == alias.id { messages = list }
             } catch {
-                problem = AutofillCenter.aliasProblem(error)
+                if !quietly { problem = AutofillCenter.aliasProblem(error) }
             }
         }
     }
 
     private func open(_ m: AliasMessage, in alias: EmailAlias) {
+        problem = nil
         opened = m
         opening = true
         text = ""
@@ -201,7 +220,7 @@ struct ThrowawayEmailPanel: View {
             defer { making = false }
             do {
                 let alias = try await Task.detached { try await EmailAliases.makeAlias(for: "") }.value
-                VaultClipboard.copy(alias.address)
+                copyAddress(alias.address)
                 show(alias)
             } catch {
                 problem = AutofillCenter.aliasProblem(error)

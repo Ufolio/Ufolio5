@@ -145,7 +145,15 @@ final class SlideCard: NSView {
             let window = event.window, point = event.locationInWindow, type = event.type
             MainActor.assumeIsolated {
                 guard let self, self.isOpen, let window, window === self.window else { return }
-                let outside = point.y <= window.contentLayoutRect.maxY && !self.card.frame.contains(self.convert(point, from: nil))
+                // The toolbar too: a click there puts it away at once (it was left out). Its own button then sees
+                // `justClosedFromToolbar`, so the same click doesn't bring it straight back.
+                let inToolbar = point.y > window.contentLayoutRect.maxY
+                let outside = !inToolbar && !self.card.frame.contains(self.convert(point, from: nil))
+                if inToolbar {
+                    self.closedFromToolbar = Date()
+                    self.close()
+                    return
+                }
                 switch type {
                 case .leftMouseDown: self.pressedOutside = outside ? point : nil
                 case .leftMouseUp:
@@ -170,6 +178,9 @@ final class SlideCard: NSView {
     }
 
     private var pressedOutside: NSPoint?
+    /// When a click in the toolbar last put it away: the button under that click mustn't open it again.
+    private var closedFromToolbar = Date.distantPast
+    var justClosedFromToolbar: Bool { Date().timeIntervalSince(closedFromToolbar) < 0.6 }
 
     private func stopWatching() {
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
