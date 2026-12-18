@@ -191,6 +191,8 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
             "downloads": "Manage your downloads", "clipboardRead": "Read what you copy",
             "clipboardWrite": "Change what you copy", "webNavigation": "See the pages you visit",
             "nativeMessaging": "Talk to other apps on your Mac", "notifications": "Show notifications",
+            // Neither needs any site's access: one asking for nothing else was added as asking for no special access.
+            "declarativeNetRequest": "Block content on any page", "declarativeNetRequestFeedback": "Read your browsing history",
         ]
         for permission in permissions.map(\.rawValue).sorted() {
             if let text = readable[permission] { lines.append(text) }
