@@ -62,3 +62,32 @@ open + close windows: 299 frames at 60Hz, 9 hitches, 58 frames missed (16.2%), p
   window opens: 177, 159, 160, 166 ms
 ```
 
+
+## 2026-12-18 20:55 · d1614c6 + toolbar installed before the content (tried, dropped) · https://en.wikipedia.org/wiki/Mars
+```
+resize (top tabs): 239 frames at 60Hz, 21 hitches, 24 frames missed (9.1%), p95 33.0 ms, worst 68.8 ms
+switch tabs: 215 frames at 60Hz, 9 hitches, 9 frames missed (4.0%), p95 17.6 ms, worst 40.4 ms
+sidebar slide: 359 frames at 60Hz, 1 hitches, 1 frames missed (0.3%), p95 16.8 ms, worst 33.5 ms
+resize (sidebar): 239 frames at 60Hz, 14 hitches, 14 frames missed (5.5%), p95 29.8 ms, worst 33.4 ms
+open + close windows: 299 frames at 60Hz, 19 hitches, 113 frames missed (27.4%), p95 28.3 ms, worst 334.3 ms
+  window opens: 225, 204, 227, 221 ms
+```
+
+## 2026-12-18 21:03 · d1614c6 (baseline) · https://en.wikipedia.org/wiki/Mars
+```
+resize (top tabs): 239 frames at 60Hz, 21 hitches, 29 frames missed (10.8%), p95 32.8 ms, worst 104.2 ms
+switch tabs: 215 frames at 60Hz, 1 hitches, 1 frames missed (0.5%), p95 18.1 ms, worst 27.5 ms
+sidebar slide: 359 frames at 60Hz, 2 hitches, 2 frames missed (0.6%), p95 16.8 ms, worst 33.6 ms
+resize (sidebar): 239 frames at 60Hz, 8 hitches, 8 frames missed (3.2%), p95 20.8 ms, worst 33.4 ms
+open + close windows: 299 frames at 60Hz, 22 hitches, 95 frames missed (24.1%), p95 33.5 ms, worst 270.8 ms
+  window opens: 197, 172, 175, 204 ms
+```
+
+
+Toolbar first, then content (17 Dec lead): window opens 204–227 ms against 172–204 ms without it, both while
+the bug-fixing agents were working. Slower, so dropped. setToolbar's reshape is AppKit's own; leave it.
+
+Scroll stalls (18 Dec): Mars scrolls with 0–2.8% of frames missed, an occasional stall of 130–275 ms. A sample of
+Ufolio during a run found its main thread idle bar the measuring harness: the stalls are in WebKit and the page
+(its layout, compositing and its own timers), not in Ufolio. Ufolio's page scripts run no repeating timers while
+scrolling (AutoFill's polls stop after 6 s or once a password's offered). Scroll item closed.
