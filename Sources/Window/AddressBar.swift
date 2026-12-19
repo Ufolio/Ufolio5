@@ -147,8 +147,7 @@ final class AddressField: NSTextField {
     private var pointerArea: NSTrackingArea?
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        // Only its own: the others are AppKit's (a tooltip's, the text cursor's).
-        if let pointerArea { removeTrackingArea(pointerArea) }
+        guard pointerArea == nil else { return }   // `.inVisibleRect` follows the view by itself: made once, not at every step of a resize
         pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(pointerArea!)
     }
@@ -232,13 +231,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        let effect = NSVisualEffectView()
-        effect.material = .menu
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = Design.Radius.card
-        effect.layer?.cornerCurve = .continuous
-        effect.layer?.masksToBounds = true
+        let list = NSView()
         let column = NSTableColumn(identifier: .init("s"))
         table.addTableColumn(column)
         table.headerView = nil
@@ -257,14 +250,33 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        effect.addSubview(scroll)
+        list.addSubview(scroll)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: 4),
-            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -4),
+            scroll.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: list.topAnchor, constant: 4),
+            scroll.bottomAnchor.constraint(equalTo: list.bottomAnchor, constant: -4),
         ])
-        panel.contentView = effect
+        // Liquid Glass on macOS 26, as the Favourites sheet that opens in the same place; the menu's frost before it.
+        if #available(macOS 26.0, *) {
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = Design.Radius.card
+            glass.contentView = list
+            glass.wantsLayer = true
+            panel.hasShadow = false   // the glass draws its own
+            panel.contentView = glass
+        } else {
+            let effect = NSVisualEffectView()
+            effect.material = .menu
+            effect.state = .active
+            effect.wantsLayer = true
+            effect.layer?.cornerRadius = Design.Radius.card
+            effect.layer?.cornerCurve = .continuous
+            effect.layer?.masksToBounds = true
+            list.autoresizingMask = [.width, .height]
+            effect.addSubview(list)
+            panel.contentView = effect
+        }
     }
 
     var selected: Suggestion? { items.indices.contains(table.selectedRow) ? items[table.selectedRow] : nil }
@@ -453,6 +465,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let appearing = !isShown
         isShown = true
         closing += 1   // a fade-out still running mustn't put it away now
+        if appearing { panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded() }   // drawn before it moves, not during
         panel.orderFront(nil)
         if appearing { Motion.glideIn(panel) } else { panel.alphaValue = 1 }
     }

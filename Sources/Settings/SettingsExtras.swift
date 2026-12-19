@@ -218,7 +218,7 @@ struct BlockListStatusRow: View {
                 }
                 Button(updating && blocker.isWorking ? "Updating…" : "Update Now") {
                     updating = true
-                    withAnimation(Motion.smooth) { _ = blocker.updateAllListsNow() }
+                    withAnimation(Motion.contentSmooth) { _ = blocker.updateAllListsNow() }
                 }
                 .disabled(blocker.isWorking || !canUpdate)
                 .accessibilityHint("Downloads your web filter lists again")

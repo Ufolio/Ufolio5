@@ -42,16 +42,16 @@ struct SidebarLibraryView: View {
             .scrollContentBackground(.hidden)
             .overlay {
                 if dropTargeted && canSave {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.08))
-                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous)
+                        .fill(Brand.ink.opacity(0.08))
+                        .strokeBorder(Brand.ink.opacity(0.75), lineWidth: 2)
                         .padding(6)
                         .allowsHitTesting(false)
                 }
             }
             Divider().opacity(0.5)
             if showingLater {
-                Button { withAnimation(Motion.smooth) { later.clearRead() } } label: {
+                Button { withAnimation(Motion.contentSmooth) { later.clearRead() } } label: {
                     Label("Clear Read Pages", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(UfolioButtonStyle(size: .large))
@@ -354,7 +354,7 @@ private struct Save4LaterRow: View {
                         .font(.caption2).foregroundStyle(.tertiary)
                 }
                 Spacer(minLength: 0)
-                if !item.read { Circle().fill(Color.accentColor).frame(width: 7, height: 7).padding(.top, 6).accessibilityLabel("Unread") }
+                if !item.read { Circle().fill(Brand.ink).frame(width: 7, height: 7).padding(.top, 6).accessibilityLabel("Unread") }
             }
             .padding(.vertical, 3)
             .contentShape(Rectangle())
@@ -371,10 +371,10 @@ private struct Save4LaterRow: View {
                 NSPasteboard.general.setString(item.url.absoluteString, forType: .string)
             }
             Divider()
-            Button("Remove") { withAnimation(Motion.smooth) { Save4Later.shared.remove(item.id) } }
+            Button("Remove") { withAnimation(Motion.contentSmooth) { Save4Later.shared.remove(item.id) } }
         }
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { withAnimation(Motion.smooth) { Save4Later.shared.remove(item.id) } } label: { Label("Remove", systemImage: "trash") }
+            Button(role: .destructive) { withAnimation(Motion.contentSmooth) { Save4Later.shared.remove(item.id) } } label: { Label("Remove", systemImage: "trash") }
             Button { Save4Later.shared.setRead(item.id, !item.read) } label: {
                 Label(item.read ? "Unread" : "Read", systemImage: item.read ? "circle.fill" : "checkmark")
             }

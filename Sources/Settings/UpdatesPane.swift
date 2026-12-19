@@ -109,11 +109,11 @@ struct UpdatesPane: View {
         case .upToDate:
             tinted("Ufolio is up to date", "checkmark.circle.fill", .green)
         case .available(let version):
-            tinted("Version \(version) is available", "sparkles", Color.accentColor)
+            tinted("Version \(version) is available", "sparkles", Brand.ink)
         case .downloading(let version, let progress):
             Text("Downloading \(version)… \(Int(progress * 100))%").foregroundStyle(.secondary)
         case .ready(let version):
-            tinted("Version \(version) is ready to install", "arrow.down.circle.fill", Color.accentColor)
+            tinted("Version \(version) is ready to install", "arrow.down.circle.fill", Brand.ink)
         case .failed(let message):
             tinted(message, "exclamationmark.triangle.fill", .orange)
                 .fixedSize(horizontal: false, vertical: true)

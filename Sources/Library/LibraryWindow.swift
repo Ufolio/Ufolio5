@@ -605,7 +605,7 @@ private struct BlockedBadge: View {
                     Text(stats.total.formatted())
                         .font(.headline).monospacedDigit()
                         .contentTransition(.numericText())
-                        .animation(Motion.smooth, value: stats.total)
+                        .animation(Motion.contentSmooth, value: stats.total)
                     Text("ads and trackers blocked").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -1399,7 +1399,7 @@ private struct TopSite: View {
         Button { LibraryWindow.open(page.url, newTab: true) } label: {
             SiteArtwork(url: page.url, title: page.title)
                 .frame(width: 30, height: 30)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 30 * 0.235, style: .continuous))   // as every site's picture
                 .shadow(color: .black.opacity(hovering ? 0.3 : 0.2), radius: hovering ? 5 : 3, y: hovering ? 3 : 1)
                 .offset(y: hovering && !Motion.contentStill ? -2 : 0)
         }

@@ -634,7 +634,7 @@ struct DownloadsList: View {
                 Text("Downloads").font(.headline)
                 Spacer()
                 if shown.contains(where: { $0.state != .running }) {
-                    Button("Clear") { withAnimation(Motion.smooth) { center.clear(in: data) } }
+                    Button("Clear") { withAnimation(Motion.contentSmooth) { center.clear(in: data) } }
                         .buttonStyle(.link)
                         .font(.callout)
                 }
@@ -694,7 +694,7 @@ private struct DownloadRow: View {
             actions
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)).animation(Motion.contentHover, value: hovering))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onAppear(perform: refresh)   // each time the pop-up opens, so a file moved since is noticed
@@ -713,7 +713,7 @@ private struct DownloadRow: View {
                 }
             }
             Divider()
-            Button("Remove from List") { withAnimation(Motion.smooth) { DownloadCenter.shared.remove(item) } }
+            Button("Remove from List") { withAnimation(Motion.contentSmooth) { DownloadCenter.shared.remove(item) } }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.name), \(detail)")

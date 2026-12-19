@@ -59,7 +59,7 @@ private struct UpdateGateBanner: View {
         HStack(spacing: 12) {
             Image(systemName: "arrow.down.circle.fill")
                 .font(.system(size: 22))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Brand.ink)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("This version of Ufolio needs updating")

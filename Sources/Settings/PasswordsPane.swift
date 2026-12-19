@@ -189,7 +189,7 @@ struct PasswordsPane: View {
                             Spacer()
                             Button("Remove") {
                                 PasswordVault.neverSave = PasswordVault.neverSave.filter { $0 != host }
-                                withAnimation(Motion.smooth) { neverSave = PasswordVault.neverSave }
+                                withAnimation(Motion.contentSmooth) { neverSave = PasswordVault.neverSave }
                             }
                             .accessibilityLabel("Remove \(host)")
                         }
@@ -197,12 +197,12 @@ struct PasswordsPane: View {
                 }
             }
         }
-        .animation(Motion.smooth, value: unlocked)
+        .animation(Motion.contentSmooth, value: unlocked)
         .onAppear { vaultSetUp = Vault.isSetUp; load() }
         .onChange(of: TheVault.shared.revision) { _, _ in
             let now = Vault.isSetUp
             guard now != vaultSetUp else { return }
-            withAnimation(Motion.smooth) { vaultSetUp = now }
+            withAnimation(Motion.contentSmooth) { vaultSetUp = now }
             lock()
             // The Vault erased: the cards listed before it was set up came back, though they'd gone.
             if now { cardList = [] } else { reloadCards() }
@@ -327,9 +327,9 @@ struct PasswordsPane: View {
                 // As The Vault copies: hidden from clipboard-history apps, cleared after 90 s, as Ufolio quits and as The
                 // Vault locks (copied here, it stayed after locking, and each copy added a watch for quitting).
                 VaultClipboard.copy(password)
-                withAnimation(Motion.hover) { copiedID = login.id }
+                withAnimation(Motion.contentHover) { copiedID = login.id }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    if copiedID == login.id { withAnimation(Motion.hover) { copiedID = nil } }
+                    if copiedID == login.id { withAnimation(Motion.contentHover) { copiedID = nil } }
                 }
             }
         }
@@ -337,7 +337,7 @@ struct PasswordsPane: View {
 
     private func delete(_ login: SavedLogin) {
         AutofillWork.run({ PasswordVault.delete(login) }) { ok in
-            if ok { withAnimation(Motion.smooth) { logins.removeAll { $0.id == login.id } } }
+            if ok { withAnimation(Motion.contentSmooth) { logins.removeAll { $0.id == login.id } } }
             else { problem = "The password for \(login.host) couldn’t be deleted." }
             revealed[login.id] = nil
         }
@@ -544,7 +544,7 @@ private struct LoginSheet: View {
         }
         .padding(20)
         .frame(width: 440)
-        .animation(Motion.smooth, value: error)
+        .animation(Motion.contentSmooth, value: error)
         .onAppear(perform: fillIn)
         // "Couldn’t be saved" stayed up (hiding the "This replaces…" note) after you'd changed what was typed, as the card sheet clears its own.
         .onChange(of: website) { if !loading { error = nil } }
@@ -659,7 +659,7 @@ private struct CardSheet: View {
         }
         .padding(20)
         .frame(width: 420)
-        .animation(Motion.smooth, value: error)
+        .animation(Motion.contentSmooth, value: error)
     }
 
     private func save() {

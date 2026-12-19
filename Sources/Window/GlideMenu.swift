@@ -56,7 +56,9 @@ final class GlideMenu: NSObject {
     // MARK: Opening and closing
 
     private static let inset: CGFloat = 5
-    private static let radius: CGFloat = 12
+    private static let radius = Design.Radius.card
+    /// The highlight's corners, running parallel to the menu's own.
+    static let rowRadius = radius - inset
 
     private func open(below anchorRect: NSRect, in window: NSWindow) {
         owner = window
@@ -103,6 +105,9 @@ final class GlideMenu: NSObject {
         let room = GlideSurface.shadowRoom
         panel.setFrame(NSRect(origin: origin, size: content.frame.size).insetBy(dx: -room, dy: -room), display: false)
         panel.contentView = GlideSurface.shadowed(content, radius: Self.radius)
+        // Every row laid out and drawn before it moves: their icons were made in the glide's first frames.
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
         window.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         source = NSPoint(x: point.x + room, y: point.y + room)
@@ -426,7 +431,7 @@ final class GlideRow: NSView {
         let lit = highlighted && isUsable
         if lit {
             NSColor.controlAccentColor.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+            NSBezierPath(roundedRect: bounds, xRadius: GlideMenu.rowRadius, yRadius: GlideMenu.rowRadius).fill()
         }
         let ink: NSColor = !isUsable ? .tertiaryLabelColor : lit ? .alternateSelectedControlTextColor : .labelColor
         let quiet: NSColor = lit ? .alternateSelectedControlTextColor.withAlphaComponent(0.8) : .secondaryLabelColor

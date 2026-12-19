@@ -393,8 +393,7 @@ final class TabBar: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        // Only its own: the others are AppKit's (a tooltip's, the text cursor's).
-        if let pointerArea { removeTrackingArea(pointerArea) }
+        guard pointerArea == nil else { return }   // `.inVisibleRect` follows the view by itself: made once, not at every step of a resize
         pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(pointerArea!)
     }
@@ -591,8 +590,7 @@ final class OverflowButton: NSView {
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        // Only its own: the others are AppKit's (a tooltip's, the text cursor's).
-        if let pointerArea { removeTrackingArea(pointerArea) }
+        guard pointerArea == nil else { return }   // `.inVisibleRect` follows the view by itself: made once, not at every step of a resize
         pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(pointerArea!)
     }
@@ -661,7 +659,7 @@ final class TabButton: NSView {
     private let title = NSTextField(labelWithString: "")
     private let splitMark = NSImageView()
     private struct TitleMeasure: Equatable { let text: String; let font: NSFont? }
-    private var measured: (key: TitleMeasure, height: CGFloat)?
+    private var measured: (key: TitleMeasure, size: NSSize)?
     private let close = HoverIconButton(symbol: "xmark", label: "Close Tab", pointSize: 8.5, weight: .bold, size: 16,
                                         restingFill: NSColor.labelColor.withAlphaComponent(0.08))
     /// Before the close button while the tab plays sound (crossed out when muted): click to mute.
@@ -876,10 +874,14 @@ final class TabButton: NSView {
         }
         // Measured only when the text or its weight changed: every tab is laid out again as one opens or closes.
         let key = TitleMeasure(text: title.stringValue, font: title.font)
-        if measured?.key != key { measured = (key, ceil(title.intrinsicContentSize.height)) }
-        let textHeight = measured?.height ?? 16
+        if measured?.key != key {
+            let size = title.intrinsicContentSize
+            measured = (key, NSSize(width: ceil(size.width) + 1, height: ceil(size.height)))
+        }
+        let textHeight = measured?.size.height ?? 16
         title.isHidden = false
-        title.frame = NSRect(x: x, y: ((h - textHeight) / 2).rounded(), width: max(0, trailing - x), height: textHeight)
+        // No wider than its words: a title with room to spare isn't drawn again at every step of a resize.
+        title.frame = NSRect(x: x, y: ((h - textHeight) / 2).rounded(), width: max(0, min(trailing - x, measured?.size.width ?? .infinity)), height: textHeight)
     }
 
     // MARK: Pointer
@@ -888,7 +890,7 @@ final class TabButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
+        guard tracking == nil else { return }   // as the row's
         tracking = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(tracking!)
     }
@@ -1045,8 +1047,7 @@ final class HoverIconButton: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        // Only its own: the others are AppKit's (a tooltip's, the text cursor's).
-        if let pointerArea { removeTrackingArea(pointerArea) }
+        guard pointerArea == nil else { return }   // `.inVisibleRect` follows the view by itself: made once, not at every step of a resize
         pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
         addTrackingArea(pointerArea!)
     }

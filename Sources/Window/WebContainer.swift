@@ -452,6 +452,7 @@ private final class SplitSide: NSView {
             guard inSplit != oldValue else { return }
             controls.isHidden = !inSplit
             if !inSplit { showControls(false) }
+            needsLayout = true   // puts the controls in their place
             updateTrackingAreas()
         }
     }
@@ -528,8 +529,8 @@ private final class SplitSide: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.borderWidth = isCard ? 1 : 0
             layer?.borderColor = Design.divider.cgColor
-            dropHighlight.layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.75).cgColor
-            dropHighlight.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.10).cgColor
+            dropHighlight.layer?.borderColor = Brand.mark.withAlphaComponent(0.75).cgColor
+            dropHighlight.layer?.backgroundColor = Brand.mark.withAlphaComponent(0.10).cgColor
         }
     }
 
@@ -576,9 +577,11 @@ private final class SplitSide: NSView {
     override func layout() {
         super.layout()
         content.frame = bounds
-        let size = controls.fittingSize
-        controls.frame = backingAlignedRect(NSRect(x: (bounds.width - size.width) / 2, y: bounds.height - size.height - Design.Space.s,
-                                                   width: size.width, height: size.height), options: .alignAllEdgesNearest)
+        if inSplit {   // hidden otherwise, and working out their size at every step of a resize was work for nothing
+            let size = controls.fittingSize
+            controls.frame = backingAlignedRect(NSRect(x: (bounds.width - size.width) / 2, y: bounds.height - size.height - Design.Space.s,
+                                                       width: size.width, height: size.height), options: .alignAllEdgesNearest)
+        }
         // Inset an empty side (before its first layout) and the result is a null rectangle, out at
         // infinity, which Auto Layout complains about: an empty side has an empty highlight.
         let inset = content.bounds.insetBy(dx: 3, dy: 3)
@@ -686,50 +689,51 @@ private final class SplitDivider: NSView {
     override func accessibilityPerformDecrement() -> Bool { onStep(-0.05); return true }
 }
 
-/// The frosted sheet behind the whole browser window: a light frost that lets plenty of the desktop through, blurring
-/// what's behind the window (never the page, which stays solid, so scrolling costs nothing extra).
+/// The frosted sheet behind the whole browser window, blurring what's behind the window (never the page, which stays
+/// solid, so scrolling costs nothing extra). 65% frost and 35% desktop, the same in light and dark (`cover`).
 /// Plain when the window isn't in front and solid with Reduce Transparency, as Finder's sidebar.
 final class WindowFrost: NSVisualEffectView {
-    /// `tint`: a colour laid over the frost (Private Browsing's purple).
+    /// How much of the desktop the frost hides (the owner's figure, 19 December 2026).
+    static let cover: CGFloat = 0.65
+
+    /// The frost's own shade, and how much the full-screen material hides by itself: its blur under a wash of this shade
+    /// (read from its layers on macOS 26: 50% in the dark, 48% in the light). A veil of the same shade makes up the rest.
+    /// The sidebar's material was 80% and 84%, too solid to thin, so it can't be used for either.
+    private static func shade(dark: Bool) -> (white: CGFloat, hides: CGFloat) { dark ? (0.157, 0.50) : (0.965, 0.48) }
+    private static func veilStrength(dark: Bool) -> CGFloat { 1 - (1 - cover) / (1 - shade(dark: dark).hides) }
+
+    private let tint: NSColor?
+
+    /// `tint`: a colour for the veil in place of the frost's own shade (Private Browsing's purple).
     init(tint: NSColor? = nil) {
+        self.tint = tint
         super.init(frame: .zero)
-        material = Self.frost(for: effectiveAppearance)
+        material = .fullScreenUI
         blendingMode = TestHooks.value("UFOLIO_SCROLL_VARIANT") == "nofrost" ? .withinWindow : .behindWindow   // scripts/measure-scroll.sh
         state = .followsWindowActiveState
-        if let tint {
-            veil.wantsLayer = true
-            veil.layer?.backgroundColor = tint.cgColor
-            addSubview(veil)
-        }
-        // Made now, hidden, so it sits under everything added later (the window's split view). Added the first time a
+        // Made now, so it sits under everything added later (the window's split view). Added the first time a
         // site had a colour, it went on top of the whole window: a coloured film over the page that took every click.
-        siteVeil.wantsLayer = true
-        siteVeil.isHidden = true
-        addSubview(siteVeil)
+        veil.wantsLayer = true
+        addSubview(veil)
+        paintVeil()
     }
 
-    /// In the dark the sidebar material let almost nothing through; the full-screen one shows the desktop's colours and
-    /// keeps the text clear. In the light that one turns a muddy grey under dark text, so the sidebar's stays.
-    private static func frost(for appearance: NSAppearance) -> Material {
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .fullScreenUI : .sidebar
-    }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        let wanted = Self.frost(for: effectiveAppearance)
-        if material != wanted { material = wanted }
+        paintVeil()
     }
 
+    /// The site in front's colour (Show website colour): the veil takes it, a little stronger, so the frost still shows.
+    var siteColor: NSColor? { didSet { if siteColor != oldValue { paintVeil() } } }
+
+    /// One layer for all three (it was one for private windows and another for a site's colour).
+    private func paintVeil() {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let colour = siteColor?.withAlphaComponent(WebsiteColor.strength)
+            ?? (tint ?? NSColor(white: Self.shade(dark: dark).white, alpha: 1)).withAlphaComponent(Self.veilStrength(dark: dark))
+        veil.layer?.backgroundColor = colour.cgColor
+    }
     private let veil = PassThroughView()
-
-    /// The site in front's colour (Show website colour), laid see-through over the frost, so the frost still shows.
-    var siteColor: NSColor? {
-        didSet {
-            guard siteColor != oldValue else { return }
-            siteVeil.layer?.backgroundColor = siteColor?.withAlphaComponent(WebsiteColor.strength).cgColor
-            siteVeil.isHidden = siteColor == nil
-        }
-    }
-    private let siteVeil = PassThroughView()
 
     /// A coloured layer that never takes the pointer.
     private final class PassThroughView: NSView {
@@ -739,7 +743,6 @@ final class WindowFrost: NSVisualEffectView {
     override func layout() {
         super.layout()
         veil.frame = bounds
-        siteVeil.frame = bounds
     }
 
     override convenience init(frame: NSRect) { self.init(tint: nil) }

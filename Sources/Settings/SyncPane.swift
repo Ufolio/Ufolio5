@@ -29,7 +29,7 @@ struct SyncPane: View {
                         }
                     }
                 }
-                .animation(Motion.smooth, value: sync.status)
+                .animation(Motion.contentSmooth, value: sync.status)
             } footer: {
                 if sync.isOn {
                     Button("Turn Off Sync…", role: .destructive) { confirmOff = true }

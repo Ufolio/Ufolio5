@@ -62,3 +62,8 @@ materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15'
   the pointer; Force Field's, Reader's, the setup guide's and the pickers' buttons use `.press`; the hover wash on Settings'
   tabs has the chosen tab's corners; Reader's and the setup guide's chosen marks are neutral; floating cards have a drawn
   shadow only on macOS 15 (`frostShadow`), as glass brings its own.
+- 19 December 2026, Beta 17: the window's frost is 65% in light and dark alike (`WindowFrost.cover`; it was 50% in the dark and
+  84% in the light). Address suggestions are Liquid Glass, as the Favourites sheet that opens in the same place. A menu's
+  highlight has corners running parallel to the menu's. Lists in Settings, Downloads, Save4Later and the Library ease as rows
+  come and go (they still asked for the toolbar's stillness). Marks and drop outlines that were the Mac's blue are neutral.
+  Private Browsing's card takes the shared corner and lit edge. Force Field's saucer lights up when it's on.

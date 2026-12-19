@@ -52,9 +52,9 @@ private struct WebsitesSections: View {
                     ForEach(listed, id: \.requester) { row in
                         SiteRow(requester: row.requester, answer: Binding(
                             get: { row.answer },
-                            set: { answer in withAnimation(Motion.smooth) { store.set(answer, kind, for: row.requester) } }))
+                            set: { answer in withAnimation(Motion.contentSmooth) { store.set(answer, kind, for: row.requester) } }))
                         .contextMenu {
-                            Button("Remove") { withAnimation(Motion.smooth) { store.set(.ask, kind, for: row.requester) } }
+                            Button("Remove") { withAnimation(Motion.contentSmooth) { store.set(.ask, kind, for: row.requester) } }
                         }
                         // Within reach of VoiceOver too: only a right-click offered it.
                         .accessibilityAction(named: "Remove") { store.set(.ask, kind, for: row.requester) }
@@ -72,7 +72,7 @@ private struct WebsitesSections: View {
                 if let profile { Text(profile).foregroundStyle(.secondary) }
             }
         }
-        .animation(Motion.smooth, value: kind)
+        .animation(Motion.contentSmooth, value: kind)
     }
 }
 

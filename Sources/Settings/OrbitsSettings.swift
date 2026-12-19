@@ -88,7 +88,7 @@ struct OrbitsSection: View {
 
     private func move(_ orbit: Orbit, by offset: Int) {
         guard let i = store.index(of: orbit.id) else { return }
-        withAnimation(Motion.smooth) { store.move(orbit.id, to: i + offset) }
+        withAnimation(Motion.contentSmooth) { store.move(orbit.id, to: i + offset) }
     }
 }
 

@@ -62,7 +62,7 @@ private final class FavouritesStrip: NSView {
     }
 
     private func place() {
-        let size = NSSize(width: ceil(row.intrinsicContentSize.width), height: FavouritesBar.height)
+        let size = NSSize(width: row.width, height: FavouritesBar.height)
         guard size.width > 0, bounds.width > 0 else { return }
         let room = max(0, bounds.width - size.width)
         let lead: CGFloat = switch anchor {
@@ -79,8 +79,17 @@ private final class FavouritesStrip: NSView {
     /// The row says when its width changes (a favourite added, a name changed).
     private final class RowHost: NSHostingView<AnyView> {
         var onResize: () -> Void = {}
+        /// Measured once, until the row says it changed (it was measured again at every step of a resize).
+        private var measured: CGFloat?
+        var width: CGFloat {
+            if let measured { return measured }
+            let width = ceil(intrinsicContentSize.width)
+            if width > 0 { measured = width }
+            return width
+        }
         override func invalidateIntrinsicContentSize() {
             super.invalidateIntrinsicContentSize()
+            measured = nil
             onResize()
         }
     }

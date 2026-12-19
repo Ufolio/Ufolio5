@@ -21,6 +21,8 @@ enum PrivateChrome {
 
 /// What an empty tab shows in a private window: what Private Browsing does and doesn't do.
 struct PrivateStartPage: View {
+    private static let card = RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
+
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
@@ -42,8 +44,8 @@ struct PrivateStartPage: View {
                 }
                 .padding(18)
                 .frame(maxWidth: 460, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+                .background(Self.card.fill(Color.white.opacity(0.06)))
+                .modifier(LitEdge(shape: Self.card))
             }
             .padding(40)
             .frame(maxWidth: .infinity)
