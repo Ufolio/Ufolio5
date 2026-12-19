@@ -653,6 +653,10 @@ final class TabRow: NSTableCellView {
     /// One of Split View's two tabs: a small split mark before its name.
     private let splitMark = NSImageView(image: NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "In Split View") ?? NSImage())
     private var splitMarkWidth: NSLayoutConstraint?
+    /// The room between the mark and the name.
+    private var splitGap: NSLayoutConstraint?
+    /// The symbol's own width (a point size is its height).
+    private static let splitWidth: CGFloat = 15
     /// Further in for a folder's tab.
     private var iconLeading: NSLayoutConstraint?
     private var tracking: NSTrackingArea?
@@ -664,7 +668,7 @@ final class TabRow: NSTableCellView {
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.contentTintColor = .secondaryLabelColor
         splitMark.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
-        splitMark.contentTintColor = .controlAccentColor
+        splitMark.contentTintColor = Brand.mark
         splitMark.isHidden = true
         for v in [icon, title, splitMark] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         addLayoutGuide(speakerSlot)
@@ -675,6 +679,8 @@ final class TabRow: NSTableCellView {
         imageView = icon
         title.font = Design.Font.row(selected: false)
         title.textColor = .labelColor
+        let titleLeading = title.leadingAnchor.constraint(equalTo: splitMark.trailingAnchor)
+        splitGap = titleLeading
         let leading = icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + Design.Space.m)
         iconLeading = leading
         // A 16-point icon, 8 points before the name, inside the row's rounded highlight.
@@ -686,7 +692,7 @@ final class TabRow: NSTableCellView {
             splitMark.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: Design.Space.s),
             splitMark.centerYAnchor.constraint(equalTo: centerYAnchor),
             markWidth,
-            title.leadingAnchor.constraint(equalTo: splitMark.trailingAnchor),
+            titleLeading,
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             speakerSlot.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
             speakerSlot.trailingAnchor.constraint(equalTo: closeSlot.leadingAnchor, constant: -4),
@@ -726,7 +732,9 @@ final class TabRow: NSTableCellView {
         if iconLeading?.constant != indent { iconLeading?.constant = indent }
         if splitMark.isHidden == inSplit {
             splitMark.isHidden = !inSplit
-            splitMarkWidth?.constant = inSplit ? 12 + Design.Space.xxs : 0
+            splitMark.contentTintColor = Brand.mark
+            splitMarkWidth?.constant = inSplit ? Self.splitWidth : 0
+            splitGap?.constant = inSplit ? Design.Space.xs : 0
         }
         self.capture = capture
         if isAsleep != asleep { isAsleep = asleep; update() }

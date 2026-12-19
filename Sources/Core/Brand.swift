@@ -15,6 +15,8 @@ enum Brand {
     static var accent: NSColor { Prefs.bool(Prefs.useMacAccent) ? .controlAccentColor : graphite }
     /// A control that's only words, and the outline round what's chosen: the text colour, so they're crisp on glass.
     static var ink: Color { Prefs.bool(Prefs.useMacAccent) ? .accentColor : .primary }
+    /// A small mark that stands out among grey ones (a tab's Split View mark, a speaker that's playing).
+    static var mark: NSColor { Prefs.bool(Prefs.useMacAccent) ? .controlAccentColor : .labelColor }
     /// Text on an accent-filled button: whichever of white and near-black reads.
     static var onAccent: NSColor {
         guard let c = accent.usingColorSpace(.sRGB) else { return .white }

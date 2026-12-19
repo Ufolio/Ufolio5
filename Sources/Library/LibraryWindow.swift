@@ -197,7 +197,12 @@ final class LibraryModel: ObservableObject {
     /// History's Clear sheet (also opened by History › Clear History…).
     @Published var clearingHistory = false
     // Sorted only while it's showing (it's sorted afresh as it opens): a card put away re-sorted all of History.
-    @Published var place: Place = .favourites { didSet { if place != oldValue { selection = []; historySelection = []; if isShowing() { refresh() } } } }
+    @Published var place: Place = .favourites { didSet {
+        guard place != oldValue else { return }
+        selection = []; historySelection = []
+        clearingHistory = false   // left with Clear History's question up: it came back by itself the next time
+        if isShowing() { refresh() }
+    } }
     @Published var search = "" { didSet { if search != oldValue { refreshSoon() } } }
     /// Spaces alone aren't a search (the lists ignore them): the window said "Search Results" or
     /// "No Results" over everything.
@@ -441,7 +446,8 @@ final class LibraryModel: ObservableObject {
         let cleared = historyStore.entries.values.filter { $0.lastVisit >= start }
         removeHistory(Set(cleared.map(\.id)), name: "Clear History", undo: undo)
         // The icons kept for sites no longer in History go too: the folder listed where you'd been.
-        let left = Set(historyStore.entries.values.map { TileIcons.host($0.url) })
+        // Not a bookmarked site's: it's listed there anyway, and the start page's Favourites turned to letters.
+        let left = Set(historyStore.entries.values.map { TileIcons.host($0.url) } + bookmarkStore.bookmarks.map { TileIcons.host($0.url) })
         TileIcons.shared.remove(hosts: Set(cleared.map { TileIcons.host($0.url) }).subtracting(left))
         clearClosedTabs(name: "Clear History", undo: undo) { $0.clear(since: start) }
     }

@@ -699,7 +699,7 @@ final class TabButton: NSView {
         }
         splitMark.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)
         splitMark.symbolConfiguration = .init(pointSize: 9.5, weight: .semibold)
-        splitMark.contentTintColor = .controlAccentColor
+        splitMark.contentTintColor = Brand.mark
         splitMark.setAccessibilityElement(false)   // said in the tab's label instead
         for v in [icon, splitMark, title, speaker, close] as [NSView] { addSubview(v) }
         dot.cornerRadius = 3
@@ -746,7 +746,7 @@ final class TabButton: NSView {
             let wasSpeaker = speaker.symbolName.hasPrefix("speaker.")   // not from the camera's mark
             if audio == .muted { speaker.setSymbol("speaker.slash.fill", label: "Unmute Tab", changesOver: wasSpeaker) }
             if audio == .playing { speaker.setSymbol("speaker.wave.2.fill", label: "Mute Tab", changesOver: wasSpeaker) }
-            speaker.tint = audio == .playing ? .controlAccentColor : .secondaryLabelColor
+            speaker.tint = audio == .playing ? Brand.mark : .secondaryLabelColor
         }
         updateDotColour()
         updateIcon()
@@ -758,7 +758,7 @@ final class TabButton: NSView {
     private func updateDotColour() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let live = capture.isLive || (capture == .none && audio == .playing)
-            dot.backgroundColor = (capture.isLive ? NSColor.systemRed : live ? NSColor.controlAccentColor : NSColor.secondaryLabelColor).cgColor
+            dot.backgroundColor = (capture.isLive ? NSColor.systemRed : live ? Brand.mark : NSColor.secondaryLabelColor).cgColor
         }
     }
 

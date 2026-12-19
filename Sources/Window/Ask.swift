@@ -56,11 +56,7 @@ private struct Asker: NSViewRepresentable {
         // After this update: the box may change the state being drawn from.
         DispatchQueue.main.async { [weak view] in view?.settle() }
     }
-    static func dismantleNSView(_ view: AskerView, coordinator: ()) {
-        // Gone with its question up: no longer asked, or it came back by itself the next time (Clear History…).
-        if view.isAsking { let done = view.done; DispatchQueue.main.async { done() } }
-        view.withdraw()
-    }
+    static func dismantleNSView(_ view: AskerView, coordinator: ()) { view.withdraw() }
 }
 
 /// Stands in the window to know which one to ask over, and takes the box down if what asked goes (The Vault locking).
@@ -69,7 +65,6 @@ private final class AskerView: NSView, NSTextFieldDelegate {
     var make: () -> Ask? = { nil }
     var done: () -> Void = {}
     private var box: UfolioAlert?
-    var isAsking: Bool { box != nil }
     private var field: Ask.Field?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
