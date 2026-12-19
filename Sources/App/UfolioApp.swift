@@ -456,6 +456,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 let critical = source.data.contains(.critical)
                 self?.windows.forEach { $0.memoryPressure(critical: critical) }
+                SpareWindow.letGo()
+                PagePool.letGo()
                 // Critical: WebKit's in-memory cache of images and files goes too (pages reload them from disk).
                 // Every open window's store, not only Personal's: other profiles' and private windows' caches stayed put.
                 if critical {
@@ -578,6 +580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuFiller.shared.forgetWindows(of: id)   // after closing: each closed window was just listed
         LibraryWindow.forget(profile: id)   // its History & Bookmarks window stayed open, listing what was being deleted
         Profiles.remove(id)
+        PagePool.letGo()   // WebKit can't remove website data a kept page process is using
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ProfileSpace.erase(id) }
     }
 
@@ -585,7 +588,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     func openWindow(_ urls: [URL?], inFront: Bool = true, isPrivate: Bool = false, profile: UUID = Profiles.personalID,
                     privateStore: WKWebsiteDataStore? = nil) -> BrowserWindowController {
-        let controller = BrowserWindowController(open: urls, isPrivate: isPrivate, profile: profile, privateStore: privateStore)
+        let spare = !isPrivate && profile == Profiles.personalID && privateStore == nil ? SpareWindow.take() : nil
+        let controller = spare ?? BrowserWindowController(open: urls, isPrivate: isPrivate, profile: profile, privateStore: privateStore)
+        spare?.begin(urls)
         // Windows a page opens stay in its profile (and private, if it is). A private one keeps its opener's private
         // session: a sign-in pop-up's window used to get a store of its own, so ⌘T there, or the tab moved back, was
         // signed out.
@@ -611,6 +616,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         windows.append(controller)
         if inFront { controller.showWindow(nil) } else { controller.window?.orderBack(nil) }
+        SpareWindow.prepareWhenIdle()
         return controller
     }
 

@@ -118,6 +118,25 @@ final class GlideMeter: NSObject {
             }
         }) {
             self.results.append(String(format: "  window opens: %@ ms", opening.map { String(format: "%.0f", $0) }.joined(separator: ", ")))
+            self.newWindowPhase()
+        }
+    }
+
+    /// A new window as ⌘N opens it, every four seconds (leave the pointer alone: the next is built while you pause), each
+    /// closed two seconds later. The frames missed count the building too.
+    private func newWindowPhase() {
+        guard let app = AppDelegate.shared else { return finish() }
+        var opening: [String] = [], made: BrowserWindowController?
+        SpareWindow.prepareWhenIdle()
+        measure("new windows, as ⌘N", frames: 960, each: { i in
+            if i % 240 == 200 {
+                let ready = SpareWindow.isReady, start = CACurrentMediaTime()
+                made = app.openWindow([self.url])
+                opening.append(String(format: "%.0f%@", (CACurrentMediaTime() - start) * 1000, ready ? "" : " (not ready)"))
+            } else if i % 240 == 80 { made?.window?.close(); made = nil }
+        }) {
+            made?.window?.close()
+            self.results.append("  window opens: \(opening.joined(separator: ", ")) ms")
             self.finish()
         }
     }

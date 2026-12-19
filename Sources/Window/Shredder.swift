@@ -55,6 +55,7 @@ enum Shredder {
     /// `includingPrivate` false: Private windows' data is left alone (Forget on Close, for a site
     /// whose tab closed elsewhere, signed you out of it in a Private window still open).
     static func remove(where matches: @escaping (String) -> Bool, includingPrivate: Bool = true, reporting done: @escaping (Bool) -> Void) {
+        PagePool.letGo()   // a page of it kept ready would still be signed in
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
         let group = DispatchGroup()
         var found = false   // the stores answer on the main thread

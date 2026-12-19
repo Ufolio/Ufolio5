@@ -13,11 +13,19 @@ extension BrowserWindowController {
 
     func tab(_ id: TabID) -> TabState? { tabs.tabs.first { $0.id == id } }
 
-    func setUpOrbits(makePinned: Bool) {
-        if !isPrivate {
-            let last = UserDefaults.standard.string(forKey: lastOrbitKey).flatMap(UUID.init(uuidString:)).map(OrbitID.init)
-            currentOrbit = orbitStore.resolve(last).id
-        }
+    /// The Orbit you were last in (a spare window was built before you may have changed it).
+    func showSavedOrbit() {
+        guard !isPrivate else { return }
+        let last = UserDefaults.standard.string(forKey: lastOrbitKey).flatMap(UUID.init(uuidString:)).map(OrbitID.init)
+        let orbit = orbitStore.resolve(last).id
+        guard orbit != currentOrbit else { return }
+        currentOrbit = orbit
+        if orbitWatch != nil { refreshOrbitUI() }   // already set up
+    }
+    func makePinnedTabs() { tabs.ensurePinned(shownOrbit, now: Date()) }
+
+    func setUpOrbits() {
+        showSavedOrbit()
         orbitModel.onSelectTab = { [weak self] in self?.clickedTab($0) }
         orbitModel.onMovePinned = { [weak self] id, index in
             guard let self, let page = self.tab(id)?.pinnedPage else { return }
@@ -32,7 +40,6 @@ extension BrowserWindowController {
             guard let self, orbitStore.inUse else { return }
             switchOrbit(to: orbitStore.neighbour(of: currentOrbit, offset: offset))
         }
-        if makePinned { tabs.ensurePinned(shownOrbit, now: Date()) }
         // Another window (or Settings) changed the Orbits: catch up once the change has landed.
         orbitWatch = orbitStore.$orbits.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in
             MainActor.assumeIsolated { self?.orbitsChanged() }
@@ -41,6 +48,7 @@ extension BrowserWindowController {
     }
 
     private func orbitsChanged() {
+        if isSpare { showSavedOrbit(); refreshOrbitUI(); return }   // no tabs to move, and none to open yet
         let known = Set(orbitStore.orbits.map(\.id))
         for orphan in Set(tabs.tabs.map(\.orbit)).subtracting(known) { tabs.moveTabs(from: orphan, to: orbitStore.orbits[0].id) }
         if !known.contains(currentOrbit) {

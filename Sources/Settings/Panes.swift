@@ -884,6 +884,7 @@ private struct WebsiteDataSheet: View {
 
     private func remove(_ chosen: [WKWebsiteDataRecord]) {
         Task {
+            PagePool.letGo()   // a page of it kept ready would still be signed in
             await store.removeData(ofTypes: types, for: chosen)
             selection = []
             await load()

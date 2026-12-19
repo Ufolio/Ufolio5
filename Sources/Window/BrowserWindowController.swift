@@ -355,7 +355,62 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    init(open urls: [URL?] = [nil], isPrivate: Bool = false, profile: UUID = Profiles.personalID, privateStore store: WKWebsiteDataStore? = nil) {
+    convenience init(open urls: [URL?] = [nil], isPrivate: Bool = false, profile: UUID = Profiles.personalID, privateStore store: WKWebsiteDataStore? = nil) {
+        self.init(building: isPrivate, profile: profile, privateStore: store)
+        begin(urls)
+    }
+
+    /// A window built ahead (SpareWindow): everything but its place, its tabs and anyone knowing of it. `begin` uses it.
+    convenience init(spare: Void) {
+        self.init(building: false, profile: Profiles.personalID, privateStore: nil)
+        isSpare = true
+        window?.isExcludedFromWindowsMenu = true
+    }
+    private(set) var isSpare = false
+
+    /// A spare that's not wanted: gone without being remembered as a window you closed.
+    func discardSpare() {
+        guard isSpare else { return }
+        window?.close()
+    }
+
+    /// Its size and place: last time's, or a step down and across from the window in front.
+    private func place(_ window: NSWindow) {
+        window.center()
+        // Another window already has the name (only one can): this one would open exactly on top of it, so it steps
+        // down and across from the window in front, as new windows do on the Mac.
+        let name = isPrivate ? "PrivateWindow" : "BrowserWindow"
+        if window.frameAutosaveName == name {
+            window.setFrameUsingName(name)   // a spare that had the name already: naming it again moves nothing
+        } else if !window.setFrameAutosaveName(name), let front = NSApp.mainWindow ?? NSApp.orderedWindows.first(where: { $0 is BrowserWindow && $0 !== window }) {
+            window.setFrame(NSRect(origin: window.frame.origin, size: front.frame.size), display: false)
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
+        }
+    }
+
+    /// Opens its tabs and tells the rest of Ufolio about it.
+    func begin(_ urls: [URL?]) {
+        if isSpare {
+            isSpare = false
+            window?.isExcludedFromWindowsMenu = false
+            if let window { place(window) }
+            // Settings changed since it was built (it heard of them too, but a moment later).
+            applyLayout(TabLayout.current())
+            showSavedOrbit()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.prepareToolbarPanels() }
+        if !isPrivate { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.warmFavourites() } }
+        // A window restored from last session makes its pinned tabs once its own tabs are back.
+        if !urls.isEmpty { makePinnedTabs() }
+        for url in urls { openTab(url, select: true) }
+        ExtensionEvents.windowOpened(self)
+        // After its tabs: an empty one puts you in the address field, which isn't you clicking in (Favourites stay put).
+        addressField.onFocusChange = { [weak self] editing in self?.addressFocusChanged(editing) }
+        if !isPrivate { PageBench.startIfAsked(in: self) }   // testing only
+    }
+
+    /// The window itself, with no tabs and nobody told (see `begin`).
+    private init(building isPrivate: Bool, profile: UUID, privateStore store: WKWebsiteDataStore?) {
         self.isPrivate = isPrivate
         // A profile deleted meanwhile (a menu left open, say) means Personal, never a fresh folder for it.
         let known = Profiles.profile(profile) != nil ? profile : Profiles.personalID
@@ -369,22 +424,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window.toolbarStyle = .unified
         window.tabbingMode = .disallowed
         window.minSize = NSSize(width: 520, height: 360)
+        window.isRestorable = false   // Ufolio keeps its own session: macOS wrote the window's state down for nothing
+        super.init(window: window)
         // Its size and place from last time, set while the window is still empty: done once the
         // tabs and toolbar were in, it laid the whole window out a second time.
-        window.center()
-        // Another window already has the name (only one can): this one would open exactly on top of it, so it steps
-        // down and across from the window in front, as new windows do on the Mac.
-        if !window.setFrameAutosaveName(isPrivate ? "PrivateWindow" : "BrowserWindow"),
-           let front = NSApp.mainWindow ?? NSApp.orderedWindows.first(where: { $0 is BrowserWindow }) {
-            window.setFrame(NSRect(origin: window.frame.origin, size: front.frame.size), display: false)
-            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
-        }
+        place(window)
         let placed = window.frame   // last time's size and place (or the centred default)
-        super.init(window: window)
         window.delegate = self
         updateGate = UpdateGatePresenter(window: window)   // a version too old to keep using
         watchForUpdate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.prepareToolbarPanels() }
         if isPrivate {
             window.title = "Private Browsing"
             window.appearance = NSAppearance(named: .darkAqua)   // dark and purple, so it's obvious at a glance
@@ -466,7 +514,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
             warmTimer?.tolerance = 30
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.warmFavourites() }
         }
         favouritesAccessory.layoutAttribute = .bottom
         window.addTitlebarAccessoryViewController(favouritesAccessory)
@@ -514,16 +561,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             MainActor.assumeIsolated { self?.sidebarResized(); self?.placeFavourites() }
         })
         placeFavourites()
-        // A window restored from last session makes its pinned tabs once its own tabs are back.
-        setUpOrbits(makePinned: !urls.isEmpty)
-        for url in urls { openTab(url, select: true) }
+        setUpOrbits()
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.sleepIdleTabs() }
         }
         sleepTimer?.tolerance = 10
-        ExtensionEvents.windowOpened(self)
-        addressField.onFocusChange = { [weak self] editing in self?.addressFocusChanged(editing) }
-        if !isPrivate { PageBench.startIfAsked(in: self) }   // testing only
     }
 
     /// Each tab's stand-in for extensions (made when first asked for).
@@ -1994,7 +2036,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// closing that one, the size you left the others at was forgotten.) Not while full screen, and private windows
     /// keep their own.
     func rememberSize() {
-        guard let window, !window.styleMask.contains(.fullScreen), !window.isMiniaturized else { return }
+        guard !isSpare, let window, !window.styleMask.contains(.fullScreen), !window.isMiniaturized else { return }
         window.saveFrame(usingName: isPrivate ? "PrivateWindow" : "BrowserWindow")
     }
     func windowDidEndLiveResize(_ notification: Notification) { rememberSize() }
@@ -2010,12 +2052,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         rememberSoon?.cancel()
-        rememberSize()
-        if !mergedAway { MenuFiller.shared.windowClosed(savedWindow) }   // History › Reopen Last Closed Window
+        if !isSpare { rememberSize() }
+        if !mergedAway, !isSpare { MenuFiller.shared.windowClosed(savedWindow) }   // History › Reopen Last Closed Window
         denyAllPendingPermissions()   // WebKit must hear back about every request, even as the window goes
         // The last window of this private session: windows a private page opened share it.
         if let privateStore, !(AppDelegate.shared?.allWindows ?? []).contains(where: { $0 !== self && $0.websiteData === privateStore }) {
             DownloadCenter.shared.closing(private: privateStore)
+            PagePool.letGo()   // nor is a page process of its sites kept
         }   // a private window's list goes with it
         sleepTimer?.invalidate()
         warmTimer?.invalidate()

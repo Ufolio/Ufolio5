@@ -432,6 +432,7 @@ final class WebContainer: NSView {
         // End the page now, as Safari does when a tab closes, so WebKit never keeps a page whose
         // view has gone (with 250 tabs, a GPU restart then crashed resetting such a page).
         WebKitExtras.close(webView)
+        PagePool.letGoSoon()
     }
 }
 

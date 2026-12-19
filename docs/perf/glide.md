@@ -113,3 +113,9 @@ open + close windows: 299 frames at 60Hz, 22 hitches, 110 frames missed (26.9%),
   window opens: 181, 181, 183, 230 ms
 ```
 
+
+Where the time goes (19 Dec, Beta 16's optimised build, sampled). A window opening holds the main thread about 190 ms:
+110 to build it (the toolbar 40, AppKit's own), 70-80 for its first layout (the toolbar again, half of it). Closing is
+cheap. So the next window is built ahead while you pause (SpareWindow). Resizing: 7-10 ms of layout a step, the toolbar
+and the SwiftUI views in the window. Every page made its own WebKit process pool (0.61 shared one, kept warm): PagePool.
+Not measured yet.
