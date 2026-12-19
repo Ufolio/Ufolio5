@@ -11,6 +11,7 @@
 - LIGHTER FROSTING: in the dark more of your desktop's colour comes through the window, and a site's own colour lies more softly over it
 - SMOOTHER: switching tabs drops far fewer frames, and resizing the window drops fewer too
 - START PAGE: plain black with Ufolio's saucer softly embossed in it, and calmer cards that let your sites' own icons stand out
+- SETUP GUIDE: matches the new start page, with the Ufolio icon, one clear picture a screen and glass you can see through
 - FIXES: the Home button stays a round button of its own when you move your tabs from the side to the top; Favourites keep their icons when you clear recent history; right-clicking a tab in the sidebar shows its menu; sidebar rows no longer turn black under the pointer in the dark; Clear History… opens its question straight from the menu, with every choice; a question stays with its own window instead of floating over the others; questions asked in Settings, Bookmarks, History and The Vault need a click to delete, not just Return; questions over The Vault stay out of screenshots and screen sharing, as The Vault does
 
 ## 5.0.0-beta.15

@@ -131,7 +131,7 @@ private final class GuideClosing: NSObject, NSWindowDelegate {
 
 // MARK: The steps
 
-/// The night sky edge to edge, in a window of its own.
+/// Black, with the saucer embossed in it, edge to edge in a window of its own.
 private struct SetupGuideView: View {
     enum Step: Int, CaseIterable { case welcome, bookmarks, search, forceField, look, updates, defaultBrowser, done }
 
@@ -165,8 +165,8 @@ private struct SetupGuideView: View {
                 page(step)
                     .id(step)
                     .transition(still ? .opacity : .asymmetric(
-                        insertion: .offset(x: forward ? 60 : -60).combined(with: .opacity),
-                        removal: .offset(x: forward ? -60 : 60).combined(with: .opacity)))
+                        insertion: .offset(x: forward ? 36 : -36).combined(with: .opacity),
+                        removal: .offset(x: forward ? -36 : 36).combined(with: .opacity)))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -175,8 +175,7 @@ private struct SetupGuideView: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .ignoresSafeArea()
-        .background(UfolioWallpaper().ignoresSafeArea())   // the start page's
-
+        .background(UfolioWallpaper(middle: false).ignoresSafeArea())   // the start page's
         .foregroundStyle(.white)
     }
 
@@ -186,26 +185,26 @@ private struct SetupGuideView: View {
         switch step {
         case .welcome:
             StepPage(title: [("Meet ", false), ("Ufolio", true), (",\nthe coolest browser yet.", false)],
-                     detail: "Let’s get you set up: it only takes a minute.", pictureHeight: 250, titleSize: 44) {
-                SetupMothership()
+                     detail: "Let’s get you set up: it only takes a minute.", pictureHeight: 150, titleSize: 44) {
+                UfolioLogoTile(size: 124)
             } extra: {
                 EmptyView()
             }
         case .bookmarks:
-            StepPage(title: [("Bring your ", false), ("bookmarks", true)], detail: "Ufolio can beam up your bookmarks from another browser. Nothing else is taken, and nothing leaves your Mac.") {
-                BeamUp(symbol: "star.fill")
+            StepPage(title: [("Bring your ", false), ("bookmarks", true)], detail: "Ufolio can beam up your bookmarks from another browser. Nothing else is taken, and nothing leaves your Mac.", pictureHeight: 110) {
+                GuideBadge(symbol: "star.fill")
             } extra: {
                 bookmarkChoices
             }
         case .search:
-            StepPage(title: [("Choose your ", false), ("search engine", true)], detail: "Used when you type something that isn’t an address. You can change it in Settings at any time.", pictureHeight: 150) {
-                SetupMothership()
+            StepPage(title: [("Choose your ", false), ("search engine", true)], detail: "Used when you type something that isn’t an address. You can change it in Settings at any time.", pictureHeight: 110) {
+                GuideBadge(symbol: "magnifyingglass")
             } extra: {
                 Choices(selection: $engine, options: SearchEngine.allCases.map { ($0.rawValue, $0.name, nil) })
             }
         case .forceField:
-            StepPage(title: [("Switch on ", false), ("Force Field", true)], detail: "Ufolio’s beam blocks ads and trackers before they load, so pages are faster and nobody follows you about.", pictureHeight: 160) {
-                GuardIllustration(on: blocking != BlockingMode.off.rawValue)
+            StepPage(title: [("Switch on ", false), ("Force Field", true)], detail: "Ufolio’s beam blocks ads and trackers before they load, so pages are faster and nobody follows you about.", pictureHeight: 110) {
+                GuideBadge(symbol: "shield.lefthalf.filled")
             } extra: {
                 Choices(selection: $blocking, options: [BlockingMode.standard, .strict].map { ($0.rawValue, $0.label, $0.detail) })
             }
@@ -221,16 +220,16 @@ private struct SetupGuideView: View {
                 EmptyView()
             }
         case .updates:
-            StepPage(title: [("Keep Ufolio ", false), ("up to date", true)], detail: "New versions download quietly in the background, checked against Ufolio’s signature. Important security fixes always install straight away.", pictureHeight: 160) {
-                BeamUp(symbol: "arrow.down")
+            StepPage(title: [("Keep Ufolio ", false), ("up to date", true)], detail: "New versions download quietly in the background, checked against Ufolio’s signature. Important security fixes always install straight away.", pictureHeight: 110) {
+                GuideBadge(symbol: "arrow.down")
             } extra: {
                 Choices(selection: Binding(get: { autoInstall ? "auto" : "choose" }, set: { autoInstall = $0 == "auto" }),
                         options: [("auto", "Install updates automatically", "Each one installs within 7 days, or when you quit."),
                                   ("choose", "Let me choose when", "Ufolio tells you when one is ready.")])
             }
         case .defaultBrowser:
-            StepPage(title: [("Make Ufolio ", false), ("your browser", true)], detail: "Links from Mail, Messages and other apps then open here.") {
-                BeamUp(symbol: "link")
+            StepPage(title: [("Make Ufolio ", false), ("your browser", true)], detail: "Links from Mail, Messages and other apps then open here.", pictureHeight: 110) {
+                GuideBadge(symbol: "link")
             } extra: {
                 if isDefault {
                     Label("Ufolio is your default browser", systemImage: "checkmark.circle.fill")
@@ -242,8 +241,8 @@ private struct SetupGuideView: View {
                 }
             }
         case .done:
-            StepPage(title: [("Ready for ", false), ("lift-off", true)], detail: "Everything here can be changed in Settings, and this guide is in Settings › General if you’d like it again.", pictureHeight: 300) {
-                SetupMothership()
+            StepPage(title: [("Ready for ", false), ("lift-off", true)], detail: "Everything here can be changed in Settings, and this guide is in Settings › General if you’d like it again.", pictureHeight: 150) {
+                UfolioLogoTile(size: 124)
             } extra: {
                 EmptyView()
             }
@@ -352,7 +351,7 @@ private struct SetupGuideView: View {
     private func go(by delta: Int) {
         guard let next = Step(rawValue: step.rawValue + delta) else { return }
         forward = delta > 0
-        withAnimation(still ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.82)) { step = next }
+        withAnimation(still ? .easeInOut(duration: 0.2) : .smooth(duration: 0.38)) { step = next }
     }
 }
 
@@ -427,23 +426,19 @@ private struct Choices: View {
     }
 }
 
-/// The saucer beaming up a symbol (a bookmark's star, a link).
-private struct BeamUp: View {
+/// A page's picture: its symbol on a tile of glass, the app icon's shape.
+private struct GuideBadge: View {
     let symbol: String
-    /// Up the beam, held still: Ufolio's art doesn't move.
-    private let lifted = true
+    private static let side: CGFloat = 92
 
     var body: some View {
-        ZStack {
-            Image(systemName: symbol)
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(.yellow)
-                .shadow(color: .yellow.opacity(0.6), radius: 8)
-                .offset(y: lifted ? 40 : 64)
-            StillArt("setup.saucer") { SaucerArt() }.frame(width: 190, height: 190).offset(y: -30)
-        }
-        .frame(height: 200)
-        .accessibilityHidden(true)
+        Image(systemName: symbol)
+            .font(.system(size: 38, weight: .medium))
+            .foregroundStyle(LinearGradient(colors: [.white, .white.opacity(0.72)], startPoint: .top, endPoint: .bottom))
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: Self.side, height: Self.side)
+            .modifier(StartGlass(radius: Self.side * 0.225))
+            .accessibilityHidden(true)
     }
 }
 
@@ -509,8 +504,9 @@ private struct GuideGlass<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
             content
-                .glassEffect(lit ? Glass.regular.tint(.white.opacity(0.24)).interactive() : Glass.regular.interactive(), in: shape)
-                .overlay(shape.strokeBorder(lit ? .white.opacity(0.42) : .clear, lineWidth: 1))
+                .background(shape.fill(.white.opacity(lit ? 0.16 : 0.06)))
+                .glassEffect(Glass.clear.interactive(), in: shape)
+                .overlay(shape.strokeBorder(.white.opacity(lit ? 0.42 : 0.10), lineWidth: lit ? 1 : 0.5))
                 .animation(Motion.guideHover, value: lit)
         } else {
             content
@@ -522,7 +518,7 @@ private struct GuideGlass<S: InsettableShape>: ViewModifier {
 }
 
 /// A page's headline, as the website's: heavy white fading a little towards its foot, tracked in, with its green
-/// words in the frosted green "Ufolio" has on the site and the same soft glow behind them.
+/// words in the frosted green "Ufolio" has on the site.
 private struct GuideHeadline: View {
     let pieces: [(String, Bool)]
     let size: CGFloat
@@ -530,34 +526,23 @@ private struct GuideHeadline: View {
     static let green = LinearGradient(colors: [Color(red: 0.725, green: 1, blue: 0.69), Color(red: 0.435, green: 0.89, blue: 0.416),
                                                Color(red: 0.247, green: 0.749, blue: 0.333)],
                                       startPoint: .top, endPoint: .bottom)
-    static let glow = Color(red: 0.373, green: 0.851, blue: 0.373)
     private static let white = LinearGradient(stops: [.init(color: .white, location: 0.3), .init(color: .white.opacity(0.72), location: 1)],
                                               startPoint: .top, endPoint: .bottom)
 
-    /// The pieces joined, each in its colour (`glowOnly`: the green words alone, for the glow under them).
-    private func text(glowOnly: Bool) -> Text {
+    /// The pieces joined, each in its colour.
+    private var text: Text {
         pieces.reduce(Text("")) { line, piece in
             let part = Text(piece.0)
-            if glowOnly { return line + part.foregroundStyle(piece.1 ? Self.glow : .clear) }
             return line + (piece.1 ? part.foregroundStyle(Self.green) : part.foregroundStyle(Self.white))
         }
     }
 
     var body: some View {
-        text(glowOnly: false)
+        text
             .font(.system(size: size, weight: .bold))
-            .tracking(-0.045 * size)
+            .tracking(-0.03 * size)
             .lineSpacing(-size * 0.1)
             .multilineTextAlignment(.center)
-            .background {
-                text(glowOnly: true)
-                    .font(.system(size: size, weight: .bold))
-                    .tracking(-0.045 * size)
-                    .lineSpacing(-size * 0.1)
-                    .multilineTextAlignment(.center)
-                    .blur(radius: 18)
-                    .opacity(0.5)
-            }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(pieces.map(\.0).joined().replacingOccurrences(of: "\n", with: " "))

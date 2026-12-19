@@ -533,7 +533,7 @@ private struct SuggestionCard: View {
 
 /// A pane of Liquid Glass over the wallpaper on macOS 26 (Project Beautify: one glass everywhere); flat frosted glass
 /// on 15.
-private struct StartGlass: ViewModifier {
+struct StartGlass: ViewModifier {
     var radius: CGFloat = Design.Radius.panel
     var lit = false
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
