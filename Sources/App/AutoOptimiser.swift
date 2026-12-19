@@ -1,14 +1,17 @@
 import AppKit
 import WebKit
 
-/// Keeps Ufolio in good condition while you browse, by itself (Settings › Performance › Auto Optimiser). Every minute,
-/// and whenever something changes (the Mac warming up, Ufolio going into the background), it looks at what slows a
-/// browser down and puts it right:
+/// Keeps Ufolio in good condition while you browse, by itself (Settings › Performance › Auto Optimiser). It looks at
+/// what slows a browser down and puts it right: every minute as a rule, every 30 seconds while a page looks suspect or
+/// the Mac is warm, every 2 minutes once Ufolio has been in the background a while with nothing amiss (it checked every
+/// minute whatever happened), and whenever something changes (the Mac warming up, Low Power Mode, the background):
 ///
 /// - **Busy background pages.** A tab you're not looking at that keeps a processor core busy (a runaway script, an
-///   endless animation) for two checks running is put to sleep. It wakes as you left it.
-/// - **Heat.** When the Mac gets hot, pages loaded ahead are let go and tabs left alone a few minutes sleep, so the
-///   Mac cools down and the fans quieten.
+///   endless animation) for two checks running is put to sleep. It wakes as you left it. With checks closer together
+///   once a page is suspect, that's about a minute and a half (it was over two). In Low Power Mode, a page using two
+///   thirds of the usual share counts as busy.
+/// - **Heat.** As the Mac starts to warm, pages loaded ahead are let go. When it gets hot, tabs left alone a few
+///   minutes sleep too, so the Mac cools down and the fans quieten.
 /// - **The page cache.** Over 1 GB, it's cleared while Ufolio is in the background (it was only cleared on quitting),
 ///   never while you're using it. Sign-ins, cookies, passwords, AutoFill and web apps' offline copies are never touched.
 /// - **Memory in the background.** After 10 minutes in the background, WebKit's in-memory copies of pictures and files
@@ -56,17 +59,19 @@ final class AutoOptimiser: ObservableObject {
     /// Each page process's processor time at the last check, and how many checks running it's been busy.
     private var cpuSeen: [pid_t: (time: UInt64, at: UInt64)] = [:]
     private var busyRuns: [pid_t: Int] = [:]
-    private var ticks = 0
+    private var lastFullCheck: Date = .distantPast
     private var lastThermalAction: Date = .distantPast
+    private var started = false
 
     func start() {
-        guard timer == nil else { return }
-        let t = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in MainActor.assumeIsolated { AutoOptimiser.shared.tick() } }
-        t.tolerance = 15
-        timer = t
+        guard !started else { return }
+        started = true
         let centre = NotificationCenter.default
         watches.append(centre.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { AutoOptimiser.shared.thermalChanged() }
+        })
+        watches.append(centre.addObserver(forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AutoOptimiser.shared.scheduleNext() }   // Low Power Mode: judged by its share from the next check
         })
         watches.append(centre.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
@@ -80,7 +85,23 @@ final class AutoOptimiser: ObservableObject {
         // Opened in the background (a link from another app): it's been in the background from the start.
         if !NSApp.isActive { backgroundSince = Date() }
         // A first look once launch has settled.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { AutoOptimiser.shared.tick() }
+        schedule(after: 45)
+    }
+
+    /// The next check, sooner while something looks amiss and later while all is quiet in the background.
+    private func scheduleNext() {
+        let suspect = busyRuns.values.contains { $0 > 0 }
+        let warm = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.fair.rawValue
+        let quietAway = backgroundSince.map { Date().timeIntervalSince($0) > 600 } ?? false
+        schedule(after: suspect || warm ? 32 : quietAway ? 120 : 60)   // 32: a reading under 30 s apart is set aside
+    }
+
+    private func schedule(after seconds: TimeInterval) {
+        timer?.invalidate()
+        let t = Timer(timeInterval: seconds, repeats: false) { _ in MainActor.assumeIsolated { AutoOptimiser.shared.tick() } }
+        t.tolerance = seconds / 4   // lets macOS run it with other work: the Mac wakes less
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     /// Settings › Performance › Optimise Now: every check at once.
@@ -91,9 +112,9 @@ final class AutoOptimiser: ObservableObject {
     // MARK: Checks
 
     private func tick() {
-        ticks += 1
-        // The disk's sizes every 10 minutes (walking the cache folder is the costly part), the rest every minute.
-        run(full: ticks % 10 == 1, byHand: false)
+        // The disk's sizes every 10 minutes (walking the cache folder is the costly part), the rest at each check.
+        run(full: Date().timeIntervalSince(lastFullCheck) >= 590, byHand: false)
+        scheduleNext()
     }
 
     private func run(full: Bool, byHand: Bool) {
@@ -115,6 +136,7 @@ final class AutoOptimiser: ObservableObject {
         self.health = health
         lastCheck = Date()
         guard full else { return }
+        lastFullCheck = Date()
         checking = true
         DispatchQueue.global(qos: .utility).async {
             let bytes = PageCache.size(of: PageCache.folders)
@@ -173,8 +195,10 @@ final class AutoOptimiser: ObservableObject {
                     if busyRuns[pid] != nil { carried.insert(pid) }
                     continue
                 }
-                // More than 60% of a core, all minute long (PushQuick can move it: optimiser.busyPercent).
-                if used / elapsed > Live.number("optimiser.busyPercent", 60, 30...100) / 100 { busyNow.insert(pid) }
+                // More than 60% of a core, all minute long (PushQuick can move it: optimiser.busyPercent); two thirds of
+                // that in Low Power Mode, when you've asked the Mac to save its battery.
+                let share = Live.number("optimiser.busyPercent", 60, 30...100) / 100
+                if used / elapsed > (ProcessInfo.processInfo.isLowPowerModeEnabled ? share * 2 / 3 : share) { busyNow.insert(pid) }
             }
         }
         cpuSeen = stillSeen
@@ -237,7 +261,15 @@ final class AutoOptimiser: ObservableObject {
 
     private func thermalChanged() {
         health.thermal = ProcessInfo.processInfo.thermalState
-        if health.thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue { coolDown(AppDelegate.shared?.allWindows ?? [], acting: Self.isOn) }
+        let windows = AppDelegate.shared?.allWindows ?? []
+        if health.thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
+            coolDown(windows, acting: Self.isOn)
+        } else if health.thermal == .fair, Self.isOn {
+            // Warming: pages loaded ahead (the costliest thing nobody is looking at) go first, quietly. Tabs only sleep
+            // once it's hot.
+            for window in windows { window.headStart.discard() }
+        }
+        scheduleNext()
     }
 
     /// Ten minutes in the background: WebKit's in-memory copies of pictures and files go, once each time.
