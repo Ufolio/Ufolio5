@@ -48,6 +48,8 @@ enum EmbossedSaucer {
     static let wallpaper = picture(Finish(face: (.white.opacity(0.115), .white.opacity(0.045)), light: .white.opacity(0.34), shade: .black.opacity(0.75), lip: .white.opacity(0.10)))
     /// On a slide-out's glass, in the dark and in the light: the same shape, standing a little prouder.
     static let dark = picture(Finish(face: (Color(white: 0.30), Color(white: 0.15)), light: .white.opacity(0.62), shade: .black.opacity(0.7), lip: .white.opacity(0.14)))
+    /// In the dark with Force Field on: bright silver, so on and off are told apart at a glance.
+    static let darkLit = picture(Finish(face: (Color(white: 0.97), Color(white: 0.62)), light: .white, shade: .black.opacity(0.5), lip: .white.opacity(0.14)))
     static let light = picture(Finish(face: (Color(white: 0.99), Color(white: 0.86)), light: .white, shade: .black.opacity(0.30), lip: .black.opacity(0.22)))
 
     private struct Finish {

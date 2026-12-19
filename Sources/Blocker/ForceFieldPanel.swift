@@ -367,8 +367,8 @@ enum SlideOut {
     static var aurora: AngularGradient { AngularGradient(colors: colours, center: .center, angle: .degrees(-90)) }
 }
 
-/// Ufolio's saucer at the head of the card, embossed as it is on the start page (EmbossedSaucer). With Force Field off
-/// (or lowered) its halo greys and it fades back.
+/// Ufolio's saucer at the head of the card, embossed as it is on the start page (EmbossedSaucer). With Force Field on
+/// it's lit: bright silver (in the dark) over a stronger halo. Off (or lowered), it goes dark, its halo greys and it fades back.
 /// Equatable, so it's drawn again only when Force Field goes on or off, not each time a block is counted (the
 /// card's counts change several times a second, and the stamp's big blur redrawn with them flickered).
 private struct CornerSaucer: View, Equatable {
@@ -376,8 +376,8 @@ private struct CornerSaucer: View, Equatable {
     @Environment(\.colorScheme) private var scheme
     static func == (a: Self, b: Self) -> Bool { a.on == b.on }
     var body: some View {
-        CornerStamp(lit: on) {
-            if let picture = scheme == .dark ? EmbossedSaucer.dark : EmbossedSaucer.light {
+        CornerStamp(lit: on, glow: 1.6) {
+            if let picture = scheme == .light ? EmbossedSaucer.light : on ? EmbossedSaucer.darkLit : EmbossedSaucer.dark {
                 Image(decorative: picture, scale: 1).resizable().interpolation(.high)
                     .frame(width: 124, height: 124).offset(x: -18, y: 0)   // in the head, clear of the card's edge and the counts
             }
@@ -391,6 +391,8 @@ private struct CornerSaucer: View, Equatable {
 /// and faded out in a circle, which looked hazy.) `art` brings its own colours. Still, and never clickable.
 struct CornerStamp<Art: View>: View {
     var lit = true
+    /// How strong the halo is when lit, against the usual.
+    var glow = 1.0
     @ViewBuilder let art: () -> Art
     @Environment(\.colorScheme) private var scheme
 
@@ -402,7 +404,7 @@ struct CornerStamp<Art: View>: View {
                 .frame(width: 140, height: 140)
                 .blur(radius: 34)
                 .saturation(lit ? 1.2 : 0)
-                .opacity(lit ? (dark ? 0.42 : 0.3) : 0.12)
+                .opacity(lit ? (dark ? 0.42 : 0.3) * glow : 0.12)
                 .offset(x: 6, y: -6)
             art()
                 .shadow(color: .black.opacity(dark ? 0.5 : 0.16), radius: 5, y: 3)
