@@ -987,7 +987,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 sidebar.setAddress(makeSidebarAddress())
             } else if !vertical, !toolbar.items.contains(where: { $0.itemIdentifier == .address }) {
                 sidebar.setAddress(nil)
-                let at = (toolbar.items.firstIndex { $0.itemIdentifier == .backForward } ?? 0) + 2
+                // Between the two flexible spaces, where it started: counted from Back and Forward, it landed ahead of
+                // Home, which then sat stuck to the field's end.
+                let at = (toolbar.items.firstIndex { $0.itemIdentifier == .flexibleSpace } ?? 0) + 1
                 toolbar.insertItem(withItemIdentifier: .address, at: min(at, toolbar.items.count))
             }
             // The book (History and Bookmarks) in either layout: beside Sidebar with tabs down the

@@ -447,7 +447,7 @@ final class LibraryModel: ObservableObject {
         removeHistory(Set(cleared.map(\.id)), name: "Clear History", undo: undo)
         // The icons kept for sites no longer in History go too: the folder listed where you'd been.
         // Not a bookmarked site's: it's listed there anyway, and the start page's Favourites turned to letters.
-        let left = Set(historyStore.entries.values.map { TileIcons.host($0.url) } + bookmarkStore.bookmarks.map { TileIcons.host($0.url) })
+        let left = Set(historyStore.entries.values.map { TileIcons.host($0.url) } + bookmarkStore.items.map { TileIcons.host($0.url) })
         TileIcons.shared.remove(hosts: Set(cleared.map { TileIcons.host($0.url) }).subtracting(left))
         clearClosedTabs(name: "Clear History", undo: undo) { $0.clear(since: start) }
     }
