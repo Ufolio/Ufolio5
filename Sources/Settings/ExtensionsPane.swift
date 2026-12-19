@@ -65,7 +65,7 @@ struct ExtensionsPane: View {
                         .transition(.opacity)
                 }
             } header: {
-                Text("Your extensions")
+                PaneHeading("Your extensions")
             } footer: {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Right-click an extension to remove it. Its button lives under the puzzle piece in the toolbar.")

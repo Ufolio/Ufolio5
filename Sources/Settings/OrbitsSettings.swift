@@ -51,7 +51,7 @@ struct OrbitsSection: View {
                 .padding(.vertical, 2)
             }
         } header: {
-            Text("Orbits")
+            PaneHeading("Orbits")
         } footer: {
             HStack(alignment: .top) {
                 Text("Each Orbit keeps its own tabs and pinned tabs, like Arc’s Spaces. With one Orbit, nothing about Orbits shows in the window."

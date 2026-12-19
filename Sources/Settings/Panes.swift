@@ -427,6 +427,7 @@ struct SearchPane: View {
                     ForEach(SearchEngine.allCases) { Text($0.name).tag($0.rawValue) }
                 }
                 Toggle("Also use in Private Browsing", isOn: privateSameBinding)
+                    .switchTint()
                     .controlSize(.small)
                 Picker("Private Browsing search engine", selection: Binding(
                     get: { SearchEngine(rawValue: privateSame ? engine : privateEngine)?.rawValue ?? (SearchEngine(rawValue: engine) ?? .google).rawValue },
