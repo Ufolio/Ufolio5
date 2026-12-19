@@ -13,7 +13,17 @@ struct Bookmark: Codable, Identifiable, Equatable {
 final class BookmarkStore: ObservableObject {
     static let shared = BookmarkStore(file: AppPaths.support.appendingPathComponent("bookmarks.json"))
 
-    @Published private(set) var items: [Bookmark] = []
+    /// Not @Published: through the wrapper, adding one copied them all. Views are told after each change.
+    private(set) var items: [Bookmark] = [] { didSet { objectWillChange.send() } }
+    /// Each bookmark's page key (`key`), worked out once per address: adding one worked it out again for every bookmark
+    /// (5,000 took 2.7 s, stress test 19 December 2026).
+    private var keys: [UUID: (url: URL, key: String)] = [:]
+    private func cachedKey(_ mark: Bookmark) -> String {
+        if let known = keys[mark.id], known.url == mark.url { return known.key }
+        let key = Self.key(mark.url)
+        keys[mark.id] = (mark.url, key)
+        return key
+    }
     private let file: URL?
 
     /// `file` nil: kept in memory only (tests).
@@ -57,7 +67,7 @@ final class BookmarkStore: ObservableObject {
         // (Add Bookmarks for Open Tabs made folders with pages missing).
         // The page's own key worked out once, not again beside every bookmark (Add Bookmarks for Open Tabs, many times over).
         let key = Self.key(url)
-        guard !items.contains(where: { (folder == nil || $0.folder == folder) && Self.key($0.url) == key }) else { return false }
+        guard !items.contains(where: { (folder == nil || $0.folder == folder) && cachedKey($0) == key }) else { return false }
         // A page's own title, kept to a sensible length (as History keeps it): a page can make it a megabyte long.
         items.append(Bookmark(title: HistoryStore.keptTitle(title), url: url, folder: folder))
         if let folder, emptyFolders.contains(folder) { emptyFolders.removeAll { $0 == folder } }   // not empty now

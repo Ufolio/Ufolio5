@@ -48,16 +48,35 @@ enum LocalSuggestions {
     private static func rank(_ q: String, title: String, url: URL) -> Int? {
         // As it's read, not as it travels: an international site ("bücher.de") is kept as "xn--bcher-kva.de",
         // and typing its name never found it.
-        let host = Punycode.decodeHost((url.host ?? "").lowercased().strippingWWW).lowercased()
+        var host = (url.host ?? "").lowercased().strippingWWW
+        if host.contains("xn--") { host = Punycode.decodeHost(host).lowercased() }
         let name = title.lowercased()
         if host.hasPrefix(q) { return 0 }
         if name.hasPrefix(q) { return 1 }
-        let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }) + host.split(separator: ".")
-        if words.contains(where: { $0.hasPrefix(q) }) { return 2 }
-        // The address without "https://www.": typing "ht" or "ww" matched every tab and bookmark. Taken apart last, once
-        // the title and site's name are known not to have it.
-        if name.contains(q) || host.contains(q) || key(url).lowercased().contains(q) { return 3 }
-        return nil
+        let inName = name.containsBytes(q), inHost = host.containsBytes(q)
+        if inName || inHost {
+            if startsWord(q, in: name, after: { !$0.isLetter && !$0.isNumber }) || startsWord(q, in: host, after: { $0 == "." }) { return 2 }
+            return 3
+        }
+        // The address without "https://www.": typing "ht" or "ww" matched every tab and bookmark. Taken apart last, and
+        // only when it could match: what's in the page key is in the address itself, unless it spans a "?" (the key
+        // drops a slash before it). With 4,000 bookmarks each keystroke took 89 ms (stress test, 19 December 2026).
+        if !q.contains("?") {
+            let raw = url.absoluteString.lowercased()
+            if !raw.containsBytes(q),
+               !raw.utf8.contains(UInt8(ascii: "%")) || !(raw.removingPercentEncoding ?? raw).containsBytes(q) { return nil }
+        }
+        return key(url).lowercased().containsBytes(q) ? 3 : nil
+    }
+
+    /// Whether `q` begins a word of `text`: at its start, or just after a separator.
+    private static func startsWord(_ q: String, in text: String, after separator: (Character) -> Bool) -> Bool {
+        var from = text.startIndex
+        while let r = text.range(of: q, range: from..<text.endIndex) {
+            if r.lowerBound == text.startIndex || separator(text[text.index(before: r.lowerBound)]) { return true }
+            from = text.index(after: r.lowerBound)
+        }
+        return false
     }
 
     /// Only web pages are suggested (not the Start Page or a file).
@@ -84,12 +103,16 @@ enum LocalSuggestions {
 
     /// The best `limit` pages, each page once: ties go to `before`.
     private static func best<T>(_ ranked: [Ranked<T>], limit: Int, before: (T, T) -> Bool) -> [LocalPage] {
-        let sorted = ranked.sorted { a, b in a.rank != b.rank ? a.rank < b.rank : before(a.item, b.item) }
+        // The best picked out one at a time (only two or so are wanted): sorting every match by title, as it did, took
+        // most of 60 ms a keystroke with thousands of bookmarks.
+        var pool = ranked
         var seen = Set<String>()
         var result: [LocalPage] = []
-        for candidate in sorted where seen.insert(key(candidate.page.url)).inserted {
-            result.append(candidate.page)
-            if result.count == limit { break }
+        while result.count < limit, let i = pool.indices.min(by: { a, b in
+            pool[a].rank != pool[b].rank ? pool[a].rank < pool[b].rank : before(pool[a].item, pool[b].item)
+        }) {
+            let candidate = pool.remove(at: i)
+            if seen.insert(key(candidate.page.url)).inserted { result.append(candidate.page) }
         }
         return result
     }

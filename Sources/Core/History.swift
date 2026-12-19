@@ -86,7 +86,11 @@ final class HistoryStore: ObservableObject {
     static let shared = HistoryStore(file: AppPaths.support.appendingPathComponent("history.json"))
     static let maxEntries = 10_000
 
-    @Published private(set) var entries: [String: HistoryEntry] = [:] { didSet { changeCount &+= 1 } }
+    /// Not @Published: through the wrapper, every visit and title change copied all 10,000 pages (2 ms each on the main
+    /// thread, stress test 19 December 2026). A plain property changes in place; views are told after the change.
+    private(set) var entries: [String: HistoryEntry] = [:] { didSet { changeCount &+= 1; objectWillChange.send() } }
+    /// Each page's address as it reads (`readable`), worked out once: its id is its address, so it never changes.
+    private var readableCache: [String: String] = [:]
     /// Goes up with every change to `entries`: Sync compares this instead of all of history.
     private(set) var changeCount = 0
     /// Whether history has been read from disk yet (nothing is written over it before then).
@@ -195,15 +199,30 @@ final class HistoryStore: ObservableObject {
     func search(_ query: String, limit: Int) async -> [HistoryEntry] {
         let q = query.lowercased()
         guard q.count >= 2 else { return [] }
-        let snapshot = entries
-        return await Task.detached(priority: .userInitiated) {
-            snapshot.values
-                .filter { $0.title.lowercased().contains(q) || Self.readable($0.url).contains(q) }
-                .map { (entry: $0, score: $0.score) }
+        let snapshot = entries, known = readableCache
+        // Each page's address is decoded once and kept (it was decoded again for all 10,000 pages at every keystroke).
+        let (found, learned) = await Task.detached(priority: .userInitiated) { () -> ([HistoryEntry], [String: String]) in
+            var learned: [String: String] = [:]
+            let now = Date()
+            let found = snapshot.values
+                .filter { entry in
+                    if entry.title.lowercased().containsBytes(q) { return true }
+                    if let text = known[entry.id] { return text.containsBytes(q) }
+                    let text = Self.readable(entry.url)
+                    learned[entry.id] = text
+                    return text.containsBytes(q)
+                }
+                .map { (entry: $0, score: $0.score(at: now)) }
                 .sorted { $0.score > $1.score }
                 .prefix(limit)
                 .map(\.entry)
+            return (found, learned)
         }.value
+        if !learned.isEmpty {
+            if readableCache.count > Self.maxEntries * 2 { readableCache = [:] }   // pages long gone
+            readableCache.merge(learned) { a, _ in a }
+        }
+        return found
     }
 
     /// The address as it reads, lower-cased: an international site's name and the words in its path as written
