@@ -112,7 +112,7 @@ struct ForceFieldPanel: View {
                 if host != nil {
                     Toggle("", isOn: $shieldsUp)
                         .toggleStyle(.switch)
-                        .tint(.green)
+                        .switchTint()
                         .labelsHidden()
                         .onChange(of: shieldsUp) { _, up in onToggle(up) }
                         // Turned off for this site by Ufolio itself (PushQuick): the switch said "on" and nothing changed.
@@ -650,6 +650,7 @@ struct SiteSwitches: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
+        .switchTint()
         .controlSize(.small)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -740,6 +741,7 @@ private struct SiteToolsRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
+        .switchTint()
         .controlSize(.small)
         .padding(.horizontal, 12)
         .padding(.vertical, 7)

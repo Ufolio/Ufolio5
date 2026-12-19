@@ -13,7 +13,14 @@ materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15'
   for brand art (the UFO, wallpapers).
 - No hand-made shadows on glass: the glass brings its own.
 - Every change is rendered and looked at, light and dark, before it's done.
-- Motion stays as it is (`Motion.reduced`).
+- The toolbar, tabs, sidebar and frosting stay as they are, and stay still (`Motion.reduced`, `.pop`).
+- Content moves lightly (the owner's call, 19 December 2026): hover, press and things arriving, through `Motion.content…` and
+  `.press`. Nothing over a third of a second, nothing that runs by itself, nothing with Reduce Motion on.
+- Controls are neutral (the owner's call, 19 December 2026): fills are graphite (`Brand.accent`), words and the outline round
+  what's chosen are the text colour (`Brand.ink`). Green is for the brand and for "on" or "safe": the alien, the website's
+  headlines, the shield, and switches (`.switchTint()`). "Use your Mac's accent colour" overrides all of it. Never tint
+  plain glass with `Brand.ink`: it fills the glass, so a button came out solid black in Light.
+- Cards and tiles on dark or coloured ground take `Design.Radius.tile` and `LitEdge`.
 
 ## Survey (19 December 2026)
 
@@ -32,3 +39,6 @@ materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15'
 - 19 December 2026: the Start Page's cards and buttons, the Reader's control bar and the update-required card are Liquid
   Glass on macOS 26 (interactive glass for the Start Page's buttons), frosted on 15. Checked on screen: the Extensions card,
   Browse Extensions and the Privacy Report over the dark wallpaper.
+- 19 December 2026, second round: neutral controls in place of green; one corner radius and lit edge for the start page's,
+  Settings', Bookmarks' and History's cards; the start page's icons, headings and cards share one left and right edge;
+  selection rings stand off their pictures; every pane's headings are one colour; light motion in content.

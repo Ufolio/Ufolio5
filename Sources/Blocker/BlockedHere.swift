@@ -495,6 +495,7 @@ struct BlockedHereDisclosure: View {
                 onChange()
             }))
             .toggleStyle(.switch)
+            .switchTint()
             .controlSize(.small)
             .labelsHidden()
             .accessibilityLabel("Allow \(row.name) on \(site)")

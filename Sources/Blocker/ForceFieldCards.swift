@@ -126,22 +126,24 @@ private struct QuickSwitch: View {
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: symbol)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(on ? Color.white : Color.primary)
+                    // On: a light disc with a dark symbol (dark with a light one in Light), as Control Centre's.
+                    .foregroundStyle(on ? (scheme == .dark ? Color.black : Color.white) : Color.primary)
                     .frame(width: 34, height: 34)
-                    .background(Circle().fill(on ? Color.green : Color.primary.opacity(0.12)))
+                    .background(Circle().fill(on ? Color.primary.opacity(0.92) : Color.primary.opacity(0.12)))
                     .contentTransition(.symbolEffect(.replace))
                 Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 9)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(on ? Color.green.opacity(0.14) : Color.clear))
+                .fill(on ? Color.primary.opacity(0.07) : Color.clear))
             .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), lit: hovering))
             .opacity(enabled ? 1 : 0.5)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

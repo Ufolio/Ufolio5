@@ -155,6 +155,7 @@ struct StartPageView: View {
         GeometryReader { geo in
             let width = min(940, max(0, geo.size.width - 96))
             ViewThatFits(in: .vertical) {
+                page(width, favouriteRows: 2, suggestions: true, recent: true, promo: true, privacy: true, spacing: Self.roomy)
                 page(width, favouriteRows: 2, suggestions: true, recent: true, promo: true, privacy: true)
                 page(width, favouriteRows: 1, suggestions: true, recent: true, promo: true, privacy: true)
                 page(width, favouriteRows: 1, suggestions: false, recent: true, promo: true, privacy: true)
@@ -174,11 +175,14 @@ struct StartPageView: View {
             }
         }
         .modifier(NightSky(on: true))   // light text on the sky, whatever the Mac's appearance
-        .animation(Motion.smooth, value: closed.tabs.count)
+        .animation(Motion.contentSmooth, value: closed.tabs.count)
     }
 
     /// Favourites: as many tiles as fit across, in one or two rows.
-    private static let tile: CGFloat = 92, tileGap: CGFloat = 14
+    /// A column is as wide as the icon, so the first and last line up with the headings and cards; names spread into the gaps.
+    private static let tile: CGFloat = SiteTile.icon, tileGap: CGFloat = 38
+    /// Between sections: more where the window has the height, never at the cost of a section.
+    private static let roomy: CGFloat = 30, snug: CGFloat = 20
     /// Suggestions: as many cards as fit across, one row.
     private static let card: CGFloat = 158, cardGap: CGFloat = 16
 
@@ -186,7 +190,7 @@ struct StartPageView: View {
     /// Personal only: extensions don't run in other profiles' windows.
     private var showsExtensions: Bool { !extensionsHidden && extensions.installed.isEmpty && model.space.isPersonal }
 
-    private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, recent: Bool, promo: Bool, privacy: Bool) -> some View {
+    private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, recent: Bool, promo: Bool, privacy: Bool, spacing: CGFloat = snug) -> some View {
         let tiles = max(1, Int((width + Self.tileGap) / (Self.tile + Self.tileGap)))
         let cards = max(1, Int((width + Self.cardGap) / (Self.card + Self.cardGap)))
         // The page is as wide as what it shows, centred in the window (as Safari's), so the
@@ -194,10 +198,10 @@ struct StartPageView: View {
         let across = min(tiles, max(1, model.favourites.count))
         let shownCards = suggestions ? min(cards, model.frequent.count) : 0
         let column = min(width, max(Self.span(across, Self.tile, Self.tileGap), Self.span(shownCards, Self.card, Self.cardGap), 620))
-        return VStack(alignment: .leading, spacing: 20) {
+        return VStack(alignment: .leading, spacing: spacing) {
             header.riseIn(0, arrived)
             if promo, showsExtensions {
-                ExtensionsCard(model: model) { withAnimation(Motion.smooth) { extensionsHidden = true } }
+                ExtensionsCard(model: model) { withAnimation(Motion.contentSmooth) { extensionsHidden = true } }
                     .perchedAlien(true)
                     .riseIn(1, arrived)
             }
@@ -252,7 +256,8 @@ struct StartPageView: View {
                 Text("·").foregroundStyle(.tertiary)
                 BlockedSoFar()
             }
-            .font(.system(size: 15, design: .rounded))
+            .font(.system(size: 15))
+            .monospacedDigit()
             .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -293,7 +298,7 @@ private struct StartSection<Content: View, Accessory: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.system(size: 20, weight: .semibold)).tracking(-0.45).accessibilityAddTraits(.isHeader)
+                Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
                 Spacer()
                 accessory
             }
@@ -314,8 +319,8 @@ private struct RecentlyClosedSection: View {
             Button { closed.clear() } label: {
                 Label("Clear All", systemImage: "xmark.circle.fill").font(.system(size: 13, weight: .medium))
             }
-            .buttonStyle(.pop)
-            .foregroundStyle(.tint)
+            .buttonStyle(.press)
+            .foregroundStyle(Brand.ink.opacity(0.85))
         } content: {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
                 ForEach(tabs) { tab in ClosedTabPill(tab: tab, closed: closed, model: model) }
@@ -325,6 +330,7 @@ private struct RecentlyClosedSection: View {
 }
 
 private struct ClosedTabPill: View {
+    private static let shape = RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous)
     let tab: RecentlyClosed.Tab
     let closed: RecentlyClosed
     let model: StartPageModel
@@ -354,13 +360,14 @@ private struct ClosedTabPill: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
-            .frame(height: 36)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(hovering ? 0.14 : 0.08)))
+            .frame(height: 38)
+            .background(Self.shape.fill(Color.primary.opacity(hovering ? 0.15 : 0.09)))
+            .modifier(LitEdge(shape: Self.shape, lit: hovering))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .onHover { hovering = $0 }
-        .animation(Motion.hover, value: hovering)
+        .animation(Motion.contentHover, value: hovering)
         .help(tab.url.absoluteString)
         .task(id: tab.url) { TileIcons.shared.load(tab.url) { model.bumpIcons() } }
     }
@@ -368,6 +375,9 @@ private struct ClosedTabPill: View {
 
 /// A favourite: an app-icon-style tile with its name underneath (a letter tile when it has no icon).
 struct SiteTile: View {
+    /// The icon's side, and its corners (the Dock's proportions).
+    static let icon: CGFloat = 68
+    private static let shape = RoundedRectangle(cornerRadius: icon * 0.235, style: .continuous)
     let site: StartPageModel.Site
     let model: StartPageModel
     @ObservedObject private var icons: StartPageModel.IconTick
@@ -388,20 +398,20 @@ struct SiteTile: View {
         } label: {
             VStack(spacing: 9) {
                 SiteArtwork(url: site.url, title: site.title)
-                .frame(width: 66, height: 66)
-                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.primary.opacity(0.09)))
-                .shadow(color: .black.opacity(0.14), radius: 3, y: 2)
-                .scaleEffect(hovering ? 1.05 : 1)
+                .frame(width: Self.icon, height: Self.icon)
+                .clipShape(Self.shape)
+                .modifier(LitEdge(shape: Self.shape, lit: hovering))
+                .shadow(color: .black.opacity(hovering ? 0.28 : 0.18), radius: hovering ? 8 : 3, y: hovering ? 4 : 2)
+                .scaleEffect(hovering && !Motion.contentStill ? 1.05 : 1)
                 Text(site.title)
-                    .font(.system(size: 13))
+                    .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .frame(width: 92, alignment: .top)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .onHover { inside in
             hovering = inside
             resting?.cancel()
@@ -416,7 +426,7 @@ struct SiteTile: View {
             }
         }
         .onDisappear { resting?.cancel() }
-        .animation(Motion.spring, value: hovering)
+        .animation(Motion.contentSpring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
             if site.bookmark == nil {
@@ -479,22 +489,22 @@ private struct SuggestionCard: View {
             }
             .foregroundStyle(.white)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
                     .fill(SiteArt.gradient(site.url))
             )
             .overlay(alignment: .top) {
                 // A soft sheen across the top, like light on glass.
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
                     .fill(LinearGradient(colors: [.white.opacity(0.14), .clear], startPoint: .top, endPoint: .center))
                     .allowsHitTesting(false)
             }
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+            .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: hovering))
             // Lifted on hover rather than enlarged (scaling made its text go soft).
             .shadow(color: .black.opacity(hovering ? 0.26 : 0.16), radius: hovering ? 10 : 4, y: hovering ? 6 : 2)
-            .offset(y: hovering ? -2 : 0)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .offset(y: hovering && !Motion.contentStill ? -2 : 0)
+            .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .onHover { inside in
             hovering = inside
             resting?.cancel()
@@ -509,7 +519,7 @@ private struct SuggestionCard: View {
             }
         }
         .onDisappear { resting?.cancel() }
-        .animation(Motion.spring, value: hovering)
+        .animation(Motion.contentSpring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
             Button("Add to Favourites") { model.space.bookmarks.addFavourite(url: site.url, title: site.title); model.reload() }
@@ -540,10 +550,10 @@ private struct SuggestionCard: View {
 /// A pane of Liquid Glass over the wallpaper on macOS 26 (Project Beautify: one glass everywhere); flat frosted glass
 /// on 15.
 private struct StartGlass: ViewModifier {
-    static let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+    static let shape = RoundedRectangle(cornerRadius: Design.Radius.panel, style: .continuous)
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: Self.shape)
+            content.glassEffect(.regular, in: Self.shape).modifier(LitEdge(shape: Self.shape))
         } else {
             content
                 .background(Self.shape.fill(Color.white.opacity(0.06)))
@@ -553,7 +563,8 @@ private struct StartGlass: ViewModifier {
     }
 }
 
-/// A button of flat frosted glass: you can just see through it, a touch brighter under the pointer.
+/// A button on one of the glass panes: a pale fill, a touch brighter under the pointer. Not glass itself: glass on glass
+/// has nothing to bend, so the button couldn't be told from its card.
 private struct FrostedButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         FrostedLabel(configuration: configuration)
@@ -568,20 +579,13 @@ private struct FrostedButtonStyle: ButtonStyle {
                 .font(.system(size: 13, weight: .medium))
                 .padding(.horizontal, 14)
                 .frame(height: 30)
-            Group {
-                if #available(macOS 26.0, *) {
-                    // Interactive glass: it answers the pointer and the press itself, as the system's buttons do.
-                    label.glassEffect(.regular.interactive(), in: shape)
-                } else {
-                    label
-                        .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.22 : hovering ? 0.16 : 0.10)))
-                        .background(.ultraThinMaterial, in: shape)
-                        .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
-                }
-            }
-                .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            label
+                .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.26 : hovering ? 0.20 : 0.13)))
+                .contentShape(shape)
+                .scaleEffect(configuration.isPressed && !Motion.contentStill ? 0.97 : 1)
                 .onHover { hovering = $0 }
-                .animation(Motion.hover, value: hovering)
+                .animation(Motion.contentHover, value: hovering)
+                .animation(Motion.contentSpring, value: configuration.isPressed)
         }
     }
 }
@@ -616,7 +620,7 @@ private struct ExtensionsCard: View {
             .frame(width: 142, height: 64, alignment: .topLeading)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Extensions").font(.system(size: 18, weight: .semibold))
+                Text("Extensions").font(.system(size: 17, weight: .semibold)).tracking(-0.3)
                 Text("Add extensions from the Chrome Web Store to find discounts, block more and do more.")
                     .font(.system(size: 13)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -630,14 +634,15 @@ private struct ExtensionsCard: View {
             .buttonStyle(FrostedButtonStyle())
             .fixedSize()
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        .padding(.leading, 24)
+        .padding(.trailing, 20)
+        .padding(.vertical, 16)
         .modifier(StartGlass())
         .overlay(alignment: .topLeading) {
             Button(action: hide) {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
             }
-            .buttonStyle(.pop)
+            .buttonStyle(.press)
             .help("Hide Extensions")
             .accessibilityLabel("Hide Extensions")
             .padding(8)
@@ -654,11 +659,11 @@ private struct PrivacyReportSection: View {
     var body: some View {
         StartSection(title: "Privacy Report") {
             Button("Show More") { SettingsWindow.show(.forceField) }
-                .buttonStyle(.pop)
+                .buttonStyle(.press)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.tint)
+                .foregroundStyle(Brand.ink.opacity(0.85))
         } content: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Image(systemName: "shield.lefthalf.filled")
                         .font(.system(size: 25, weight: .semibold))
@@ -666,10 +671,10 @@ private struct PrivacyReportSection: View {
                                                         startPoint: .top, endPoint: .bottom))
                     Text("Force Field stops trackers from profiling you.")
                         .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-                    Text("Last 30 days").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("Last 30 days").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(14)
+                .padding(16)
                 .modifier(StartGlass())
                 stat("Trackers stopped", report.trackers.formatted())
                 stat("Websites that contacted trackers", report.share.formatted(.percent.precision(.fractionLength(0))))
@@ -684,14 +689,14 @@ private struct PrivacyReportSection: View {
 
     private func stat(_ title: String, _ value: String, detail: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
             Spacer(minLength: 0)
-            Text(value).font(.system(size: 23, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(.system(size: 26, weight: .semibold)).tracking(-0.6).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
-            if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
+            if let detail { Text(detail).font(.system(size: 12)).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(14)
+        .padding(16)
         .modifier(StartGlass())
         .accessibilityElement(children: .combine)
     }
@@ -705,11 +710,11 @@ private struct RiseIn: ViewModifier {
     let arrived: Bool
 
     func body(content: Content) -> some View {
-        let shown = arrived || Motion.reduced
+        let shown = arrived || Motion.contentStill
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 14)
-            .animation(Motion.reduced ? nil : .smooth(duration: 0.5).delay(0.04 + Double(order) * 0.05), value: arrived)
+            .offset(y: shown ? 0 : 8)
+            .animation(Motion.contentStill ? nil : .smooth(duration: 0.32).delay(Double(order) * 0.03), value: arrived)
     }
 }
 

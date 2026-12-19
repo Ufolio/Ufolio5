@@ -41,6 +41,7 @@ struct ExtensionsPane: View {
                         }
                     }
                     .toggleStyle(.switch)
+                    .switchTint()
                     .controlSize(.small)
                     // Not while an install is running: it reads this list after its awaits.
                     .disabled(store.isWorking)

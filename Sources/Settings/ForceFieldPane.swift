@@ -42,7 +42,7 @@ struct ForceFieldPane: View {
 
     var body: some View {
         SettingsPage(pane: .forceField) {
-            Section("Protection level") {
+            Section {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(BlockingMode.allCases) { option in
                         ChoiceCard(title: option.label, detail: option.detail, symbol: symbol(option), color: color(option),
@@ -52,7 +52,7 @@ struct ForceFieldPane: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 4)
-            }
+            } header: { PaneHeading("Protection level") }
             Section("Built-in protection") {
                 SettingToggle(title: "Block ads", detail: "Stops ads before they load, so pages open faster.",
                               symbol: "megaphone.fill", color: .red, isOn: $ads)
@@ -117,6 +117,7 @@ struct ForceFieldPane: View {
                             Text("\(list.ruleCount.formatted()) \(list.ruleCount == 1 ? "rule" : "rules")").font(.callout).foregroundStyle(.secondary)
                         }
                     }
+                    .switchTint()
                     .controlSize(.small)
                     // Asked first: a right-click deleted the list and its rules at once, with no way back.
                     .contextMenu { Button("Remove List…", role: .destructive) { removingList = list } }

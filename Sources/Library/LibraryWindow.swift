@@ -668,7 +668,7 @@ private struct GlassButton: ViewModifier {
     let prominent: Bool
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            if prominent { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass) }
+            if prominent { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass).tint(Color?.none) }
         } else {
             if prominent { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(.bordered) }
         }
@@ -978,22 +978,22 @@ private struct BookmarkCard: View {
             .foregroundStyle(.white)
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(SiteArt.gradient(mark.url)))
+            .background(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous).fill(SiteArt.gradient(mark.url)))
             .overlay(alignment: .top) {
                 // A soft sheen across the top, like light on glass (as the start page's cards).
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
                     .fill(LinearGradient(colors: [.white.opacity(0.14), .clear], startPoint: .top, endPoint: .center))
                     .allowsHitTesting(false)
             }
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.08)))
+            .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: hovering))
             // Lifted on hover rather than enlarged, which makes text go soft.
             .shadow(color: .black.opacity(hovering ? 0.26 : 0.14), radius: hovering ? 10 : 3, y: hovering ? 6 : 2)
-            .offset(y: hovering ? -2 : 0)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .offset(y: hovering && !Motion.contentStill ? -2 : 0)
+            .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
         }
         .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(Motion.spring, value: hovering)
+        .animation(Motion.contentSpring, value: hovering)
         .help(mark.url.absoluteString)
         // Named as the card reads: an untitled bookmark was read out as ", example.com".
         .accessibilityLabel(mark.title.isEmpty ? TileIcons.host(mark.url) : "\(mark.title), \(TileIcons.host(mark.url))")
@@ -1419,11 +1419,11 @@ private struct TopSite: View {
                 .frame(width: 30, height: 30)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .shadow(color: .black.opacity(hovering ? 0.3 : 0.2), radius: hovering ? 5 : 3, y: hovering ? 3 : 1)
-                .offset(y: hovering ? -2 : 0)
+                .offset(y: hovering && !Motion.contentStill ? -2 : 0)
         }
         .buttonStyle(.pop)
         .onHover { hovering = $0 }
-        .animation(Motion.spring, value: hovering)
+        .animation(Motion.contentSpring, value: hovering)
         .pointerStyle(.link)
         .help("Open \(site)")
         .accessibilityLabel(site)
@@ -1440,6 +1440,7 @@ private struct GlanceCard<Extra: View>: View {
     let value: String?
     let caption: String?
     @ViewBuilder var extra: Extra
+    private static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1454,14 +1455,15 @@ private struct GlanceCard<Extra: View>: View {
             if let caption { Text(caption).font(.subheadline).lineLimit(2) }
         }
         .foregroundStyle(.white)
-        .padding(12)
+        .padding(14)
         // Equal shares of the row whatever's inside: minWidth 0 stops the icons claiming more.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            Self.shape
                 .fill(LinearGradient(colors: [color.mix(with: .black, by: shade, in: .device), color.mix(with: .black, by: shade + 0.12, in: .device)],
                                      startPoint: .top, endPoint: .bottom))
         )
+        .modifier(LitEdge(shape: Self.shape))
         .accessibilityElement(children: .contain)
     }
 }

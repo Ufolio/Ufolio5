@@ -82,7 +82,7 @@ enum Prefs {
     static let autoCloseTabs = "autoCloseTabs"
     static let profilesEnabled = "profilesEnabled"
     static let showWebsiteColor = "showWebsiteColor"
-    /// Off: Ufolio's alien green. On: the Mac's accent colour.
+    /// Off: white and graphite (Brand.accent). On: the Mac's accent colour.
     static let useMacAccent = "useMacAccent"
     static let headStartNotices = "headStartNotices"
     /// The notice when Force Field passes 1,000, 10,000… ads and trackers.

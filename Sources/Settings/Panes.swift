@@ -195,7 +195,7 @@ struct AppearancePane: View {
                               detail: "The window’s frosted glass takes on the colour of the site you’re on.",
                               isOn: $websiteColor)
                 SettingToggle(title: "Use your Mac’s accent colour",
-                              detail: "Off: buttons, switches and selections are Ufolio’s alien green.",
+                              detail: "Off: buttons and selections are white and graphite.",
                               isOn: $useMacAccent)
                 // No tile: the pane's other rows have none, so this one lined up with nothing.
                 SettingToggle(title: "Pop playing videos out into Picture in Picture when you switch tabs", isOn: $pip)
@@ -204,7 +204,7 @@ struct AppearancePane: View {
                     .disabled(!pip)
             }
             Section("Motion and zoom") {
-                SettingToggle(title: "Reduce motion", detail: "Keeps the setup guide still too. Everything else in Ufolio already is.", isOn: $reduceMotion)
+                SettingToggle(title: "Reduce motion", detail: "Keeps cards, buttons and the setup guide still. The toolbar and tabs always are.", isOn: $reduceMotion)
                 Picker("Page zoom", selection: $zoom) {
                     ForEach([0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
                 }
@@ -281,12 +281,11 @@ private struct LayoutCard: View {
                 }
                 .frame(width: 128, height: 82)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: selected ? 3 : 1))
+                .modifier(ChoiceRing(selected: selected))
                 Text(choice.label).font(.callout)
             }
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .accessibilityLabel(choice.label)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
@@ -501,7 +500,7 @@ struct PerformancePane: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 4)
             } header: {
-                Text("Performance mode")
+                PaneHeading("Performance mode")
             } footer: {
                 if lowPower {
                     Text("Your Mac is in Low Power Mode, so Ufolio glides until it’s off.").foregroundStyle(.secondary)
@@ -764,7 +763,7 @@ struct PrivacyPane: View {
 
     var body: some View {
         SettingsPage(pane: .privacy) {
-            Section("Tracking protection") {
+            Section {
                 LabeledContent {
                     Button("Force Field Settings…") { SettingsWindow.show(.forceField) }
                 } label: {
@@ -787,7 +786,7 @@ struct PrivacyPane: View {
                               symbol: "arrow.left.arrow.right", color: .indigo, isOn: $sessionGuard)
                 SettingToggle(title: "Ask websites not to sell or share my data", detail: "Sends the Global Privacy Control signal, which some laws require sites to honour.",
                               symbol: "person.crop.circle.badge.xmark", color: .purple, isOn: $gpc)
-            }
+            } header: { PaneHeading("Tracking protection") }
             Section("Security") {
                 SettingToggle(title: "Warn about look-alike websites", detail: "Stops fake copies of sites you use, like paypa1.com, before they load.",
                               symbol: "exclamationmark.triangle.fill", color: .orange, isOn: $lookalike)
@@ -909,7 +908,7 @@ struct AdvancedPane: View {
                 SettingToggle(title: "Smooth text on websites",
                               detail: "Draws web text with the finer smoothing Apple uses on its own sites. Pages open as fast as ever.",
                               isOn: $smoothText)
-            } header: { Text("Text") }
+            } header: { PaneHeading("Text") }
             Section("Spelling") {
                 SettingToggle(title: "Check spelling while typing", detail: "Underlines misspelt words on web pages.", isOn: $checkSpelling)
                 SettingToggle(title: "Correct spelling automatically", isOn: $correctSpelling)
@@ -931,6 +930,7 @@ struct AdvancedPane: View {
                     Toggle("Never use font sizes smaller than", isOn: Binding(get: { minimumFont > 0 }, set: { minimumFont = $0 ? 9 : 0 }))
                         .labelsHidden()
                         .toggleStyle(.switch)
+                        .switchTint()
                         .controlSize(.small)
                 }
                 SettingToggle(title: "Press Tab to highlight each item on a web page",

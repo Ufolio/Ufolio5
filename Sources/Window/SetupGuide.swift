@@ -534,7 +534,7 @@ private struct GuideButtonStyle: ButtonStyle {
 }
 
 /// The guide's glass: Liquid Glass on macOS 26 (flat frost before it), the wallpaper showing through. `lit`: the
-/// chosen row or the button to go on, tinted the website's green.
+/// chosen row or the button to go on, a brighter, whiter glass.
 private struct GuideGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     let lit: Bool
@@ -542,13 +542,13 @@ private struct GuideGlass<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
             content
-                .glassEffect(lit ? Glass.regular.tint(GuideHeadline.glow.opacity(0.42)).interactive() : Glass.regular.interactive(), in: shape)
-                .overlay(shape.strokeBorder(lit ? GuideHeadline.glow.opacity(0.5) : .clear, lineWidth: 1))
+                .glassEffect(lit ? Glass.regular.tint(.white.opacity(0.24)).interactive() : Glass.regular.interactive(), in: shape)
+                .overlay(shape.strokeBorder(lit ? .white.opacity(0.42) : .clear, lineWidth: 1))
                 .animation(Motion.guideHover, value: lit)
         } else {
             content
-                .background(shape.fill(lit ? AnyShapeStyle(GuideHeadline.glow.opacity(0.22)) : AnyShapeStyle(.white.opacity(0.08))))
-                .overlay(shape.strokeBorder(lit ? GuideHeadline.glow.opacity(0.5) : .white.opacity(0.12), lineWidth: 0.5))
+                .background(shape.fill(lit ? AnyShapeStyle(.white.opacity(0.22)) : AnyShapeStyle(.white.opacity(0.08))))
+                .overlay(shape.strokeBorder(.white.opacity(lit ? 0.42 : 0.12), lineWidth: 0.5))
                 .animation(Motion.guideHover, value: lit)
         }
     }

@@ -16,6 +16,10 @@ enum Design {
         static let item: CGFloat = 10
         /// A small card or pop-up list (the address suggestions).
         static let card: CGFloat = 12
+        /// A card in a grid: a suggestion, a bookmark, a Settings pane.
+        static let tile: CGFloat = 16
+        /// A wide pane of glass over the wallpaper (the start page's).
+        static let panel: CGFloat = 20
         /// A site's icon, clipped so square icons sit softly beside text.
         static let favicon: CGFloat = 3
     }
@@ -174,6 +178,23 @@ struct ControlShape: InsettableShape {
             .path(in: rect.insetBy(dx: inset, dy: inset))
     }
     func inset(by amount: CGFloat) -> ControlShape { ControlShape(height: height, inset: inset + amount) }
+}
+
+/// A dark card's edge, lit from above as the system's glass is: a hairline, brighter along the top, so cards stand off
+/// a black background. Stronger with Increase Contrast.
+struct LitEdge: ViewModifier {
+    let shape: RoundedRectangle
+    var lit = false
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let k = contrast == .increased ? 2.5 : 1
+        content.overlay {
+            shape.strokeBorder(LinearGradient(colors: [.white.opacity((lit ? 0.30 : 0.17) * k), .white.opacity((lit ? 0.12 : 0.06) * k)],
+                                              startPoint: .top, endPoint: .bottom), lineWidth: contrast == .increased ? 1 : 0.5)
+                .allowsHitTesting(false)
+        }
+    }
 }
 
 /// What floats over the page (notices, the permission bar): Liquid Glass on macOS 26, the layer

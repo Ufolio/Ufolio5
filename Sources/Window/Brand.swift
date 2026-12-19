@@ -1,16 +1,21 @@
 import AppKit
 import SwiftUI
 
-/// Ufolio's own colour: the alien's green, for buttons, switches, selections and focus rings
-/// (Settings › Appearance can follow the Mac's accent colour instead).
+/// Ufolio's colours. The alien's green is for the brand (the alien, the website's headlines) and for what's on or safe.
+/// Controls are Apple's neutral: graphite fills, white words and outlines (Project Beautify, 19 December 2026; they were
+/// green). Settings › Appearance can follow the Mac's accent colour instead.
 @MainActor
 enum Brand {
     /// The little green man's green (UfolioLogo's Alien).
     static let alienGreen = NSColor(srgbRed: 0.42, green: 0.86, blue: 0.36, alpha: 1)
 
-    static var accent: NSColor { Prefs.bool(Prefs.useMacAccent) ? .controlAccentColor : alienGreen }
-    /// Text on an accent-filled button: near-black on the bright alien green (white on it is
-    /// about 1.9:1), white on the Mac's own accents.
+    /// A filled control (a prominent button, a slider, a ticked box): white on it is about 5:1, in Light and Dark.
+    static let graphite = NSColor(srgbRed: 0.424, green: 0.424, blue: 0.439, alpha: 1)
+
+    static var accent: NSColor { Prefs.bool(Prefs.useMacAccent) ? .controlAccentColor : graphite }
+    /// A control that's only words, and the outline round what's chosen: the text colour, so they're crisp on glass.
+    static var ink: Color { Prefs.bool(Prefs.useMacAccent) ? .accentColor : .primary }
+    /// Text on an accent-filled button: whichever of white and near-black reads.
     static var onAccent: NSColor {
         guard let c = accent.usingColorSpace(.sRGB) else { return .white }
         func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
@@ -23,7 +28,7 @@ enum Brand {
 private struct BrandTint: ViewModifier {
     @AppStorage(Prefs.useMacAccent) private var useMac = false
     func body(content: Content) -> some View {
-        content.tint(useMac ? Color.accentColor : Color(nsColor: Brand.alienGreen))
+        content.tint(useMac ? Color.accentColor : Color(nsColor: Brand.graphite))
     }
 }
 

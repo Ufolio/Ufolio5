@@ -96,7 +96,7 @@ struct AppearanceChoiceSection: View {
     @AppStorage(Prefs.appearance) private var appearance = AppearanceChoice.system.rawValue
 
     var body: some View {
-        Section("Appearance") {
+        Section {
             HStack(spacing: 18) {
                 ForEach(AppearanceChoice.allCases) { option in
                     AppearanceCard(choice: option, selected: option == AppearanceChoice(rawValue: appearance) ?? .system) {
@@ -106,7 +106,25 @@ struct AppearanceChoiceSection: View {
                 Spacer()
             }
             .padding(.vertical, 4)
-        }
+        } header: { PaneHeading("Appearance") }
+    }
+}
+
+/// The ring round a chosen picture, set a little off it as macOS's own: drawn on the edge, a white ring was lost on the
+/// Light picture.
+struct ChoiceRing: ViewModifier {
+    let selected: Bool
+    /// Watched, so the ring changes the moment the setting does.
+    @AppStorage(Prefs.useMacAccent) private var useMac = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.separator, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder((useMac ? Color.accentColor : .primary).opacity(0.9), lineWidth: 2)
+                .padding(-4)
+                .opacity(selected ? 1 : 0))
+            .animation(Motion.contentHover, value: selected)
     }
 }
 
@@ -131,12 +149,11 @@ private struct AppearanceCard: View {
                 }
                 .frame(width: 128, height: 82)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator), lineWidth: selected ? 3 : 1))
+                .modifier(ChoiceRing(selected: selected))
                 Text(choice.label).font(.callout)
             }
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .accessibilityLabel(choice.spoken)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }

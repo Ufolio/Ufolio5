@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Ufolio is still: nothing in the app animates (the owner's call), apart from the setup guide and the
-/// Bookmarks and History card sliding out (LibraryCard), which move unless the Mac's Reduce Motion or
+/// Ufolio's toolbar, tabs and sidebar are still (the owner's call). The setup guide, the Bookmarks and History card
+/// sliding out (LibraryCard) and content's light touches (`content…` below) move unless the Mac's Reduce Motion or
 /// Ufolio's own (Settings › Accessibility) is on. Everything
 /// that animates asks `reduced` (always true) or uses `smooth`/`hover`/`spring` (always nil); the
 /// guide asks `guideStill` and uses the `guide…` curves. The AppKit side is in Design.swift.
@@ -18,6 +18,14 @@ enum Motion {
     static var hover: Animation? { nil }
     /// SwiftUI: something arriving. Nil: Ufolio is still.
     static var spring: Animation? { nil }
+
+    /// Content's own light motion (the start page, Settings, Bookmarks and History; Project Beautify, the owner's call on
+    /// 19 December 2026): hover, press and things arriving, never anything that runs by itself. The toolbar, tabs and
+    /// sidebar stay still (they ask `reduced`). Nil with Reduce Motion, the Mac's or Ufolio's own.
+    static var contentStill: Bool { guideStill }
+    static var contentHover: Animation? { contentStill ? nil : .easeOut(duration: 0.16) }
+    static var contentSpring: Animation? { contentStill ? nil : .spring(response: 0.3, dampingFraction: 0.82) }
+    static var contentSmooth: Animation? { contentStill ? nil : .smooth(duration: 0.28) }
 
     /// The setup guide's curves (nil with Reduce Motion).
     static var guideHover: Animation? { guideStill ? nil : .snappy(duration: 0.16) }
@@ -38,4 +46,30 @@ struct PopButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == PopButtonStyle {
     static var pop: PopButtonStyle { PopButtonStyle() }
+}
+
+extension View {
+    /// A switch that's on is the system's green, as on iPhone (the controls' graphite looked too much like off), unless
+    /// Ufolio follows the Mac's accent colour. Kept in Core, so Force Field's card can use it too.
+    func switchTint() -> some View { modifier(SwitchTint()) }
+}
+
+/// Watches the setting, so switches on screen change the moment it does.
+private struct SwitchTint: ViewModifier {
+    @AppStorage(Prefs.useMacAccent) private var useMac = false
+    func body(content: Content) -> some View { content.tint(useMac ? Color.accentColor : Color.green) }
+}
+
+/// Content's tiles and cards: as `.pop`, and they give a little under the press (they only dim with Reduce Motion).
+struct PressButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.86 : 1)
+            .scaleEffect(configuration.isPressed && !Motion.contentStill ? 0.97 : 1)
+            .animation(Motion.contentSpring, value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == PressButtonStyle {
+    static var press: PressButtonStyle { PressButtonStyle() }
 }

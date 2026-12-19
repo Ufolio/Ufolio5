@@ -486,7 +486,7 @@ private struct SettingsHome: View {
                 searchField.padding(.top, 20)
                 let query = model.search.trimmingCharacters(in: .whitespaces)
                 if query.isEmpty {
-                    readings.padding(.top, 14)
+                    readings.padding(.top, 12)
                     ForEach(SettingsPane.groups, id: \.self) { group in
                         Text(group.isEmpty ? "Everyday" : group)
                             .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
@@ -576,14 +576,15 @@ private struct SettingsHome: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))   // the cards' corners
+        .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)))   // the cards' corners
+        .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: searching))
     }
 
     private var readings: some View {
         let level = BlockingMode(rawValue: mode) ?? .strict
         let on = level != .off
         let filters = UBlockOrigin.isOn && ublock.filterCount > 0 ? " · \(ublock.filterCount.formatted()) filters" : ""
-        return HStack(spacing: 10) {
+        return HStack(spacing: 12) {
             Reading(title: "Force Field", value: on ? "\(level.label)\(filters)" : "Off", tint: on ? Website.green : Website.hot) { model.open(.forceField) }
             // Redrawn each minute, so "5 minutes ago" stays true.
             TimelineView(.everyMinute) { _ in
@@ -688,6 +689,7 @@ private struct Reading: View {
     let value: String
     let tint: Color
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -699,10 +701,13 @@ private struct Reading: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 13)
             .padding(.vertical, 10)
-            .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), tint: tint))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), tint: tint, lit: hovering))
+            .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: hovering))
+            .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
+        .onHover { hovering = $0 }
+        .animation(Motion.contentHover, value: hovering)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
@@ -716,7 +721,7 @@ private struct PaneCard: View {
     @State private var hovering = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(pane.title).font(.system(size: 14.5, weight: .semibold)).tracking(-0.25)
@@ -728,11 +733,14 @@ private struct PaneCard: View {
             .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
             .background(alignment: .topTrailing) { CardStamp(symbol: pane.symbol, tint: pane.color, lit: hovering) }
             .clipShape(shape)
+            .background(shape.fill(Color.white.opacity(hovering ? 0.08 : 0.04)))
             .modifier(LiquidGlass(shape: shape, lit: hovering))
+            .modifier(LitEdge(shape: shape, lit: hovering))
             .contentShape(shape)
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .onHover { hovering = $0 }
+        .animation(Motion.contentHover, value: hovering)
         .accessibilityLabel(pane.title)
         .accessibilityHint(pane.blurb)
     }
@@ -849,6 +857,14 @@ struct PaneHeader: View {
     }
 }
 
+/// A pane's first heading: a Form greys the one right under the pane's title, while every later one is in the text colour.
+struct PaneHeading: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View { Text(title).foregroundStyle(Color.primary) }
+}
+
 /// A pane: its header, then grouped sections, as System Settings.
 struct SettingsPage<Content: View>: View {
     let pane: SettingsPane
@@ -881,6 +897,7 @@ struct SettingToggle: View {
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
+                .switchTint()
                 .controlSize(.small)   // a touch larger than System Settings' own (owner's choice)
                 .accessibilityHint(detail ?? "")
         }
@@ -940,6 +957,7 @@ struct ChoiceCard: View {
     var points: [String] = []
     let selected: Bool
     let action: () -> Void
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous) }
 
     var body: some View {
         Button(action: action) {
@@ -948,7 +966,7 @@ struct ChoiceCard: View {
                     IconTile(symbol: symbol, color: color, size: 28)
                     Spacer()
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        .foregroundStyle(selected ? AnyShapeStyle(Brand.ink) : AnyShapeStyle(.tertiary))
                         .font(.title3)
                         .accessibilityHidden(true)   // the card's Selected trait says it
                 }
@@ -969,12 +987,13 @@ struct ChoiceCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(.quaternary.opacity(selected ? 0.9 : 0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 2))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(.quaternary.opacity(selected ? 0.9 : 0.5), in: shape)
+            .modifier(LitEdge(shape: shape))
+            .overlay(shape.strokeBorder(selected ? AnyShapeStyle(Brand.ink.opacity(0.9)) : AnyShapeStyle(.clear), lineWidth: 2))
+            .contentShape(shape)
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
+        .animation(Motion.contentHover, value: selected)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

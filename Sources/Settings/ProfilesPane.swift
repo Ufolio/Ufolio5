@@ -138,7 +138,7 @@ private struct ProfileEditor: View {
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .fill(profile.symbol == symbol ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(Color.primary.opacity(0.06))))
                                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(profile.symbol == symbol ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1.5))
+                                    .strokeBorder(profile.symbol == symbol ? AnyShapeStyle(Brand.ink.opacity(0.9)) : AnyShapeStyle(.clear), lineWidth: 1.5))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.pop)

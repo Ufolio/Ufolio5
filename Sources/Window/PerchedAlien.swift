@@ -13,7 +13,7 @@ struct PerchedAlien: View {
 
     var body: some View {
         Group {
-            if let waveStart, !Motion.reduced {
+            if let waveStart, !Motion.contentStill {
                 // Only while it waves (you clicked it) does it move, and only its arm.
                 TimelineView(.animation(minimumInterval: 1 / 30)) { timeline in
                     Canvas { ctx, _ in
