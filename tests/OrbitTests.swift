@@ -103,6 +103,20 @@ func registerOrbitTests() {
         list.ensurePinned(store.orbit(home)!, now: t0)
         expect(list.tabs.first { $0.id == q }?.pinnedPage == nil, "opened here: stays, as an ordinary tab")
     }
+    test("tabs: Pin This Page Instead in another window reaches a tab not opened here, never an opened one") {
+        let store = OrbitStore(file: nil)
+        let home = store.orbits[0].id
+        let list = TabList()
+        let a = store.pin(url("a.example"), title: "A", to: home)!, b = store.pin(url("b.example"), title: "B", to: home)!
+        let made = list.ensurePinned(store.orbit(home)!, now: t0)
+        list.select(made[1], now: t0)
+        store.setPinned(a.id, url: url("a2.example"), title: "A2")
+        store.setPinned(b.id, url: url("b2.example"), title: "B2")
+        list.ensurePinned(store.orbit(home)!, now: t0)
+        let untouched = list.tabs.first { $0.id == made[0] }, opened = list.tabs.first { $0.id == made[1] }
+        expect(untouched?.url == url("a2.example") && untouched?.title == "A2", "not opened here: the new page")
+        expect(opened?.url == url("b.example"), "opened here: the page you left it on")
+    }
     test("tabs: a pinned tab shown in Split View, never selected, isn't removed when unpinned") {
         let store = OrbitStore(file: nil)
         let home = store.orbits[0].id

@@ -449,9 +449,9 @@ extension NSWindow {
 // MARK: Commands (menu and toolbar)
 
 extension BrowserWindowController {
-    @objc func goBack(_ sender: Any?) { selectedWebView?.goBack() }
-    @objc func goForward(_ sender: Any?) { selectedWebView?.goForward() }
-    @objc func reloadPage(_ sender: Any?) { selectedWebView?.reload() }
+    @objc func goBack(_ sender: Any?) { frontWebView?.goBack() }
+    @objc func goForward(_ sender: Any?) { frontWebView?.goForward() }
+    @objc func reloadPage(_ sender: Any?) { frontWebView?.reload() }
     /// Bookmarks › Add Bookmark (⌘D): the page goes in Favourites (move it from History & Bookmarks).
     @objc func addBookmark(_ sender: Any?) {
         guard let webView = selectedWebView, let url = shownURL(webView), ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }

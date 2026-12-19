@@ -212,7 +212,7 @@ private struct TranslatorHost: View {
 extension BrowserWindowController {
     /// View › Translate Page, or Show Original Page once it's translated.
     @objc func translatePage(_ sender: Any?) {
-        guard let page = selectedWebView, page.url?.scheme?.hasPrefix("http") == true else { return }
+        guard let page = frontWebView, page.url?.scheme?.hasPrefix("http") == true else { return }
         if PageTranslator.isTranslated(page) { PageTranslator.showOriginal(page); return }
         PageTranslator.translate(page) { [weak self] notice in self?.notices.show(notice) }
     }

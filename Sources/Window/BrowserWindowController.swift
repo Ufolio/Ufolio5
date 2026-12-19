@@ -205,7 +205,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     lazy var permissionBar: PermissionBarHost = {
         let bar = PermissionBarHost(in: container)
         bar.onAnswer = { [weak self] allow, remember in
-            guard let self, let id = self.tabs.selectedID else { return }
+            guard let self, let id = self.frontID else { return }
             self.answerPermission(tab: id, allow: allow, remember: remember)
         }
         return bar
@@ -326,7 +326,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Reader's article while it shows: Find searched the page hidden under it.
         bar.webView = { [weak self] in
             guard let self else { return nil }
-            return self.tabs.selectedID.flatMap { self.readers[$0]?.web } ?? self.selectedWebView
+            return self.frontReader ?? self.frontWebView
         }
         bar.onClose = { [weak self] in self?.hideFindBar() }
         accessory.view = bar
@@ -431,7 +431,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         tabBar.onMove = { [weak self] id, index in
             guard let self else { return }
-            self.moveShown(id, to: index, among: self.visibleTabs.map(\.id))
+            // Counted among the tabs the bar shows: a folder's are behind its button, but for the one in front (counted
+            // too, they sent a dragged tab to the wrong place).
+            let row = self.visibleTabs.filter { self.folder(of: $0.id) == nil || $0.id == self.tabs.selectedID }
+            self.moveShown(id, to: index, among: row.map(\.id))
         }
         sidebar.onSelect = { [weak self] in self?.clickedTab($0) }
         sidebar.onClose = { [weak self] in self?.closeTabByUser($0) }
@@ -579,6 +582,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         container.remove(id)
     }
     var selectedWebView: WKWebView? { tabs.selectedID.flatMap(webView(for:)) }
+    /// The page you're looking at: the one floating in Glance while it's up, else the tab in front. Back, Reload, Find,
+    /// Zoom, Print and permission requests go to it (they went to the page covered by the Glance).
+    var frontID: TabID? { shownGlance?.tab ?? tabs.selectedID }
+    var frontWebView: WKWebView? { frontID.flatMap(webView(for:)) }
+    /// The article on screen, if Reader is over the page you're looking at.
+    var frontReader: WKWebView? { shownGlance == nil ? tabs.selectedID.flatMap { readers[$0]?.web } : nil }
+
+    /// A Glance came up or went: the buttons, the camera capsule and any waiting request follow the page now in front.
+    func refreshFront() {
+        backForward?.subitems.first?.isEnabled = frontWebView?.canGoBack ?? false
+        backForward?.subitems.last?.isEnabled = frontWebView?.canGoForward ?? false
+        updateReloadButton()
+        updateCaptureCapsule()
+        if let id = frontID { showPermissionBar(for: id) }
+    }
 
     @discardableResult
     /// `after` places it (the selected tab by default); `asleep` keeps a background tab from
@@ -634,7 +652,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// bar for nothing. Everything else goes through select(), which always redraws.
     func clickedTab(_ id: TabID) {
         if tabs.selectedID == id, floatingTab != id, tab(id)?.orbit == currentOrbit, let webView = container.webView(for: id) {
-            if selectedTabIsEmpty { focusAddressField() } else { window?.makeFirstResponder(webView) }
+            if selectedTabIsEmpty { focusAddressField() } else { window?.makeFirstResponder(frontWebView ?? webView) }
             return
         }
         select(id)
@@ -660,7 +678,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let leaving = tabs.selectedID, leaving != id, pair?.contains(id) != true {
             if let old = container.webView(for: leaving) { leftTab(leaving, old); ElementHider.stopPicking(in: old) }
             if let other = pair?.partner(of: leaving) { wentOutOfSight(other) }   // the other side goes with it
-            if let g = shownGlance, g.tab != id { wentOutOfSight(g.tab) }   // and the page floating over it
+            // And the page floating over it, whatever Settings say: it's in no list, so nothing showed where its sound came from.
+            if let g = shownGlance, g.tab != id { webView(for: g.tab)?.pauseAllMediaPlayback(completionHandler: nil) }
         }
         if floatingTab == id, let back = container.webView(for: id) {   // its video comes home
             floatingTab = nil
@@ -698,8 +717,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         refreshChrome()
         if madeForceFieldCard?.isOpen == true { prepareForceField() }   // the card shows the tab now in front
         // An empty tab: typing goes to the address field (as ⌘T's), not the blank page hidden under the start page.
-        if selectedTabIsEmpty { focusAddressField() } else if let webView = container.webView(for: id) { window?.makeFirstResponder(webView) }
-        showPermissionBar(for: id)   // a request waiting on this tab comes back with it
+        if selectedTabIsEmpty { focusAddressField() } else if let webView = frontWebView { window?.makeFirstResponder(webView) }
+        showPermissionBar(for: frontID ?? id)   // a request waiting on this tab comes back with it
         updateCaptureCapsule()
     }
 
@@ -815,9 +834,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             webView.observe(\.title) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv, titleChanged: true) } },
             webView.observe(\.url) { [weak self] wv, _ in MainActor.assumeIsolated { self?.pageChanged(id, wv) } },
             // Back and Forward only follow the tab in front.
-            webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
-            webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.refreshChrome() } } },
-            webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.updateReloadButton() } } },
+            webView.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { if self?.frontID == id { self?.refreshChrome() } } },
+            webView.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { if self?.frontID == id { self?.refreshChrome() } } },
+            webView.observe(\.isLoading) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id || self?.frontID == id { self?.updateReloadButton(); self?.updateGlanceTitle() } } },
             webView.observe(\.themeColor) { [weak self] _, _ in MainActor.assumeIsolated { if self?.tabs.selectedID == id { self?.paintWebsiteColor() } } },
             webView.observe(\.cameraCaptureState, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
             webView.observe(\.microphoneCaptureState, options: .initial) { [weak self] _, _ in MainActor.assumeIsolated { self?.updateCapture(id) } },
@@ -850,8 +869,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// Redraws only this tab's button or row (its title, icon, sound or sleep changed).
     func refreshTabUI(_ id: TabID) {
-        guard let tab = tabs.tabs.first(where: { $0.id == id }), tab.orbit == currentOrbit else { return }
         if tabs.glance?.tab == id { updateGlanceTitle(); return }   // in no list
+        guard let tab = tabs.tabs.first(where: { $0.id == id }), tab.orbit == currentOrbit else { return }
         if layout != .side { tabBar.refresh(tab, selected: id == tabs.selectedID) }
         else if tab.pinnedPage != nil, folder(of: id) == nil {
             updatePinnedTiles(visibleTabs.filter { $0.pinnedPage != nil && folder(of: $0.id) == nil })
@@ -941,6 +960,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard new != layout else { return }
         layout = new
         let vertical = new == .side
+        sidebar.canPin = !isPrivate
         if vertical { sidebar.setOrbits(orbitModel) }   // made only for tabs down the side, where they show
         // The sidebar's field is narrower: a shorter prompt, so it's never cut off.
         addressField.placeholderString = switch (isPrivate, vertical) {
@@ -1041,8 +1061,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func refreshChrome() {
         let webView = selectedWebView
         addressField.fullAddress = shownURL(webView).map(displayAddress) ?? ""
-        backForward?.subitems.first?.isEnabled = webView?.canGoBack ?? false
-        backForward?.subitems.last?.isEnabled = webView?.canGoForward ?? false
+        backForward?.subitems.first?.isEnabled = frontWebView?.canGoBack ?? false
+        backForward?.subitems.last?.isEnabled = frontWebView?.canGoForward ?? false
         // Set only when it changes: each set has AppKit redo the title bar and tell everyone.
         // An empty tab's page has "" for a title, not nil: the window was untitled (blank in the Window menu, Mission
         // Control and VoiceOver), and a private window lost "Private Browsing".
@@ -1087,7 +1107,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let button = HoverIconButton(symbol: "arrow.clockwise", label: "Reload Page", pointSize: 12, weight: .semibold, size: 24)
         button.toolTip = "Reload Page"
         button.action = { [weak self] in
-            guard let webView = self?.selectedWebView else { return }
+            guard let webView = self?.frontWebView else { return }
             if webView.isLoading { webView.stopLoading() } else { self?.reloadButton.turnOnce(); webView.reload() }
         }
         return button
@@ -1151,30 +1171,34 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }()
     private var securitySymbol = ""
 
+    /// The padlock for a page, and what it means: the address field's and Glance's.
+    func pageSecurity(_ webView: WKWebView?) -> (symbol: String, help: String?) {
+        let shown = shownURL(webView)
+        if let webView, PageError.isShowingOrArriving(webView) {
+            // Arriving too: while "This connection isn't private" loaded, the address counted as loading over https
+            // and the padlock said "Secure connection" for a site whose certificate had just failed.
+            return ("exclamationmark.triangle", "This page couldn’t be opened")   // nothing secure about it
+        }
+        // VoiceOver heard nothing on a plain-HTTP page; sighted users see the globe.
+        guard shown?.scheme == "https" else { return ("globe", shown?.scheme == "http" ? "This page isn’t secure" : nil) }
+        // The padlock speaks for the page on screen: "loading" only counts for an address that's the one shown.
+        if shown == webView?.url, webView?.isLoading == true || webView?.hasOnlySecureContent == true { return ("lock.fill", "Secure connection") }
+        return ("lock.open", "Parts of this page aren’t sent securely")
+    }
+
     /// Reload or Stop, and hidden on the start page and while you type; the padlock with them.
     func updateReloadButton() {
         let webView = selectedWebView
-        let loading = webView?.isLoading ?? false
+        let loading = frontWebView?.isLoading ?? false
         let shown = shownURL(webView)
-        // The padlock speaks for the page on screen: "loading" only counts for an address that's the one shown.
-        let loadingShown = loading && shown != nil && shown == webView?.url
         reloadButton.setSymbol(loading ? "xmark" : "arrow.clockwise", label: loading ? "Stop Loading" : "Reload Page")
         reloadButton.isHidden = webView?.url == nil || addressField.isEditing
         updateStar()
         let symbol: String, help: String?
         if addressField.isEditing || shown == nil || shown?.scheme == "about" {
             (symbol, help) = ("magnifyingglass", nil)
-        } else if let webView, PageError.isShowingOrArriving(webView) {
-            // Arriving too: while "This connection isn't private" loaded, the address counted as loading over https
-            // and the padlock said "Secure connection" for a site whose certificate had just failed.
-            (symbol, help) = ("exclamationmark.triangle", "This page couldn’t be opened")   // nothing secure about it
-        } else if shown?.scheme != "https" {
-            // VoiceOver heard nothing on a plain-HTTP page; sighted users see the globe.
-            (symbol, help) = ("globe", shown?.scheme == "http" ? "This page isn’t secure" : nil)
-        } else if loadingShown || (shown == webView?.url && webView?.hasOnlySecureContent == true) {
-            (symbol, help) = ("lock.fill", "Secure connection")
         } else {
-            (symbol, help) = ("lock.open", "Parts of this page aren’t sent securely")
+            (symbol, help) = pageSecurity(webView)
         }
         if symbol != securitySymbol {
             securitySymbol = symbol
@@ -1230,7 +1254,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             return open || onWebPage
         }
         if item.action == #selector(translatePage(_:)) {
-            let done = selectedWebView.map(PageTranslator.isTranslated) ?? false
+            let done = frontWebView.map(PageTranslator.isTranslated) ?? false
             item.title = done ? "Show Original Page" : "Translate Page"
             return onWebPage
         }
@@ -1250,8 +1274,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// item whose action we answer, so Back looked available with nowhere to go.
     @objc func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.action {
-        case #selector(goBack(_:)): return selectedWebView?.canGoBack == true
-        case #selector(goForward(_:)): return selectedWebView?.canGoForward == true
+        case #selector(goBack(_:)): return frontWebView?.canGoBack == true
+        case #selector(goForward(_:)): return frontWebView?.canGoForward == true
         default: return true
         }
     }
@@ -1301,7 +1325,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// View › Hide an Element…
     @objc func hideElement(_ sender: Any?) {
-        guard let webView = selectedWebView else { NSSound.beep(); return }
+        guard let webView = frontWebView else { NSSound.beep(); return }
         ElementHider.pick(in: webView, into: hiddenElements)
     }
 
@@ -1581,6 +1605,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // A mail address typed or pasted (mailto:): it opens in your mail app, as Safari's does. Loaded as a page, it was
         // turned away (pages can't open other apps unasked) and Return did nothing at all.
         if url.scheme?.lowercased() == "mailto" { NSWorkspace.shared.open(url); return }
+        if shownGlance != nil { closeGlance() }   // the page opens in the tab: it loaded unseen behind the Glance
         // Head Start already loaded it: it takes the tab's place, carrying the tab's history (so Back still works).
         // Said only when it really was ready: a page still loading ahead is handed over all the same (it's further
         // on than a fresh load), but it isn't announced as ready to go.
@@ -2187,9 +2212,13 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// A download link that opened a new tab leaves nothing to see in it: the tab goes once the
     /// download has started, as in Safari.
     private func closeIfOnlyADownload(_ webView: WKWebView) {
-        guard webView.backForwardList.currentItem == nil, let id = tabID(of: webView), openedByPage.contains(id),
-              tabs.tabs.count > 1 else { return }
-        DispatchQueue.main.async { [weak self] in self?.closeTab(id) }
+        guard webView.backForwardList.currentItem == nil, let id = tabID(of: webView),
+              openedByPage.contains(id) || tabs.glance?.tab == id, tabs.tabs.count > 1 else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            // A Glance has the keyboard, which goes back to the page under it.
+            if self.tabs.glance?.tab == id { self.closeGlance(remembering: false) } else { self.closeTab(id) }
+        }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
@@ -2374,6 +2403,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         askedURLs[ObjectIdentifier(webView)] = nil
         if let id = tabID(of: webView) { blockCounts[id]?.reset() }
         pageArrived(webView)
+        // Glance's header names the page now in it, even one with no title to tell us (it kept the last site's name and padlock).
+        if let id = tabID(of: webView), tabs.glance?.tab == id {
+            tabs.update(id) { $0.url = webView.url }
+            updateGlanceTitle()
+        }
         // The card out over a tab that's gone to another site: it shows (and its switches act on) the new one.
         if madeForceFieldCard?.isOpen == true, webView === selectedWebView { prepareForceField() }
     }

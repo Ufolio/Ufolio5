@@ -304,7 +304,7 @@ extension BrowserWindowController {
                 decision == .grant ? fetch() : reply(.failure(.denied))
             }) else { return }
             updateCapture(id)
-            if isNew, tabs.selectedID == id { showPermissionBar(for: id) }
+            if isNew, frontID == id { showPermissionBar(for: id) }
         }
     }
 }

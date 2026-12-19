@@ -90,6 +90,11 @@ final class UfolioAlert: NSObject {
             center.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.centre() }
             },
+            // Its window came forward (a click on the dim, a menu command): the box keeps the keyboard, as a sheet does.
+            // Keys went to the window behind, where Delete could take a bookmark.
+            center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.takeKeyboard() } }
+            },
         ]
         if Self.showing.contains(where: { $0.parent === window }) { Self.waiting.append(self); return }
         present(over: window)
@@ -106,7 +111,13 @@ final class UfolioAlert: NSObject {
         return response
     }
 
-    private func present(over parent: NSWindow?) {
+    private func takeKeyboard() {
+        guard !finished, let parent, parent.isKeyWindow, parent.attachedSheet == nil, Self.showing.contains(where: { $0 === self }) else { return }
+        window.makeKey()
+    }
+
+    /// `takingKeyboard`: false for one whose turn came while you were typing in another window.
+    private func present(over parent: NSWindow?, takingKeyboard: Bool = true) {
         Self.showing.append(self)
         if buttons.isEmpty { addButton(withTitle: "OK") }
         if buttons.count == 1 {
@@ -129,13 +140,14 @@ final class UfolioAlert: NSObject {
         if let parent {
             // At its window's own level: above it, it floated over Ufolio's other windows, and other apps'.
             window.level = parent.level
+            window.sharingType = parent.sharingType   // The Vault's stays out of screenshots and screen sharing
             coverParent(parent)
             centre()
             parent.addChildWindow(window, ordered: .above)
         } else {
             window.center()
         }
-        window.makeKeyAndOrderFront(nil)
+        if takingKeyboard { window.makeKeyAndOrderFront(nil) }
         if let first = window.initialFirstResponder { window.makeFirstResponder(first) }
     }
 
@@ -171,6 +183,9 @@ final class UfolioAlert: NSObject {
         Self.waiting.removeAll { $0 === self }
         watches.forEach(NotificationCenter.default.removeObserver)
         watches = []
+        // Only a box you were in gives the keyboard back: one taken down by itself (The Vault locking) brought its
+        // window forward over the one you were typing in.
+        let hadKeyboard = window.isKeyWindow
         let parent = parent
         parent?.removeChildWindow(window)
         window.orderOut(nil)
@@ -182,8 +197,8 @@ final class UfolioAlert: NSObject {
         // withdrawn while waiting its turn put the next on top of that one, or took the keyboard from it.
         if let parent, parent.isVisible, !Self.showing.contains(where: { $0.parent === parent }) {
             if let next = Self.waiting.firstIndex(where: { $0.parent === parent }) {
-                Self.waiting.remove(at: next).present(over: parent)
-            } else {
+                Self.waiting.remove(at: next).present(over: parent, takingKeyboard: hadKeyboard)
+            } else if hadKeyboard {
                 parent.makeKeyAndOrderFront(nil)
             }
         }

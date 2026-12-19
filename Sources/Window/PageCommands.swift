@@ -9,7 +9,7 @@ extension BrowserWindowController {
     /// Edit › Find (⌘F, ⌘G, ⇧⌘G, ⌘E): the find bar under the tabs (FindBar). The menu item's
     /// tag is the NSTextFinder.Action it stands for.
     @objc func performFindAction(_ sender: NSMenuItem) {
-        guard selectedWebView?.url != nil, let bar = findBar else { NSSound.beep(); return }
+        guard frontWebView?.url != nil, let bar = findBar else { NSSound.beep(); return }
         switch NSTextFinder.Action(rawValue: sender.tag) {
         case .nextMatch?, .previousMatch?:
             if findAccessory.isHidden { showFindBar() }
@@ -33,7 +33,7 @@ extension BrowserWindowController {
         guard isFinding else { return }
         findAccessory.isHidden = true
         findBar?.forgetFound()   // (the Find bar's own close clears its match; this ran on the new tab's page too)
-        if let webView = selectedWebView { window?.makeFirstResponder(webView) }
+        if let webView = frontWebView { window?.makeFirstResponder(webView) }
     }
 
     // MARK: Zoom
@@ -54,7 +54,7 @@ extension BrowserWindowController {
             }
             return
         }
-        guard let webView = selectedWebView else { return }
+        guard let webView = frontWebView else { return }
         let zoom = direction == 0 ? normalZoom : SiteZoom.step(webView.pageZoom, by: direction)
         webView.pageZoom = zoom
         guard let host = webView.url?.host else { return }
@@ -76,7 +76,7 @@ extension BrowserWindowController {
 
     /// Reader's choices, while the tab in front shows Reader.
     private var readerStyleShown: ReaderStyle? {
-        guard let id = tabs.selectedID, readers[id] != nil else { return nil }
+        guard frontReader != nil else { return nil }
         return ReaderStyle.shared
     }
 
@@ -104,7 +104,7 @@ extension BrowserWindowController {
 
     /// File › Export as PDF…: the whole page as one PDF.
     @objc func exportPDF(_ sender: Any?) {
-        guard let webView = shownForPrinting, let page = selectedWebView, webView.url != nil else { NSSound.beep(); return }
+        guard let webView = shownForPrinting, let page = frontWebView, webView.url != nil else { NSSound.beep(); return }
         webView.createPDF { [weak self] result in
             MainActor.assumeIsolated {
                 guard let data = try? result.get() else { NSSound.beep(); return }
@@ -117,12 +117,12 @@ extension BrowserWindowController {
     /// What Print and Export as PDF make: the article while Reader shows it, as Safari does (it printed the page hidden
     /// under Reader, ads, menus and all), else the page.
     private var shownForPrinting: WKWebView? {
-        tabs.selectedID.flatMap { readers[$0]?.web } ?? selectedWebView
+        frontReader ?? frontWebView
     }
 
     /// File › Save As… (⌘S): the page and everything it shows, as a web archive.
     @objc func savePage(_ sender: Any?) {
-        guard let webView = selectedWebView, webView.url != nil else { NSSound.beep(); return }
+        guard let webView = frontWebView, webView.url != nil else { NSSound.beep(); return }
         webView.createWebArchiveData { [weak self] result in
             MainActor.assumeIsolated {
                 guard let data = try? result.get() else { NSSound.beep(); return }
@@ -185,7 +185,7 @@ extension BrowserWindowController {
     }
 
     /// View › Stop (⌘.).
-    @objc func stopLoading(_ sender: Any?) { selectedWebView?.stopLoading() }
+    @objc func stopLoading(_ sender: Any?) { frontWebView?.stopLoading() }
 
     /// History › Home (⇧⌘H): your homepage (Settings › General).
     @objc func goHome(_ sender: Any?) {
@@ -384,7 +384,7 @@ extension BrowserWindowController {
 
     /// Greys out what doesn't apply, and names the mute item for the tab.
     func validatePageCommand(_ item: NSMenuItem) -> Bool? {
-        let hasPage = selectedWebView?.url != nil
+        let hasPage = frontWebView?.url != nil
         switch item.action {
         case #selector(performFindAction(_:)), #selector(printPage(_:)), #selector(exportPDF(_:)), #selector(savePage(_:)),
              #selector(duplicateTab(_:)), #selector(autofillForm(_:)):   // AutoFill Form was on over the start page, and beeped
@@ -397,12 +397,12 @@ extension BrowserWindowController {
         case #selector(zoomIn(_:)) where readerStyleShown != nil: return readerStyleShown!.size < ReaderStyle.sizes.last!
         case #selector(zoomOut(_:)) where readerStyleShown != nil: return readerStyleShown!.size > ReaderStyle.sizes.first!
         case #selector(actualSize(_:)) where readerStyleShown != nil: return readerStyleShown!.size != 19
-        case #selector(zoomIn(_:)): return hasPage && (selectedWebView?.pageZoom ?? 3) < SiteZoom.levels.last! - 0.001
-        case #selector(zoomOut(_:)): return hasPage && (selectedWebView?.pageZoom ?? 0) > SiteZoom.levels.first! + 0.001
-        case #selector(actualSize(_:)): return hasPage && abs((selectedWebView.map { Double($0.pageZoom) } ?? normalZoom) - normalZoom) > 0.001
-        case #selector(stopLoading(_:)): return selectedWebView?.isLoading == true
-        case #selector(goBack(_:)): return selectedWebView?.canGoBack == true
-        case #selector(goForward(_:)): return selectedWebView?.canGoForward == true
+        case #selector(zoomIn(_:)): return hasPage && (frontWebView?.pageZoom ?? 3) < SiteZoom.levels.last! - 0.001
+        case #selector(zoomOut(_:)): return hasPage && (frontWebView?.pageZoom ?? 0) > SiteZoom.levels.first! + 0.001
+        case #selector(actualSize(_:)): return hasPage && abs((frontWebView.map { Double($0.pageZoom) } ?? normalZoom) - normalZoom) > 0.001
+        case #selector(stopLoading(_:)): return frontWebView?.isLoading == true
+        case #selector(goBack(_:)): return frontWebView?.canGoBack == true
+        case #selector(goForward(_:)): return frontWebView?.canGoForward == true
         case #selector(selectTabByNumber(_:)): return Prefs.bool(Prefs.commandNumberTabs) && !visibleTabs.isEmpty
         // Off with nowhere to go, as Safari's: with one tab, Next and Previous Tab looked available; with none closed,
         // Reopen Last Closed Tab only beeped.

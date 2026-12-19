@@ -158,6 +158,8 @@ extension BrowserWindowController {
             guard let self else { return }
             let pages = Set(self.shownOrbit.pages(in: id).map(\.id))
             let inside = self.visibleTabs.filter { $0.pinnedPage.map(pages.contains) == true }.map(\.id)
+            // Its tabs are the only ones here: your page opens first, or closing them closed the whole window.
+            if !inside.isEmpty, inside.count == self.visibleTabs.count { _ = self.openTab(Self.newPage(Prefs.lastTabPage), select: true) }
             self.orbitStore.removeFolder(id)   // first, or closing them would put them back, pinned
             self.closeTabs(inside)
             self.reloadTabBar()

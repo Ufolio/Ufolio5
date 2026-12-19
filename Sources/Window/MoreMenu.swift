@@ -155,11 +155,11 @@ private final class ZoomRow: NSView {
         if controller?.showsReader == true {
             percent.title = "\(Int((Double(ReaderStyle.shared.size) / 19 * 100).rounded()))%"
         } else {
-            let zoom = controller?.selectedWebView?.pageZoom ?? 1
+            let zoom = controller?.frontWebView?.pageZoom ?? 1
             percent.title = "\(Int((zoom * 100).rounded()))%"
         }
         percent.setAccessibilityValue(percent.title)   // its label is "Actual Size": VoiceOver reads the zoom too
-        let hasPage = controller?.showsReader == true || controller?.selectedWebView?.url != nil
+        let hasPage = controller?.showsReader == true || controller?.frontWebView?.url != nil
         for button in subviews.first?.subviews.last?.subviews.compactMap({ $0 as? NSButton }) ?? [] {
             // The figure stays readable (it's greyed only with no page); − and + as their menu items.
             guard button !== percent else { button.isEnabled = hasPage; continue }

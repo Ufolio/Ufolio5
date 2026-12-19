@@ -12,6 +12,8 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     /// index is its place there without it.
     enum DropTarget: Equatable { case loose(Int), folder(UUID, Int), tiles }
     var onDropTab: (TabID, DropTarget) -> Void = { _, _ in }
+    /// Not in a private window, where nothing is pinned: "Drop here to pin" did nothing there.
+    var canPin = true
     /// A pinned tile dragged down here, by its id (nil: not one of this window's).
     var tileNamed: (String) -> TabID? = { _ in nil }
     var onToggleFolder: (UUID) -> Void = { _ in }
@@ -393,7 +395,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     /// While a tab is dragged with nothing pinned yet, a place to pin it opens above the tabs.
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
         guard let row = rowIndexes.first, rows.indices.contains(row), rows[row].tab != nil else { return }
-        pinnedSlot.offersPin = orbitModel?.tiles.isEmpty ?? false
+        pinnedSlot.offersPin = canPin && orbitModel?.tiles.isEmpty ?? false
     }
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         pinnedSlot.offersPin = false
@@ -412,6 +414,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 
     /// Where a tab let go of above `row` (or on it) goes; nil: nowhere.
     private func target(for id: TabID, row: Int, on: Bool) -> DropTarget? {
+        let row = min(row, rows.count)   // a tab closed itself mid-drag
         func tabs(of folder: UUID?, before end: Int) -> Int {
             rows[..<end].reduce(0) { n, row in
                 if case .tab(let tab, let inside) = row, inside == folder, tab.id != id { n + 1 } else { n }

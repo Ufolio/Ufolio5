@@ -186,6 +186,13 @@ final class TabList {
         tabs.removeAll { gone($0) && $0.lastSelected == .distantPast && $0.isSuspended && $0.id != selectedID && split?.contains($0.id) != true }
         if let split, index(of: split.left) == nil || index(of: split.right) == nil { self.split = nil }
         for i in tabs.indices where gone(tabs[i]) { tabs[i].pinnedPage = nil }
+        // Pin This Page Instead, in another window (or on another Mac): a tab not opened here shows and opens the new page.
+        let byID = Dictionary(orbit.pinned.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for i in tabs.indices where tabs[i].orbit == orbit.id && tabs[i].isSuspended && tabs[i].lastSelected == .distantPast {
+            guard let page = tabs[i].pinnedPage.flatMap({ byID[$0] }), tabs[i].url != page.url else { continue }
+            tabs[i].url = page.url
+            tabs[i].title = page.title
+        }
         var have = Set(tabs.compactMap(\.pinnedPage))
         var made: [TabID] = []
         // Once per page, even if the Orbit lists one twice (a sync or an older file): two tabs were made for it, and

@@ -35,7 +35,7 @@ struct UpdatesPane: View {
                             .textSelection(.enabled)
                     }
                     .frame(maxHeight: 160)
-                    if let page = updater.releasePage { Link("View on GitHub", destination: page) }
+                    if let page = updater.releasePage { Link("View on GitHub", destination: page).buttonStyle(.link) }
                 } header: { Text("What’s New") }
             }
             Section {

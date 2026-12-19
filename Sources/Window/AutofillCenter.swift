@@ -458,7 +458,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         // background tab) makes macOS raise an exception. Results looked up in the background can
         // arrive after the tab moves on: another site's options are never shown.
         guard webView.window != nil, !webView.isHiddenOrHasHiddenAncestor, let page = pages.object(forKey: webView),
-              page.window?.selectedWebView === webView, stillOn(host, webView) else { return }
+              page.window?.frontWebView === webView, stillOn(host, webView) else { return }
         let scale = webView.pageZoom * webView.magnification
         let h = rect[3] * scale
         let top = rect[1] * scale

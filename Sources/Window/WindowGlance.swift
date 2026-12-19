@@ -10,6 +10,7 @@ extension BrowserWindowController {
 
     func openGlance(_ url: URL, over parent: TabID) {
         guard tabs.index(of: parent) != nil else { return }
+        hideFindBar()   // its matches were the page's underneath
         if let old = tabs.glance { closeTabs([old.tab], remembering: false) }
         openGlancePage(url, over: parent)
         showPages()
@@ -19,7 +20,13 @@ extension BrowserWindowController {
     /// Puts the floating page on screen, or away, as the tab under it comes and goes. Before the window's own pages are
     /// shown: one being opened as a tab leaves here first.
     func refreshGlance() {
-        guard let g = shownGlance else { container.glance?.removeFromSuperview(); container.glance = nil; return }
+        guard let g = shownGlance else {
+            guard container.glance != nil else { return }
+            container.glance?.removeFromSuperview()
+            container.glance = nil
+            refreshFront()
+            return
+        }
         wake(g.tab)   // asleep while its tab was out of sight
         guard let page = webView(for: g.tab) else { return }
         let view = container.glance ?? {
@@ -35,20 +42,24 @@ extension BrowserWindowController {
             container.glance = view
             return view
         }()
+        let isNew = view.page !== page
         view.show(page)
         updateGlanceTitle()
+        if isNew { refreshFront() }
     }
 
     /// The site's name above the page: the same address rules as the toolbar's, so a page can't dress as another while it loads.
     func updateGlanceTitle() {
         guard let g = shownGlance, let view = container.glance else { return }
-        let url = shownURL(webView(for: g.tab)) ?? tab(g.tab)?.url
-        view.setSite(url.map(TileIcons.host) ?? "", secure: url?.scheme == "https")
+        let page = webView(for: g.tab), url = shownURL(page) ?? tab(g.tab)?.url
+        // The toolbar's own padlock: a site whose certificate had failed was shown as secure.
+        view.setSite(url.map(TileIcons.host) ?? "", security: pageSecurity(page))
     }
 
-    func closeGlance() {
+    func closeGlance(remembering: Bool = true) {
         guard let g = tabs.glance else { return }
-        closeTabs([g.tab])
+        hideFindBar()
+        closeTabs([g.tab], remembering: remembering)
         if let page = selectedWebView { window?.makeFirstResponder(page) }
     }
 
@@ -56,6 +67,7 @@ extension BrowserWindowController {
 
     func openGlanceInSplit() {
         guard let g = tabs.glance else { return }
+        hideFindBar()
         tabs.setGlance(nil)
         refreshGlance()
         openSplitView(with: g.tab)
@@ -82,7 +94,7 @@ final class GlanceView: NSView {
     private let close = HoverIconButton(symbol: "xmark", label: "Close (Esc)", pointSize: 11, weight: .semibold)
     private let split = HoverIconButton(symbol: "rectangle.split.2x1", label: "Open in Split View", pointSize: 13)
     private let open = HoverIconButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Open as Tab", pointSize: 11.5, weight: .semibold)
-    private weak var page: WKWebView?
+    private(set) weak var page: WKWebView?
     private var loading: NSKeyValueObservation?
     private static let barHeight: CGFloat = 42, radius: CGFloat = 14
 
@@ -155,6 +167,8 @@ final class GlanceView: NSView {
 
     func show(_ page: WKWebView) {
         guard self.page !== page || page.superview !== card else { return }
+        // Showing a video full screen, WebKit has it in a window of its own: taken back, the video dropped out.
+        if self.page === page, page.fullscreenState != .notInFullscreen { return }
         self.page = page
         card.addSubview(page)
         page.isHidden = false
@@ -165,9 +179,10 @@ final class GlanceView: NSView {
         needsLayout = true
     }
 
-    func setSite(_ name: String, secure: Bool) {
+    func setSite(_ name: String, security: (symbol: String, help: String?)) {
         site.stringValue = name
-        lock.image = NSImage(systemSymbolName: secure ? "lock.fill" : "lock.open.fill", accessibilityDescription: secure ? "Secure" : "Not secure")
+        lock.image = NSImage(systemSymbolName: security.symbol, accessibilityDescription: security.help)
+        lock.toolTip = security.help
         lock.isHidden = name.isEmpty
         setAccessibilityLabel(name.isEmpty ? "Glance" : "Glance, \(name)")
         needsLayout = true
@@ -198,7 +213,7 @@ final class GlanceView: NSView {
         let x = ((w - width - lockWidth) / 2).rounded()
         lock.frame = NSRect(x: x, y: y + (Self.barHeight - 14) / 2, width: 14, height: 14)
         site.frame = NSRect(x: x + lockWidth, y: y + ((Self.barHeight - text.height) / 2).rounded(), width: width, height: text.height)
-        page?.frame = NSRect(x: 0, y: 0, width: w, height: max(0, y))
+        if page?.superview === card { page?.frame = NSRect(x: 0, y: 0, width: w, height: max(0, y)) }   // not while it's full screen
     }
 
     // A click outside the card puts it away; nothing reaches the page under it.

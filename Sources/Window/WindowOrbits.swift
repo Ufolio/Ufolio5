@@ -227,6 +227,7 @@ extension BrowserWindowController {
     func unloadPinned(_ id: TabID) {
         guard let pageID = tab(id)?.pinnedPage, let page = orbitStore.pinnedPage(pageID) else { closeTab(id); return }
         leaveSplit(id)
+        if let g = tabs.glance, g.over == id { closeTabs([g.tab]) }   // the page floating over it goes too, as when a tab closes
         if tabs.selectedID == id {
             let others = visibleTabs.filter { $0.pinnedPage == nil }.map(\.id)
             if let next = others.max(by: { (tab($0)?.lastSelected ?? .distantPast) < (tab($1)?.lastSelected ?? .distantPast) }) {
@@ -258,16 +259,18 @@ extension BrowserWindowController {
     func moveTab(_ id: TabID, to orbit: OrbitID) {
         guard let state = tab(id), state.orbit != orbit, state.pinnedPage == nil else { return }
         leaveSplit(id)
+        // The page floating over it goes along.
+        let moving = [id] + (tabs.glance.flatMap { $0.over == id ? [$0.tab] : nil } ?? [])
         if tabs.selectedID == id {
             if let next = TabList.neighbour(of: id, in: visibleTabs.map(\.id), closing: [id]) {
                 select(next)
             } else {
-                tabs.update(id) { $0.orbit = orbit }
+                for tab in moving { tabs.update(tab) { $0.orbit = orbit } }
                 openTab(nil, select: true)
                 return
             }
         }
-        tabs.update(id) { $0.orbit = orbit }
+        for tab in moving { tabs.update(tab) { $0.orbit = orbit } }
         reloadTabBar()
     }
 

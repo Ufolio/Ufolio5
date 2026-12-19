@@ -388,7 +388,7 @@ extension BrowserWindowController {
 
     /// Edit › AutoFill Form (⇧⌘A): offers what fits the box you're typing in, as clicking into it does.
     @objc func autofillForm(_ sender: Any?) {
-        guard let webView = selectedWebView else { NSSound.beep(); return }
+        guard let webView = frontWebView else { NSSound.beep(); return }
         let ask = """
             (() => { const el = document.activeElement;
               if (!el || !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return false;

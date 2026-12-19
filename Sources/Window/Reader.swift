@@ -289,6 +289,7 @@ extension BrowserWindowController {
     /// View › Show Reader / Hide Reader (⇧⌘R).
     @objc func toggleReader(_ sender: Any?) {
         guard let id = tabs.selectedID else { return }
+        if shownGlance != nil { closeGlance() }   // Reader is the tab's: it opened unseen behind the Glance
         if readers[id] != nil { closeReader(id); return }
         guard let page = selectedWebView, let url = page.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             notices.show(.feature("readerUnavailable", symbol: "doc.plaintext", title: "Reader isn’t available here",

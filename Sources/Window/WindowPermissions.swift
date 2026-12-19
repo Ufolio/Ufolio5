@@ -34,7 +34,7 @@ extension BrowserWindowController {
         case .ask(let undecided):
             guard let isNew = enqueuePermission(tab: id, requester: requester, kinds: undecided, token: decisionHandler) else { return }
             updateCapture(id)   // its tab shows what's being asked
-            if isNew, tabs.selectedID == id { showPermissionBar(for: id) }
+            if isNew, frontID == id { showPermissionBar(for: id) }
         }
     }
 
@@ -80,7 +80,7 @@ extension BrowserWindowController {
         let handlers = permissionQueue.drain(tab: id.raw)
         guard !handlers.isEmpty else { return }
         handlers.forEach { $0(.deny) }
-        if tabs.selectedID == id { hidePermissionBar() }
+        if frontID == id { hidePermissionBar() }
         updateCapture(id)
     }
 
@@ -93,9 +93,9 @@ extension BrowserWindowController {
         permissionQueue.drainAll().forEach { $0(.deny) }
     }
 
-    /// Shows the request waiting on `id` (the selected tab), or takes the bar away.
+    /// Shows the request waiting on `id` (the page in front), or takes the bar away.
     func showPermissionBar(for id: TabID) {
-        guard tabs.selectedID == id, let (requester, kinds) = permissionQueue.current(tab: id.raw) else {
+        guard frontID == id, let (requester, kinds) = permissionQueue.current(tab: id.raw) else {
             hidePermissionBar()
             return
         }
@@ -127,18 +127,18 @@ extension BrowserWindowController {
             tabs.update(id) { $0.capture = capture }
             refreshTabUI(id)
         }
-        if tabs.selectedID == id { captureCapsule.show(capture) }
+        if frontID == id { captureCapsule.show(capture) }
     }
 
     /// The tab in front changed: the capsule follows it.
     func updateCaptureCapsule() {
-        captureCapsule.show(tabs.tabs.first { $0.id == tabs.selectedID }?.capture ?? .none)
+        captureCapsule.show(tabs.tabs.first { $0.id == frontID }?.capture ?? .none)
     }
 
     /// The capsule's menu: who is using what, Stop for each, and Always Deny for the site (the
     /// frames actually let in, an embedded call included).
     private func showStopMenu(under capsule: CaptureCapsule) {
-        guard let webView = selectedWebView, let id = tabs.selectedID else { return }
+        guard let webView = frontWebView, let id = frontID else { return }
         let cameraOn = webView.cameraCaptureState != .none, microphoneOn = webView.microphoneCaptureState != .none
         guard cameraOn || microphoneOn else { return }
         let granted = permissionGrants.requesters(tab: id.raw)
