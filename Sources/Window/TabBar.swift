@@ -27,6 +27,11 @@ final class TabBar: NSView {
     /// Pinned tabs: icon-only, at the start of the row, and they keep their place.
     private var pinned: Set<TabID> = []
     private var selectedID: TabID?
+    /// The Orbit's folders, after the pinned tabs: a button each, whose menu lists its tabs. Its tab in front sits beside it.
+    private var chips: [(folder: TabFolder, button: TabFolderChip)] = []
+    /// Which folder a tab shown here is in.
+    private var folderOf: [TabID: UUID] = [:]
+    var folderMenu: (UUID) -> NSMenu? = { _ in nil }
     /// The tabs in the "+N" menu.
     private var overflowing: [TabID] = []
     private let glass = TabGlass()
@@ -116,7 +121,9 @@ final class TabBar: NSView {
     }
 
     /// `split`: Split View's two tabs, marked so the pair can be found.
-    func reload(_ tabs: [TabState], selected: TabID?, pinned: Set<TabID> = [], split: Set<TabID>) {
+    func reload(_ tabs: [TabState], selected: TabID?, pinned: Set<TabID> = [], folders: [TabFolder] = [], folderOf: [TabID: UUID] = [:], split: Set<TabID>) {
+        let foldersChanged = chips.map(\.folder) != folders || self.folderOf != folderOf
+        if foldersChanged { setFolders(folders, folderOf) }
         var ids = tabs.map(\.id)
         let idSet = Set(ids)
         // Mid-drag, the tab being dragged keeps the place you've dragged it to: anything else changing the tabs then
@@ -148,7 +155,31 @@ final class TabBar: NSView {
         let changed = order != ids || selectedID != selected
         selectedID = selected
         order = ids
-        if changed || added || pinsChanged { arrange(animated: window != nil) }
+        if changed || added || pinsChanged || foldersChanged { arrange(animated: window != nil) }
+    }
+
+    private func setFolders(_ folders: [TabFolder], _ folderOf: [TabID: UUID]) {
+        self.folderOf = folderOf
+        var old = Dictionary(chips.map { ($0.folder.id, $0.button) }, uniquingKeysWith: { a, _ in a })
+        chips = folders.map { folder in
+            let chip = old.removeValue(forKey: folder.id) ?? {
+                let chip = TabFolderChip()
+                chip.onClick = { [weak self, weak chip] in if let self, let chip, let menu = self.folderMenu(folder.id) { self.present(menu, from: chip) } }
+                chip.menuFor = { [weak self] in self?.folderMenu(folder.id) }
+                addSubview(chip, positioned: .below, relativeTo: overflow)
+                return chip
+            }()
+            chip.name = folder.name
+            return (folder, chip)
+        }
+        old.values.forEach { $0.removeFromSuperview() }
+    }
+
+    /// Just their icons once their names would take more than a third of the row.
+    private var chipsAreCompact: Bool { chips.reduce(0) { $0 + $1.button.fullWidth + Self.spacing } > bounds.width / 3 }
+    private var chipsWidth: CGFloat {
+        let compact = chipsAreCompact
+        return chips.reduce(0) { $0 + (compact ? TabFolderChip.compactWidth : $1.button.fullWidth) + Self.spacing }
     }
 
     // MARK: Layout
@@ -178,7 +209,7 @@ final class TabBar: NSView {
     /// frame; it's exact again once you let go.
     private var room: Double {
         // Each pinned tab takes its gap too.
-        let exact = Double(bounds.width - Self.leadingInset - 24 - CGFloat(order.filter(pinned.contains).count) * (Self.pinnedWidth + Self.spacing))
+        let exact = Double(bounds.width - Self.leadingInset - 24 - CGFloat(order.filter(pinned.contains).count) * (Self.pinnedWidth + Self.spacing) - chipsWidth)
         return inLiveResize ? (exact / 8).rounded(.down) * 8 : exact
     }
 
@@ -210,7 +241,8 @@ final class TabBar: NSView {
         overflow.count = overflowing.count
         let overflowRoom = overflowing.isEmpty ? 0 : 6 + overflow.width
         let gaps: CGFloat = Self.spacing * CGFloat(max(row.count - 1, 0))
-        let rowWidth: CGFloat = widths.reduce(0, +) + gaps + overflowRoom
+        let compact = chipsAreCompact
+        let rowWidth: CGFloat = widths.reduce(0, +) + gaps + overflowRoom + chipsWidth
         // Centred under the address field (or in the window), never under the window buttons
         // or past the edge: with many tabs the row fills from the left.
         let centreInWindow = centreX()
@@ -219,10 +251,19 @@ final class TabBar: NSView {
         var x = max(Self.leadingInset + 2, min(centre - rowWidth / 2, bounds.width - rowWidth))
         let y = (bounds.height - Self.tabHeight) / 2
         var frames: [TabID: NSRect] = [:]
-        for (id, width) in zip(row, widths) {
+        func place(_ id: TabID, _ width: CGFloat) {
             frames[id] = backingAlignedRect(NSRect(x: x, y: y, width: width, height: Self.tabHeight), options: .alignAllEdgesNearest)
             x += width + Self.spacing
         }
+        for id in pins where folderOf[id] == nil { place(id, Self.pinnedWidth) }
+        for (folder, chip) in chips {
+            let width = compact ? TabFolderChip.compactWidth : chip.fullWidth
+            chip.isCompact = compact
+            chip.frame = backingAlignedRect(NSRect(x: x, y: y, width: width, height: Self.tabHeight), options: .alignAllEdgesNearest)
+            x += width + Self.spacing
+            for id in pins where folderOf[id] == folder.id { place(id, Self.pinnedWidth) }
+        }
+        for (id, width) in zip(row, widths).dropFirst(pins.count) { place(id, width) }
         let firstOther = showing.first.flatMap { frames[$0] }, lastOther = showing.last.flatMap { frames[$0] }
         dragSpan = (firstOther?.minX ?? 0)...max(firstOther?.minX ?? 0, lastOther?.maxX ?? 0)
 
@@ -300,14 +341,18 @@ final class TabBar: NSView {
             }
             menu.addItem(item)
         }
+        present(menu, from: overflow)
+    }
+
+    private func present(_ menu: NSMenu, from button: NSView) {
         // More than fit on the screen: the Mac's own menu, which scrolls (the gliding one ran off the bottom of the
         // screen, and the tabs past the edge couldn't be reached).
         let room = (window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
         if CGFloat(menu.items.count) * 24 > room - 120 {
-            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: overflow.bounds.minY - 4), in: overflow)
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY - 4), in: button)
             return
         }
-        GlideMenu.show(menu, from: overflow)
+        GlideMenu.show(menu, from: button)
     }
     @objc private func chooseHidden(_ item: NSMenuItem) { if let id = item.representedObject as? TabID { onSelect(id) } }
 
@@ -436,6 +481,71 @@ final class TabGlass: NSView {
         layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.1 : 0.7).cgColor
         effectiveAppearance.performAsCurrentDrawingAppearance { edge.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor }
     }
+}
+
+/// A folder of pinned tabs in the row along the top: its name, and a menu of its tabs.
+@MainActor
+final class TabFolderChip: NSView {
+    var onClick: () -> Void = {}
+    var menuFor: () -> NSMenu? = { nil }
+    var name = "" {
+        didSet {
+            guard name != oldValue else { return }
+            label.stringValue = name
+            toolTip = name
+            setAccessibilityLabel("\(name), folder")
+            fullWidth = min(160, ceil(label.cell?.cellSize.width ?? 0) + 42)   // the cell's width, its padding too: the text's alone was cut short
+            needsLayout = true
+        }
+    }
+    /// Its width with its name (at most 150 points).
+    private(set) var fullWidth: CGFloat = TabFolderChip.compactWidth
+    static let compactWidth: CGFloat = 34
+    var isCompact = false { didSet { if isCompact != oldValue { needsLayout = true } } }
+    private let icon = NSImageView(image: NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil) ?? NSImage())
+    private let label = NSTextField(labelWithString: "")
+    private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    private var pointerArea: NSTrackingArea?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        icon.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+        icon.contentTintColor = .secondaryLabelColor
+        label.font = Design.Font.tab(selected: false)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        label.usesSingleLineMode = true
+        addSubview(icon)
+        addSubview(label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menuButton)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func layout() {
+        super.layout()
+        label.isHidden = isCompact
+        let h = ceil(label.intrinsicContentSize.height)
+        icon.frame = NSRect(x: isCompact ? ((bounds.width - 18) / 2).rounded() : 9, y: ((bounds.height - 18) / 2).rounded(), width: 18, height: 18)
+        label.frame = NSRect(x: 32, y: ((bounds.height - h) / 2).rounded(), width: max(0, bounds.width - 40), height: h)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(hovering ? 0.10 : 0.05).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: TabBar.tabCorner, yRadius: TabBar.tabCorner).fill()
+    }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard pointerArea == nil else { return }
+        pointerArea = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(pointerArea!)
+    }
+    override func mouseEntered(with event: NSEvent) { hovering = true }
+    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() } }
+    override func menu(for event: NSEvent) -> NSMenu? { menuFor() }
+    override func accessibilityPerformPress() -> Bool { onClick(); return true }
 }
 
 /// "+N": the tabs that don't fit in the row, as a menu.

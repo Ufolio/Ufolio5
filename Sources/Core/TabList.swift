@@ -78,6 +78,11 @@ final class TabList {
     /// Split View's two tabs, kept while you select a tab outside them (going back to either
     /// shows them side by side again). Ends when either closes.
     private(set) var split: SplitPair?
+    /// A page floating over a tab (Glance): a tab of its own, so everything that looks after a tab's page looks after
+    /// it, but in no list until it's opened as a tab. It shows while the tab under it does.
+    private(set) var glance: Glance?
+    struct Glance: Equatable { var tab: TabID, over: TabID }
+    func setGlance(_ glance: Glance?) { self.glance = glance }
     /// The left side's share of the width in Split View (see SplitLayout), kept between splits.
     var splitRatio = SplitLayout.even { didSet { splitRatio = SplitLayout.clamped(splitRatio) } }
 
@@ -103,16 +108,21 @@ final class TabList {
         if partner != nil { split = nil }
         let orbit = tabs[i].orbit
         tabs.remove(at: i)
+        // Its own page closed, or the tab under it: the page that was over it is an ordinary tab from here.
+        let floating = glance?.tab
+        if glance?.tab == id || glance?.over == id { glance = nil }
         if selectedID == id {
             // A neighbour in the same Orbit, or none: another Orbit's tab, taken as the one being left, had its media
             // paused (or floated) when a new tab opened in place of the last one here.
-            selectedID = partner ?? (tabs[i...].first { $0.orbit == orbit } ?? tabs[..<i].last { $0.orbit == orbit })?.id
+            selectedID = partner ?? (tabs[i...].first { $0.orbit == orbit && $0.id != floating }
+                ?? tabs[..<i].last { $0.orbit == orbit && $0.id != floating })?.id
         }
         return selectedID
     }
 
     func select(_ id: TabID, now: Date) {
         guard let i = index(of: id) else { return }
+        if glance?.tab == id { glance = nil }   // gone to: it's a tab like any other now
         // The tab you're leaving was seen until now, not only when you went to it: a tab read all day was closed by
         // Automatically close tabs (and slept) as if unseen since the morning. Just before now, so "last used" order
         // still puts the new one first.
@@ -156,8 +166,8 @@ final class TabList {
     /// The tabs a window shows for this Orbit: its pinned tabs first, in the Orbit's order, then
     /// the rest in the order they were opened or dragged to.
     func visible(in orbit: Orbit) -> [TabState] {
-        let mine = tabs.filter { $0.orbit == orbit.id }
-        let pinnedOrder = Dictionary(orbit.pinned.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let mine = tabs.filter { $0.orbit == orbit.id && $0.id != glance?.tab }
+        let pinnedOrder = Dictionary(orbit.arranged.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         let pinned = mine.filter { $0.pinnedPage.flatMap { pinnedOrder[$0] } != nil }
             .sorted { pinnedOrder[$0.pinnedPage!]! < pinnedOrder[$1.pinnedPage!]! }
         let pinnedIDs = Set(pinned.map(\.id))
@@ -191,7 +201,7 @@ final class TabList {
 
     /// The tab you last had in front in this Orbit.
     func lastSelected(in orbit: OrbitID) -> TabID? {
-        tabs.filter { $0.orbit == orbit }.max { $0.lastSelected < $1.lastSelected }?.id
+        tabs.filter { $0.orbit == orbit && $0.id != glance?.tab }.max { $0.lastSelected < $1.lastSelected }?.id
     }
 
     /// An Orbit was deleted: its tabs join another (its pinned tabs become ordinary tabs).

@@ -111,6 +111,8 @@ enum Prefs {
     /// The arrival sound as Ufolio opens (Ufolio2's key, so its choice carries over).
     static let arrivalSound = "launchSound"
     static let commandClickTabs = "commandClickTabs"
+    /// Glance: ⌥-click a link and its page floats over the one you're on.
+    static let optionClickGlances = "optionClickGlances"
     static let newTabsActive = "newTabsActive"
     static let commandNumberTabs = "commandNumberTabs"
     // Settings › Tabs: opening, closing and shortcuts; Advanced › Spelling; full screen's Esc
@@ -167,7 +169,7 @@ enum Prefs {
         lookalikeWarning: true, warnHTTP: false, minimumFontSize: 0, tabHighlightsLinks: false, styleSheet: "", developerFeatures: false,
         showFullAddress: false, autoPictureInPicture: true, autoPictureInPictureAway: true, preloadPages: true,
         pauseBackgroundMedia: false, freeMemoryAutomatically: true, clearCacheOnQuit: true, autoOptimiser: true, arrivalSound: true,
-        commandClickTabs: true, newTabsActive: false, commandNumberTabs: true, pagesInTabs: "automatic", homepage: "", newTabPage: "startPage", newWindowPage: "startPage", lastTabPage: "startPage", opensWith: "lastSession",
+        commandClickTabs: true, optionClickGlances: true, newTabsActive: false, commandNumberTabs: true, pagesInTabs: "automatic", homepage: "", newTabPage: "startPage", newWindowPage: "startPage", lastTabPage: "startPage", opensWith: "lastSession",
         showBookmarkBar: true,
         suggestHistory: true, suggestBookmarks: true, suggestOpenTabs: true, downloadsFolder: "", removeDownloads: "manually", appearance: "system",
     ]

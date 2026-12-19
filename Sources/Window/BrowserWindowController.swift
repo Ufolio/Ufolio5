@@ -438,10 +438,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         sidebar.onMute = { [weak self] in self?.toggleMute($0) }
         sidebar.menuFor = { [weak self] in self?.tabMenu($0) }
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
-        sidebar.onMove = { [weak self] id, index in   // the sidebar's list leaves the pinned tiles out
-            guard let self else { return }
-            self.moveShown(id, to: index, among: self.visibleTabs.filter { $0.pinnedPage == nil }.map(\.id))
-        }
+        setUpFolders()
         // The Favourites bar first, so it sits above the tabs (as Safari's).
         favourites.onOpen = { [weak self] url, newTab in self?.openBookmark(url, inNewTab: newTab, selectNewTab: false) }
         favourites.onRest = { [weak self] url in
@@ -612,6 +609,15 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         return id
     }
 
+    /// The page for Glance: a tab beside `parent`, in no list yet (see WindowGlance).
+    func openGlancePage(_ url: URL, over parent: TabID) {
+        let id = tabs.open(url, after: parent, select: false, now: Date(), orbit: tab(parent)?.orbit ?? currentOrbit)
+        tabs.setGlance(.init(tab: id, over: parent))
+        let webView = makeWebView(for: id, configuration: nil)
+        ExtensionEvents.tabOpened(id, in: self)
+        userLoad(webView, url)
+    }
+
     /// The web view for a tab created from a page (target=_blank, window.open): WebKit supplies the configuration.
     func openTabFromPage(configuration: WKWebViewConfiguration, select: Bool = true) -> WKWebView {
         let id = tabs.open(nil, after: TabHabits.placeAfter(asked: nil, current: tabs.selectedID, nextToCurrent: Prefs.bool(Prefs.newTabsNextToCurrent)), select: false, now: Date(), orbit: currentOrbit)   // select(_:) below
@@ -654,6 +660,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let leaving = tabs.selectedID, leaving != id, pair?.contains(id) != true {
             if let old = container.webView(for: leaving) { leftTab(leaving, old); ElementHider.stopPicking(in: old) }
             if let other = pair?.partner(of: leaving) { wentOutOfSight(other) }   // the other side goes with it
+            if let g = shownGlance, g.tab != id { wentOutOfSight(g.tab) }   // and the page floating over it
         }
         if floatingTab == id, let back = container.webView(for: id) {   // its video comes home
             floatingTab = nil
@@ -697,7 +704,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// A sleeping tab's page loads again, where it was.
-    private func wake(_ id: TabID) {
+    func wake(_ id: TabID) {
         guard container.webView(for: id) == nil else { return }
         let webView = makeWebView(for: id, configuration: nil)
         if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
@@ -727,9 +734,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// `remembering`: listed in Recently Closed (not for a tab moved to another window).
     func closeTabs(_ ids: [TabID], remembering: Bool = true) {
         guard !ids.isEmpty else { return }
+        // The page floating over a tab that closes goes with it.
+        var ids = ids
+        if let g = tabs.glance, ids.contains(g.over), !ids.contains(g.tab) { ids.append(g.tab) }
         let closing = Set(ids)
         // Closing one side of Split View shows the other.
-        let next = tabs.selectionAfterClosing(closing, shown: visibleTabs, lastUsed: Prefs.bool(Prefs.closeGoesToLastUsed))
+        let next = tabs.selectionAfterClosing(closing, shown: reachableTabs, lastUsed: Prefs.bool(Prefs.closeGoesToLastUsed))
         let previous = tabs.selectedID
         let closingSelected = previous.map(closing.contains) ?? false
         // The tab that takes over is chosen first: closing would otherwise pass the selection to
@@ -771,14 +781,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// ⌘⇧[ and ⌘⇧] go through the tabs shown (this Orbit's).
     func selectTab(offset: Int) {
-        let shown = visibleTabs
+        let shown = reachableTabs
         guard let id = tabs.selectedID, let i = shown.firstIndex(where: { $0.id == id }) else { return }
         let n = shown.count
         select(shown[((i + offset) % n + n) % n].id, settling: true)
     }
 
     func selectTab(number: Int) {   // ⌘1–⌘8 pick that tab, ⌘9 the last one (as Safari), in this Orbit
-        let shown = visibleTabs
+        let shown = reachableTabs
         guard !shown.isEmpty, Prefs.bool(Prefs.commandNumberTabs) else { return }
         let i = number == 9 ? shown.count - 1 : number - 1
         if shown.indices.contains(i) { select(shown[i].id, settling: true) }
@@ -841,9 +851,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Redraws only this tab's button or row (its title, icon, sound or sleep changed).
     func refreshTabUI(_ id: TabID) {
         guard let tab = tabs.tabs.first(where: { $0.id == id }), tab.orbit == currentOrbit else { return }
+        if tabs.glance?.tab == id { updateGlanceTitle(); return }   // in no list
         if layout != .side { tabBar.refresh(tab, selected: id == tabs.selectedID) }
-        else if tab.pinnedPage != nil {
-            updatePinnedTiles(visibleTabs.filter { $0.pinnedPage != nil })
+        else if tab.pinnedPage != nil, folder(of: id) == nil {
+            updatePinnedTiles(visibleTabs.filter { $0.pinnedPage != nil && folder(of: $0.id) == nil })
             let seen = "\(tab.url?.host() ?? "")|\(Favicons.shared.icon(for: tab.url) != nil)"
             if pinnedIconSeen.updateValue(seen, forKey: id) != seen { orbitModel.icons += 1 }
         }
@@ -853,19 +864,35 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Shows the current Orbit's tabs: pinned ones as tiles (down the side) or icon-only tabs
     /// at the start of the bar (along the top), then the rest.
     func reloadTabBar() {
-        let shown = visibleTabs
+        let shown = visibleTabs, orbit = shownOrbit
         let pinned = shown.filter { $0.pinnedPage != nil }
+        // The folder each pinned tab is in (worked out once: this runs on every switch).
+        var folderOf: [TabID: UUID] = [:]
+        if !orbit.folders.isEmpty {
+            let known = Set(orbit.folders.map(\.id))
+            let byPage = Dictionary(orbit.pinned.compactMap { page in page.folder.flatMap { known.contains($0) ? (page.id, $0) : nil } },
+                                    uniquingKeysWith: { a, _ in a })
+            for tab in pinned { folderOf[tab.id] = tab.pinnedPage.flatMap { byPage[$0] } }
+        }
+        let tiles = folderOf.isEmpty ? pinned : pinned.filter { folderOf[$0.id] == nil }
         if layout == .side {
-            sidebar.reload(shown.filter { $0.pinnedPage == nil }, selected: tabs.selectedID, split: splitTabs)
-            updatePinnedTiles(pinned)
+            let folders = orbit.folders.map { folder -> SidebarController.Folder in
+                let inside = pinned.filter { folderOf[$0.id] == folder.id }
+                return (folder, folder.isOpen ? inside : inside.filter { $0.id == tabs.selectedID }, inside.count)
+            }
+            sidebar.reload(shown.filter { $0.pinnedPage == nil }, folders: folders, selected: tabs.selectedID, split: splitTabs)
+            updatePinnedTiles(tiles)
         } else {
-            tabBar.reload(shown, selected: tabs.selectedID, pinned: Set(pinned.map(\.id)), split: splitTabs)
-            // The site's icon, asked for once by this window: every redraw of the tab bar asked again (a sleeping pinned tab
-            // never has a page icon), checking the disk each time.
-            for tab in pinned where Favicons.shared.icon(for: tab.url) == nil {
-                if let url = tab.url, pinnedIconsAsked.insert(TileIcons.host(url)).inserted {
-                    TileIcons.shared.load(url, keep: !isPrivate) { [weak self] in self?.refreshTabUI(tab.id) }
-                }
+            // A folder is a button there; only its tab in front sits beside it.
+            let row = shown.filter { folderOf[$0.id] == nil || $0.id == tabs.selectedID }
+            tabBar.reload(row, selected: tabs.selectedID, pinned: Set(pinned.map(\.id)).intersection(row.map(\.id)),
+                          folders: orbit.folders, folderOf: folderOf.filter { $0.key == tabs.selectedID }, split: splitTabs)
+        }
+        // The site's icon, asked for once by this window: every redraw of the tab bar asked again (a sleeping pinned tab
+        // never has a page icon), checking the disk each time. (Down the side, the tiles ask for their own.)
+        for tab in layout == .side ? pinned.filter({ folderOf[$0.id] != nil }) : pinned where Favicons.shared.icon(for: tab.url) == nil {
+            if let url = tab.url, pinnedIconsAsked.insert(TileIcons.host(url)).inserted {
+                TileIcons.shared.load(url, keep: !isPrivate) { [weak self] in self?.refreshTabUI(tab.id) }
             }
         }
         updateTabBarVisibility()
@@ -877,8 +904,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Counted in one pass, not by building the Orbit's tab list: this runs on every setting
         // written anywhere (the Force Field's counters among them), in every window.
         let orbit = shownOrbit.id
-        var count = 0, anyPinned = false
-        for tab in tabs.tabs where tab.orbit == orbit {
+        var count = 0, anyPinned = !shownOrbit.folders.isEmpty
+        for tab in tabs.tabs where tab.orbit == orbit && tab.id != tabs.glance?.tab {
             count += 1
             if tab.pinnedPage != nil { anyPinned = true }
             if count > 1 { break }
@@ -2126,7 +2153,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     private func offerOtherApp(_ url: URL, from webView: WKWebView, frame: WKFrameInfo) {
         // Only from the page you're looking at, just after you clicked or typed: a script's a.click() or form.submit()
         // in a loop (or in a background tab) asked again and again.
-        guard let id = tabID(of: webView), container.shownTabIDs.contains(id), window?.isKeyWindow == true,
+        guard let id = tabID(of: webView), container.shownTabIDs.contains(id) || shownGlance?.tab == id, window?.isKeyWindow == true,
               ((window as? BrowserWindow)?.sinceInput ?? .infinity) < 2 else { return }
         // Nor while a box is up or waiting: these are Ufolio's own boxes, not sheets, so one click let a script's
         // a.click() loop queue box after box.
@@ -2205,6 +2232,14 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.cancel, preferences)
             let front = action.modifierFlags.contains(.shift) != Prefs.bool(Prefs.newTabsActive)
             if action.modifierFlags.contains(.option) { onNewWindow(url, front) } else { openTab(url, select: front) }
+            return
+        }
+        // ⌥-click: its page floats over this one (Glance). Not from a page floating already: there the link just opens.
+        if action.navigationType == .linkActivated, action.modifierFlags.intersection([.option, .command, .shift, .control]) == .option,
+           Prefs.bool(Prefs.optionClickGlances), let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+           let id = tabID(of: webView), tabs.isOnScreen(id), tabs.glance?.tab != id, takeClickForNewTab() {
+            decisionHandler(.cancel, preferences)
+            openGlance(url, over: id)
             return
         }
         // Not for a link opening a new tab (no target frame: WebKit asks this tab first). Cleaning or warning here loaded
@@ -2287,7 +2322,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                       request: URLRequest? = nil) {
         guard let window else { return }
         // A tab you're not looking at: asked when you go to it, never over the page you're reading.
-        if let id = tabID(of: webView), !container.shownTabIDs.contains(id) {
+        if let id = tabID(of: webView), !container.shownTabIDs.contains(id), shownGlance?.tab != id {
             pendingWarnings[id] = { [weak self, weak webView] in
                 guard let self, let webView else { return }
                 self.warn(webView, url: url, site: site, title: title, detail: detail, remember: remember, request: request)

@@ -326,14 +326,15 @@ extension BrowserWindowController {
     /// This window's tabs for the next launch (nil for a private window, or one with no pages).
     var savedWindow: SavedSession.Window? {
         guard !isPrivate, let window else { return nil }
-        let pages = tabs.tabs.map { tab -> SavedSession.Page in
+        let kept = tabs.tabs.filter { $0.id != tabs.glance?.tab }   // a page only glanced at isn't a tab to bring back
+        let pages = kept.map { tab -> SavedSession.Page in
             let live = webView(for: tab.id)
             // Not the title of Ufolio's "can't open this page" page: the tab came back asleep, named after the error.
             let title = live.map { PageError.isShowing($0) ? "" : ($0.title ?? tab.title) } ?? tab.title
             return (live?.url ?? tab.url, title, tab.orbit.raw, tab.pinnedPage)
         }
-        let selected = tabs.selectedID.flatMap(tabs.index(of:)) ?? 0
-        let seen = tabs.tabs.map { (lastSelected: $0.lastSelected, scrollY: $0.isSuspended ? $0.scrollY : 0) }
+        let selected = kept.firstIndex { $0.id == tabs.selectedID } ?? 0
+        let seen = kept.map { (lastSelected: $0.lastSelected, scrollY: $0.isSuspended ? $0.scrollY : 0) }
         return SavedSession.window(profile: space.id, tabs: pages, selected: selected, frame: window.frameDescriptor, seen: seen)
     }
 
@@ -418,6 +419,11 @@ extension BrowserWindowController {
         case #selector(showWebInspector(_:)):
             item.isHidden = !Prefs.bool(Prefs.developerFeatures)
             return hasPage
+        case #selector(togglePinTab(_:)):
+            let pinned = tabs.selectedID.flatMap(tab)?.pinnedPage != nil
+            item.title = pinned ? "Unpin Tab" : "Pin Tab"
+            return !isPrivate && (pinned || hasPage)
+        case #selector(newTabFolder(_:)): return !isPrivate
         case #selector(toggleMuteTab(_:)):
             item.title = tabs.selectedID.map { mutedTabs.contains($0) } == true ? "Unmute Tab" : "Mute Tab"
             return hasPage

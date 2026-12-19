@@ -32,6 +32,15 @@ final class WebContainer: NSView {
             needsLayout = true
         }
     }
+    /// The page floating over this one (Glance), under the cards.
+    var glance: GlanceView? {
+        didSet {
+            guard glance !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let glance { addSubview(glance, positioned: .above, relativeTo: frameView) }
+            needsLayout = true
+        }
+    }
     /// Force Field's card, over the page's right edge as History and Bookmarks' is over its left.
     var forceFieldCard: SlideCard? {
         didSet {
@@ -156,6 +165,12 @@ final class WebContainer: NSView {
         let cards: [NSView] = [libraryCard, forceFieldCard, emailCard].compactMap { $0 }
         if !subviews.suffix(cards.count).elementsEqual(cards, by: ===) {
             cards.forEach { addSubview($0, positioned: .above, relativeTo: nil) }
+        }
+        if let glance {
+            var page = frameView.frame
+            if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }   // the page runs under the toolbar
+            glance.frame = page
+            glance.pageRadius = isCard || split != nil ? cardRadius : 0
         }
         if let libraryCard {
             var page = frameView.frame

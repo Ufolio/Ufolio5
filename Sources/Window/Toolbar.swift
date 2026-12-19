@@ -464,7 +464,7 @@ extension BrowserWindowController {
         openTab(Self.newPage(Prefs.newTabPage), select: true)
         focusAddressField()
     }
-    @objc func closeCurrentTab(_ sender: Any?) { if let id = tabs.selectedID { closeTabByUser(id) } else { window?.close() } }
+    @objc func closeCurrentTab(_ sender: Any?) { if shownGlance != nil { closeGlance() } else if let id = tabs.selectedID { closeTabByUser(id) } else { window?.close() } }
     @objc func openLocation(_ sender: Any?) { focusAddressField() }
     @objc func nextTab(_ sender: Any?) { selectTab(offset: 1) }
     @objc func previousTab(_ sender: Any?) { selectTab(offset: -1) }

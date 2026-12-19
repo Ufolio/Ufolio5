@@ -28,6 +28,7 @@ extension BrowserWindowController {
 
     /// The selected tab's page, or the Split View it's part of.
     func showPages() {
+        refreshGlance()   // first: a page opened from it as a tab has left it by then
         container.show(tabs.selectedID, split: tabs.shownSplit)
     }
 

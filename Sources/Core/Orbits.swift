@@ -16,6 +16,15 @@ struct PinnedPage: Codable, Equatable, Identifiable {
     var id = UUID()
     var url: URL
     var title: String
+    /// The folder it's in; nil: a tile of its own. (Optional, so files from before folders still load.)
+    var folder: UUID?
+}
+
+/// A named group of pinned tabs, opened and closed in the sidebar (along the top, a button with a menu).
+struct TabFolder: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var name: String
+    var isOpen = true
 }
 
 /// A named set of tabs (Work, Personal, Study…), as Arc's Spaces. A window shows one at a time.
@@ -25,7 +34,19 @@ struct Orbit: Codable, Equatable, Identifiable {
     /// An SF Symbol name, or a single emoji.
     var icon: String
     var colour: Profile.Tint
+    /// Every pinned page, the folders' included (each names its folder).
     var pinned: [PinnedPage] = []
+    var folders: [TabFolder] = []
+
+    /// The pinned pages in no folder: the tiles. (One naming a folder that's gone counts as one, so it's never lost.)
+    var tiles: [PinnedPage] {
+        guard !folders.isEmpty else { return pinned }
+        let known = Set(folders.map(\.id))
+        return pinned.filter { $0.folder.map(known.contains) != true }
+    }
+    func pages(in folder: UUID) -> [PinnedPage] { pinned.filter { $0.folder == folder } }
+    /// Every pinned page in the order shown: the tiles, then folder by folder.
+    var arranged: [PinnedPage] { folders.isEmpty ? pinned : tiles + folders.flatMap { pages(in: $0.id) } }
 
     /// An emoji is drawn as text; anything else is a symbol's name.
     var iconIsEmoji: Bool { Orbit.isEmoji(icon) }
@@ -38,11 +59,28 @@ struct Orbit: Codable, Equatable, Identifiable {
                           "heart.fill", "star.fill", "leaf.fill", "flame.fill", "sparkles", "globe"]
 }
 
+extension Orbit {
+    /// By hand only for `folders`: Orbits saved before there were any have none, and the whole file would have been
+    /// refused (every Orbit and pinned tab with it).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(OrbitID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        icon = try c.decode(String.self, forKey: .icon)
+        colour = try c.decode(Profile.Tint.self, forKey: .colour)
+        pinned = try c.decodeIfPresent([PinnedPage].self, forKey: .pinned) ?? []
+        folders = try c.decodeIfPresent([TabFolder].self, forKey: .folders) ?? []
+    }
+}
+
 /// One profile's Orbits, saved in `Orbits.json` in its folder. There is always at least one
 /// ("Personal", with a house), and at most 12.
 final class OrbitStore: ObservableObject {
     static let limit = 12
+    /// Tiles (pinned tabs in no folder); a folder holds up to `folderPagesLimit` of its own.
     static let pinnedLimit = 24
+    static let folderLimit = 20
+    static let folderPagesLimit = 100
     /// The first Orbit's fixed id, so tabs from before Orbits (and older session files) belong to it.
     static let firstID = OrbitID(UUID(uuidString: "00000000-0000-0000-0000-0000000000B1")!)
     static let first = Orbit(id: firstID, name: "Personal", icon: "house.fill", colour: .blue)
@@ -140,11 +178,11 @@ final class OrbitStore: ObservableObject {
 
     // MARK: Pinned pages
 
-    /// Pins a page to an Orbit (at the end). nil when that Orbit already has 24.
+    /// Pins a page to an Orbit (at the end), or into one of its folders. nil when there's no room left there.
     @discardableResult
-    func pin(_ url: URL, title: String, to id: OrbitID) -> PinnedPage? {
-        guard let orbit = orbit(id), orbit.pinned.count < Self.pinnedLimit else { return nil }
-        let page = PinnedPage(url: url, title: HistoryStore.keptTitle(title))   // a page's own title: kept in bounds
+    func pin(_ url: URL, title: String, to id: OrbitID, folder: UUID? = nil) -> PinnedPage? {
+        guard let orbit = orbit(id), hasRoom(orbit, folder: folder) else { return nil }
+        let page = PinnedPage(url: url, title: HistoryStore.keptTitle(title), folder: folder)   // a page's own title: kept in bounds
         change(id) { $0.pinned.append(page) }
         return page
     }
@@ -159,13 +197,106 @@ final class OrbitStore: ObservableObject {
         return nil
     }
 
-    func movePinned(_ page: UUID, to index: Int) {
+    /// Room for one more tile, or one more page in a folder that's there.
+    private func hasRoom(_ orbit: Orbit, folder: UUID?) -> Bool {
+        guard let folder else { return orbit.tiles.count < Self.pinnedLimit }
+        return orbit.folders.contains { $0.id == folder } && orbit.pages(in: folder).count < Self.folderPagesLimit
+    }
+
+    /// A tile to another place among the tiles.
+    func movePinned(_ page: UUID, to index: Int) { placePinned(page, in: nil, at: index) }
+
+    /// Puts a pinned page at `index` in a folder (nil: among the tiles), from wherever it was in its Orbit. False when
+    /// there's no room there.
+    @discardableResult
+    func placePinned(_ page: UUID, in folder: UUID?, at index: Int) -> Bool {
+        guard let orbit = orbits.first(where: { $0.pinned.contains { $0.id == page } }),
+              let from = orbit.pinned.firstIndex(where: { $0.id == page }) else { return false }
+        let here = orbit.tiles.contains { $0.id == page } ? nil : orbit.pinned[from].folder
+        guard here == folder || hasRoom(orbit, folder: folder) else { return false }
+        change(orbit.id) { orbit in
+            var moved = orbit.pinned.remove(at: from)
+            moved.folder = folder
+            let group = folder.map(orbit.pages(in:)) ?? orbit.tiles
+            let before = group.indices.contains(index) ? group[max(0, index)].id : nil
+            let at = before.flatMap { id in orbit.pinned.firstIndex { $0.id == id } } ?? orbit.pinned.count
+            orbit.pinned.insert(moved, at: at)
+        }
+        return true
+    }
+
+    /// The pinned tab's page becomes this one (Use This Page).
+    func setPinned(_ page: UUID, url: URL, title: String) {
         guard let id = orbits.first(where: { $0.pinned.contains { $0.id == page } })?.id else { return }
         change(id) { orbit in
-            guard let from = orbit.pinned.firstIndex(where: { $0.id == page }) else { return }
-            let moved = orbit.pinned.remove(at: from)
-            orbit.pinned.insert(moved, at: max(0, min(index, orbit.pinned.count)))
+            guard let i = orbit.pinned.firstIndex(where: { $0.id == page }) else { return }
+            orbit.pinned[i].url = url
+            orbit.pinned[i].title = HistoryStore.keptTitle(title)
         }
+    }
+
+    // MARK: Folders
+
+    func folder(_ id: UUID) -> TabFolder? { orbits.lazy.flatMap(\.folders).first { $0.id == id } }
+
+    /// A new folder, after the Orbit's others. nil when it has 20.
+    @discardableResult
+    func addFolder(name: String, to id: OrbitID) -> TabFolder? {
+        guard let orbit = orbit(id), orbit.folders.count < Self.folderLimit else { return nil }
+        let folder = TabFolder(name: Self.clean(name) ?? "Folder")
+        change(id) { $0.folders.append(folder) }
+        return folder
+    }
+
+    func renameFolder(_ id: UUID, to name: String) {
+        guard let clean = Self.clean(name) else { return }
+        changeFolder(id) { $0.name = clean }
+    }
+
+    func setFolder(_ id: UUID, open: Bool) { changeFolder(id) { $0.isOpen = open } }
+
+    func moveFolder(_ id: UUID, to index: Int) {
+        guard let orbit = orbits.first(where: { $0.folders.contains { $0.id == id } }) else { return }
+        change(orbit.id) { orbit in
+            guard let from = orbit.folders.firstIndex(where: { $0.id == id }) else { return }
+            let moved = orbit.folders.remove(at: from)
+            orbit.folders.insert(moved, at: max(0, min(index, orbit.folders.count)))
+        }
+    }
+
+    /// Takes a folder away with its pages (tabs of theirs that are open stay, as ordinary tabs: see `ensurePinned`).
+    func removeFolder(_ id: UUID) {
+        guard let orbit = orbits.first(where: { $0.folders.contains { $0.id == id } }) else { return }
+        change(orbit.id) { orbit in
+            orbit.folders.removeAll { $0.id == id }
+            orbit.pinned.removeAll { $0.folder == id }
+        }
+    }
+
+    private func changeFolder(_ id: UUID, _ edit: (inout TabFolder) -> Void) {
+        guard let orbit = orbits.first(where: { $0.folders.contains { $0.id == id } }) else { return }
+        change(orbit.id) { orbit in
+            if let i = orbit.folders.firstIndex(where: { $0.id == id }) { edit(&orbit.folders[i]) }
+        }
+    }
+
+    /// An imported folder: a new one, or joined to the one of that name; pages the Orbit has pinned already are
+    /// skipped. Returns how many were added, and the pages there was no room for.
+    func mergeFolder(name: String, pages: [PinnedPage], into id: OrbitID) -> (added: Int, overflow: [PinnedPage]) {
+        guard let orbit = orbit(id) else { return (0, pages) }
+        var known = Set(orbit.pinned.map { BookmarkStore.key($0.url) })
+        let fresh = pages.filter { known.insert(BookmarkStore.key($0.url)).inserted }
+        guard !fresh.isEmpty else { return (0, []) }
+        let wanted = Self.clean(name) ?? "Folder"
+        let existing = orbit.folders.first { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }
+        guard let folder = existing ?? addFolder(name: wanted, to: id) else { return (0, fresh) }
+        let room = max(0, Self.folderPagesLimit - orbit.pages(in: folder.id).count)
+        change(id) { orbit in
+            orbit.pinned += fresh.prefix(room).map { PinnedPage(url: $0.url, title: $0.title, folder: folder.id) }
+            // Closed to begin with: an import of a dozen folders would bury the tabs you have open.
+            if existing == nil, let i = orbit.folders.firstIndex(where: { $0.id == folder.id }) { orbit.folders[i].isOpen = false }
+        }
+        return (min(room, fresh.count), Array(fresh.dropFirst(room)))
     }
 
     // MARK: Undo and import
@@ -190,7 +321,7 @@ final class OrbitStore: ObservableObject {
         var known = Set(orbit.pinned.map { BookmarkStore.key($0.url) })
         var adding: [PinnedPage] = [], overflow: [PinnedPage] = []
         for page in pinned where known.insert(BookmarkStore.key(page.url)).inserted {
-            if orbit.pinned.count + adding.count < Self.pinnedLimit { adding.append(page) } else { overflow.append(page) }
+            if orbit.tiles.count + adding.count < Self.pinnedLimit { adding.append(page) } else { overflow.append(page) }
         }
         change(target) { $0.pinned += adding }
         return (target, overflow)
