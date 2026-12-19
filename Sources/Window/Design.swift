@@ -55,8 +55,10 @@ enum Design {
 
     static func fill(_ fill: Fill) -> NSColor {
         switch fill {
-        case .hover: return .tertiarySystemFill
-        case .iconHover: return .systemFill
+        // The label colour thinned, as the others: the system's own fills and separator, meant for blending, came out
+        // solid black where the sidebar draws them on the frost.
+        case .hover: return NSColor.labelColor.withAlphaComponent(contrast(0.06))
+        case .iconHover: return NSColor.labelColor.withAlphaComponent(contrast(0.1))
         case .pressed: return NSColor.labelColor.withAlphaComponent(contrast(0.16))
         case .selected: return NSColor.labelColor.withAlphaComponent(contrast(0.11))
         }

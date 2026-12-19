@@ -25,7 +25,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         tableView.makeView(withIdentifier: .init("TabRowView"), owner: nil) as? TabRowView ?? TabRowView()
     }
 
-    private let table = NSTableView()
+    private let table = TabTable()
     /// The list: each folder and (while it's open) its tabs, a line, then the other tabs.
     private enum Row {
         case folder(TabFolder, count: Int)
@@ -547,6 +547,15 @@ private final class LineRow: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.labelColor.withAlphaComponent(0.13).setFill()   // the separator colour, meant for blending, came out black on the frost
         NSRect(x: TabRowView.inset + Design.Space.m, y: bounds.midY.rounded(), width: bounds.width - 2 * (TabRowView.inset + Design.Space.m), height: 1).fill()
+    }
+}
+
+/// The list of tabs. A right-click on a row comes to the list, not the row, so it's the list that asks the row for its menu
+/// (nothing came up before).
+private final class TabTable: NSTableView {
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        return row < 0 ? nil : view(atColumn: 0, row: row, makeIfNecessary: false)?.menu(for: event)
     }
 }
 
