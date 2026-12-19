@@ -10,11 +10,9 @@ import SwiftUI
 @MainActor
 enum SetupGuide {
     private static var window: NSWindow?
-    /// The frost over each browser window while the guide is open: Ufolio waits behind it.
-    private static var covers: [GuideCover] = []
+    /// Ufolio's other windows, put away while the guide is open (it stands alone) and brought back when it closes.
+    private static var hidden: [NSWindow] = []
     private static var keyWatch: NSObjectProtocol?
-    /// The browser window's resizes (full screen included): the guide stays at its centre.
-    private static var resizeWatch: NSObjectProtocol?
     private static var closeWatch: NSObjectProtocol?
     private static let closing = GuideClosing()
 
@@ -42,7 +40,7 @@ enum SetupGuide {
         made.setFrame(NSRect(origin: .zero, size: SetupGuideView.size), display: false)
         made.titleVisibility = .hidden
         made.title = "Set Up Ufolio"
-        // Fixed in the middle of Ufolio's window: it can't be dragged away, only answered.
+        // Fixed in the middle of the screen: it can't be dragged away, only answered.
         made.isMovable = false
         // Only its close button: it isn't minimised or made full screen, it's answered.
         made.standardWindowButton(.miniaturizeButton)?.isHidden = true
@@ -53,87 +51,48 @@ enum SetupGuide {
         let host = NSHostingView(rootView: SetupGuideView(onDone: { close() }).brandTint())
         host.sizingOptions = []   // the window's size is set above; the title bar isn't added to it
         made.contentView = host
-        let browsers = NSApp.windows.filter { $0.windowController is BrowserWindowController && $0.isVisible }
         window = made
-        browsers.forEach(cover)
-        // Over the browser window, kept above it and centred on it: it moves with it, and comes
-        // back to the middle when it's resized.
-        if let parent = browsers.first(where: \.isMainWindow) ?? browsers.first {
-            centre(made, on: parent)
-            parent.addChildWindow(made, ordered: .above)
-            // Either window changing size (the guide settles its own once its first step is laid out).
-            resizeWatch = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: nil, queue: .main) { note in
-                MainActor.assumeIsolated {
-                    guard let window, let changed = note.object as? NSWindow, changed === window || changed === parent else { return }
-                    centre(window, on: parent)
-                }
-            }
-        } else {
-            made.center()
-        }
+        // The guide alone on the screen: Ufolio's other windows (browser windows, Settings, the Library) wait out
+        // of sight until it's done. Frosting them behind it showed an empty window around the guide.
+        NSApp.windows.filter { $0 !== made && $0.isVisible && $0.styleMask.contains(.titled) && $0.parent == nil }.forEach(hide)
+        made.center()
         made.makeKeyAndOrderFront(nil)
-        // A browser window brought forward (or a new one) while the guide is open is frosted too,
-        // and the guide stays the window you type into.
+        // A window brought forward (or a new one) while the guide is open waits too, and the guide stays the
+        // window you type into.
         keyWatch = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
             MainActor.assumeIsolated {
-                guard let guide = window, let browser = note.object as? NSWindow,
-                      browser.windowController is BrowserWindowController else { return }
-                cover(browser)
+                guard let guide = window, let other = note.object as? NSWindow, other !== guide,
+                      other.styleMask.contains(.titled), other.parent == nil else { return }
+                hide(other)
                 guide.makeKeyAndOrderFront(nil)
             }
         }
         if !Prefs.bool(Prefs.hasOnboarded) { made.standardWindowButton(.closeButton)?.toolTip = "Quit Ufolio" }
         // Finished: Ufolio is yours.
-        closeWatch = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: made, queue: .main) { [unowned made] _ in
+        closeWatch = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: made, queue: .main) { _ in
             MainActor.assumeIsolated {
-                made.parent?.removeChildWindow(made)
                 // Every watch goes with the guide, this one too (it held the window otherwise).
-                for watch in [keyWatch, resizeWatch, closeWatch].compactMap({ $0 }) { NotificationCenter.default.removeObserver(watch) }
+                for watch in [keyWatch, closeWatch].compactMap({ $0 }) { NotificationCenter.default.removeObserver(watch) }
                 keyWatch = nil
-                resizeWatch = nil
                 closeWatch = nil
                 window = nil
-                uncoverAll()
+                showHidden()
             }
         }
     }
 
-    private static func centre(_ guide: NSWindow, on parent: NSWindow) {
-        var origin = NSPoint(x: (parent.frame.midX - guide.frame.width / 2).rounded(),
-                             y: (parent.frame.midY - guide.frame.height / 2).rounded())
-        // Kept on the screen, its top first: it can't be dragged, so centred on a small window in a corner (or one
-        // half off the screen) its title and buttons were out of reach.
-        if let screen = (parent.screen ?? NSScreen.main)?.visibleFrame {
-            origin.x = max(min(origin.x, screen.maxX - guide.frame.width), screen.minX)
-            origin.y = min(max(origin.y, screen.minY), screen.maxY - guide.frame.height)
-        }
-        guide.setFrameOrigin(origin)
+    private static func hide(_ other: NSWindow) {
+        guard !hidden.contains(where: { $0 === other }) else { return }
+        hidden.append(other)
+        other.orderOut(nil)
     }
 
-    /// Frosts a browser window over everything in it, toolbar included.
-    private static func cover(_ browser: NSWindow) {
-        covers.removeAll { $0.window == nil }
-        guard !covers.contains(where: { $0.window === browser }),
-              let frame = browser.contentView?.superview ?? browser.contentView else { return }
-        let frost = GuideCover(frame: frame.bounds)
-        frost.autoresizingMask = [.width, .height]
-        frost.onClick = { window?.makeKeyAndOrderFront(nil) }
-        frost.alphaValue = 0
-        frame.addSubview(frost, positioned: .above, relativeTo: nil)
-        covers.append(frost)
-        Motion.animate(Motion.standard, guide: true) { frost.animator().alphaValue = 1 }
-    }
-
-    /// The guide is done: the frost fades and Ufolio is yours.
-    private static func uncoverAll() {
-        let leaving = covers
-        covers = []
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = Motion.guideStill ? 0 : Motion.standard
-            leaving.forEach { $0.animator().alphaValue = 0 }
-        }, completionHandler: {
-            MainActor.assumeIsolated { leaving.forEach { $0.removeFromSuperview() } }
-        })
+    /// The guide is done: Ufolio's windows come back as they were.
+    private static func showHidden() {
+        let back = hidden
+        hidden = []
+        back.forEach { $0.orderFront(nil) }
+        back.last?.makeKey()
     }
 
     fileprivate static func close() {
@@ -143,6 +102,8 @@ enum SetupGuide {
         if let watch = keyWatch { NotificationCenter.default.removeObserver(watch); keyWatch = nil }
         // The first time: Ufolio's window opens now, as the guide fades.
         if let open = whenDone { whenDone = nil; open() }
+        // From Settings: the windows put away come back as the guide fades.
+        showHidden()
         guard let window else { return }
         Motion.fadeOut(window, guide: true) { window.close() }
     }
@@ -170,7 +131,7 @@ private final class GuideClosing: NSObject, NSWindowDelegate {
 
 // MARK: The steps
 
-/// The night sky edge to edge, over Ufolio's window frosted evenly behind it (GuideCover).
+/// The night sky edge to edge, in a window of its own.
 private struct SetupGuideView: View {
     enum Step: Int, CaseIterable { case welcome, bookmarks, search, forceField, look, updates, defaultBrowser, done }
 
@@ -635,32 +596,4 @@ private struct GuideHeadline: View {
             .accessibilityLabel(pieces.map(\.0).joined().replacingOccurrences(of: "\n", with: " "))
             .accessibilityAddTraits(.isHeader)
     }
-}
-
-/// The frost over a browser window while the Setup Guide is open: the window's own glass
-/// (WindowFrost's) over all of it, page included, so the whole window is one even frost and the
-/// guide sits on it. Every click and scroll is stopped (a click brings the guide forward). Solid
-/// with Reduce Transparency, as the system makes any frosted view.
-@MainActor
-private final class GuideCover: NSVisualEffectView {
-    var onClick: () -> Void = {}
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        material = .sidebar
-        blendingMode = .behindWindow
-        // Frosted even while another app is in front: following the window's state turned it flat grey.
-        state = .active
-        // Dark glass in Light and Dark alike, as the guide's sky is (light frost turned it white).
-        appearance = NSAppearance(named: .darkAqua)
-        setAccessibilityElement(false)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func mouseDown(with event: NSEvent) { onClick() }
-    override func rightMouseDown(with event: NSEvent) { onClick() }
-    override func scrollWheel(with event: NSEvent) {}
 }
