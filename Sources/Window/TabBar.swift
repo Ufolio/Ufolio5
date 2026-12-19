@@ -49,6 +49,8 @@ final class TabBar: NSView {
 
     static let height: CGFloat = 38
     static let tabHeight: CGFloat = 28
+    /// The selected tab's corners (and the hover wash's): a button's, not a pill's.
+    static let tabCorner: CGFloat = 8
     private static let pinnedWidth: CGFloat = 46, spacing: CGFloat = 2, leadingInset: CGFloat = 10
 
     override init(frame: NSRect) {
@@ -378,7 +380,7 @@ final class TabBar: NSView {
     }
 }
 
-/// The selected tab's pill: Liquid Glass on macOS 26; before, the frosted material with a
+/// The selected tab's button: Liquid Glass on macOS 26; before, the frosted material with a
 /// hairline edge. A soft fill lies under it, so the glass has something to bend and the selected
 /// tab still stands out in a window in the background (where the Mac flattens glass and frost).
 /// Only drawn: clicks go to the tab on top of it.
@@ -389,7 +391,7 @@ final class TabGlass: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        let radius = TabBar.tabHeight / 2
+        let radius = TabBar.tabCorner
         layer?.cornerRadius = radius
         layer?.cornerCurve = .continuous
         let material: NSView
@@ -725,7 +727,7 @@ final class TabButton: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         wash.frame = bounds
-        wash.cornerRadius = h / 2
+        wash.cornerRadius = min(TabBar.tabCorner, h / 2)
         CATransaction.commit()
 
         let slot: CGFloat = 16, gap: CGFloat = 7, padding: CGFloat = 12

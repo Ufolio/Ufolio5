@@ -35,6 +35,7 @@ enum WebViewFactory {
         ContentBlocker.shared.attach(config.userContentController, privately: isPrivate)
         LocationBridge.shared.attach(config.userContentController)   // pages may ask for your location
         FeedAdCounter.shared.attach(config.userContentController)   // Facebook's and X's feed ads, counted as they're hidden
+        LinkWarmupHandler.shared.attach(config.userContentController)   // links' sites connected ahead of a click
         if TestHooks.value("UFOLIO_SCROLL_VARIANT") != "nosmooth" {   // scripts/measure-scroll.sh
             TextSmoothing.attach(config.userContentController)   // text keeps the Mac's own smoothing
         }

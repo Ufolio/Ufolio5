@@ -486,7 +486,7 @@ final class ContentBlocker: ObservableObject {
                     "fpstandard": Fingerprinting.standard, "fpstrict": Fingerprinting.strict,
                     "rejectcookies": UserScripts.rejectCookieBanners, "hidecookies": UserScripts.hideCookieBanners,
                     "collapse": UserScripts.collapseAdSpace, "gpc": UserScripts.globalPrivacyControl,
-                    "deamp": CleanLinks.deAMPScript, "autofill": AutofillScript.script,
+                    "deamp": CleanLinks.deAMPScript, "autofill": AutofillScript.script, "warmup": LinkWarmup.script,
                 ]
                     .merging(skip.contains("youtube") ? ["youtube": YouTubeAds.shared.script].compactMapValues { $0 } : [:]) { a, _ in a }
                 let drop = Set(skip.split(separator: ",").compactMap { named[String($0)] }.map(ObjectIdentifier.init))
@@ -504,6 +504,8 @@ final class ContentBlocker: ObservableObject {
         // Wherever Force Field is, off or lowered too: the page before tagged window.name with its site as it left,
         // and only this script takes the tag off, so a site with Force Field off read where you'd come from.
         if Prefs.bool(Prefs.sessionTrackingGuard) { controller.addUserScript(Fingerprinting.windowNameGuard) }
+        // Links' sites connected the moment the pointer settles on them (LinkWarmup), wherever Force Field stands.
+        if LinkWarmup.isOn { controller.addUserScript(LinkWarmup.script) }
         if shieldsOn {
             let shields = ShieldSettings.shared.effective(for: host, privately: privately)
             switch shields.fingerprinting {
