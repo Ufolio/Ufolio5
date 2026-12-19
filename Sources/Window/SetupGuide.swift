@@ -330,7 +330,7 @@ private struct SetupGuideView: View {
             HStack(spacing: 7) {
                 ForEach(Step.allCases, id: \.self) { s in
                     Capsule()
-                        .fill(s == step ? AnyShapeStyle(GuideHeadline.green) : AnyShapeStyle(.white.opacity(0.25)))
+                        .fill(s == step ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.25)))
                         .frame(width: s == step ? 18 : 7, height: 7)
                 }
             }
@@ -411,7 +411,7 @@ private struct Choices: View {
                         Spacer()
                         Image(systemName: selection == option.id ? "checkmark.circle.fill" : "circle")
                             .font(.title3)
-                            .foregroundStyle(selection == option.id ? AnyShapeStyle(GuideHeadline.green) : AnyShapeStyle(.white.opacity(0.3)))
+                            .foregroundStyle(selection == option.id ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.3)))
                             .contentTransition(.symbolEffect(.replace))
                     }
                     .padding(.horizontal, 14)
@@ -419,7 +419,7 @@ private struct Choices: View {
                     .modifier(GuideGlass(shape: Self.row, lit: selection == option.id))
                     .contentShape(Self.row)
                 }
-                .buttonStyle(.pop)
+                .buttonStyle(.press)
                 .accessibilityAddTraits(selection == option.id ? .isSelected : [])
             }
         }
@@ -493,7 +493,7 @@ private struct LayoutPicture: View {
                 Text(side ? "Vertical" : "Original").font(.callout.weight(.medium))
             }
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .animation(Motion.guideHover, value: chosen)
         .accessibilityLabel(side ? "Tabs down the side" : "Tabs along the top")
         .accessibilityAddTraits(chosen ? .isSelected : [])

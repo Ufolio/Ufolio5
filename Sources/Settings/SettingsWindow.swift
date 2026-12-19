@@ -461,7 +461,8 @@ private struct SettingsTabs: View {
             var body: some View {
                 configuration.label
                     .background(hovering || configuration.isPressed ? Color.primary.opacity(configuration.isPressed ? 0.1 : 0.04) : .clear,
-                                in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                in: RoundedRectangle(cornerRadius: 11, style: .continuous))   // the chosen tab's own corners
+                    .animation(Motion.contentHover, value: hovering)
                     .onHover { hovering = $0 }
             }
         }

@@ -482,6 +482,7 @@ struct PanelGlass<S: InsettableShape>: ViewModifier {
         content
             .background(shape.fill(dark ? Color.white.opacity(lit ? 0.12 : 0.055) : Color.white.opacity(lit ? 0.85 : 0.55)))
             .overlay(shape.strokeBorder(dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07), lineWidth: 0.5))
+            .animation(Motion.contentHover, value: lit)
     }
 }
 
@@ -509,7 +510,10 @@ struct PanelButtonStyle: ButtonStyle {
                 .frame(height: style.height)
                 .modifier(PanelGlass(shape: shape, lit: style.prominent || (hovering && enabled)))
                 .contentShape(shape)
-                .opacity(enabled ? 1 : 0.5)
+                .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.86 : 1)
+                // It answers the press, as every other button does (only the hover showed).
+                .scaleEffect(configuration.isPressed && !Motion.contentStill ? 0.97 : 1)
+                .animation(Motion.contentSpring, value: configuration.isPressed)
                 .onHover { hovering = $0 }
         }
     }
@@ -531,7 +535,7 @@ struct PanelIconButton: View {
                 .modifier(PanelGlass(shape: Circle(), lit: hovering))
                 .contentShape(Circle())
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)

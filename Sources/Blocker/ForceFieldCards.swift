@@ -146,9 +146,10 @@ private struct QuickSwitch: View {
                 .fill(on ? Color.primary.opacity(0.07) : Color.clear))
             .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), lit: hovering))
             .opacity(enabled ? 1 : 0.5)
+            .animation(Motion.contentHover, value: on)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .onHover { hovering = $0 }
     }
 }

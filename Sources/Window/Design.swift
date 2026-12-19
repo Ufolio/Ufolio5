@@ -197,6 +197,13 @@ struct LitEdge: ViewModifier {
     }
 }
 
+/// A shadow under a floating card on macOS 15. Liquid Glass brings its own: a second one under it muddied the edge.
+extension View {
+    @ViewBuilder func frostShadow(_ opacity: Double, radius: CGFloat, y: CGFloat) -> some View {
+        if #available(macOS 26.0, *) { self } else { shadow(color: .black.opacity(opacity), radius: radius, y: y) }
+    }
+}
+
 /// What floats over the page (notices, the permission bar): Liquid Glass on macOS 26, the layer
 /// glass is meant for; the frosted material with a hairline edge on 15.
 struct GlassSurface: ViewModifier {

@@ -136,12 +136,12 @@ private struct ProfileEditor: View {
                                 .font(.system(size: 14, weight: .medium))
                                 .frame(width: 34, height: 34)
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(profile.symbol == symbol ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(Color.primary.opacity(0.06))))
+                                    .fill(profile.symbol == symbol ? AnyShapeStyle(Brand.ink.opacity(0.16)) : AnyShapeStyle(Color.primary.opacity(0.06))))
                                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(profile.symbol == symbol ? AnyShapeStyle(Brand.ink.opacity(0.9)) : AnyShapeStyle(.clear), lineWidth: 1.5))
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.pop)
+                        .buttonStyle(.press)
                         .accessibilityLabel(Profiles.symbolName(symbol))
                         .accessibilityAddTraits(profile.symbol == symbol ? .isSelected : [])
                     }
@@ -158,7 +158,7 @@ private struct ProfileEditor: View {
                                 .overlay(Circle().strokeBorder(.white.opacity(profile.color == tint ? 0.95 : 0), lineWidth: 2).padding(2))
                                 .contentShape(Circle())
                         }
-                        .buttonStyle(.pop)
+                        .buttonStyle(.press)
                         .accessibilityLabel(tint.spoken)
                         .accessibilityAddTraits(profile.color == tint ? .isSelected : [])
                     }

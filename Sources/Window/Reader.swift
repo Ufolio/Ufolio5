@@ -230,7 +230,7 @@ private struct ReaderControls: View {
                 Text("Aa").font(.system(size: 14, weight: .semibold, design: style.serif ? .serif : .default))
                     .frame(width: 30, height: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.pop)
+            .buttonStyle(.press)
             .help(style.serif ? "Use a Sans-Serif Typeface" : "Use a Serif Typeface")
             .accessibilityLabel(style.serif ? "Use a sans-serif typeface" : "Use a serif typeface")
             divider
@@ -241,8 +241,7 @@ private struct ReaderControls: View {
         .padding(.horizontal, 8)
         .frame(height: 38)
         .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 19, style: .continuous)))   // a capsule: glass on 26
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
+        .frostShadow(0.14, radius: 10, y: 3)
     }
 
     private var divider: some View { Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: 18).padding(.horizontal, 3) }
@@ -251,7 +250,7 @@ private struct ReaderControls: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .disabled(disabled)
         .opacity(disabled ? 0.35 : 1)
         .help(help)
@@ -272,11 +271,12 @@ private struct ReaderControls: View {
                 .overlay(Circle().strokeBorder(Color.primary.opacity(0.2), lineWidth: 0.5))
                 .frame(width: 18, height: 18)
                 .padding(3)
-                .overlay(Circle().strokeBorder(chosen ? Color.accentColor : .clear, lineWidth: 2))
+                .overlay(Circle().strokeBorder(chosen ? Brand.ink.opacity(0.9) : .clear, lineWidth: 2))
                 .frame(width: 28, height: 28)
+                .animation(Motion.contentHover, value: chosen)
                 .contentShape(Circle())
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .help(name)
         .accessibilityLabel(name)
         .accessibilityAddTraits(chosen ? .isSelected : [])

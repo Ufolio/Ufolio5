@@ -64,7 +64,7 @@ struct LowerForVisitButton: View {
                 .contentShape(Capsule())
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .onHover { hovering = $0 }
         .help(lowered ? "Turn Force Field back on for this page"
                       : "Turn Force Field off in this tab until you go to another site")

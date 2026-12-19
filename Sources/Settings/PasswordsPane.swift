@@ -162,7 +162,7 @@ struct PasswordsPane: View {
                 }
                 ForEach(cardList) { card in
                     HStack(spacing: 10) {
-                        Image(systemName: "creditcard.fill").foregroundStyle(.tint).accessibilityHidden(true)
+                        Image(systemName: "creditcard.fill").foregroundStyle(.secondary).accessibilityHidden(true)
                         Text(card.label)
                         Spacer()
                         Button { deletingCard = card } label: { Image(systemName: "trash") }

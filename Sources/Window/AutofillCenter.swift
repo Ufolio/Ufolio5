@@ -840,7 +840,7 @@ private struct AutofillRow: View {
             HStack(spacing: 10) {
                 Image(systemName: row.symbol)
                     .font(.system(size: 14))
-                    .foregroundStyle(hovering ? AnyShapeStyle(Color(nsColor: Brand.onAccent)) : AnyShapeStyle(.tint))
+                    .foregroundStyle(hovering ? AnyShapeStyle(Color(nsColor: Brand.onAccent)) : AnyShapeStyle(.secondary))
                     .frame(width: 22)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {

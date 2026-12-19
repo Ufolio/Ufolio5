@@ -264,7 +264,7 @@ private struct LayoutCard: View {
                         VStack(alignment: .leading, spacing: 5) {
                             if choice == .compact {
                                 // The page has the whole window; a hint of the chrome waits at the top edge.
-                                Capsule().fill(.tint.opacity(0.5)).frame(width: 26, height: 3).frame(maxWidth: .infinity)
+                                Capsule().fill(.primary.opacity(0.45)).frame(width: 26, height: 3).frame(maxWidth: .infinity)
                             } else {
                                 HStack(spacing: 4) {
                                     if choice == .original { dots }
@@ -272,7 +272,7 @@ private struct LayoutCard: View {
                                 }
                             }
                             if choice == .original {
-                                HStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in Capsule().fill(i == 0 ? AnyShapeStyle(.tint.opacity(0.5)) : AnyShapeStyle(.quaternary)).frame(height: 5) } }
+                                HStack(spacing: 3) { ForEach(0..<3, id: \.self) { i in Capsule().fill(i == 0 ? AnyShapeStyle(.primary.opacity(0.45)) : AnyShapeStyle(.quaternary)).frame(height: 5) } }
                             }
                             RoundedRectangle(cornerRadius: choice == .vertical ? 4 : 0).fill(.quaternary.opacity(0.4))
                         }
@@ -664,7 +664,7 @@ private struct OptimiserHealth: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

@@ -53,7 +53,7 @@ struct ThrowawayEmailPanel: View {
     private var addresses: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center) {
-                Image(systemName: Self.symbol).font(.system(size: 18)).foregroundStyle(.tint)
+                Image(systemName: Self.symbol).font(.system(size: 18)).foregroundStyle(.secondary)
                 Text(Self.title).font(.title3.weight(.semibold))
                 Spacer()
                 Button { make() } label: { Label(making ? "Making…" : "New", systemImage: "plus") }

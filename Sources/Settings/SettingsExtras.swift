@@ -181,7 +181,7 @@ private struct MiniWindow: View {
                 }
                 HStack(spacing: 3) {
                     ForEach(0..<3, id: \.self) { i in
-                        Capsule().fill(i == 0 ? AnyShapeStyle(.tint.opacity(0.5)) : AnyShapeStyle(bar)).frame(height: 5)
+                        Capsule().fill(i == 0 ? Color(white: dark ? 0.56 : 0.60) : bar).frame(height: 5)
                     }
                 }
                 RoundedRectangle(cornerRadius: 3, style: .continuous).fill(page)

@@ -592,6 +592,7 @@ struct LibraryRoot: View {
 /// On its own, so the count ticking up redraws only this.
 private struct BlockedBadge: View {
     @ObservedObject private var stats = BlockStats.shared
+    @State private var hovering = false
 
     var body: some View {
         Button { SettingsWindow.show(.forceField) } label: {
@@ -607,10 +608,12 @@ private struct BlockedBadge: View {
                 Spacer(minLength: 0)
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous).fill(Color.primary.opacity(hovering ? 0.10 : 0.06)))
+            .contentShape(RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous))
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
+        .onHover { hovering = $0 }
+        .animation(Motion.contentHover, value: hovering)
         .padding(.horizontal, 10)
         .padding(.bottom, 10)
         .help("Force Field settings")
@@ -991,7 +994,7 @@ private struct BookmarkCard: View {
             .offset(y: hovering && !Motion.contentStill ? -2 : 0)
             .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .onHover { hovering = $0 }
         .animation(Motion.contentSpring, value: hovering)
         .help(mark.url.absoluteString)
@@ -1397,7 +1400,7 @@ private struct GlanceCards: View {
                     EmptyView()
                 }
             }
-            .buttonStyle(.pop)
+            .buttonStyle(.press)
             .pointerStyle(.link)
             .help("Force Field settings")
         }
@@ -1421,7 +1424,7 @@ private struct TopSite: View {
                 .shadow(color: .black.opacity(hovering ? 0.3 : 0.2), radius: hovering ? 5 : 3, y: hovering ? 3 : 1)
                 .offset(y: hovering && !Motion.contentStill ? -2 : 0)
         }
-        .buttonStyle(.pop)
+        .buttonStyle(.press)
         .onHover { hovering = $0 }
         .animation(Motion.contentSpring, value: hovering)
         .pointerStyle(.link)

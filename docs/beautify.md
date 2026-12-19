@@ -42,3 +42,7 @@ materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15'
 - 19 December 2026, second round: neutral controls in place of green; one corner radius and lit edge for the start page's,
   Settings', Bookmarks' and History's cards; the start page's icons, headings and cards share one left and right edge;
   selection rings stand off their pictures; every pane's headings are one colour; light motion in content.
+- 19 December 2026, third round (read through in code; to be built and looked at): frosted buttons answer a press, not only
+  the pointer; Force Field's, Reader's, the setup guide's and the pickers' buttons use `.press`; the hover wash on Settings'
+  tabs has the chosen tab's corners; Reader's and the setup guide's chosen marks are neutral; floating cards have a drawn
+  shadow only on macOS 15 (`frostShadow`), as glass brings its own.
