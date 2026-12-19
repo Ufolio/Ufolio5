@@ -530,6 +530,7 @@ struct PanelIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
+                .symbolSwaps(on: symbol)
                 .foregroundStyle(.secondary)
                 .frame(width: 28, height: 28)   // the HIG's smallest pointer target
                 .modifier(PanelGlass(shape: Circle(), lit: hovering))

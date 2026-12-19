@@ -354,7 +354,7 @@ private struct VaultCodesView: View {
                     let id = code.id
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { if copied == id { copied = nil } }
                 } label: {
-                    Image(systemName: copied == code.id ? "checkmark" : "doc.on.doc")
+                    Image(systemName: copied == code.id ? "checkmark" : "doc.on.doc").symbolSwaps(on: copied == code.id)
                 }
                 .buttonStyle(.plain).foregroundStyle(.white.opacity(0.7))
                 .help("Copy Code").accessibilityLabel("Copy code")

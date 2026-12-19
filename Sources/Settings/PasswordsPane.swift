@@ -415,7 +415,7 @@ private struct LoginRow: View {
                 .help(revealed == nil ? "Show Password" : "Hide Password")
                 .accessibilityLabel(revealed == nil ? "Show password" : "Hide password")
             Button(action: onCopy) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").symbolSwaps(on: copied)
             }
             .help("Copy Password (cleared from the clipboard after 90 seconds)")
             .accessibilityLabel(copied ? "Copied" : "Copy password")

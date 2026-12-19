@@ -692,6 +692,7 @@ final class TabRow: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 
     func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio, capture: TabCapture, asleep: Bool, inSplit: Bool, inFolder: Bool) {
+        let sameTab = self.id == id   // a row is used again for another tab
         self.id = id
         let indent = TabRowView.inset + Design.Space.m + (inFolder ? Design.Space.l : 0)
         if iconLeading?.constant != indent { iconLeading?.constant = indent }
@@ -708,7 +709,7 @@ final class TabRow: NSTableCellView {
         } else {
             let muted = audio == .muted
             showSpeaker(symbol: muted ? "speaker.slash.fill" : "speaker.wave.2.fill", label: muted ? "Unmute Tab" : "Mute Tab",
-                        tint: .secondaryLabelColor, hidden: audio == .silent)
+                        tint: .secondaryLabelColor, hidden: audio == .silent, changesOver: sameTab)
         }
         let shown = image ?? Favicons.placeholder
         if icon.image !== shown { icon.image = shown }
@@ -718,9 +719,17 @@ final class TabRow: NSTableCellView {
     }
     /// The symbol the speaker shows now.
     private var speakerSymbol = ""
-    private func showSpeaker(symbol: String, label: String, tint: NSColor, hidden: Bool) {
+    private func showSpeaker(symbol: String, label: String, tint: NSColor, hidden: Bool, changesOver: Bool = false) {
+        let wasShown = !speaker.isHidden
         if speaker.isHidden != hidden { speaker.isHidden = hidden }
         if speakerSymbol != symbol {
+            // Muted or unmuted as you look at it: one speaker fades into the other.
+            if changesOver, wasShown, !hidden, speakerSymbol.hasPrefix("speaker."), !Motion.contentStill, let layer = speaker.layer {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = 0.2
+                layer.add(fade, forKey: "changeOver")
+            }
             speakerSymbol = symbol
             speaker.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
             speaker.toolTip = label

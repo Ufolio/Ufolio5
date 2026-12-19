@@ -149,6 +149,7 @@ struct VaultFieldRow: View {
                 Button { copy() } label: {
                     Image(systemName: copied ? "checkmark" : "doc.on.doc")
                         .foregroundStyle(copied ? VaultLight.open.color : .white.opacity(0.7))
+                        .symbolSwaps(on: copied)
                 }
                 .buttonStyle(.borderless)
                 .help("Copy \(label)")

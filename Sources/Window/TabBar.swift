@@ -743,8 +743,9 @@ final class TabButton: NSView {
             speaker.setSymbol(symbol, label: label)
             speaker.tint = capture.isLive ? .systemRed : .secondaryLabelColor
         } else {
-            if audio == .muted { speaker.setSymbol("speaker.slash.fill", label: "Unmute Tab") }
-            if audio == .playing { speaker.setSymbol("speaker.wave.2.fill", label: "Mute Tab") }
+            let wasSpeaker = speaker.symbolName.hasPrefix("speaker.")   // not from the camera's mark
+            if audio == .muted { speaker.setSymbol("speaker.slash.fill", label: "Unmute Tab", changesOver: wasSpeaker) }
+            if audio == .playing { speaker.setSymbol("speaker.wave.2.fill", label: "Mute Tab", changesOver: wasSpeaker) }
             speaker.tint = audio == .playing ? .controlAccentColor : .secondaryLabelColor
         }
         updateDotColour()
@@ -990,13 +991,48 @@ final class HoverIconButton: NSView {
     /// A different symbol and name (the address field's reload button becomes Stop while loading).
     private var shown = ""
 
-    /// Asked for on every page change: the picture is made again only when it changes.
-    func setSymbol(_ symbol: String, label: String) {
+    /// Asked for on every page change: the picture is made again only when it changes. `changesOver`: you did it just now
+    /// (bookmarked the page, muted the tab), so one symbol turns into the other; `bounces`: with a small hop.
+    func setSymbol(_ symbol: String, label: String, changesOver: Bool = false, bounces: Bool = false) {
+        if isTurning { afterTurn = (symbol, label); return }
         guard symbol + "\u{0}" + label != shown else { return }
         shown = symbol + "\u{0}" + label
-        image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        let picture = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        if changesOver, let picture, window != nil, !isHiddenOrHasHiddenAncestor, !Motion.contentStill {
+            image.setSymbolImage(picture, contentTransition: .replace.magic(fallback: .replace), options: .speed(1.6))
+            if bounces { image.addSymbolEffect(.bounce.up, options: .nonRepeating) }
+        } else {
+            image.image = picture
+        }
         setAccessibilityLabel(label)
         toolTip = label
+    }
+    /// The symbol it shows.
+    var symbolName: String { String(shown.prefix { $0 != "\u{0}" }) }
+
+    private var isTurning = false
+    /// Asked for during a turn (Reload becomes Stop at once): shown when it's done.
+    private var afterTurn: (symbol: String, label: String)?
+
+    /// Goes round once, clockwise (Reload). Not with Reduce Motion.
+    func turnOnce() {
+        guard !isTurning, !Motion.contentStill, window != nil, let layer = image.layer else { return }
+        isTurning = true
+        let b = layer.bounds, way: CGFloat = layer.contentsAreFlipped() ? 1 : -1, steps = 24
+        let turn = CAKeyframeAnimation(keyPath: "transform")
+        turn.values = (0...steps).map { step in
+            let round = CATransform3DMakeRotation(way * 2 * .pi * CGFloat(step) / CGFloat(steps), 0, 0, 1)
+            return NSValue(caTransform3D: CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-b.midX, -b.midY, 0), round),
+                                                              CATransform3DMakeTranslation(b.midX, b.midY, 0)))
+        }
+        turn.duration = 0.5
+        turn.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(turn, forKey: "turn")
+        DispatchQueue.main.asyncAfter(deadline: .now() + turn.duration) { [weak self] in
+            guard let self else { return }
+            self.isTurning = false
+            if let next = self.afterTurn { self.afterTurn = nil; self.setSymbol(next.symbol, label: next.label) }
+        }
     }
 
     override var mouseDownCanMoveWindow: Bool { false }

@@ -22,6 +22,9 @@ enum Motion {
     /// Content's own light motion (the start page, Settings, Bookmarks and History; Project Beautify, the owner's call on
     /// 19 December 2026): hover, press and things arriving, never anything that runs by itself. The toolbar, tabs and
     /// sidebar stay still (they ask `reduced`). Nil with Reduce Motion, the Mac's or Ufolio's own.
+    ///
+    /// Six icons move on their own spot when you use them, the toolbar's and tabs' too (the owner's call, 19 December 2026):
+    /// the bookmark star, Reload, a tab's mute button, Downloads, Copy and The Vault's padlock. Nothing round them moves.
     static var contentStill: Bool { guideStill }
     static var contentHover: Animation? { contentStill ? nil : .easeOut(duration: 0.16) }
     static var contentSpring: Animation? { contentStill ? nil : .spring(response: 0.3, dampingFraction: 0.82) }
@@ -55,6 +58,11 @@ extension AnyTransition {
 }
 
 extension View {
+    /// A symbol that turns into another where it is as `value` changes (Copy, then a tick). At once with Reduce Motion.
+    func symbolSwaps<V: Equatable>(on value: V) -> some View {
+        contentTransition(Motion.contentStill ? .identity : .symbolEffect(.replace)).animation(Motion.contentSmooth, value: value)
+    }
+
     /// A switch that's on is the system's green, as on iPhone (the controls' graphite looked too much like off), unless
     /// Ufolio follows the Mac's accent colour. Kept in Core, so Force Field's card can use it too.
     func switchTint() -> some View { modifier(SwitchTint()) }

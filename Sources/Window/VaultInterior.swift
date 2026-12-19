@@ -15,6 +15,8 @@ struct VaultInterior: View {
     /// A tool picked under the kinds (Password Health, Two-Factor Codes…): it takes the list and detail space.
     @State private var tool: VaultTool?
     @State private var importing = false
+    /// The padlock in the empty pane opens as you come in, once each time The Vault is unlocked.
+    @State private var padlockOpen = Motion.contentStill
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -314,7 +316,9 @@ struct VaultInterior: View {
                 .id(entry)
         } else {
             VStack(spacing: 10) {
-                Image(systemName: "lock.open.fill").font(.system(size: 34)).foregroundStyle(VaultLight.open.color.opacity(0.5))
+                Image(systemName: padlockOpen ? "lock.open.fill" : "lock.fill").font(.system(size: 34)).foregroundStyle(VaultLight.open.color.opacity(0.5))
+                    .symbolSwaps(on: padlockOpen)
+                    .task { try? await Task.sleep(for: .milliseconds(300)); padlockOpen = true }
                 Text(model.entries.isEmpty ? "The Vault is empty" : "Choose something on the left")
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.6))
                 if model.entries.isEmpty {

@@ -401,7 +401,7 @@ extension DownloadCenter {
 
 /// The toolbar's downloads button: an arrow, and while files come in, a little saucer lowering the
 /// file in its beam, a green line under it filling as they download. When they're done the saucer
-/// lifts away and the arrow dips, as if dropping the file into the folder. It only appears once
+/// lifts away, a tick dips as if dropping the file into the folder, and the arrow comes back. It only appears once
 /// something has been downloaded. All Core Animation: smooth while the page loads.
 @MainActor
 final class DownloadsButton: NSButton {
@@ -412,7 +412,10 @@ final class DownloadsButton: NSButton {
     private var progress: CGFloat = 0
     private var watches: Set<AnyCancellable> = []
     private var lastFinished = DownloadCenter.shared.finished
-    private var still: Bool { Motion.reduced }
+    private var still: Bool { Motion.contentStill }
+    private static let tick = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Downloaded")
+    /// How many have finished with the tick still up: the arrow is back when the last one's moment is over.
+    private var ticks = 0
     private static let arrow = NSImage(systemSymbolName: "arrow.down", accessibilityDescription: "Downloads")
 
     /// The window's website data: only its own downloads show here.
@@ -509,7 +512,7 @@ final class DownloadsButton: NSButton {
         guard let fraction else { liftAway(); return }
         if !showingSaucer { arrive() }
         CATransaction.begin()
-        // No easing with Ufolio still (only the setup guide moves): the bar and file slid for a third of a second on every update.
+        // No easing with Reduce Motion: the bar and file slid for a third of a second on every update.
         if still { CATransaction.setDisableActions(true) } else { CATransaction.setAnimationDuration(0.3) }
         progress = spinning ? 0 : CGFloat(min(1, max(0.02, fraction)))
         track.opacity = spinning ? 0 : 1
@@ -581,11 +584,31 @@ final class DownloadsButton: NSButton {
             art.add(fade, forKey: "fadeOut")
         }
         CATransaction.commit()
-        image = Self.arrow
+        showSymbol()
     }
 
-    /// The arrow dips, as if dropping the file into the folder.
+    /// The tick for a moment after a download, else the arrow (neither while the saucer is there).
+    private func showSymbol() {
+        let wanted = ticks > 0 ? Self.tick : Self.arrow
+        guard !showingSaucer, image !== wanted else { return }
+        if !still, let layer {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.2
+            layer.add(fade, forKey: "changeOver")
+        }
+        image = wanted
+    }
+
+    /// A file has arrived: a tick for a moment, dipping as if it dropped the file into the folder.
     private func drop() {
+        ticks += 1
+        showSymbol()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+            guard let self else { return }
+            self.ticks -= 1
+            self.showSymbol()
+        }
         guard !still, let layer else { return }
         let dip = CAKeyframeAnimation(keyPath: "sublayerTransform.translation.y")
         dip.values = [0, -3, 1, 0]

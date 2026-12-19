@@ -20,6 +20,8 @@ materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15'
   under their heading (`withAnimation(Motion.contentSmooth)`, `.unfold`). A sidebar folder's tabs slide out from under it and
   back (`SidebarController.glideFolders`). No bounce, no popping. A toolbar button's menu is a
   `GlideMenu`; right-click menus and pickers are the Mac's own, which open as macOS opens them.
+- Six icons move where they are when used: the bookmark star, Reload, a tab's mute, Downloads (the saucer, then a tick), Copy and
+  The Vault's padlock. Nothing round them moves; at once with Reduce Motion. No more without the owner's say.
 - Controls are neutral (the owner's call, 19 December 2026): fills are graphite (`Brand.accent`), words and the outline round
   what's chosen are the text colour (`Brand.ink`). Green is for the brand and for "on" or "safe": the alien, the website's
   headlines, the shield, and switches (`.switchTint()`). "Use your Mac's accent colour" overrides all of it. Never tint

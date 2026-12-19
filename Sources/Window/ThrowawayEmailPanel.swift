@@ -5,6 +5,9 @@ import SwiftUI
 /// code or confirmation link in one ready to copy or open. Kept outside The Vault, so nothing needs unlocking.
 struct ThrowawayEmailPanel: View {
     static let title = "Throwaway Email", symbol = "envelope.badge.shield.half.filled.fill"
+    /// The tick after Copy Address, and which copy it's for.
+    @State private var justCopied = false
+    @State private var copies = 0
     @State private var aliases: [EmailAlias] = []
     @State private var loaded = false
     @State private var shown: EmailAlias?
@@ -106,7 +109,7 @@ struct ThrowawayEmailPanel: View {
                 Button { shown = nil; messages = []; problem = nil } label: { Label("Addresses", systemImage: "chevron.left") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                 Spacer()
-                PanelIconButton(symbol: "doc.on.doc", help: "Copy Address") { copyAddress(alias.address) }
+                PanelIconButton(symbol: justCopied ? "checkmark" : "doc.on.doc", help: justCopied ? "Copied" : "Copy Address") { copyAddress(alias.address) }
                 PanelIconButton(symbol: "arrow.clockwise", help: "Check for New Email") { check(alias) }.disabled(checking)
             }
             Text(alias.address).font(.headline).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -186,6 +189,10 @@ struct ThrowawayEmailPanel: View {
     private func copyAddress(_ address: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(address, forType: .string)
+        justCopied = true
+        copies += 1
+        let copy = copies
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { if copies == copy { justCopied = false } }
     }
 
     private func load() {

@@ -1088,7 +1088,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         button.toolTip = "Reload Page"
         button.action = { [weak self] in
             guard let webView = self?.selectedWebView else { return }
-            if webView.isLoading { webView.stopLoading() } else { webView.reload() }
+            if webView.isLoading { webView.stopLoading() } else { self?.reloadButton.turnOnce(); webView.reload() }
         }
         return button
     }()
@@ -1105,6 +1105,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         return button
     }()
     private var starWatch: AnyCancellable?
+    /// The page the star last spoke for, and what it said: it only moves when that page is bookmarked, not when you go to another.
+    private var starShown: (page: String, marked: Bool)?
     /// Every bookmark's key, worked out once per change to the bookmarks: the star asked every bookmark again on each
     /// title change and load of the page in front (thousands of addresses parsed, on a chat site every few seconds).
     private var bookmarkKeys: Set<String>?
@@ -1120,8 +1122,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         starButton.isHidden = page == nil || addressField.isEditing
         let keys = bookmarkKeys ?? Set(space.bookmarks.items.map { BookmarkStore.key($0.url) })
         bookmarkKeys = keys
-        let marked = page.map { keys.contains(BookmarkStore.key($0)) } ?? false
-        starButton.setSymbol(marked ? "star.fill" : "star", label: marked ? "Remove Bookmark" : "Bookmark This Page")
+        let key = page.map { BookmarkStore.key($0) }
+        let marked = key.map(keys.contains) ?? false
+        let justChanged = key != nil && starShown?.page == key && starShown?.marked != marked
+        starShown = key.map { ($0, marked) }
+        starButton.setSymbol(marked ? "star.fill" : "star", label: marked ? "Remove Bookmark" : "Bookmark This Page",
+                             changesOver: justChanged, bounces: marked)
         starButton.tint = marked ? .systemYellow : .secondaryLabelColor
         starButton.toolTip = marked ? "Remove Bookmark" : "Bookmark This Page"
     }
