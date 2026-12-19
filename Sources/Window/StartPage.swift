@@ -446,7 +446,7 @@ struct SiteTile: View {
     }
 }
 
-/// A suggestion from your history: a quiet dark card with the site's icon, name,
+/// A suggestion from your history: a quiet glass card with the site's icon, name,
 /// address and when you were last there.
 private struct SuggestionCard: View {
     let site: StartPageModel.Site
@@ -481,9 +481,8 @@ private struct SuggestionCard: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 144, alignment: .top)
-            // Dark like the page's other cards: each was filled with its site's colour, and a row of them outshone everything.
-            .background(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous).fill(Color(white: hovering ? 0.13 : 0.09)))
-            .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: hovering))
+            // Glass like the page's other cards: each was filled with its site's colour, and a row of them outshone everything.
+            .modifier(StartGlass(radius: Design.Radius.tile, lit: hovering))
             // Lifted on hover rather than enlarged (scaling made its text go soft).
             .shadow(color: .black.opacity(hovering ? 0.26 : 0.16), radius: hovering ? 10 : 4, y: hovering ? 6 : 2)
             .offset(y: hovering && !Motion.contentStill ? -2 : 0)
@@ -535,15 +534,19 @@ private struct SuggestionCard: View {
 /// A pane of Liquid Glass over the wallpaper on macOS 26 (Project Beautify: one glass everywhere); flat frosted glass
 /// on 15.
 private struct StartGlass: ViewModifier {
-    static let shape = RoundedRectangle(cornerRadius: Design.Radius.panel, style: .continuous)
+    var radius: CGFloat = Design.Radius.panel
+    var lit = false
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: Self.shape).modifier(LitEdge(shape: Self.shape))
+            // Clear glass: the regular kind frosts over the saucers behind it.
+            content.background(shape.fill(Color.white.opacity(lit ? 0.10 : 0.06)))
+                .glassEffect(.clear, in: shape).modifier(LitEdge(shape: shape, lit: lit))
         } else {
             content
-                .background(Self.shape.fill(Color.white.opacity(0.06)))
-                .background(.ultraThinMaterial, in: Self.shape)
-                .overlay(Self.shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+                .background(shape.fill(Color.white.opacity(lit ? 0.10 : 0.06)))
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
         }
     }
 }

@@ -4,7 +4,7 @@ import SwiftUI
 /// pressed into it here and there, lit softly from above.
 struct UfolioWallpaper: View {
     /// Where each mark sits (its centre, as a share of the window), how wide it is in points, its tilt, and how much
-    /// light it catches. Kept to the sides, so the page's own words and tiles stay on plain black; one runs off the edge.
+    /// light it catches. Faint enough that words over one read as on plain black.
     private static let marks: [(x: CGFloat, y: CGFloat, width: CGFloat, tilt: Double, light: Double)] = [
         (0.08, 0.20, 190, -10, 0.80),
         (0.91, 0.15, 136, 9, 0.62),
@@ -13,6 +13,11 @@ struct UfolioWallpaper: View {
         (0.05, 0.60, 112, 9, 0.55),
         (0.14, 0.87, 220, 7, 0.75),
         (0.85, 0.89, 124, 10, 0.55),
+        // Behind the page itself, to show through its glass.
+        (0.38, 0.30, 200, 8, 0.70),
+        (0.66, 0.40, 150, -9, 0.60),
+        (0.45, 0.70, 230, -7, 0.75),
+        (0.68, 0.83, 210, 9, 0.75),
     ]
 
     var body: some View {
