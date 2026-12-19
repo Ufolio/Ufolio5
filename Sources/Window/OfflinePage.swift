@@ -59,9 +59,9 @@ enum OfflinePage {
     const game = document.getElementById('game'), cv = document.getElementById('c'), ctx = cv.getContext('2d');
     const dark = matchMedia('(prefers-color-scheme: dark)');
     let W = 0, H = 210, running = false, last = 0, frame = 0, keys = {}, pointerX = null, pointerDown = false;
-    let ufo, cows, score, best = 0, energy, spawnIn;
+    let ufo, cows, score, best = 0, energy, spent, spawnIn;
     function size() { const r = cv.getBoundingClientRect(), s = devicePixelRatio || 1; W = r.width; cv.width = W * s; cv.height = H * s; ctx.setTransform(s, 0, 0, s, 0, 0); }
-    function reset() { ufo = { x: 120, v: 0, t: 0 }; cows = []; score = 0; energy = 1; spawnIn = 0; for (let i = 0; i < 3; i++) cows.push(cow()); }
+    function reset() { ufo = { x: 120, v: 0, t: 0 }; cows = []; score = 0; energy = 1; spent = false; spawnIn = 0; for (let i = 0; i < 3; i++) cows.push(cow()); }
     function cow() { return { x: 30 + Math.random() * (W - 60), dir: Math.random() < .5 ? -1 : 1, speed: 14 + Math.random() * 14,
                               lift: 0, gold: Math.random() < .08, pause: 0, step: Math.random() * 6 }; }
     document.getElementById('play').onclick = () => {
@@ -98,7 +98,10 @@ enum OfflinePage {
       else if (pointerX !== null) ufo.v += (pointerX - ufo.x) * 14 * dt;
       ufo.v *= Math.pow(0.02, dt);
       ufo.x = Math.max(26, Math.min(W - 26, ufo.x + ufo.v * dt));
-      const beaming = (keys[' '] || pointerDown) && energy > 0.02;
+      // Run dry, the beam stays off until there's charge enough to lift a cow all the way (0.77 s): held down, it
+      // came back on for a frame at a time, which flickered, and dropped the cow faster than it rose.
+      if (energy <= 0) spent = true; else if (energy >= 0.4) spent = false;
+      const beaming = (keys[' '] || pointerDown) && !spent;
       energy = Math.max(0, Math.min(1, energy + (beaming ? -0.42 : 0.22) * dt));
       ufo.beam = beaming;
       for (const c of cows) {
@@ -138,7 +141,7 @@ enum OfflinePage {
       for (const c of cows) drawCow(c, g, y);
       drawUfo(ufo.x, y, tilt);
       ctx.fillStyle = d ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.08)'; round(12, 12, 70, 6, 3); ctx.fill();
-      ctx.fillStyle = energy > .25 ? '#7be05a' : '#ffb340'; round(12, 12, 70 * energy, 6, 3); ctx.fill();
+      ctx.fillStyle = energy > .25 && !spent ? '#5fd95f' : '#ffc23d'; round(12, 12, 70 * energy, 6, 3); ctx.fill();
       ctx.font = '600 12px -apple-system, system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.fillStyle = d ? '#f5f5f7' : '#1d1d1f';
       ctx.fillText('Cows ' + score + (best > score ? '   Best ' + best : ''), W - 12, 20);
     }
