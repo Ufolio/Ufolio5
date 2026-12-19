@@ -54,7 +54,7 @@ struct SidebarLibraryView: View {
                 Button { withAnimation(Motion.smooth) { later.clearRead() } } label: {
                     Label("Clear Read Pages", systemImage: "checkmark.circle").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(PanelButtonStyle(height: 34))
+                .buttonStyle(UfolioButtonStyle(size: .large))
                 .disabled(!later.items.contains { $0.read })
                 .padding(14)
             } else {
@@ -66,7 +66,7 @@ struct SidebarLibraryView: View {
                           systemImage: model.place == .history ? "clock" : "book")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(PanelButtonStyle(height: 34))
+                .buttonStyle(UfolioButtonStyle(size: .large))
                 .padding(14)
             }
         }

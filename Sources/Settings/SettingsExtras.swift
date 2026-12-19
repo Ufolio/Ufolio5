@@ -235,7 +235,7 @@ struct ResetUfolioSection: View {
         Section {
             LabeledContent {
                 Button("Reset Ufolio…") { ResetUfolio.confirm(in: NSApp.keyWindow) }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(UfolioButtonStyle())
                     .accessibilityHint("Asks twice before clearing anything")
             } label: {
                 VStack(alignment: .leading, spacing: 2) {

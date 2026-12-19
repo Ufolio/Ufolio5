@@ -126,26 +126,6 @@ struct PasswordChecklist: View {
     }
 }
 
-/// The door's big button.
-struct VaultButtonStyle: ButtonStyle {
-    var prominent = true
-    @Environment(\.isEnabled) private var enabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(prominent ? Color.black : Color.white)
-            .padding(.horizontal, 18)
-            .frame(height: 34)
-            .frame(maxWidth: prominent ? .infinity : nil)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(prominent ? AnyShapeStyle(VaultLight.open.color) : AnyShapeStyle(Color.white.opacity(0.1))))
-            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.35)
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(nil, value: configuration.isPressed)
-    }
-}
-
 /// The glass panel in the middle of the door that the boxes sit on.
 struct VaultPanel<Content: View>: View {
     var width: CGFloat = 300

@@ -26,6 +26,12 @@ materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15'
   what's chosen are the text colour (`Brand.ink`). Green is for the brand and for "on" or "safe": the alien, the website's
   headlines, the shield, and switches (`.switchTint()`). "Use your Mac's accent colour" overrides all of it. Never tint
   plain glass with `Brand.ink`: it fills the glass, so a button came out solid black in Light.
+- One button (the owner's call, 19 December 2026), outside the toolbar: `UfolioButtonStyle` in SwiftUI (every window's default,
+  through `brandTint()`), `UfolioButton` in AppKit, the same in Ufolio's web pages. Corners a fifth of the height (6 at 28, 7 at
+  34), never round ends; three heights (24, 28, 34); plain, main (the accent) and red. No button style of a window's own. Links,
+  list rows and bare symbols stay as they are.
+- Questions and messages are Ufolio's own box: `UfolioAlert`, or `.ask` in SwiftUI. Never SwiftUI's `.alert` or
+  `.confirmationDialog`, whose buttons are the Mac's. (The offer to go back a version, in `Rollback`, stays the Mac's on purpose.)
 - Type is Apple's only, through the system (`.system`, `-apple-system`, `ui-serif`, `ui-monospace`), never by a font file: SF Pro
   for everything, SF Mono for keys and code, New York for Reader's serif. SF Rounded only inside art (a site's letter tile)
   and in the tab strip. Ufolio's own web pages ask for smooth text; websites get it from Settings (Smooth text on websites, on

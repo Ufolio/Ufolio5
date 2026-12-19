@@ -499,22 +499,19 @@ struct LibraryRoot: View {
             // ⌘F: to the search field, as in Safari's and Finder's windows.
             Button("Search") { searchFocused = true }.keyboardShortcut("f").opacity(0).accessibilityHidden(true)
         }
-        .alert("New Folder", isPresented: $newFolder) {
-            TextField("Name", text: $folderName)
-            Button("Create") { model.changeBookmarks("New Folder", undo: undo) { model.bookmarkStore.addFolder(folderName) } }
-                .disabled(!canName(folderName, except: nil))
-            Button("Cancel", role: .cancel) {}
+        .ask($newFolder) {
+            Ask(title: "New Folder", symbol: "folder.fill",
+                field: .init(placeholder: "Name", text: $folderName, valid: { canName($0, except: nil) }),
+                answers: [.init(title: "Create") { model.changeBookmarks("New Folder", undo: undo) { model.bookmarkStore.addFolder(folderName) } }])
         }
-        .alert("Rename Folder", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $folderName)
-            Button("Rename") {
-                guard let old = renaming else { return }
-                let new = folderName.trimmingCharacters(in: .whitespacesAndNewlines)   // as the store trims it, so the folder stays selected
-                model.changeBookmarks("Rename Folder", undo: undo) { model.bookmarkStore.renameFolder(old, to: new) }
-                if model.place == .folder(old), !new.isEmpty { model.place = .folder(new) }
-            }
-            .disabled(!canName(folderName, except: renaming))
-            Button("Cancel", role: .cancel) {}
+        .ask(about: $renaming) { old in
+            Ask(title: "Rename Folder", symbol: "folder.fill",
+                field: .init(placeholder: "Name", text: $folderName, valid: { canName($0, except: old) }),
+                answers: [.init(title: "Rename") {
+                    let new = folderName.trimmingCharacters(in: .whitespacesAndNewlines)   // as the store trims it, so the folder stays selected
+                    model.changeBookmarks("Rename Folder", undo: undo) { model.bookmarkStore.renameFolder(old, to: new) }
+                    if model.place == .folder(old), !new.isEmpty { model.place = .folder(new) }
+                }])
         }
     }
 
@@ -663,19 +660,6 @@ private struct LibraryBar<Bar: View>: ViewModifier {
 
 private extension View {
     func libraryBar(@ViewBuilder _ bar: () -> some View) -> some View { modifier(LibraryBar(bar: bar())) }
-    /// A Liquid Glass button on macOS 26, a bordered one before.
-    func glassButton(prominent: Bool = false) -> some View { modifier(GlassButton(prominent: prominent)) }
-}
-
-private struct GlassButton: ViewModifier {
-    let prominent: Bool
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            if prominent { content.buttonStyle(.glassProminent) } else { content.buttonStyle(.glass).tint(Color?.none) }
-        } else {
-            if prominent { content.buttonStyle(.borderedProminent) } else { content.buttonStyle(.bordered) }
-        }
-    }
 }
 
 /// Glass controls side by side share one container, so they read as one surface and blend.
@@ -819,9 +803,7 @@ private struct BookmarkList: View {
         .sheet(item: $editing) { mark in EditBookmark(bookmark: mark, model: model) }
         .sheet(item: $preview) { url in PagePreview(url: url) }
         .sheet(isPresented: $tidying) { TidyUp(model: model) }
-        .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-            Button("OK") {}
-        }
+        .ask(about: $message) { Ask(title: $0) }
     }
 
     private var moreMenu: some View {
@@ -857,7 +839,7 @@ private struct BookmarkList: View {
             Image(systemName: "ellipsis").foregroundStyle(.primary)   // not the accent colour
         }
         .menuStyle(.button)
-        .glassButton()   // a glass button like its neighbours
+        .buttonStyle(UfolioButtonStyle())   // a button like its neighbours
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Import, Export and Tidy Up")
@@ -1090,7 +1072,7 @@ private struct TidyUp: View {
             }
             HStack {
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Done") { dismiss() }.buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
@@ -1262,43 +1244,45 @@ private struct HistoryList: View {
                     Label(model.span.title, systemImage: "calendar").symbolRenderingMode(.monochrome).foregroundStyle(.primary)
                 }
                 .menuStyle(.button)
-                .glassButton()
+                .buttonStyle(UfolioButtonStyle())
                 .fixedSize()
                 .help("How far back to look")
                 // Not while searching: it clears all of History, not what's found (and the
                 // header has no room for it beside "Search Results").
                 if model.searchIsEmpty {
                     Button("Clear History…") { model.clearingHistory = true }
-                        .glassButton()
+                        .buttonStyle(UfolioButtonStyle())
                         .fixedSize()
                 }
             }
         }
         .sheet(item: $preview) { url in PagePreview(url: url) }
-        .confirmationDialog("Clear History", isPresented: $model.clearingHistory) {
-            Button("The Last Hour") { model.clearHistory(since: Date(timeIntervalSinceNow: -3600), undo: undo) }
-            Button("Today") { model.clearHistory(since: Calendar.current.startOfDay(for: Date()), undo: undo) }
-            Button("Today and Yesterday") {
-                model.clearHistory(since: Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!, undo: undo)
-            }
-            Button("All History", role: .destructive) {
-                // Nothing before it can be undone either: ⌘Z after it brought back a page deleted earlier, and Sync
-                // put it back on your other Macs.
-                // (History's own, not the bookmark changes made in this window.)
-                undo?.removeAllActions(withTarget: model.historyStore)
-                // Closed tabs taken off the list before register their Undo with the list itself: ⌘Z after
-                // this brought them back, though All History can't be undone.
-                undo?.removeAllActions(withTarget: model.closedStore)
-                model.historyStore.clear(); model.closedStore.clear()
-                TileIcons.shared.removeAll()   // the icons kept for sites listed where you'd been
-                StartPageModel.forgetHidden(model.space)
-                if model.historyStore === HistoryStore.shared { PrivacyLog.shared.clear() }   // the Privacy Report is Personal's
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
+        .ask($model.clearingHistory) {
             // Sync is Personal's: another profile's History never leaves this Mac, so it isn't cleared anywhere else.
-            Text("Pages you visited are removed from History" + (model.space.isPersonal ? ", and from your other Macs if Sync is on" : "")
-                 + ". Cookies and website data stay. All History can’t be undone.")
+            Ask(title: "Clear History",
+                message: "Pages you visited are removed from History" + (model.space.isPersonal ? ", and from your other Macs if Sync is on" : "")
+                    + ". Cookies and website data stay. All History can’t be undone.",
+                symbol: "clock.fill",
+                answers: [
+                    .init(title: "The Last Hour") { model.clearHistory(since: Date(timeIntervalSinceNow: -3600), undo: undo) },
+                    .init(title: "Today") { model.clearHistory(since: Calendar.current.startOfDay(for: Date()), undo: undo) },
+                    .init(title: "Today and Yesterday") {
+                        model.clearHistory(since: Calendar.current.date(byAdding: .day, value: -1, to: Calendar.current.startOfDay(for: Date()))!, undo: undo)
+                    },
+                    .init(title: "All History", destructive: true) {
+                        // Nothing before it can be undone either: ⌘Z after it brought back a page deleted earlier, and Sync
+                        // put it back on your other Macs.
+                        // (History's own, not the bookmark changes made in this window.)
+                        undo?.removeAllActions(withTarget: model.historyStore)
+                        // Closed tabs taken off the list before register their Undo with the list itself: ⌘Z after
+                        // this brought them back, though All History can't be undone.
+                        undo?.removeAllActions(withTarget: model.closedStore)
+                        model.historyStore.clear(); model.closedStore.clear()
+                        TileIcons.shared.removeAll()   // the icons kept for sites listed where you'd been
+                        StartPageModel.forgetHidden(model.space)
+                        if model.historyStore === HistoryStore.shared { PrivacyLog.shared.clear() }   // the Privacy Report is Personal's
+                    },
+                ])
         }
     }
 
@@ -1521,7 +1505,7 @@ private struct RecentlyClosedList: View {
                           symbol: model.searchIsEmpty ? LibraryModel.Place.recentlyClosed.symbol : "magnifyingglass",
                           color: model.searchIsEmpty ? LibraryModel.Place.recentlyClosed.color : .gray) {
                 Button("Reopen All") { reopen(shown) }
-                    .glassButton(prominent: true)
+                    .buttonStyle(UfolioButtonStyle(prominent: true))
                     .disabled(shown.isEmpty)
             }
         }
@@ -1603,7 +1587,7 @@ private struct PagePreview: View {
                 Text(PageRow.shortAddress(url)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 Spacer(minLength: 12)
                 Button("Open in New Tab") { LibraryWindow.open(url, newTab: true); dismiss() }
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Done") { dismiss() }.buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

@@ -426,7 +426,7 @@ private struct NoticeCard: View {
                 HStack(spacing: Design.Space.s) {
                     ForEach(buttons.indices, id: \.self) { i in
                         Button(buttons[i].title) { onButton(buttons[i]) }
-                            .buttonStyle(NoticeButtonStyle(prominent: buttons[i].prominent))
+                            .buttonStyle(UfolioButtonStyle(prominent: buttons[i].prominent, fills: true, size: .large))
                             .help(buttons[i].help ?? "")
                     }
                 }
@@ -558,36 +558,6 @@ private struct Sparkle: View {
             .foregroundStyle(Color(red: 1.0, green: 0.86, blue: 0.4))
     }
 }
-
-private struct NoticeButtonStyle: ButtonStyle {
-    let prominent: Bool
-
-    // The hover is kept in a view of its own: a button style's own @State is never set up, so it never lit up.
-    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration, prominent: prominent) }
-
-    private struct Styled: View {
-        let configuration: Configuration
-        let prominent: Bool
-        @State private var hovering = false
-
-        var body: some View {
-            configuration.label
-                .font(.body.weight(prominent ? .semibold : .regular))
-                .foregroundStyle(Color.primary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .background(ControlShape(height: 36).fill(Color(nsColor: prominent ? (hovering ? .tertiaryLabelColor : .quaternaryLabelColor)
-                                                                                    : (hovering ? .systemFill : .secondarySystemFill))))
-                .contentShape(ControlShape(height: 36))
-                .scaleEffect(configuration.isPressed && !Motion.reduced ? 0.96 : 1)
-                .animation(Motion.hover, value: configuration.isPressed)
-                .animation(Motion.hover, value: hovering)
-                .onHover { hovering = $0 }
-        }
-    }
-}
-
 
 /// Notices are Liquid Glass on macOS 26, the owner's choice for them alone (everything else in
 /// Ufolio stays flat frosted glass): it lights up and follows the pointer, like a notification on

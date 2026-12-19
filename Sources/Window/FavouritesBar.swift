@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The Favourites bar under the toolbar (View › Show Favourites Bar, ⇧⌘B): your Favourites, then
@@ -18,42 +19,74 @@ enum FavouritesBar {
     static let height: CGFloat = 30
 
     static func makeView(_ model: FavouritesBarModel, store: BookmarkStore) -> NSView {
-        let host = NSHostingView(rootView: FavouritesBarView(model: model, store: store).brandTint())
-        host.sizingOptions = []
-        host.frame.size.height = height
-        return host
+        FavouritesStrip(model: model, store: store)
     }
 }
 
-private struct FavouritesBarView: View {
-    @ObservedObject var model: FavouritesBarModel
-    /// Not watched here: only the row reads it (and watches it). Watched here too, every change to any bookmark, in a
-    /// folder or not, built the bar round the row again as well, in every window.
-    let store: BookmarkStore
-    @State private var rowWidth: CGFloat = 0
+/// Places the row of chips in the bar: under the address field or Back and Forward, or filling the bar and scrolling
+/// when there are more than fit. Plain AppKit, so resizing the window only moves the row. (As one wide SwiftUI view,
+/// every frame of a resize laid the whole bar out again: about half of a resize's work.)
+@MainActor
+private final class FavouritesStrip: NSView {
+    private let scroll = NSScrollView()
+    private let row: RowHost
+    private var anchor: FavouritesBarModel.Anchor
+    private var watch: AnyCancellable?
 
-    var body: some View {
-        GeometryReader { geo in
-            let lead: CGFloat = switch model.anchor {
-            case .centre(let x): max(0, min(x - rowWidth / 2, geo.size.width - rowWidth))
-            case .leading(let x): max(0, min(x - 6, geo.size.width - rowWidth))
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                FavouritesRow(model: model, store: store)
-                    .fixedSize()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
-                .padding(.leading, lead)
-                .frame(height: geo.size.height)
-            }
-            .scrollDisabled(rowWidth <= geo.size.width)
+    init(model: FavouritesBarModel, store: BookmarkStore) {
+        // Two points below the middle: between the toolbar and the page.
+        row = RowHost(rootView: AnyView(FavouritesRow(model: model, store: store).fixedSize()
+            .frame(height: FavouritesBar.height).offset(y: 2).brandTint()))
+        anchor = model.anchor
+        super.init(frame: NSRect(x: 0, y: 0, width: 0, height: FavouritesBar.height))
+        row.sizingOptions = [.intrinsicContentSize]
+        row.onResize = { [weak self] in self?.needsLayout = true }
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.verticalScrollElasticity = .none
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.documentView = row
+        addSubview(scroll)
+        watch = model.$anchor.sink { [weak self] anchor in
+            self?.anchor = anchor   // told just before the model changes
+            self?.place()
         }
-        .frame(height: FavouritesBar.height)
-        .padding(.bottom, 2)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        place()
+    }
+
+    private func place() {
+        let size = NSSize(width: ceil(row.intrinsicContentSize.width), height: FavouritesBar.height)
+        guard size.width > 0, bounds.width > 0 else { return }
+        let room = max(0, bounds.width - size.width)
+        let lead: CGFloat = switch anchor {
+        case .centre(let x): max(0, min(x - size.width / 2, room))
+        case .leading(let x): max(0, min(x - 6, room))
+        }
+        if row.frame.size != size { row.setFrameSize(size) }
+        let frame = NSRect(x: lead, y: bounds.height - size.height, width: min(size.width, bounds.width), height: size.height)
+        if scroll.frame != frame { scroll.frame = frame }
+        let elasticity: NSScrollView.Elasticity = room > 0 ? .none : .automatic   // all of it shows: nothing to pull
+        if scroll.horizontalScrollElasticity != elasticity { scroll.horizontalScrollElasticity = elasticity }
+    }
+
+    /// The row says when its width changes (a favourite added, a name changed).
+    private final class RowHost: NSHostingView<AnyView> {
+        var onResize: () -> Void = {}
+        override func invalidateIntrinsicContentSize() {
+            super.invalidateIntrinsicContentSize()
+            onResize()
+        }
     }
 }
 
-/// The chips themselves. Its own view, not watching the model: the bar following the address
-/// field while the window is resized moves the row, without building every chip again each frame.
+/// The chips themselves.
 private struct FavouritesRow: View {
     let model: FavouritesBarModel
     @ObservedObject var store: BookmarkStore
@@ -209,7 +242,7 @@ struct EditBookmarkForm: View {
                     if let url { store.update(bookmark.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines), url: url) }
                     dismiss()
                 }
-                .keyboardShortcut(.defaultAction)
+                .buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
                 // Line breaks too, as Save trims them: a name of only a pasted line break saved the bookmark unnamed.
                 .disabled(url == nil || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

@@ -24,11 +24,11 @@ enum Brand {
     }
 }
 
-/// The accent for a SwiftUI surface, following the setting as it changes.
+/// The accent and Ufolio's button for a SwiftUI surface, following the setting as it changes.
 private struct BrandTint: ViewModifier {
     @AppStorage(Prefs.useMacAccent) private var useMac = false
     func body(content: Content) -> some View {
-        content.tint(useMac ? Color.accentColor : Color(nsColor: Brand.graphite))
+        content.tint(useMac ? Color.accentColor : Color(nsColor: Brand.graphite)).buttonStyle(UfolioButtonStyle())
     }
 }
 

@@ -60,7 +60,7 @@ struct ThrowawayEmailPanel: View {
                 Text(Self.title).font(.title3.weight(.semibold))
                 Spacer()
                 Button { make() } label: { Label(making ? "Making…" : "New", systemImage: "plus") }
-                    .buttonStyle(PanelButtonStyle(prominent: true)).disabled(making)
+                    .buttonStyle(UfolioButtonStyle(prominent: true)).disabled(making)
             }
             Text("Addresses for sign-ups, so sites never get yours. A new one is copied, ready to paste.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -145,7 +145,7 @@ struct ThrowawayEmailPanel: View {
             Button(role: .destructive) { confirmBurn(alias) } label: {
                 Label(burning == alias.id ? "Burning…" : "Burn Address", systemImage: "flame.fill").frame(maxWidth: .infinity)
             }
-            .buttonStyle(PanelButtonStyle())
+            .buttonStyle(UfolioButtonStyle())
             .foregroundStyle(.red)
             .disabled(burning == alias.id)
             .help("Deletes this address and its inbox at mail.tm, for good")
@@ -162,11 +162,11 @@ struct ThrowawayEmailPanel: View {
             Text("From \(Self.plain(m.fromName.isEmpty ? m.from : "\(m.fromName) <\(m.from)>"))").font(.caption).foregroundStyle(.secondary)
             if let code = found.code {
                 Button { VaultClipboard.copy(code) } label: { Label("Copy Code \(code)", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
-                    .buttonStyle(PanelButtonStyle(prominent: true))
+                    .buttonStyle(UfolioButtonStyle(prominent: true))
             }
             if let link = found.link {
                 Button { LibraryWindow.open(link, newTab: true) } label: { Label("Open Confirmation Link", systemImage: "arrow.up.forward").frame(maxWidth: .infinity) }
-                    .buttonStyle(PanelButtonStyle()).help(link.absoluteString)
+                    .buttonStyle(UfolioButtonStyle()).help(link.absoluteString)
             }
             Text(opening ? "Opening…" : text.isEmpty ? "This email has no text." : text)
                 .font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)

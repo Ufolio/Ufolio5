@@ -135,25 +135,25 @@ struct ExtensionsPane: View {
             guard SettingsWindow.model.isOpen else { return }   // the pane stays alive behind a closed Settings
             Task { await lookAround() }
         }
-        .confirmationDialog("Remove “\(removing?.name ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            presenting: removing) { ext in
-            // Not if an install has started since it asked (Add All's next one): an install reads the list after its awaits.
-            Button("Remove", role: .destructive) { if !store.isWorking { store.remove(ext) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { ext in
-            Text(ext.isSafari ? "It stays on your Mac in its app, and you can add it again here."
-                              : "Its files are deleted from Ufolio. You can add it again from where you found it.")
-        }
-        .alert("Add from the Chrome Web Store", isPresented: $askingLink) {
-            TextField("https://chromewebstore.google.com/detail/…", text: $webStoreLink)
-            Button("Add") {
-                let link = webStoreLink
-                webStoreLink = ""
-                Task { await store.install(fromWebStore: link) }
+        .ask(about: $removing) { ext in
+            .delete("Remove “\(ext.name)”?", ext.isSafari ? "It stays on your Mac in its app, and you can add it again here."
+                                                         : "Its files are deleted from Ufolio. You can add it again from where you found it.",
+                    button: "Remove", symbol: "puzzlepiece.extension.fill") {
+                // Not if an install has started since it asked (Add All's next one): an install reads the list after its awaits.
+                if !store.isWorking { store.remove(ext) }
             }
-            Button("Cancel", role: .cancel) { webStoreLink = "" }
-        } message: {
-            Text("Open the extension’s page in the Chrome Web Store, copy its address and paste it here.")
+        }
+        .ask($askingLink) {
+            Ask(title: "Add from the Chrome Web Store",
+                message: "Open the extension’s page in the Chrome Web Store, copy its address and paste it here.",
+                symbol: "puzzlepiece.extension.fill",
+                field: .init(placeholder: "https://chromewebstore.google.com/detail/…", text: $webStoreLink),
+                answers: [.init(title: "Add") {
+                    let link = webStoreLink
+                    webStoreLink = ""
+                    Task { await store.install(fromWebStore: link) }
+                }],
+                cancelled: { webStoreLink = "" })
         }
     }
 

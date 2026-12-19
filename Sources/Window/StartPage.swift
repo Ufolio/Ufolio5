@@ -563,33 +563,6 @@ private struct StartGlass: ViewModifier {
     }
 }
 
-/// A button on one of the glass panes: a pale fill, a touch brighter under the pointer. Not glass itself: glass on glass
-/// has nothing to bend, so the button couldn't be told from its card.
-private struct FrostedButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        FrostedLabel(configuration: configuration)
-    }
-
-    private struct FrostedLabel: View {
-        let configuration: Configuration
-        @State private var hovering = false
-        var body: some View {
-            let shape = ControlShape(height: 30)
-            let label = configuration.label
-                .font(.system(size: 13, weight: .medium))
-                .padding(.horizontal, 14)
-                .frame(height: 30)
-            label
-                .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.26 : hovering ? 0.20 : 0.13)))
-                .contentShape(shape)
-                .scaleEffect(configuration.isPressed && !Motion.contentStill ? 0.97 : 1)
-                .onHover { hovering = $0 }
-                .animation(Motion.contentHover, value: hovering)
-                .animation(Motion.contentSpring, value: configuration.isPressed)
-        }
-    }
-}
-
 /// Extensions, as Safari's start page offers them: a few in a cluster, a line on what they do and
 /// a way to the Chrome Web Store. Gone once you've added one, or with its ×.
 private struct ExtensionsCard: View {
@@ -631,7 +604,7 @@ private struct ExtensionsCard: View {
             } label: {
                 Label("Browse Extensions", systemImage: "puzzlepiece.extension")
             }
-            .buttonStyle(FrostedButtonStyle())
+            .buttonStyle(UfolioButtonStyle())
             .fixedSize()
         }
         .padding(.leading, 24)

@@ -237,7 +237,7 @@ private struct SetupGuideView: View {
                         .font(.headline).foregroundStyle(GuideHeadline.green)
                 } else {
                     Button("Use Ufolio as Default Browser") { DefaultBrowser.set { isDefault = DefaultBrowser.isDefault } }
-                        .buttonStyle(GuideButtonStyle(prominent: false))
+                        .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
                         .frame(width: 280)
                 }
             }
@@ -273,7 +273,7 @@ private struct SetupGuideView: View {
                         }
                     }
                 }
-                .buttonStyle(GuideButtonStyle(prominent: false))
+                .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
                 .disabled(imported[source.browser] != nil || importing != nil)
             }
             if let importMessage {
@@ -322,7 +322,7 @@ private struct SetupGuideView: View {
             ZStack {
                 if step != .welcome {
                     Button("Back") { go(by: -1) }
-                        .buttonStyle(GuideButtonStyle(prominent: false))
+                        .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
                 }
             }
             .frame(width: 110)
@@ -341,7 +341,7 @@ private struct SetupGuideView: View {
             Button(step == .done ? "Start Browsing" : step == .welcome ? "Get Started" : "Continue") {
                 step == .done ? onDone() : go(by: 1)
             }
-            .buttonStyle(GuideButtonStyle(prominent: true))
+            .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
             .frame(width: 150)
             .keyboardShortcut(.defaultAction)
         }
@@ -497,39 +497,6 @@ private struct LayoutPicture: View {
         .animation(Motion.guideHover, value: chosen)
         .accessibilityLabel(side ? "Tabs down the side" : "Tabs along the top")
         .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-}
-
-/// The guide's buttons: frosted glass, softly rounded as macOS's own; the one to go on a little
-/// brighter frost.
-private struct GuideButtonStyle: ButtonStyle {
-    let prominent: Bool
-
-    // The hover is kept in a view of its own: a button style's own @State is never set up, so it never lit up.
-    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration, prominent: prominent) }
-
-    private struct Styled: View {
-        let configuration: Configuration
-        let prominent: Bool
-        @State private var hovering = false
-        /// Greyed when it can't be pressed (another browser's bookmarks being read): it looked ready, and did nothing.
-        @Environment(\.isEnabled) private var enabled
-
-        var body: some View {
-            configuration.label
-                .font(.body.weight(prominent ? .semibold : .regular))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .opacity(enabled ? 1 : 0.55)
-                .modifier(GuideGlass(shape: ControlShape(height: 36), lit: prominent || (hovering && enabled)))
-                .contentShape(ControlShape(height: 36))
-                .scaleEffect(configuration.isPressed && !Motion.guideStill ? 0.96 : 1)
-                .animation(Motion.guideHover, value: configuration.isPressed)
-                .animation(Motion.guideHover, value: hovering)
-                .onHover { hovering = $0 }
-        }
     }
 }
 

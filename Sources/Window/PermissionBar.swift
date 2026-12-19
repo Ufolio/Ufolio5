@@ -212,11 +212,11 @@ private struct PermissionBarCard: View {
                 .fixedSize()
             if denied {
                 Button("Open System Settings") { guarded { onOpenSettings(request.systemDenied) } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(UfolioButtonStyle(prominent: true))
                     .fixedSize()
             } else {
                 Button("Allow") { answer(allow: true, remember: remember) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(UfolioButtonStyle(prominent: true))
                     .fixedSize()
             }
         }

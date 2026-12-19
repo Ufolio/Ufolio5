@@ -72,15 +72,11 @@ struct OrbitsSection: View {
                 (target?.store ?? store).add(name: made.name, icon: made.icon, colour: made.colour)
             }
         }
-        .alert("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("Delete", role: .destructive) {
-                if let id = deleting?.id { OrbitActions.delete(id, in: target?.space ?? space, store: target?.store ?? store) }
-                deleting = nil
-            }
-            Button("Cancel", role: .cancel) { deleting = nil }
-        } message: {
+        .ask(about: $deleting) { orbit in
             // By name: the last Orbit's tabs go to the one before it, not "the next".
-            Text("Its open tabs move to \(heirName), and its pinned tabs are unpinned.")
+            .delete("Delete “\(orbit.name)”?", "Its open tabs move to \(heirName), and its pinned tabs are unpinned.") {
+                OrbitActions.delete(orbit.id, in: target?.space ?? space, store: target?.store ?? store)
+            }
         }
     }
 
@@ -208,7 +204,7 @@ private struct OrbitEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") { save(orbit); dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
                     .disabled(orbit.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

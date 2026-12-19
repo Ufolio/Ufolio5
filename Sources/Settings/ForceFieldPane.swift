@@ -226,20 +226,18 @@ struct ForceFieldPane: View {
             let now = KeptSites.all().sorted()
             if now != kept { kept = now }
         }
-        .confirmationDialog("Remove “\(removingList?.name ?? "")”?", isPresented: Binding(get: { removingList != nil }, set: { if !$0 { removingList = nil } }),
-                            presenting: removingList) { list in
-            Button("Remove", role: .destructive) { blocker.remove(list) }
-            Button("Cancel", role: .cancel) {}
-        } message: { list in
-            Text(list.sourceURL == nil ? "Its rules stop blocking. To use it again, import the file again."
-                                       : "Its rules stop blocking. You can add it again from its web address.")
+        .ask(about: $removingList) { list in
+            .delete("Remove “\(list.name)”?", list.sourceURL == nil ? "Its rules stop blocking. To use it again, import the file again."
+                                                                   : "Its rules stop blocking. You can add it again from its web address.",
+                    button: "Remove") { blocker.remove(list) }
         }
-        .alert("Add a filter list from the web", isPresented: $askingAddress) {
-            TextField("https://…", text: $webAddress)
-            Button("Add") { addFromWeb(); webAddress = "" }
-            Button("Cancel", role: .cancel) { webAddress = "" }
-        } message: {
-            Text("Paste the address of an Adblock Plus–style list or hosts file.")
+        .ask($askingAddress) {
+            Ask(title: "Add a filter list from the web",
+                message: "Paste the address of an Adblock Plus–style list or hosts file.",
+                symbol: "shield.fill",
+                field: .init(placeholder: "https://…", text: $webAddress),
+                answers: [.init(title: "Add") { addFromWeb(); webAddress = "" }],
+                cancelled: { webAddress = "" })
         }
     }
 

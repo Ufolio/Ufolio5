@@ -78,15 +78,11 @@ struct ProfilesPane: View {
                 profiles = Profiles.all()
             }
         }
-        .alert("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
-            Button("Delete", role: .destructive) {
-                if let id = deleting?.id { AppDelegate.shared?.deleteProfile(id) }
-                deleting = nil
+        .ask(about: $deleting) { profile in
+            .delete("Delete “\(profile.name)”?", "Its windows close, and its history, bookmarks, Orbits, website permissions, cookies and website data are deleted from this Mac. This can’t be undone.") {
+                AppDelegate.shared?.deleteProfile(profile.id)
                 profiles = Profiles.all()
             }
-            Button("Cancel", role: .cancel) { deleting = nil }
-        } message: {
-            Text("Its windows close, and its history, bookmarks, Orbits, website permissions, cookies and website data are deleted from this Mac. This can’t be undone.")
         }
     }
 }
@@ -168,7 +164,7 @@ private struct ProfileEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") { save(profile); dismiss() }
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
                     .disabled(profile.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

@@ -112,7 +112,7 @@ private struct ToolButton: View {
         Button(action: action) {
             if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
         }
-        .buttonStyle(VaultButtonStyle(prominent: prominent))
+        .buttonStyle(UfolioButtonStyle(prominent: prominent, size: .large, dark: true))
         .fixedSize()
     }
 }
@@ -419,7 +419,7 @@ private struct AddCodeSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { done(false) }.keyboardShortcut(.cancelAction)
-                Button("Add") { add() }.keyboardShortcut(.defaultAction).disabled(saving || text.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Add") { add() }.buttonStyle(UfolioButtonStyle(prominent: true, dark: true)).keyboardShortcut(.defaultAction).disabled(saving || text.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(20)
@@ -626,7 +626,7 @@ private struct VaultDocumentsView: View {
             }
             return true
         }
-        .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) { Button("OK", role: .cancel) {} }
+        .ask(about: $problem) { .problem($0) }
         .onAppear(perform: load)
         .onChange(of: vault.revision) { _, _ in load() }
         .onChange(of: vault.state) { _, _ in if Vault.isLocked { preview = nil; pdf = nil } }
@@ -759,7 +759,7 @@ struct VaultImportSheet: View {
                         NSWorkspace.shared.recycle([file]) { _, _ in }
                         done()
                     }
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(UfolioButtonStyle(prominent: true, dark: true)).keyboardShortcut(.defaultAction)
                 }
             } else if let plan {
                 Text("From \(plan.source.title): \(file?.lastPathComponent ?? "")").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -777,7 +777,7 @@ struct VaultImportSheet: View {
                     Button("Choose Another…") { choose() }
                     Spacer()
                     Button("Cancel") { done() }.keyboardShortcut(.cancelAction)
-                    Button("Import") { apply(plan) }.keyboardShortcut(.defaultAction).disabled(plan.isEmpty || saving)
+                    Button("Import") { apply(plan) }.buttonStyle(UfolioButtonStyle(prominent: true, dark: true)).keyboardShortcut(.defaultAction).disabled(plan.isEmpty || saving)
                 }
             } else {
                 Text("Export your passwords from the other app, then choose the file here.")
@@ -793,7 +793,7 @@ struct VaultImportSheet: View {
                 HStack {
                     Spacer()
                     Button("Cancel") { done() }.keyboardShortcut(.cancelAction)
-                    Button("Choose File…") { choose() }.keyboardShortcut(.defaultAction)
+                    Button("Choose File…") { choose() }.buttonStyle(UfolioButtonStyle(prominent: true, dark: true)).keyboardShortcut(.defaultAction)
                 }
             }
         }

@@ -24,7 +24,7 @@ final class UpdateGatePresenter {
         if case .warning = state { warning = !bannerClosed }
         if warning, bar == nil {
             let accessory = NSTitlebarAccessoryViewController()
-            accessory.view = NSHostingView(rootView: UpdateGateBanner())
+            accessory.view = NSHostingView(rootView: UpdateGateBanner().brandTint())
             accessory.view.frame.size = NSSize(width: 800, height: 52)
             accessory.layoutAttribute = .bottom
             window.addTitlebarAccessoryViewController(accessory)
@@ -35,7 +35,7 @@ final class UpdateGatePresenter {
             bar = nil
         }
         if state == .blocked, cover == nil, let content = window.contentView {
-            let screen = NSHostingView(rootView: UpdateGateScreen())
+            let screen = NSHostingView(rootView: UpdateGateScreen().brandTint())
             screen.frame = content.bounds
             screen.autoresizingMask = [.width, .height]
             content.addSubview(screen)   // on top of the pages: they can't be seen or used
@@ -75,7 +75,7 @@ private struct UpdateGateBanner: View {
                 // Said aloud: VoiceOver met an unnamed "progress indicator" where Update Now had been.
                 ProgressView().controlSize(.small).accessibilityLabel("Updating Ufolio")
             } else {
-                Button("Update Now") { Task { await gate.updateNow() } }
+                Button("Update Now") { Task { await gate.updateNow() } }.buttonStyle(UfolioButtonStyle(prominent: true))
             }
             Button { gate.bannerClosed = true } label: {
                 Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
@@ -132,7 +132,7 @@ private struct UpdateGateScreen: View {
                         Button("Download from Website") { NSWorkspace.shared.open(UpdateGate.releasesPage) }
                     }
                     Button(gate.updateProblem == nil ? "Update Now" : "Try Again") { Task { await gate.updateNow() } }
-                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
                         .disabled(gate.updating)
                 }
                 .controlSize(.large)

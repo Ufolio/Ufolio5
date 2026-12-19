@@ -17,7 +17,7 @@ enum VaultWindow {
             TheVault.shared.windowOpening()
         }
         if controller == nil {
-            let hosting = NSHostingController(rootView: VaultRoot())
+            let hosting = NSHostingController(rootView: VaultRoot().buttonStyle(UfolioButtonStyle(dark: true)))
             hosting.sizingOptions = []
             let window = NSWindow(contentViewController: hosting)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
@@ -222,19 +222,19 @@ private struct UnlockPanel: View {
                     status
                     Button(action: unlock) {
                         if vault.busy {
-                            HStack(spacing: 8) { ProgressView().controlSize(.small).tint(.black); Text("Unlocking…") }
+                            HStack(spacing: 8) { ProgressView().controlSize(.small).tint(.white); Text("Unlocking…") }
                         } else {
                             Text("Unlock")
                         }
                     }
-                    .buttonStyle(VaultButtonStyle())
+                    .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
                     .disabled(!ready)
                     .keyboardShortcut(.defaultAction)
                     if let quick = vault.quickUnlockTitle {
                         Button { vault.quickUnlock() } label: {
                             Label(quick, systemImage: Vault.touchIDIsOn ? "touchid" : "lock.open.laptopcomputer")
                         }
-                        .buttonStyle(VaultButtonStyle(prominent: false))
+                        .buttonStyle(UfolioButtonStyle(size: .large, dark: true))
                         .disabled(vault.busy)
                     }
                     Button("Forgot your code or password?") {
@@ -346,7 +346,7 @@ private struct RecoverPanel: View {
                 Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color).multilineTextAlignment(.center)
             }
             Button(action: go) { Text(vault.busy ? "Unlocking…" : "Unlock with Recovery Key") }
-                .buttonStyle(VaultButtonStyle())
+                .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
                 .disabled(!ready)
             HStack {
                 Button("Back", action: back)
@@ -360,11 +360,9 @@ private struct RecoverPanel: View {
         .onAppear { focus = .recovery }
         .modifier(WaitEnds(tick: $waitTick))
         .onChange(of: vault.windowClosings) { _, _ in recovery = ""; pin = ""; confirmPIN = ""; password = ""; confirm = "" }
-        .alert("Erase The Vault?", isPresented: $erasing) {
-            Button("Erase Everything", role: .destructive) { TheVault.shared.eraseEverything() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Without your code and password or your recovery key, nothing in The Vault can ever be opened, by anyone. Erasing it removes everything in it for good, and you can set up a new, empty Vault.")
+        .ask($erasing) {
+            .delete("Erase The Vault?", "Without your code and password or your recovery key, nothing in The Vault can ever be opened, by anyone. Erasing it removes everything in it for good, and you can set up a new, empty Vault.",
+                    button: "Erase Everything") { TheVault.shared.eraseEverything() }
         }
     }
 
@@ -448,7 +446,7 @@ private struct SetUpPanel: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Set Up The Vault") { step = .codes; DispatchQueue.main.async { focus = .pin } }
-                .buttonStyle(VaultButtonStyle())
+                .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
                 .keyboardShortcut(.defaultAction)
         }
     }
@@ -476,12 +474,12 @@ private struct SetUpPanel: View {
             }
             Button(action: setUp) {
                 if vault.busy {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small).tint(.black); Text("Sealing…") }
+                    HStack(spacing: 8) { ProgressView().controlSize(.small).tint(.white); Text("Sealing…") }
                 } else {
                     Text("Seal The Vault")
                 }
             }
-            .buttonStyle(VaultButtonStyle())
+            .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
             .disabled(!ready)
             Button("Back") { step = .welcome; vault.problem = nil }
                 .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.55))
@@ -519,16 +517,16 @@ private struct SetUpPanel: View {
                 .accessibilityLabel("Recovery key: \(key.map { String($0) }.joined(separator: " "))")
             HStack {
                 Button(copied ? "Copied" : "Copy") { VaultClipboard.copy(key); copied = true }
-                    .buttonStyle(VaultButtonStyle(prominent: false))
+                    .buttonStyle(UfolioButtonStyle(size: .large, dark: true))
                 Button("Print…") { RecoveryPrint.print(key) }
-                    .buttonStyle(VaultButtonStyle(prominent: false))
+                    .buttonStyle(UfolioButtonStyle(size: .large, dark: true))
             }
             Toggle(isOn: $kept) {
                 Text("I’ve written it down somewhere safe").font(.system(size: 12)).foregroundStyle(.white.opacity(0.85))
             }
             .toggleStyle(.checkbox)
             Button("Open The Vault") { vault.shownRecoveryKey = nil }
-                .buttonStyle(VaultButtonStyle())
+                .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
                 .disabled(!kept)
                 .keyboardShortcut(.defaultAction)
         }

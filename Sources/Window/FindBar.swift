@@ -42,9 +42,7 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         arrows.setToolTip("Next Match", forSegment: 1)
         arrows.target = self
         arrows.action = #selector(arrowClicked)
-        let done = NSButton(title: "Done", target: self, action: #selector(close))
-        done.bezelStyle = .push
-        done.controlSize = .regular
+        let done = UfolioButton(title: "Done", target: self, action: #selector(close))
         let row = NSStackView(views: [count, arrows, field, done])
         row.spacing = 8
         row.translatesAutoresizingMaskIntoConstraints = false

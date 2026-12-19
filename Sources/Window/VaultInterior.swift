@@ -57,15 +57,12 @@ struct VaultInterior: View {
         .sheet(isPresented: $changingCodes) { ChangeCodesSheet { changingCodes = false } }
         .sheet(isPresented: $importing) { VaultImportSheet { importing = false } }
         // Something that couldn't be deleted says so (it was set, but never shown: nothing seemed to happen).
-        .alert(model.problem ?? "", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
-            Button("OK", role: .cancel) {}
-        }
+        .ask(about: $model.problem) { .problem($0) }
         // Your old key stops working the moment a new one is made: asked first, as it was gone with one click.
-        .confirmationDialog("Make a New Recovery Key?", isPresented: $confirmingNewKey) {
-            Button("Make New Key") { makeNewRecoveryKey() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Your current recovery key will stop working. Keep the new one somewhere safe.")
+        .ask($confirmingNewKey) {
+            Ask(title: "Make a New Recovery Key?",
+                message: "Your current recovery key will stop working. Keep the new one somewhere safe.", symbol: "key.fill",
+                answers: [.init(title: "Make New Key") { makeNewRecoveryKey() }])
         }
         .sheet(item: Binding(get: { vault.madeRecoveryKey.map(IdentifiedString.init) }, set: { vault.madeRecoveryKey = $0?.value })) { key in
             NewRecoveryKeySheet(key: key.value) { vault.madeRecoveryKey = nil }
@@ -205,9 +202,9 @@ struct VaultInterior: View {
                 .accessibilityLabel("Codes and Recovery Key")
                 Spacer()
                 Button { vault.lock() } label: {
-                    Label("Lock", systemImage: "lock.fill").font(.system(size: 12, weight: .semibold))
+                    Label("Lock", systemImage: "lock.fill")
                 }
-                .buttonStyle(VaultButtonStyle(prominent: false))
+                .buttonStyle(UfolioButtonStyle(size: .large, dark: true))
                 .help("Lock The Vault")
             }
             .padding(10)

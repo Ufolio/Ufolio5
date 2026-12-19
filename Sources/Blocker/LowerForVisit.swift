@@ -50,22 +50,14 @@ extension ForceFieldPanel {
 struct LowerForVisitButton: View {
     let lowered: Bool
     let action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Label(lowered ? "Raise again" : "Lower for this visit",
                   systemImage: lowered ? "shield.lefthalf.filled" : "shield.slash")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 28)   // the HIG's smallest pointer target
-                .modifier(PanelGlass(shape: Capsule(), lit: hovering))
-                .contentShape(Capsule())
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.press)
-        .onHover { hovering = $0 }
+        .buttonStyle(UfolioButtonStyle(size: .regular))
         .help(lowered ? "Turn Force Field back on for this page"
                       : "Turn Force Field off in this tab until you go to another site")
         .accessibilityHint(lowered ? "Turns Force Field back on and loads the page again"

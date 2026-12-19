@@ -1,12 +1,12 @@
 import AppKit
 
 /// Ufolio's own box for a question or a message, in place of the Mac's alert: who's asking (the site's icon, or a
-/// symbol) beside a short heading, a plain line, and the buttons, the one to go ahead in Ufolio's violet (red when it
+/// symbol) beside a short heading, a plain line, and the buttons, the one to go ahead filled (red when it
 /// deletes or can't be undone). Liquid Glass on macOS 26, frosted glass before it. Over a window it comes up at once
 /// above a soft dim, and the window waits for the answer, as a sheet's does; with no window it's a box of its own in
 /// the middle of the screen.
 ///
-/// Plain AppKit throughout (the Mac's own buttons, text, glass and window shadow), so it's up the moment it's asked
+/// Plain AppKit throughout (Ufolio's own button, the Mac's text, glass and window shadow), so it's up the moment it's asked
 /// for and gone the moment it's answered: what the answer does runs after the box has gone.
 ///
 /// It reads as NSAlert does (messageText, informativeText, addButton, accessoryView, beginSheetModal, runModal), and
@@ -59,7 +59,8 @@ final class UfolioAlert: NSObject {
 
     @discardableResult
     func addButton(withTitle title: String) -> NSButton {
-        let button = NSButton(title: title, target: self, action: #selector(pressed))
+        let button = UfolioButton(title: title, target: self, action: #selector(pressed))
+        button.height = ButtonLook.large
         // As NSAlert: Return goes ahead; Esc is Cancel (or the way out, below).
         if buttons.isEmpty { button.keyEquivalent = "\r" } else if title == "Cancel" { button.keyEquivalent = "\u{1b}" }
         buttons.append(button)
@@ -121,17 +122,13 @@ final class UfolioAlert: NSObject {
         self.parent = parent
         window.appearance = parent?.effectiveAppearance
         let content = AlertContent.make(for: self)
-        (window as? AlertPanel)?.onKeyChange = { [weak self] inFront in
-            guard let self else { return }
-            for (index, button) in self.buttons.enumerated() where index == 0 || button.hasDestructiveAction {
-                AlertContent.title(button, weight: index == 0 ? .semibold : .regular, inFront: inFront)
-            }
-        }
         let size = content.frame.size   // taken first: a window's new content view is resized to the window
         window.contentView = content
         window.setContentSize(size)
         window.setAccessibilityLabel(messageText)
         if let parent {
+            // At its window's own level: above it, it floated over Ufolio's other windows, and other apps'.
+            window.level = parent.level
             coverParent(parent)
             centre()
             parent.addChildWindow(window, ordered: .above)
@@ -230,10 +227,6 @@ private final class AlertPanel: NSPanel {
     }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-    /// The coloured buttons turn grey while another app is in front: their white titles couldn't be read on it.
-    var onKeyChange: (Bool) -> Void = { _ in }
-    override func becomeKey() { super.becomeKey(); onKeyChange(true) }
-    override func resignKey() { super.resignKey(); onKeyChange(false) }
     override func cancelOperation(_ sender: Any?) { onCancel() }
 }
 
@@ -315,7 +308,17 @@ private enum AlertContent {
             glass = view
         }
         glass.setAccessibilityElement(false)
-        return glass
+        // Cut to the box's own shape: the glass shades a little outside it, which showed as faint square corners where
+        // the window ends. The window's shadow is the Mac's, and follows the rounded shape.
+        let box = NSView(frame: glass.frame)
+        box.wantsLayer = true
+        box.layer?.cornerRadius = radius
+        box.layer?.cornerCurve = .continuous
+        box.layer?.masksToBounds = true
+        glass.autoresizingMask = [.width, .height]
+        box.addSubview(glass)
+        box.setAccessibilityElement(false)
+        return box
     }
 
     private static func add(_ view: NSView, to stack: NSStackView, gap: CGFloat) {
@@ -384,25 +387,12 @@ private enum AlertContent {
         return scroll
     }
 
-    /// A coloured button's title: white on its colour, the ordinary text colour on the grey it turns behind another app.
-    static func title(_ button: NSButton, weight: NSFont.Weight, inFront: Bool) {
-        button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: weight), .foregroundColor: inFront ? NSColor.white : .labelColor])
-    }
-
     /// Side by side with the one to go ahead on the right, as the Mac's own; one above another when there are three
     /// or a title is long.
     private static func buttonRow(_ alert: UfolioAlert) -> NSStackView {
         let stacked = alert.buttons.count > 2 || alert.buttons.contains { $0.title.count > 16 }
         for (index, button) in alert.buttons.enumerated() {
-            button.bezelStyle = .push
-            button.controlSize = .large
-            let font = NSFont.systemFont(ofSize: 13, weight: index == 0 ? .semibold : .regular)
-            button.font = font
-            if index == 0 || button.hasDestructiveAction {
-                button.bezelColor = button.hasDestructiveAction ? .systemRed : violet
-                title(button, weight: index == 0 ? .semibold : .regular, inFront: alert.window.isKeyWindow)
-            }
+            (button as? UfolioButton)?.prominent = index == 0
             button.setContentHuggingPriority(.defaultLow, for: .horizontal)
             if button.keyEquivalent == "\r" { button.setAccessibilityHelp("Return") }
             else if button.keyEquivalent == "\u{1b}" { button.setAccessibilityHelp("Escape") }

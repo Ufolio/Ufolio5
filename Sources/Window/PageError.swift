@@ -95,9 +95,10 @@ enum PageError {
         main { max-width: 420px; padding: 24px; text-align: center; }
         h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 8px; }
         p { color: #6e6e73; line-height: 1.45; margin: 0 0 20px; }
-        .button { display: inline-block; font: inherit; font-weight: 500; padding: 6px 16px; border-radius: 999px;
-                  color: #fff; background: #0a84ff; cursor: default; text-decoration: none; }
+        .button { display: inline-block; font: inherit; font-weight: 500; padding: 6px 16px; border-radius: 6px;
+                  color: #fff; background: #1d1d1f; cursor: default; text-decoration: none; }
         .button:active { opacity: 0.8; }
+        @media (prefers-color-scheme: dark) { .button { color: #1d1d1f; background: #f5f5f7; } }
         </style></head><body><main><h1>\(escaped(title))</h1><p>\(escaped(detail))</p>
         \(again)</main></body></html>
         """

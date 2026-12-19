@@ -204,7 +204,7 @@ struct AppearancePane: View {
                     .disabled(!pip)
             }
             Section("Motion and zoom") {
-                SettingToggle(title: "Reduce motion", detail: "Keeps cards, buttons and the setup guide still. The toolbar and tabs always are.", isOn: $reduceMotion)
+                SettingToggle(title: "Reduce motion", detail: "Keeps cards, buttons, icons and the setup guide still.", isOn: $reduceMotion)
                 Picker("Page zoom", selection: $zoom) {
                     ForEach([0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
                 }
@@ -860,7 +860,7 @@ private struct WebsiteDataSheet: View {
                     .disabled(!shown.contains { selection.contains($0.displayName) })
                 Button(filter.isEmpty ? "Remove All…" : "Remove All Shown…") { confirmingAll = true }.disabled(shown.isEmpty)
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Done") { dismiss() }.buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
@@ -870,13 +870,10 @@ private struct WebsiteDataSheet: View {
             Button("Close") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
         }
         .task { await load() }
-        .confirmationDialog(filter.isEmpty ? "Remove all data stored by websites?"
-                                : shown.count == 1 ? "Remove the data stored by this website?" : "Remove the data stored by these \(shown.count) websites?",
-                            isPresented: $confirmingAll) {
-            Button("Remove Now", role: .destructive) { remove(shown) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("You may be signed out of them. This can’t be undone.")
+        .ask($confirmingAll) {
+            .delete(filter.isEmpty ? "Remove all data stored by websites?"
+                        : shown.count == 1 ? "Remove the data stored by this website?" : "Remove the data stored by these \(shown.count) websites?",
+                    "You may be signed out of them. This can’t be undone.", button: "Remove Now") { remove(shown) }
         }
     }
 

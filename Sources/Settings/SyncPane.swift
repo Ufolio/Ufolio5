@@ -25,7 +25,7 @@ struct SyncPane: View {
                                 .disabled(sync.status == .syncing)
                         } else {
                             Button("Turn On") { Task { await sync.turnOn() } }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(UfolioButtonStyle(prominent: true))
                         }
                     }
                 }
@@ -115,20 +115,19 @@ struct SyncPane: View {
         .onAppear { pairingCode = SyncLock.code }
         .onChange(of: sync.status) { pairingCode = SyncLock.code }
         .onChange(of: sync.isOn) { pairingCode = SyncLock.code }
-        .confirmationDialog(removing.map(UfolioSync.removeTitle) ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            presenting: removing) { device in
-            Button("Remove", role: .destructive) { sync.forget(device) }
-        } message: { _ in Text(UfolioSync.removeMessage) }
-        .confirmationDialog("Set up a new Sync?", isPresented: $confirmingStartOver) {
-            Button("Set Up New Sync", role: .destructive) { Task { await sync.startOver() } }
-        } message: {
-            Text("Ufolio starts Sync afresh from this Mac with a new pairing code. Your other Macs keep everything they have, and sync again once you enter the new code on them.")
+        .ask(about: $removing) { device in
+            .delete(UfolioSync.removeTitle(device), UfolioSync.removeMessage, button: "Remove") { sync.forget(device) }
         }
-        .confirmationDialog("Turn off Ufolio Sync?", isPresented: $confirmOff) {
-            Button("Turn Off") { sync.turnOff(removeThisMac: false) }
-            Button("Turn Off and Remove This Mac", role: .destructive) { sync.turnOff(removeThisMac: true) }
-        } message: {
-            Text("Everything stays on this Mac. Removing it also takes this Mac’s copy out of iCloud Drive.")
+        .ask($confirmingStartOver) {
+            .delete("Set up a new Sync?", "Ufolio starts Sync afresh from this Mac with a new pairing code. Your other Macs keep everything they have, and sync again once you enter the new code on them.",
+                    button: "Set Up New Sync", symbol: "arrow.triangle.2.circlepath") { Task { await sync.startOver() } }
+        }
+        .ask($confirmOff) {
+            Ask(title: "Turn off Ufolio Sync?",
+                message: "Everything stays on this Mac. Removing it also takes this Mac’s copy out of iCloud Drive.",
+                symbol: "arrow.triangle.2.circlepath",
+                answers: [.init(title: "Turn Off") { sync.turnOff(removeThisMac: false) },
+                          .init(title: "Turn Off and Remove This Mac", destructive: true) { sync.turnOff(removeThisMac: true) }])
         }
     }
 

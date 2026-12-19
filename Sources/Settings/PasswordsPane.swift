@@ -225,23 +225,14 @@ struct PasswordsPane: View {
         .sheet(isPresented: $addingCard) {
             CardSheet { reloadCards() }
         }
-        .alert("Delete the password for \(deletingLogin?.host ?? "")?",
-               isPresented: Binding(get: { deletingLogin != nil }, set: { if !$0 { deletingLogin = nil } })) {
-            Button("Delete", role: .destructive) { if let login = deletingLogin { delete(login) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("\(deletingLogin.map { $0.account.isEmpty ? "This password" : "The password for \($0.account)" } ?? "This password") will be deleted from Ufolio. This can’t be undone.")
+        .ask(about: $deletingLogin) { login in
+            .delete("Delete the password for \(login.host)?",
+                    "\(login.account.isEmpty ? "This password" : "The password for \(login.account)") will be deleted from Ufolio. This can’t be undone.") { delete(login) }
         }
-        .alert("Delete “\(deletingCard?.label ?? "")”?",
-               isPresented: Binding(get: { deletingCard != nil }, set: { if !$0 { deletingCard = nil } })) {
-            Button("Delete", role: .destructive) { if let card = deletingCard { delete(card) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This card will be deleted from Ufolio. This can’t be undone.")
+        .ask(about: $deletingCard) { card in
+            .delete("Delete “\(card.label)”?", "This card will be deleted from Ufolio. This can’t be undone.") { delete(card) }
         }
-        .alert(problem ?? "", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
-            Button("OK", role: .cancel) {}
-        }
+        .ask(about: $problem) { .problem($0) }
     }
 
     // MARK: Passwords
@@ -547,7 +538,7 @@ private struct LoginSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(original == nil ? "Add Password" : "Save", action: save)
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
                     .disabled(host == nil || password.isEmpty || loading || saving)
             }
         }
@@ -662,7 +653,7 @@ private struct CardSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Add Card", action: save)
-                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
                     .disabled(digits.count < 12 || saving)
             }
         }

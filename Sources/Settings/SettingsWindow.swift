@@ -879,6 +879,19 @@ struct SettingsPage<Content: View>: View {
         .formStyle(.grouped)
         // Every row's text a touch larger and set as SF Pro sets it at that size; section titles follow.
         .font(.system(size: 13.5))
+        .labeledContentStyle(CentredRow())
+    }
+}
+
+/// A title with a control (or a value, in grey) at the row's end, both in the row's middle as System Settings has them. A
+/// Form sets the title at the top, which put it above the words of the button beside it.
+private struct CentredRow: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            configuration.label
+            Spacer(minLength: 0)
+            configuration.content.foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+        }
     }
 }
 

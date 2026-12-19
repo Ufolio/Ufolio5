@@ -486,58 +486,19 @@ struct PanelGlass<S: InsettableShape>: ViewModifier {
     }
 }
 
-/// A button of flat frosted glass, as the rest of Ufolio's: `prominent` for the one to go on
-/// (bolder and a little brighter), `destructive` in red for one that clears something.
-struct PanelButtonStyle: ButtonStyle {
-    var prominent = false
-    var destructive = false
-    var height: CGFloat = 30
-
-    func makeBody(configuration: Configuration) -> some View { Frosted(configuration: configuration, style: self) }
-
-    private struct Frosted: View {
-        let configuration: Configuration
-        let style: PanelButtonStyle
-        @State private var hovering = false
-        @Environment(\.isEnabled) private var enabled
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: style.height * 0.3, style: .continuous)
-            configuration.label
-                .font(.system(size: style.height >= 34 ? 13 : 12, weight: style.prominent ? .semibold : .medium))
-                .foregroundStyle(style.destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(.primary))
-                .padding(.horizontal, 12)
-                .frame(height: style.height)
-                .modifier(PanelGlass(shape: shape, lit: style.prominent || (hovering && enabled)))
-                .contentShape(shape)
-                .opacity(!enabled ? 0.5 : configuration.isPressed ? 0.86 : 1)
-                // It answers the press, as every other button does (only the hover showed).
-                .scaleEffect(configuration.isPressed && !Motion.contentStill ? 0.97 : 1)
-                .animation(Motion.contentSpring, value: configuration.isPressed)
-                .onHover { hovering = $0 }
-        }
-    }
-}
-
-/// A small round button of frosted glass, for a symbol alone (Settings, Sync Now).
+/// A small square button, for a symbol alone (Settings, Sync Now).
 struct PanelIconButton: View {
     let symbol: String
     let help: String
     let action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
                 .symbolSwaps(on: symbol)
-                .foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)   // the HIG's smallest pointer target
-                .modifier(PanelGlass(shape: Circle(), lit: hovering))
-                .contentShape(Circle())
         }
-        .buttonStyle(.press)
-        .onHover { hovering = $0 }
+        .buttonStyle(UfolioButtonStyle(icon: true, size: .regular))   // 28 points: the HIG's smallest pointer target
         .help(help)
         .accessibilityLabel(help)
     }
@@ -772,11 +733,11 @@ private struct SiteToolsRow: View {
                         .frame(maxWidth: .infinity)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                .buttonStyle(PanelButtonStyle(destructive: !shredded))
+                .buttonStyle(UfolioButtonStyle(destructive: !shredded))
                 .disabled(shredding || shredded)
                 .help("Clears \(site)’s cookies and website data, signing you out, and loads its pages again")
             }
-            .buttonStyle(PanelButtonStyle())
+            .buttonStyle(UfolioButtonStyle())
             let count = hidden.selectors(for: site).count
             if count > 0 {
                 Button(count == 1 ? "Show 1 Hidden Item" : "Show \(count) Hidden Items") {

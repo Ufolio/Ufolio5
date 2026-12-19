@@ -23,10 +23,10 @@ enum OfflinePage {
     h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 6px; }
     p { color: #6e6e73; line-height: 1.45; margin: 0 0 18px; }
     .row { display: flex; gap: 10px; justify-content: center; }
-    button, .button { font: inherit; font-weight: 500; padding: 7px 18px; border-radius: 999px; border: 0; cursor: default;
+    button, .button { font: inherit; font-weight: 500; padding: 6px 16px; border-radius: 6px; border: 0; cursor: default;
                       display: inline-block; text-decoration: none; }
     button:active, .button:active { transform: scale(0.97); }
-    .go { color: #fff; background: #0a84ff; }
+    .go { color: #fff; background: #1d1d1f; }
     .play { color: inherit; background: rgba(0,0,0,0.06); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.1); }
     .game { margin-top: 22px; border-radius: 20px; padding: 10px; display: none;
             background: rgba(255,255,255,0.55); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.08), 0 10px 30px rgba(60,30,120,0.10);
@@ -37,6 +37,7 @@ enum OfflinePage {
     @media (prefers-color-scheme: dark) {
       body { color: #f5f5f7; background: radial-gradient(120% 90% at 70% 10%, #3b2a78 0%, #211a45 45%, #15131f 100%); }
       p { color: #a1a1a6; } .help { color: #8e8e93; }
+      .go { color: #1d1d1f; background: #f5f5f7; }
       .play { background: rgba(255,255,255,0.10); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.16); }
       .game { background: rgba(255,255,255,0.07); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.14), 0 10px 30px rgba(0,0,0,0.25); }
     }

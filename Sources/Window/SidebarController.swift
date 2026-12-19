@@ -545,7 +545,7 @@ private final class LineRow: NSView {
     init() { super.init(frame: .zero); identifier = .init("LineRow") }
     required init?(coder: NSCoder) { fatalError() }
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.separatorColor.setFill()
+        NSColor.labelColor.withAlphaComponent(0.13).setFill()   // the separator colour, meant for blending, came out black on the frost
         NSRect(x: TabRowView.inset + Design.Space.m, y: bounds.midY.rounded(), width: bounds.width - 2 * (TabRowView.inset + Design.Space.m), height: 1).fill()
     }
 }
@@ -628,12 +628,16 @@ final class TabRow: NSTableCellView {
     var onMute: (TabID) -> Void = { _ in }
     var onSelect: (TabID) -> Void = { _ in }
     /// Shown while the tab plays sound (crossed out when muted): click to mute.
-    private let speaker = NSButton(image: NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: "Mute Tab")!, target: nil, action: nil)
+    /// Made the first time it's needed, as the close button is: most rows never show either, and making both for every
+    /// row held up the start of a folder's slide.
+    private var speaker: NSButton?
+    private let speakerSlot = NSLayoutGuide()
     private var id: TabID?
     private var capture = TabCapture.none
     private let title = NSTextField(labelWithString: "")
     private let icon = NSImageView()
-    private let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab")!, target: nil, action: nil)
+    private var close: NSButton?
+    private let closeSlot = NSLayoutGuide()
     /// One of Split View's two tabs: a small split mark before its name.
     private let splitMark = NSImageView(image: NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "In Split View") ?? NSImage())
     private var splitMarkWidth: NSLayoutConstraint?
@@ -645,22 +649,14 @@ final class TabRow: NSTableCellView {
         super.init(frame: .zero)
         identifier = .init("TabRow")
         title.lineBreakMode = .byTruncatingTail
-        close.isBordered = false
-        close.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
-        close.target = self; close.action = #selector(closeTab)
-        close.toolTip = "Close Tab"   // it said nothing under the pointer
-        close.isHidden = true
-        speaker.isBordered = false
-        speaker.symbolConfiguration = .init(pointSize: 10, weight: .medium)
-        speaker.contentTintColor = .secondaryLabelColor
-        speaker.target = self; speaker.action = #selector(muteTab)
-        speaker.isHidden = true
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.contentTintColor = .secondaryLabelColor
         splitMark.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
         splitMark.contentTintColor = .controlAccentColor
         splitMark.isHidden = true
-        for v in [icon, title, speaker, close, splitMark] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [icon, title, splitMark] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        addLayoutGuide(speakerSlot)
+        addLayoutGuide(closeSlot)
         let markWidth = splitMark.widthAnchor.constraint(equalToConstant: 0)
         splitMarkWidth = markWidth
         textField = title
@@ -680,14 +676,34 @@ final class TabRow: NSTableCellView {
             markWidth,
             title.leadingAnchor.constraint(equalTo: splitMark.trailingAnchor),
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
-            speaker.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
-            speaker.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -4),
-            speaker.centerYAnchor.constraint(equalTo: centerYAnchor),
-            speaker.widthAnchor.constraint(equalToConstant: 16),
-            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(TabRowView.inset + 10)),
-            close.centerYAnchor.constraint(equalTo: centerYAnchor),
-            close.widthAnchor.constraint(equalToConstant: 16),
+            speakerSlot.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 4),
+            speakerSlot.trailingAnchor.constraint(equalTo: closeSlot.leadingAnchor, constant: -4),
+            speakerSlot.widthAnchor.constraint(equalToConstant: 16),
+            closeSlot.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(TabRowView.inset + 10)),
+            closeSlot.widthAnchor.constraint(equalToConstant: 16),
         ])
+    }
+
+    /// A small button in its place at the row's end.
+    private func makeButton(_ symbol: String, label: String, size: CGFloat, weight: NSFont.Weight, action: Selector, in slot: NSLayoutGuide) -> NSButton {
+        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage(), target: self, action: action)
+        button.isBordered = false
+        button.symbolConfiguration = .init(pointSize: size, weight: weight)
+        button.toolTip = label
+        button.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+            button.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        return button
+    }
+    private func showClose(_ shown: Bool) {
+        if shown, close == nil {
+            close = makeButton("xmark", label: "Close Tab", size: 9, weight: .semibold, action: #selector(closeTab), in: closeSlot)
+        }
+        if let close, close.isHidden == shown { close.isHidden = !shown }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -720,7 +736,10 @@ final class TabRow: NSTableCellView {
     /// The symbol the speaker shows now.
     private var speakerSymbol = ""
     private func showSpeaker(symbol: String, label: String, tint: NSColor, hidden: Bool, changesOver: Bool = false) {
-        let wasShown = !speaker.isHidden
+        if hidden, self.speaker == nil { return }
+        let wasShown = self.speaker?.isHidden == false
+        let speaker = self.speaker ?? makeButton(symbol, label: label, size: 10, weight: .medium, action: #selector(muteTab), in: speakerSlot)
+        self.speaker = speaker
         if speaker.isHidden != hidden { speaker.isHidden = hidden }
         if speakerSymbol != symbol {
             // Muted or unmuted as you look at it: one speaker fades into the other.
@@ -747,7 +766,7 @@ final class TabRow: NSTableCellView {
     private var isAsleep = false
     var isSelectedTab = false { didSet { if isSelectedTab != oldValue { update() } } }
     private func update() {
-        close.isHidden = !(hovering || isSelectedTab)
+        showClose(hovering || isSelectedTab)
         setAccessibilityHelp(isAsleep ? "Asleep to save memory" : nil)
         title.font = Design.Font.row(selected: isSelectedTab)
         // A sleeping tab's name fades back, as it does in the tab bar (here it looked awake).

@@ -36,8 +36,8 @@ struct VaultDetail: View {
                     }
                 }
                 HStack {
-                    Button("Edit…", action: onEdit).buttonStyle(VaultButtonStyle(prominent: false))
-                    Button("Delete…") { deleting = true }.buttonStyle(VaultButtonStyle(prominent: false))
+                    Button("Edit…", action: onEdit).buttonStyle(UfolioButtonStyle(size: .large, dark: true))
+                    Button("Delete…") { deleting = true }.buttonStyle(UfolioButtonStyle(size: .large, dark: true))
                     Spacer()
                 }
                 if let changed { Text(changed).font(.system(size: 11)).foregroundStyle(.white.opacity(0.35)) }
@@ -46,12 +46,7 @@ struct VaultDetail: View {
             .padding(.top, 44)
             .padding(.bottom, 24)
         }
-        .confirmationDialog("Delete “\(entry.title)”?", isPresented: $deleting) {
-            Button("Delete", role: .destructive, action: onDelete)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("It’s removed from The Vault for good.")
-        }
+        .ask($deleting) { .delete("Delete “\(entry.title)”?", "It’s removed from The Vault for good.", action: onDelete) }
     }
 
     private var kindName: String {
@@ -254,7 +249,7 @@ private struct EditorFrame<Content: View>: View {
             HStack {
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Save", action: save).keyboardShortcut(.defaultAction).disabled(!canSave || saving)
+                Button("Save", action: save).buttonStyle(UfolioButtonStyle(prominent: true, dark: true)).keyboardShortcut(.defaultAction).disabled(!canSave || saving)
             }
         }
         .padding(20)
@@ -489,8 +484,8 @@ struct ChangeCodesSheet: View {
             PasswordChecklist(password: newPassword).frame(maxWidth: .infinity, alignment: .leading)
             if let problem = problem ?? mismatch { Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color) }
             HStack {
-                Button("Cancel", action: done).buttonStyle(VaultButtonStyle(prominent: false)).keyboardShortcut(.cancelAction)
-                Button(busy ? "Changing…" : "Change", action: go).buttonStyle(VaultButtonStyle()).disabled(!ready)
+                Button("Cancel", action: done).buttonStyle(UfolioButtonStyle(size: .large, dark: true)).keyboardShortcut(.cancelAction)
+                Button(busy ? "Changing…" : "Change", action: go).buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true)).disabled(!ready)
             }
         }
         .padding(20)
@@ -539,11 +534,11 @@ struct NewRecoveryKeySheet: View {
                 // Read a character at a time, as at setup (VoiceOver read it as one long word).
                 .accessibilityLabel("Recovery key: \(key.map { String($0) }.joined(separator: " "))")
             HStack {
-                Button("Copy") { VaultClipboard.copy(key) }.buttonStyle(VaultButtonStyle(prominent: false))
-                Button("Print…") { RecoveryPrint.print(key) }.buttonStyle(VaultButtonStyle(prominent: false))
+                Button("Copy") { VaultClipboard.copy(key) }.buttonStyle(UfolioButtonStyle(size: .large, dark: true))
+                Button("Print…") { RecoveryPrint.print(key) }.buttonStyle(UfolioButtonStyle(size: .large, dark: true))
             }
             Toggle("I’ve written it down somewhere safe", isOn: $kept).toggleStyle(.checkbox).font(.system(size: 12))
-            Button("Done", action: done).buttonStyle(VaultButtonStyle()).disabled(!kept).keyboardShortcut(.defaultAction)
+            Button("Done", action: done).buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true)).disabled(!kept).keyboardShortcut(.defaultAction)
         }
         .padding(20)
         .background(Color.black)
