@@ -1,7 +1,7 @@
 # PushQuick
 
-PushQuick changes Ufolio's wording, switches features off, fixes single sites, updates lists and
-tunes memory **without a new version**. Push a change to `main` and GitHub checks it, signs it and
+PushQuick sends messages, changes Ufolio's wording, switches features off, fixes single sites,
+updates lists and tunes memory, the cache and the Auto Optimiser **without a new version**. Push a change to `main` and GitHub checks it, signs it and
 publishes it; copies of Ufolio pick it up within about 4 hours (or a couple of minutes after they
 next open). Every key below is read by Ufolio v5; a test fails if this list and the app drift apart.
 
@@ -91,6 +91,8 @@ work in `sites` to turn a feature off on one site only.
 | `adWall` | Removing “turn off your ad blocker” walls |
 | `appBanners` | Hiding “Open in app” banners and sheets |
 | `feedAds` | Hiding sponsored posts in Facebook’s feed and promoted posts on X |
+| `autoOptimiser` | The Auto Optimiser (your own switch in Settings › Performance stays as it is) |
+| `announcements` | Showing the announcements below (those not yet shown wait until it's back on) |
 
 ## Site fixes (`sites`)
 
@@ -115,6 +117,46 @@ Numbers are kept within the range shown, so a typo can't make Ufolio misbehave.
 | `sleep.keepAwake` | 3–40 | 10 | Tabs kept awake before background tabs open asleep |
 | `sleep.keepAwakeLowMemory` | 1–10 | 3 | Tabs kept awake when the Mac is short of memory |
 | `sleep.idleLowMemory` | 0–900 | 120 | Seconds a tab may sit unused before it sleeps when the Mac is short of memory |
+| `cache.limitMB` | 200–10000 | 1000 | Page copies kept (MB) before they're cleared while Ufolio is in the background |
+| `optimiser.busyPercent` | 30–100 | 60 | How busy (% of a core, for two minutes) a background page is before the Auto Optimiser rests it |
+| `optimiser.backgroundMinutes` | 2–120 | 10 | Minutes in the background before the Auto Optimiser clears WebKit's memory copies |
+
+## Announcements (`announcements`)
+
+A message in a notice at the top of the window, shown **once on each Mac** (until it's put away)
+to everyone, or only to some versions and channels. One shows at a time: a few seconds after
+Ufolio opens, or when a new pack arrives. Use a new `id` for each message; an `id` already shown
+on a Mac is never shown there again.
+
+```json
+"announcements": [{
+  "id": "switch-to-beta-1",
+  "title": "Updates are waiting",
+  "detail": "This copy missed the latest betas. Switch to Beta to get them.",
+  "symbol": "arrow.down.circle.fill",
+  "until": "2027-01-31",
+  "audience": { "minVersion": "5.0.0-beta.15", "maxVersion": "5.0.0-beta.20", "channels": ["stable"] },
+  "button": { "title": "Switch to Beta", "action": "update:beta" }
+}]
+```
+
+- `id` (up to 60 characters), `title` (up to 80) and `detail` (up to 300) are needed; one
+  without them, or longer, is left out.
+- `symbol`: an SF Symbol name (a megaphone if left out or unknown).
+- `until`: the last day it's shown, as `2027-01-31`. A date written any other way leaves it out.
+- `audience`: `minVersion` and `maxVersion` (both included) and `channels` (`beta`, `stable`).
+  Anything left out means everyone. Copies before Beta 15 don't read announcements.
+- `button` (optional): `title` (up to 30 characters) and one `action`:
+
+| Action | Does |
+| --- | --- |
+| `https://…` | Opens that page in a new tab |
+| `settings:<pane>` | Opens that Settings pane (`updates`, `forceField`, `performance`, `passwords`…) |
+| `update:check` | Opens Settings › Updates and checks for an update |
+| `update:beta` | Switches this copy to the Beta channel (the click is the choice) and checks |
+
+  Any other action leaves the whole announcement out, so a mistake never shows a dead button.
 
 Ufolio2 (0.66 and earlier) reads the same file: its own keys (`notice.*`, `update.*`,
-`tabPreviews`, `bookmarkOffer`, `memory.*`, `announcements`) can stay in it and v5 ignores them.
+`tabPreviews`, `bookmarkOffer`, `memory.*`) can stay in it and v5 ignores them. Ufolio2 reads
+`announcements` too, in its own way: give v5-only ones an `audience` with `minVersion` 5.0.0-beta.15.

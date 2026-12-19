@@ -70,3 +70,60 @@ func registerNoticeWordingTests() {
         expect(Notice.extensionDone("abc", added: false, failed: true, status: nil).title == "Couldn’t add it", "failed")
     }
 }
+
+func registerAnnouncementTests() {
+    func pack(_ items: [[String: Any]]) -> LivePack.Pack {
+        let json = try! JSONSerialization.data(withJSONObject: ["version": 9, "announcements": items])
+        return try! JSONDecoder().decode(LivePack.Pack.self, from: json)
+    }
+    let day = DateFormatter()
+    day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd"
+    let today = day.date(from: "2026-12-19")!
+    func ids(_ p: LivePack.Pack, version: String = "5.0.0-beta.14", beta: Bool = true) -> [String] {
+        LivePack.announcements(in: p, version: version, beta: beta, today: today).compactMap(\.id)
+    }
+
+    test("PushQuick announcements reach the versions and channels they're for") {
+        let p = pack([
+            ["id": "all", "title": "Hello", "detail": "For everyone."],
+            ["id": "stuck", "title": "Switch to Beta", "detail": "Betas 11 to 13.",
+             "audience": ["minVersion": "5.0.0-beta.11", "maxVersion": "5.0.0-beta.13", "channels": ["stable"]],
+             "button": ["title": "Switch to Beta", "action": "update:beta"]],
+            ["id": "betas", "title": "Beta news", "detail": "Betas only.", "audience": ["channels": ["beta"]]],
+        ])
+        expect(ids(p) == ["all", "betas"], "Beta 14 on Beta: \(ids(p))")
+        expect(ids(p, version: "5.0.0-beta.12", beta: false) == ["all", "stuck"], "Beta 12 stuck on Stable: \(ids(p, version: "5.0.0-beta.12", beta: false))")
+        expect(ids(p, version: "5.0.0-beta.10", beta: false) == ["all"], "older than the range: not for it")
+    }
+    test("PushQuick announcements end on their last day, and a bad one is left out alone") {
+        let p = pack([
+            ["id": "today", "title": "Last day", "detail": "Still on.", "until": "2026-12-19"],
+            ["id": "gone", "title": "Over", "detail": "Yesterday's.", "until": "2026-12-18"],
+            ["id": "typo", "title": "Typo", "detail": "Not a date.", "until": "19/12/2026"],
+            ["id": "words", "title": "No words"],
+            ["title": "No id", "detail": "Never shown."],
+            ["id": "long", "title": String(repeating: "x", count: 81), "detail": "Too long a title."],
+            ["id": "badButton", "title": "Bad", "detail": "Its button can't work.", "button": ["title": "Go", "action": "file:///etc/passwd"]],
+            ["id": "http", "title": "Plain", "detail": "Not https.", "button": ["title": "Go", "action": "http://example.com"]],
+            ["id": "fine", "title": "Fine", "detail": "With a link.", "button": ["title": "Read", "action": "https://ufoliobrowser.com/releases/"],
+             "colour": "green", "symbol": "sparkles"],
+        ])
+        expect(ids(p) == ["today", "fine"], "only the whole, current ones: \(ids(p))")
+    }
+    test("PushQuick announcement buttons can only do what Ufolio allows") {
+        expect(LivePack.Action("update:beta") == .followBeta, "switch to Beta")
+        expect(LivePack.Action("update:check") == .checkForUpdates, "check for updates")
+        expect(LivePack.Action("settings:updates") == .settings("updates"), "a Settings pane")
+        expect(LivePack.Action("settings:../x") == nil, "not a pane name")
+        expect(LivePack.Action("https://ufoliobrowser.com") == .open(URL(string: "https://ufoliobrowser.com")!), "a web page")
+        expect(LivePack.Action("javascript:alert(1)") == nil && LivePack.Action("ufolio://x") == nil, "nothing else")
+        expect(LivePack.symbol("sparkles") == "sparkles" && LivePack.symbol("Bad Name!") == "megaphone.fill", "symbols checked")
+    }
+    test("the old app's announcements in the pack still read") {
+        let data = try! Data(contentsOf: URL(fileURLWithPath: "tests/fixtures/live-v7.json"))
+        let old = try? JSONDecoder().decode(LivePack.Pack.self, from: data)
+        expect(old != nil, "pack v7 still decodes")
+        expect(old.map { LivePack.announcements(in: $0, version: "5.0.0-beta.14", beta: true, today: today).isEmpty } == true,
+               "its test announcement ended on 10 December")
+    }
+}

@@ -8,7 +8,8 @@ import WebKit
 enum PageCache {
     /// 1 GB: 300 MB is soon passed, and every launch after a clear
     /// started cold, every picture and script fetched again (Safari never clears its cache).
-    static let limit: Int64 = 1_000_000_000
+    /// 1 GB, unless PushQuick moves it (`cache.limitMB`, 200 MB to 10 GB).
+    static var limit: Int64 { Int64(Live.number("cache.limitMB", 1_000, 200...10_000) * 1_000_000) }
 
     /// What's cleared: the network cache, nothing else. Web apps' own offline copies (the fetch
     /// cache, CacheStorage, and their service workers) stay: they're what make Gmail, YouTube and

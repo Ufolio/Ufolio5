@@ -45,7 +45,8 @@ final class AutoOptimiser: ObservableObject {
     @Published private(set) var tabsRested = 0
     @Published private(set) var bytesFreed: Int64 = 0
 
-    static var isOn: Bool { Prefs.bool(Prefs.autoOptimiser) }
+    /// Your switch, unless PushQuick has switched the optimiser off everywhere (`autoOptimiser`).
+    static var isOn: Bool { Prefs.bool(Prefs.autoOptimiser) && Live.isOn("autoOptimiser") }
 
     private var timer: Timer?
     private var watches: [NSObjectProtocol] = []
@@ -172,7 +173,8 @@ final class AutoOptimiser: ObservableObject {
                     if busyRuns[pid] != nil { carried.insert(pid) }
                     continue
                 }
-                if used / elapsed > 0.6 { busyNow.insert(pid) }   // more than 60% of a core, all minute long
+                // More than 60% of a core, all minute long (PushQuick can move it: optimiser.busyPercent).
+                if used / elapsed > Live.number("optimiser.busyPercent", 60, 30...100) / 100 { busyNow.insert(pid) }
             }
         }
         cpuSeen = stillSeen
@@ -240,7 +242,8 @@ final class AutoOptimiser: ObservableObject {
 
     /// Ten minutes in the background: WebKit's in-memory copies of pictures and files go, once each time.
     private func purgeMemoryInBackground(_ windows: [BrowserWindowController]) {
-        guard Self.isOn, !purgedThisBackground, let since = backgroundSince, Date().timeIntervalSince(since) > 600 else { return }
+        guard Self.isOn, !purgedThisBackground, let since = backgroundSince,
+              Date().timeIntervalSince(since) > Live.number("optimiser.backgroundMinutes", 10, 2...120) * 60 else { return }
         purgedThisBackground = true
         let before = MemoryUsage.now().bytes
         var stores: [WKWebsiteDataStore] = [.default()]

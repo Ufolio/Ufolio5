@@ -18,7 +18,68 @@ final class LivePack: @unchecked Sendable {
         var sites: [String: SiteFix]?
         var lists: Lists?
         var tuning: [String: Double]?
-        // (Ufolio2's announcements and targeted switches are left in the file and ignored.)
+        /// Messages shown once on each Mac, to everyone or to some versions or channels (see `announcements(…)`).
+        var announcements: [Announcement]?
+        // (Ufolio2's targeted switches are left in the file and ignored.)
+    }
+
+    /// A message for Ufolio's windows, shown once on each Mac as a notice: news, a fix to make, a beta to try.
+    /// Every part is optional when read, so one badly written announcement can't spoil the rest of the pack; one
+    /// missing its id, title or words is simply never shown.
+    struct Announcement: Codable, Equatable {
+        var id: String?
+        var title: String?
+        var detail: String?
+        /// An SF Symbol for its picture ("megaphone.fill" if left out or unknown).
+        var symbol: String?
+        /// The last day it's shown, as 2027-01-31.
+        var until: String?
+        var audience: Audience?
+        var button: Button?
+    }
+
+    /// Who an announcement is for: every part left out means everyone.
+    struct Audience: Codable, Equatable {
+        /// Lowest and highest versions, both included ("5.0.0-beta.11").
+        var minVersion: String?
+        var maxVersion: String?
+        /// "beta", "stable" or both.
+        var channels: [String]?
+    }
+
+    /// The announcement's one button, and what it does (see `Action`).
+    struct Button: Codable, Equatable {
+        var title: String?
+        var action: String?
+    }
+
+    /// What an announcement's button can do: only these, so a pack can never make Ufolio do anything else.
+    enum Action: Equatable {
+        /// "https://…": opens in a new tab.
+        case open(URL)
+        /// "settings:updates": opens that Settings pane.
+        case settings(String)
+        /// "update:check": checks for an update now.
+        case checkForUpdates
+        /// "update:beta": switches this copy to the Beta channel and checks (your click is the choice).
+        case followBeta
+
+        init?(_ text: String) {
+            switch text {
+            case "update:check": self = .checkForUpdates
+            case "update:beta": self = .followBeta
+            default:
+                if text.hasPrefix("settings:") {
+                    let pane = String(text.dropFirst("settings:".count))
+                    guard !pane.isEmpty, pane.count <= 20, pane.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
+                    self = .settings(pane)
+                } else if text.count <= 500, let url = URL(string: text), url.scheme == "https", url.host?.isEmpty == false {
+                    self = .open(url)
+                } else {
+                    return nil
+                }
+            }
+        }
     }
 
     struct SiteFix: Codable, Equatable {
@@ -36,7 +97,7 @@ final class LivePack: @unchecked Sendable {
     /// The features a switch or a site fix can turn off.
     static let features: Set<String> = [
         "headStart", "autoPiP", "suggestions", "lookalike", "cleanLinks", "extensions", "sync", "forceField",
-        "adWall", "appBanners", "feedAds",
+        "adWall", "appBanners", "feedAds", "autoOptimiser", "announcements",
     ]
 
     private let lock = NSLock()
@@ -132,6 +193,54 @@ final class LivePack: @unchecked Sendable {
         guard let value = pack.tuning?[key], value.isFinite else { return fallback }
         return min(max(value, range.lowerBound), range.upperBound)
     }
+
+    /// The announcements for this copy today, in the pack's order: whole (an id, a title and words, within their
+    /// lengths), not past their last day, and for this version and channel. Which have been shown is the app's to
+    /// remember. `announcements` switched off: none.
+    func announcements(version: String, beta: Bool, today: Date = Date()) -> [Announcement] {
+        guard isOn("announcements") else { return [] }
+        return Self.announcements(in: pack, version: version, beta: beta, today: today)
+    }
+
+    /// The same, from any pack (tests make their own: a real one has to be signed).
+    static func announcements(in pack: Pack, version: String, beta: Bool, today: Date) -> [Announcement] {
+        let day = dayFormat.string(from: today)
+        return (pack.announcements ?? []).filter { item in
+            guard let id = item.id, (1...60).contains(id.count),
+                  let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines), (1...80).contains(title.count),
+                  let detail = item.detail?.trimmingCharacters(in: .whitespacesAndNewlines), (1...300).contains(detail.count)
+            else { return false }
+            if let until = item.until {
+                // A last day that isn't one (a typo) means no announcement, rather than one shown for ever.
+                guard dayFormat.date(from: until) != nil, day <= until else { return false }
+            }
+            if let audience = item.audience {
+                if let low = audience.minVersion, AppVersion.isNewer(low, than: version) { return false }
+                if let high = audience.maxVersion, AppVersion.isNewer(version, than: high) { return false }
+                if let channels = audience.channels, !channels.contains(beta ? "beta" : "stable") { return false }
+            }
+            if let button = item.button {
+                // A button that can't be understood leaves the whole announcement out: its words would point at it.
+                guard let title = button.title, (1...30).contains(title.count), button.action.flatMap(Action.init) != nil else { return false }
+            }
+            return true
+        }
+    }
+
+    /// The symbol to draw: the pack's if it's a plain symbol name, else a megaphone.
+    static func symbol(_ name: String?) -> String {
+        guard let name, (1...60).contains(name.count),
+              name.allSatisfy({ $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == ".") }) else { return "megaphone.fill" }
+        return name
+    }
+
+    private static let dayFormat: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd"
+        format.isLenient = false
+        return format
+    }()
 
     var trackingTags: Set<String> {
         Set((pack.lists?.trackingTags ?? []).map { $0.lowercased() }.filter { !$0.isEmpty && $0.count < 60 })

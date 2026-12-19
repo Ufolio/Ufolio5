@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UfolioSync.shared.start()
         Updater.shared.start()
         UpdateGate.shared.start()
+        Announcements.start()   // PushQuick's messages, each shown once
         ExtensionEvents.launch()
         ArrivalSoundPlayer.playAtLaunch()   // the arrival sound (Settings › Appearance)
         AutofillCenter.launch()   // Passwords & AutoFill: the vault read ahead, in the background
