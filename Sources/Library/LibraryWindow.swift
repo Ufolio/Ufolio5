@@ -253,7 +253,7 @@ final class LibraryModel: ObservableObject {
                 }
             }
         }.store(in: &watch)
-        historyStore.$entries.dropFirst().sink { [weak self] _ in
+        historyStore.entriesChanged.sink { [weak self] _ in
             MainActor.assumeIsolated { if self?.place == .history { self?.refreshSoon(0.5) } }
         }.store(in: &watch)
     }
@@ -1098,7 +1098,7 @@ private struct TidyUp: View {
         }
         // Closed mid-check, it stopped: it went on visiting every bookmarked site unseen.
         .onDisappear { checker?.cancel() }
-        .onReceive(model.bookmarkStore.$items) { duplicates = BookmarkStore.duplicateIDs(in: $0) }
+        .onReceive(model.bookmarkStore.itemsChanged.prepend(())) { duplicates = BookmarkStore.duplicateIDs(in: model.bookmarkStore.items) }
     }
 
     private var deadTitle: String {

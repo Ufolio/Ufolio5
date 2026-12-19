@@ -25,7 +25,8 @@ enum HeadStartPicks {
 
     @MainActor static func warmList(space: ProfileSpace) -> [URL] {
         let pages = space.history.entries.count
-        if let kept = warmLists[space.id], Date().timeIntervalSince(kept.made) < 300, pages >= kept.pages { return kept.list }
+        // (Not "from the future" either: with the clock set back, one list was kept for as long as it had gone back.)
+        if let kept = warmLists[space.id], (0..<300).contains(Date().timeIntervalSince(kept.made)), pages >= kept.pages { return kept.list }
         let list = makeWarmList(space: space)
         warmLists[space.id] = (Date(), pages, list)
         return list
@@ -48,7 +49,7 @@ enum HeadStartPicks {
     @MainActor static func learned(_ url: URL, space: ProfileSpace) -> Bool {
         // By the profile's id: an ObjectIdentifier can be given to the next profile's space once a deleted one's has gone.
         let key = space.id, pages = space.history.entries.count
-        if let cached = learnedSites[key], Date().timeIntervalSince(cached.at) < 60, pages >= cached.pages {
+        if let cached = learnedSites[key], (0..<60).contains(Date().timeIntervalSince(cached.at)), pages >= cached.pages {   // (as warmList)
             return cached.sites.contains(TileIcons.host(url))
         }
         let now = Date()
@@ -149,7 +150,9 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
         for url in urls {
             let site = Domains.site(url.host ?? "")
             // https only, and never a sign-out or "remove" page (as HeadStartPlan): the start page's picks weren't checked.
-            guard url.scheme?.lowercased() == "https", !PageRules.hasSideEffects(url), !site.isEmpty, Date().timeIntervalSince(warmed[site] ?? .distantPast) > 1800,
+            // (A fetch "from the future", the clock set back since, is old too: the site wasn't fetched again until it caught up.)
+            guard url.scheme?.lowercased() == "https", !PageRules.hasSideEffects(url), !site.isEmpty,
+                  !(0...1800).contains(Date().timeIntervalSince(warmed[site] ?? .distantPast)),
                   !w.queue.contains(where: { Domains.site($0.host ?? "") == site }) else { continue }
             w.queue.append(url)
         }
@@ -300,7 +303,9 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
         // unseen, with your cookies, and no warning anyone could see.
         let unasked = (action.targetFrame?.isMainFrame ?? true)
             && (scheme == "http" || Lookalike.check(host: action.request.url?.host ?? "") != nil)
-        let ok = ["http", "https", "about", "blob", "data"].contains(scheme) && !unasked
+        // Nor a download (an <a download> its script clicks), as Head Start turns away: allowed, WebKit makes it one, from
+        // a page fetched unseen.
+        let ok = ["http", "https", "about", "blob", "data"].contains(scheme) && !unasked && !action.shouldPerformDownload
         // A site set to Force Field's "Block all" scripts runs none here either, as in a tab or Head Start (its scripts
         // ran each time it was fetched ahead).
         let host = (action.targetFrame?.isMainFrame ?? true) ? action.request.url?.host : webView.url?.host

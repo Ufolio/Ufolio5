@@ -260,10 +260,10 @@ final class UfolioSync: ObservableObject {
     /// and when you come back to it.
     private func watch() {
         observers.removeAll()
-        BookmarkStore.shared.$items.dropFirst().sink { [weak self] _ in self?.changedHere(after: 3) }.store(in: &observers)
+        BookmarkStore.shared.itemsChanged.sink { [weak self] _ in self?.changedHere(after: 3) }.store(in: &observers)
         // History alone is sent every 5 minutes at most: each send rewrites this Mac's whole file
         // in iCloud Drive (it used to be about every 45 seconds while browsing).
-        HistoryStore.shared.$entries.dropFirst().sink { [weak self] _ in self?.historyChangedHere() }.store(in: &observers)
+        HistoryStore.shared.entriesChanged.sink { [weak self] _ in self?.historyChangedHere() }.store(in: &observers)
         settingsSeen = settingsNow()
         NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
             .debounce(for: .seconds(4), scheduler: RunLoop.main)

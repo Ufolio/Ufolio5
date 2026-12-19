@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 struct Bookmark: Codable, Identifiable, Equatable {
@@ -14,7 +15,9 @@ final class BookmarkStore: ObservableObject {
     static let shared = BookmarkStore(file: AppPaths.support.appendingPathComponent("bookmarks.json"))
 
     /// Not @Published: through the wrapper, adding one copied them all. Views are told after each change.
-    private(set) var items: [Bookmark] = [] { didSet { objectWillChange.send() } }
+    private(set) var items: [Bookmark] = [] { didSet { objectWillChange.send(); itemsChanged.send() } }
+    /// After each change to `items` (what `$items` was).
+    let itemsChanged = PassthroughSubject<Void, Never>()
     /// Each bookmark's page key (`key`), worked out once per address: adding one worked it out again for every bookmark
     /// (5,000 took 2.7 s, stress test 19 December 2026).
     private var keys: [UUID: (url: URL, key: String)] = [:]

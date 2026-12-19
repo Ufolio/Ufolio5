@@ -584,7 +584,18 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
               // Never ahead of a warning you'd be shown: look-alike sites and plain HTTP.
               target.scheme?.lowercased() == "https", Lookalike.check(host: target.host ?? "") == nil else { discard(); return }
         let seed = tab.flatMap { tab in tab.view.backForwardList.currentItem.map { (tab: tab.id, item: ObjectIdentifier($0)) } }
-        if let url, PageRules.same(url, target), seededFor?.tab == seed?.tab, seededFor?.item == seed?.item { return }
+        if let url, PageRules.same(url, target), seededFor?.tab == seed?.tab, seededFor?.item == seed?.item {
+            // Asked again for longer (the start page's pick, after a rest on its tile had loaded it): kept that long, as the
+            // start page's. It kept the hover's 30 seconds, and leaving the next tile let it go.
+            if lifetime > 30, !isLongLived {
+                isLongLived = true
+                expiry?.cancel()
+                let work = DispatchWorkItem { [weak self] in self?.discard() }
+                expiry = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + lifetime, execute: work)
+            }
+            return
+        }
         let frame = NSRect(origin: .zero, size: size.width > 100 ? size : NSSize(width: 1280, height: 800))
         let webView: WKWebView
         if let old = view, viewStore === store, old.backForwardList.responds(to: Self.clearHistory) {

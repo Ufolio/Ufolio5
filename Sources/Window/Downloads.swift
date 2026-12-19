@@ -372,6 +372,9 @@ final class DownloadItem: ObservableObject, Identifiable {
             if let file, FileManager.default.fileExists(atPath: file.path) { try? FileManager.default.trashItem(at: file, resultingItemURL: nil) }
             file = nil
             received = 0; total = 0; lastBytes = 0
+            // The first try's last count goes too: a small file that finished before WebKit counted any of it showed the
+            // first try's size.
+            latest.withLock { $0.done = 0; $0.all = 0 }
             webView.startDownload(using: URLRequest(url: source)) { download in adopt(download) }
         }
     }

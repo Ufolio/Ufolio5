@@ -83,6 +83,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             meter.start()
             return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--stress"), i + 1 < CommandLine.arguments.count,
+           let list = try? String(contentsOfFile: CommandLine.arguments[i + 1], encoding: .utf8) {
+            let urls = list.split(whereSeparator: \.isNewline).compactMap { URL(string: String($0)) }
+            let meter = StressMeter(urls: urls, outPath: i + 2 < CommandLine.arguments.count ? CommandLine.arguments[i + 2] : nil)
+            stressMeter = meter
+            meter.start()
+            return
+        }
         #endif
         watchMemory()
         AutoOptimiser.shared.start()   // keeps Ufolio in good condition while you browse
@@ -381,8 +389,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard shred || clearCache else { return .terminateNow }
         let once = QuitReply()
         let finish: @MainActor @Sendable () -> Void = { if !once.sent { once.sent = true; NSApp.reply(toApplicationShouldTerminate: true) } }
-        // Never held up for long: quitting goes ahead after 4 seconds whatever is left.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: finish)
+        // Never held up for long: quitting goes ahead after 4 seconds whatever is left. A run loop timer, not the main
+        // queue: told to quit from inside a main-queue block (Restart to Update from a task, say), the main queue can't
+        // run anything until that block ends, and it waits on the quit. The backstop (and the clearing's replies) never
+        // came, and Ufolio hung, never quitting (found by the stress test, 19 December 2026).
+        let backstop = Timer(timeInterval: 4, repeats: false) { _ in MainActor.assumeIsolated { finish() } }
+        RunLoop.main.add(backstop, forMode: .common)
         // The page cache only once it's over 1 GB, and only the cache (never sign-ins, cookies,
         // passwords or AutoFill), from every profile. Measured off the main thread.
         let clearCacheThenFinish = {
@@ -611,6 +623,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     #if UFOLIO_TESTS
     private var glideMeter: GlideMeter?
+    private var stressMeter: StressMeter?
 
     /// For scripts/measure-scroll.sh: loads the page in a visible 1200 × 800 window and scrolls it for 20 seconds with
     /// trackpad scroll events (so WebKit scrolls it as it would under your fingers, off the page's main thread), down

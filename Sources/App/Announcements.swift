@@ -55,10 +55,10 @@ enum Announcements {
             // Your click on "Switch to Beta" is the choice, as choosing Beta in Settings is.
             Updater.channel = .beta
             SettingsWindow.show(.updates)
-            Task {
-                await Updater.shared.check(userInitiated: true)
-                await UpdateGate.shared.check()
-            }
+            // As Settings › Updates switches channel: a look already under way (for Stable) is followed by one for
+            // Beta. A plain check returned at once while another ran, and Beta wasn't looked at for up to 6 hours.
+            Updater.shared.channelChanged()
+            Task { await UpdateGate.shared.check() }
         }
     }
 }

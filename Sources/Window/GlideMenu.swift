@@ -12,7 +12,7 @@ final class GlideMenu: NSObject {
     /// closes it, as a menu button does.
     static func show(_ menu: NSMenu, from anchor: NSView) {
         if let open = root, open.anchor === anchor { open.closeAll(); return }
-        if let closed = lastClosed, closed.anchor.view === anchor, Date().timeIntervalSince(closed.at) < 0.3 { return }   // the click that closed it
+        if let closed = lastClosed, closed.anchor.view === anchor, ProcessInfo.processInfo.systemUptime - closed.at < 0.3 { return }   // the click that closed it
         root?.closeAll()
         guard let window = anchor.window else { return }
         let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
@@ -24,7 +24,8 @@ final class GlideMenu: NSObject {
 
     /// The one open now (a menu at a time, as the system's).
     private static var root: GlideMenu?
-    private static var lastClosed: (anchor: WeakView, at: Date)?
+    /// When: the Mac's running time, not the clock (set back, the button wouldn't open its menu again until it caught up).
+    private static var lastClosed: (anchor: WeakView, at: TimeInterval)?
     struct WeakView { weak var view: NSView? }
 
     private let menu: NSMenu
@@ -146,7 +147,7 @@ final class GlideMenu: NSObject {
         if let closing = root.ownerClosing { NotificationCenter.default.removeObserver(closing) }
         root.monitor = nil; root.resign = nil; root.ownerClosing = nil
         Self.root = nil
-        Self.lastClosed = (WeakView(view: root.anchor), Date())
+        Self.lastClosed = (WeakView(view: root.anchor), ProcessInfo.processInfo.systemUptime)
         root.close()
         root.owner?.makeKey()
     }

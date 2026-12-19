@@ -552,7 +552,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             // otherwise be asked of the new page (forgetWebView also starts it with Force Field up).
             forgetWebView(id)
             let fresh = makeWebView(for: id, configuration: nil)
-            if let history { if let url { askedURLs[ObjectIdentifier(fresh)] = url }; fresh.interactionState = history }
+            // A file's page loads first, as in openTab and wake: its read access comes from loading it.
+            if let history { if let url { if url.isFileURL { userLoad(fresh, url) } else { askedURLs[ObjectIdentifier(fresh)] = url } }; fresh.interactionState = history }
             else if let url { userLoad(fresh, url) }
             showPages()
             if hadKeyboard { window?.makeFirstResponder(fresh) }   // typing carries on in the page
@@ -633,7 +634,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         select(id)
     }
 
-    func select(_ id: TabID) {
+    /// `settling`: switched to from the keyboard (Next Tab, ⌘1…). Held down, that passes a tab 20 times a second: a
+    /// sleeping tab passed by wakes only once you stop on it. Woken at each step, it started a web process for every
+    /// tab passed and ended one for the tab put to sleep, and with 100 tabs frames froze for up to 5 seconds (stress
+    /// test, 19 December 2026).
+    func select(_ id: TabID, settling: Bool = false) {
+        let now = CACurrentMediaTime()
+        let rapid = settling && now - lastKeyboardSwitch < 0.25
+        if settling { lastKeyboardSwitch = now }
         showOrbit(of: id)   // a tab in another Orbit (an extension, Recently Closed…) brings its Orbit
         // A tab gone since it was asked for (a menu open on it while its page closed itself): nothing to select. Its
         // tab left and a web view made for it, with nothing ever to close it.
@@ -652,7 +660,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if WebKitExtras.isPictureInPictureActive(back) { WebKitExtras.togglePictureInPicture(back) }
         }
         tabs.select(id, now: Date())
-        wake(id)
+        if rapid, container.webView(for: id) == nil, tabs.shownSplit == nil {
+            settleWake?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.tabs.selectedID == id, self.container.webView(for: id) == nil else { return }
+                    self.wake(id)
+                    self.showPages()
+                    self.refreshChrome()
+                    if let webView = self.container.webView(for: id), self.window?.firstResponder === self.window { self.window?.makeFirstResponder(webView) }
+                }
+            }
+            settleWake = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+        } else {
+            wake(id)
+        }
         if let other = tabs.shownSplit?.partner(of: id) { wake(other) }   // never asleep while on screen
         showPages()
         reloadTabBar()
@@ -681,7 +704,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if tab.scrollY > 0 { pendingScroll[id] = (url, tab.scrollY) }
             // Its Back and Forward history comes back with it, where there is one; else just the page.
             if let history = sleptHistory.removeValue(forKey: id) {
-                askedURLs[ObjectIdentifier(webView)] = url   // your tab waking: its address shows while it loads
+                // A file's page is loaded first, as openTab does: its read access comes from loading it (from its history
+                // alone it couldn't be read, and the tab woke on an error).
+                if url.isFileURL { userLoad(webView, url) }
+                else { askedURLs[ObjectIdentifier(webView)] = url }   // your tab waking: its address shows while it loads
                 webView.interactionState = history
             } else {
                 userLoad(webView, url)
@@ -748,15 +774,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let shown = visibleTabs
         guard let id = tabs.selectedID, let i = shown.firstIndex(where: { $0.id == id }) else { return }
         let n = shown.count
-        select(shown[((i + offset) % n + n) % n].id)
+        select(shown[((i + offset) % n + n) % n].id, settling: true)
     }
 
     func selectTab(number: Int) {   // ⌘1–⌘8 pick that tab, ⌘9 the last one (as Safari), in this Orbit
         let shown = visibleTabs
         guard !shown.isEmpty, Prefs.bool(Prefs.commandNumberTabs) else { return }
         let i = number == 9 ? shown.count - 1 : number - 1
-        if shown.indices.contains(i) { select(shown[i].id) }
+        if shown.indices.contains(i) { select(shown[i].id, settling: true) }
     }
+
+    private var lastKeyboardSwitch: CFTimeInterval = 0
+    private var settleWake: DispatchWorkItem?
 
     private func makeWebView(for id: TabID, configuration: WKWebViewConfiguration?) -> WKWebView {
         let webView = WebViewFactory.make(configuration: configuration, store: privateStore ?? (space.isPersonal ? nil : space.dataStore))
@@ -1044,7 +1073,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let button = HoverIconButton(symbol: "star", label: "Bookmark This Page", pointSize: 12, weight: .semibold, size: 24)
         button.toolTip = "Bookmark This Page"
         button.action = { [weak self] in self?.toggleStar() }
-        starWatch = space.bookmarks.$items.dropFirst().receive(on: DispatchQueue.main)
+        starWatch = space.bookmarks.itemsChanged.receive(on: DispatchQueue.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.bookmarkKeys = nil; self?.updateStar() } }
         return button
     }()
@@ -1273,7 +1302,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
               let extensionID = WebStoreLink.pageID(url),
               !ExtensionStore.shared.installed.contains(where: { $0.id == extensionID }) else { return }
         // The name, once the title is this page's own (not the page before's, nor the store's).
-        var name = (webView.title ?? "").replacingOccurrences(of: " - Chrome Web Store", with: "")
+        // Made plain, as every page title in Ufolio's own text is: an extension's name is its developer's, and marks that
+        // turn text round made "Add “…” to Ufolio?" read as another extension's name.
+        var name = Self.plainTitle(webView.title ?? "").replacingOccurrences(of: " - Chrome Web Store", with: "")
         if name == "Chrome Web Store" { name = "" }
         if let offered = offeredExtension, offered.id == extensionID {
             // Offered already: shown again only to give it its name, the moment the page has it.
@@ -1547,6 +1578,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // The page it replaces goes, and so does all that was kept about it (a later page at the
         // same address mustn't inherit its silenced dialogs or error state).
         if let old = container.webView(for: id) {
+            // A picker waiting for the old page's reload: that page is gone (left, a later page given its identity started
+            // a picker unasked).
+            if pickWhenLoaded == ObjectIdentifier(old) { pickWhenLoaded = nil }
             lastCleaned[ObjectIdentifier(old)] = nil; upgrading[ObjectIdentifier(old)] = nil
             historyMoves.remove(ObjectIdentifier(old)); crashedAt[ObjectIdentifier(old)] = nil
             forgetAddresses(old)
@@ -1985,7 +2019,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let id = tabID(of: webView), !tabs.isOnScreen(id) else {
             let key = ObjectIdentifier(webView), now = Date()
-            if let last = crashedAt[key], now.timeIntervalSince(last) < 20 { crashedAt[key] = nil; PageError.showCrashed(in: webView); return }
+            // (Not "from the future": with the clock set back, every crash showed the error page rather than reloading.)
+            if let last = crashedAt[key], (0..<20).contains(now.timeIntervalSince(last)) { crashedAt[key] = nil; PageError.showCrashed(in: webView); return }
             crashedAt[key] = now
             webView.reload()
             return
@@ -2185,7 +2220,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             // dropping Forward and making Back bounce you forward again.
             if CleanLinks.isEnabled, action.navigationType != .backForward, action.navigationType != .reload,
                action.request.httpMethod ?? "GET" == "GET", let clean = CleanLinks.cleaned(url),
-               !(previous?.url == clean && Date().timeIntervalSince(previous!.at) < 10) {
+               // (Within 10 seconds and not "from the future": with the clock set back, the link went uncleaned until it caught up.)
+               !(previous.map { $0.url == clean && (0..<10).contains(Date().timeIntervalSince($0.at)) } ?? false) {
                 lastCleaned[ObjectIdentifier(webView)] = (clean, Date())
                 decisionHandler(.cancel, preferences); loadInstead(webView, clean); return
             }
@@ -2444,7 +2480,10 @@ extension BrowserWindowController {
             if self.shieldSiteChanged.contains(id), let page = self.webView(for: id) { self.pickWhenLoaded = ObjectIdentifier(page) }
             self.forceFieldCard.close()
             if self.pickWhenLoaded == nil { self.hideElement(nil) }
-        }, shred: { done in
+        }, shred: { [weak self] done in
+            // Weak here too: `[weak self]` only on the closure inside made this one hold the window strongly, and the
+            // card holds this: every window whose Force Field card had been made was never freed once closed (found
+            // by the stress test, 19 December 2026: 10 of 10 closed windows still in memory, 90 MB).
             guard let host else { done(); return }
             Shredder.shred(site: Domains.site(host)) { [weak self] in done(); ShredZap.play(in: self?.window) }
         })).visiting(visit).id("\(id)|\(host ?? "")|\(shieldsDown)|\(visit.lowered)"), fillsHeight: true)   // each tab its own card

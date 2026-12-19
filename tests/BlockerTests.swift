@@ -133,6 +133,15 @@ func registerBlockerTests() {
         expect(HaGeZi.isManaged(list(base + "popupads.txt")), "pop-up ads is managed")
         expect(HaGeZi.isHaGeZi(list(base + "tif.txt")) && !HaGeZi.isManaged(list(base + "tif.txt")), "tif.txt you added is yours")
     }
+    test("a rule that is only anchors (\"||\", \"|\") matches nothing, not every address") {
+        for bare in ["||", "|", "|*", "||*", "*"] {
+            expect(FilterConverter.urlFilter(bare, allowMatchAll: false) == nil, "\(bare) blocks nothing")
+            expect(FilterConverter.urlFilter(bare, allowMatchAll: true) == ".*", "\(bare) as a match-all where one is allowed")
+        }
+        let out = try FilterConverter.convert("||\n||$third-party\n||ads.example^\n")
+        expect(out.ruleCount == 1, "only the real rule (got \(out.ruleCount)): \(out.json)")
+        expect(out.json.contains("ads"), "the real rule kept: \(out.json)")
+    }
     test("blocked third-party scripts are counted as trackers") {
         expect(BuiltInRules.category(of: "hush-thirdPartyScripts-abc") == .trackers, "third-party scripts")
         expect(BuiltInRules.category(of: "hush-thirdPartyCookies-abc") == .other, "cookies still not counted")

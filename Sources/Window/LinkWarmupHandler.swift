@@ -7,7 +7,9 @@ final class LinkWarmupHandler: NSObject, WKScriptMessageHandler {
     private let attached = NSHashTable<WKUserContentController>.weakObjects()
     private static let preconnect = NSSelectorFromString("_preconnectToServer:")
     /// A page asking far more often than a pointer moves gets no more: at most 10 a second, everywhere.
-    private var recent: [Date] = []
+    /// By the Mac's running time: by the clock, set back, the asks "from the future" never aged out, and no link was
+    /// warmed until it caught up.
+    private var recent: [TimeInterval] = []
 
     func attach(_ controller: WKUserContentController) {
         guard !attached.contains(controller) else { return }
@@ -21,8 +23,8 @@ final class LinkWarmupHandler: NSObject, WKScriptMessageHandler {
               let url = URL(string: text), url.scheme == "https", let host = url.host, !host.isEmpty,
               host.lowercased() != webView.url?.host?.lowercased(),
               webView.responds(to: Self.preconnect) else { return }
-        let now = Date()
-        recent.removeAll { now.timeIntervalSince($0) > 1 }
+        let now = ProcessInfo.processInfo.systemUptime
+        recent.removeAll { now - $0 > 1 }
         guard recent.count < 10 else { return }
         recent.append(now)
         webView.perform(Self.preconnect, with: url as NSURL)

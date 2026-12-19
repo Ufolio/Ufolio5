@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 struct HistoryEntry: Codable, Identifiable, Equatable {
@@ -88,7 +89,10 @@ final class HistoryStore: ObservableObject {
 
     /// Not @Published: through the wrapper, every visit and title change copied all 10,000 pages (2 ms each on the main
     /// thread, stress test 19 December 2026). A plain property changes in place; views are told after the change.
-    private(set) var entries: [String: HistoryEntry] = [:] { didSet { changeCount &+= 1; objectWillChange.send() } }
+    private(set) var entries: [String: HistoryEntry] = [:] { didSet { changeCount &+= 1; objectWillChange.send(); entriesChanged.send() } }
+    /// After each change to `entries` (what `$entries` was: a publisher holding the pages would keep a second copy
+    /// alive, and the next change would copy them all again).
+    let entriesChanged = PassthroughSubject<Void, Never>()
     /// Each page's address as it reads (`readable`), worked out once: its id is its address, so it never changes.
     private var readableCache: [String: String] = [:]
     /// Goes up with every change to `entries`: Sync compares this instead of all of history.

@@ -144,18 +144,28 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
         if (typeof ok !== "function") throw new TypeError("watchPosition needs a callback");
         const id = nextWatch++;
         // Don't Allow ends the watch, as the standard does: it asked you again every 15 seconds.
-        const stop = () => { clearInterval(watches.get(id)); watches.delete(id); };
+        const stop = () => end(id);
         // Not while the page is out of sight (a tab behind, a window minimised): a map left in a background tab had the
         // Mac find its place every 15 seconds for as long as it stayed open. It's found again as the page comes back.
         const look = () => watches.has(id) && locate((p) => watches.has(id) && ok(p),
           (e) => { if (!watches.has(id)) return; if (e.code === 1) stop(); if (fail) fail(e); }, options);
         const tick = () => { if (!doc.hidden) look(); };
-        watches.set(id, setInterval(tick, 15000));
-        listen.call(doc, "visibilitychange", () => { if (!doc.hidden && watches.has(id)) look(); });
+        const back = () => { if (!doc.hidden && watches.has(id)) look(); };
+        watches.set(id, { timer: setInterval(tick, 15000), back });
+        listen.call(doc, "visibilitychange", back);
         look();
         return id;
       });
-      replace(Geolocation.prototype, "clearWatch", function (id) { clearInterval(watches.get(id)); watches.delete(id); });
+      // Its listener goes with it: each watch ended left one on the document for good, holding the page's callbacks (a
+      // map watching and clearing as you pan piled them up).
+      const end = (id) => {
+        const w = watches.get(id);
+        if (!w) return;
+        clearInterval(w.timer);
+        unlisten.call(doc, "visibilitychange", w.back);
+        watches.delete(id);
+      };
+      replace(Geolocation.prototype, "clearWatch", function (id) { end(id); });
       if (window.Permissions && Permissions.prototype.query) {
         const query = Permissions.prototype.query;
         replace(Permissions.prototype, "query", function (descriptor) {

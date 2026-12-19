@@ -15,3 +15,4 @@ WebContent includes every app's web pages, so close Safari first.
 - 2026-12-18 21:10 | d1614c6 | missed 1.0% (12 of 1201), worst 129 ms | WindowServer 25.4% | WebKit 11.8% | Ufolio 6.0% | https://www.bbc.co.uk/news
 - 2026-12-18 21:10 | d1614c6 | missed 1.6% (20 of 1217), worst 151 ms | WindowServer 25.3% | WebKit 11.6% | Ufolio 6.0% | https://en.wikipedia.org/wiki/Mars
 - 2026-12-18 21:12 | d1614c6 | missed 1.7% (20 of 1205), worst 275 ms | WindowServer 25.3% | WebKit 15.9% | Ufolio 6.4% | https://en.wikipedia.org/wiki/Mars
+- 2026-12-19 10:51 | 92a80b2 | missed 0.0% (0 of 1199), worst 25 ms | WindowServer 28.5% | WebKit 11.6% | Ufolio 6.2% | https://en.wikipedia.org/wiki/Mars

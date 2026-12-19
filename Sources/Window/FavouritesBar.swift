@@ -210,7 +210,8 @@ struct EditBookmarkForm: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(url == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                // Line breaks too, as Save trims them: a name of only a pasted line break saved the bookmark unnamed.
+                .disabled(url == nil || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(16)

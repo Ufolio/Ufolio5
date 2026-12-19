@@ -91,3 +91,13 @@ Scroll stalls (18 Dec): Mars scrolls with 0–2.8% of frames missed, an occasion
 Ufolio during a run found its main thread idle bar the measuring harness: the stalls are in WebKit and the page
 (its layout, compositing and its own timers), not in Ufolio. Ufolio's page scripts run no repeating timers while
 scrolling (AutoFill's polls stop after 6 s or once a password's offered). Scroll item closed.
+## 2026-12-19 10:51 · 92a80b2 · https://en.wikipedia.org/wiki/Mars
+```
+resize (top tabs): 239 frames at 60Hz, 34 hitches, 58 frames missed (19.5%), p95 33.3 ms, worst 167.5 ms
+switch tabs: 215 frames at 60Hz, 1 hitches, 1 frames missed (0.5%), p95 17.1 ms, worst 28.2 ms
+sidebar slide: 359 frames at 60Hz, 4 hitches, 4 frames missed (1.1%), p95 16.9 ms, worst 33.4 ms
+resize (sidebar): 239 frames at 60Hz, 13 hitches, 13 frames missed (5.2%), p95 27.1 ms, worst 33.5 ms
+open + close windows: 299 frames at 60Hz, 25 hitches, 110 frames missed (26.9%), p95 40.1 ms, worst 270.7 ms
+  window opens: 191, 184, 199, 237 ms
+```
+

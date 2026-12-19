@@ -56,8 +56,7 @@ final class FavouritesDropdown {
             .dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { if self?.wanted == true { self?.place() } } }
-        changes = space.history.$entries.map { _ in () }.merge(with: space.bookmarks.$items.map { _ in () })
-            .dropFirst()
+        changes = space.history.entriesChanged.merge(with: space.bookmarks.itemsChanged)
             .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown != true { self?.stale = true } } }
     }
 

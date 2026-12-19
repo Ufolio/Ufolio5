@@ -493,7 +493,9 @@ enum FilterConverter {
             body = body.dropLast()
             while body.hasSuffix("^") { body = body.dropLast() }
         }
-        if body.isEmpty && out.isEmpty {
+        // Nothing but anchors and wildcards ("||", "|", "|*", "@@||$third-party"): every address. Only "*" alone was
+        // caught; "||" became "^[^:]+://+([^:/]+\.)?" and blocked everything every page loads, on every site.
+        if body.allSatisfy({ $0 == "*" }) {
             return allowMatchAll ? ".*" : nil
         }
         for ch in body {

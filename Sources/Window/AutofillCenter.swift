@@ -188,7 +188,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     private let pages = NSMapTable<WKWebView, Page>.weakToStrongObjects()
     private let registered = NSHashTable<WKUserContentController>.weakObjects()
     private var popover: NSPopover?
-    private var lastSaveOffer: (key: String, date: Date)?
+    /// When: the Mac's running time (by the clock, set back, the same sign-in was never offered again until it caught up).
+    private var lastSaveOffer: (key: String, at: TimeInterval)?
     /// Strong passwords Ufolio filled in this session (kept in memory only).
     /// (Oldest first: trimming a set dropped one at random, sometimes the one just made, which
     /// then couldn't be saved from a Stealth window.)
@@ -629,8 +630,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         guard !PasswordVault.neverSave.contains(host) else { return }
         // Remembered as a digest only: the password itself isn't kept once the offer is made.
         let key = SHA256.hash(data: Data((host + "\u{0}" + username + "\u{0}" + password).utf8)).map { String(format: "%02x", $0) }.joined()
-        if let last = lastSaveOffer, last.key == key, Date().timeIntervalSince(last.date) < 60 { return }
-        lastSaveOffer = (key, Date())
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastSaveOffer, last.key == key, now - last.at < 60 { return }
+        lastSaveOffer = (key, now)
 
         // The Vault is locked: what's saved can't be compared, so it's offered, and checked once it's open.
         if Vault.isLocked {
