@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.0.0-beta.14
+
+- UPDATES ON THE BETA CHANNEL: a beta copy that never chose a channel follows Beta again. Since Beta 11 it took Ufolio's built-in default for your choice and stayed on Stable, which offers no betas, so it said "up to date" while newer betas were out. If your copy is on Beta 11, 12 or 13 and hasn't offered this update, choose Beta under Update channel in Settings › Software Update (now called Updates), or download it from ufoliobrowser.com
+
 ## 5.0.0-beta.13
 
 - SETTINGS, REDESIGNED: black Liquid Glass with the website's wallpaper behind it, the main panes as icon tabs along the top with Ufolio's own icon for Home, and a home page that shows how you're protected at a glance. "Saved" flashes in green, top right, whenever a setting changes, and Software Update is now Updates, with a tab of its own

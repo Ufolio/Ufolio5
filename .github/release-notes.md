@@ -11,6 +11,6 @@ Ufolio needs **macOS 15 Sequoia or later** on an Apple Silicon or Intel Mac.
    scroll to **Security** and click **Open Anyway** next to Ufolio Browser. You only do this once.
 
 Ufolio updates itself from here: new versions install the next time you quit it, or straight away from
-**Settings › Software Update**.
+**Settings › Updates**.
 
 See [CHANGELOG.md](https://github.com/Ufolio/Ufolio5/blob/main/CHANGELOG.md) for what's new.
