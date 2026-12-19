@@ -101,3 +101,15 @@ open + close windows: 299 frames at 60Hz, 25 hitches, 110 frames missed (26.9%),
   window opens: 191, 184, 199, 237 ms
 ```
 
+## 2026-12-19 16:41 · fa5ec2e+changes · https://en.wikipedia.org/wiki/Mars
+```
+resize (top tabs): 239 frames at 60Hz, 24 hitches, 35 frames missed (12.8%), p95 32.9 ms, worst 165.5 ms
+switch tabs: 215 frames at 60Hz, 6 hitches, 10 frames missed (4.4%), p95 18.5 ms, worst 57.0 ms
+sidebar slide: 359 frames at 60Hz, 0 hitches, 0 frames missed (0.0%), p95 16.9 ms, worst 17.5 ms
+resize (sidebar): 239 frames at 60Hz, 22 hitches, 22 frames missed (8.4%), p95 33.2 ms, worst 34.2 ms
+folder open + close: 359 frames at 60Hz, 19 hitches, 63 frames missed (14.9%), p95 33.3 ms, worst 159.8 ms
+menu open + close: 299 frames at 60Hz, 10 hitches, 24 frames missed (7.4%), p95 19.1 ms, worst 116.7 ms
+open + close windows: 299 frames at 60Hz, 22 hitches, 110 frames missed (26.9%), p95 33.4 ms, worst 313.6 ms
+  window opens: 181, 181, 183, 230 ms
+```
+

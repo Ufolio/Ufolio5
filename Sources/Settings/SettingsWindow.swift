@@ -238,7 +238,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save keep unlocked unlock hour hours day"
         case .websites: "camera microphone location permissions allow deny ask websites"
         case .updates: "update version beta channel automatic install download release notes"
-        case .shortcuts: "keyboard command click shift option control switch tabs favourites orbits reopen undo new tab new window keys"
+        case .shortcuts: "keyboard command click shift option control switch tabs favourites orbits reopen undo new tab new window keys glance peek preview option-click links"
         case .advanced: "font size tab highlight style sheet proxies developer inspector smooth text minimum font accessibility spelling grammar full screen escape esc proxy web"
         }
     }

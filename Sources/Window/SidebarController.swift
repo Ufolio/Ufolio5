@@ -604,7 +604,7 @@ private final class FolderRow: NSTableCellView {
         count.stringValue = folder.isOpen ? "" : "\(n)"
         for (view, symbol) in [(icon, folder.isOpen ? "folder" : "folder.fill"), (chevron, folder.isOpen ? "chevron.down" : "chevron.right")] {
             guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) else { continue }
-            if turning { view.setSymbolImage(image, contentTransition: .replace) } else { view.image = image }
+            if turning { view.setSymbolImage(image, contentTransition: .replace, options: .speed(2)) } else { view.image = image }
         }
         setAccessibilityLabel("\(folder.name), folder, \(n) \(n == 1 ? "tab" : "tabs")")
         setAccessibilityValue(folder.isOpen ? 1 : 0)

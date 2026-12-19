@@ -945,7 +945,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // The sidebar's field is narrower: a shorter prompt, so it's never cut off.
         addressField.placeholderString = switch (isPrivate, vertical) {
         case (false, false): "Search or enter website name"
-        case (false, true): "Search or enter address"
+        case (false, true): "Search or enter site"
         case (true, false): "Search privately or enter website name"
         case (true, true): "Search privately"
         }

@@ -121,6 +121,12 @@ final class UfolioAlert: NSObject {
         self.parent = parent
         window.appearance = parent?.effectiveAppearance
         let content = AlertContent.make(for: self)
+        (window as? AlertPanel)?.onKeyChange = { [weak self] inFront in
+            guard let self else { return }
+            for (index, button) in self.buttons.enumerated() where index == 0 || button.hasDestructiveAction {
+                AlertContent.title(button, weight: index == 0 ? .semibold : .regular, inFront: inFront)
+            }
+        }
         let size = content.frame.size   // taken first: a window's new content view is resized to the window
         window.contentView = content
         window.setContentSize(size)
@@ -224,6 +230,10 @@ private final class AlertPanel: NSPanel {
     }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+    /// The coloured buttons turn grey while another app is in front: their white titles couldn't be read on it.
+    var onKeyChange: (Bool) -> Void = { _ in }
+    override func becomeKey() { super.becomeKey(); onKeyChange(true) }
+    override func resignKey() { super.resignKey(); onKeyChange(false) }
     override func cancelOperation(_ sender: Any?) { onCancel() }
 }
 
@@ -374,6 +384,12 @@ private enum AlertContent {
         return scroll
     }
 
+    /// A coloured button's title: white on its colour, the ordinary text colour on the grey it turns behind another app.
+    static func title(_ button: NSButton, weight: NSFont.Weight, inFront: Bool) {
+        button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+            .font: NSFont.systemFont(ofSize: 13, weight: weight), .foregroundColor: inFront ? NSColor.white : .labelColor])
+    }
+
     /// Side by side with the one to go ahead on the right, as the Mac's own; one above another when there are three
     /// or a title is long.
     private static func buttonRow(_ alert: UfolioAlert) -> NSStackView {
@@ -385,7 +401,7 @@ private enum AlertContent {
             button.font = font
             if index == 0 || button.hasDestructiveAction {
                 button.bezelColor = button.hasDestructiveAction ? .systemRed : violet
-                button.attributedTitle = NSAttributedString(string: button.title, attributes: [.font: font, .foregroundColor: NSColor.white])
+                title(button, weight: index == 0 ? .semibold : .regular, inFront: alert.window.isKeyWindow)
             }
             button.setContentHuggingPriority(.defaultLow, for: .horizontal)
             if button.keyEquivalent == "\r" { button.setAccessibilityHelp("Return") }

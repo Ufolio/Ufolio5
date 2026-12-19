@@ -65,10 +65,40 @@ final class GlideMeter: NSObject {
                     window.setFrame(NSRect(x: base.minX, y: base.minY, width: width, height: base.height), display: true)
                 }) {
                     window.setFrame(base, display: true)
-                    UserDefaults.standard.set(TabLayout.top.rawValue, forKey: Prefs.tabLayout)
-                    self.after(1) { self.windowsPhase() }
+                    self.foldersPhase()
                 }
             }
+        }
+    }
+
+    /// A folder of twelve tabs in the sidebar, opened and closed six times, then the menu phase.
+    private func foldersPhase() {
+        guard let controller else { return finish() }
+        let store = controller.orbitStore, orbit = controller.shownOrbit.id
+        guard let folder = store.addFolder(name: "Measure", to: orbit) else { return menusPhase() }
+        for i in 1...12 { _ = store.pin(URL(string: "https://example.com/\(i)")!, title: "Tab \(i)", to: orbit, folder: folder.id) }
+        after(1.5) {
+            self.measure("folder open + close", frames: 360, each: { i in if i % 30 == 0 { controller.sidebar.onToggleFolder(folder.id) } }) {
+                store.removeFolder(folder.id)
+                self.after(1) { self.menusPhase() }
+            }
+        }
+    }
+
+    /// A menu of twenty items opened and closed five times, from the window's top right.
+    private func menusPhase() {
+        guard let controller, let view = controller.window?.contentView else { return finish() }
+        let anchor = NSView(frame: NSRect(x: view.bounds.maxX - 60, y: view.bounds.maxY - 40, width: 30, height: 30))
+        view.addSubview(anchor)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for i in 1...20 { menu.addItem(NSMenuItem(title: "Item \(i)", action: nil, keyEquivalent: "")) }
+        measure("menu open + close", frames: 300, each: { i in
+            if i % 30 == 0 { GlideMenu.show(menu, from: anchor) }   // shown again from its own button, it closes
+        }) {
+            anchor.removeFromSuperview()
+            UserDefaults.standard.set(TabLayout.top.rawValue, forKey: Prefs.tabLayout)
+            self.after(1) { self.windowsPhase() }
         }
     }
 
