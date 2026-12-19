@@ -15,7 +15,7 @@ enum OfflinePage {
     <!doctype html><html><head><meta charset="utf-8"><title>Lost contact with Earth</title>
     <meta name="color-scheme" content="light dark"><style>
     html, body { height: 100%; margin: 0; }
-    body { display: flex; align-items: center; justify-content: center; font: 13px -apple-system, sans-serif;
+    body { display: flex; align-items: center; justify-content: center; font: 13px -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
            -webkit-user-select: none; cursor: default; color: #1d1d1f;
            background: radial-gradient(120% 90% at 70% 10%, #ece6ff 0%, #f6f3ff 45%, #f5f5f7 100%); }
     main { width: 460px; max-width: calc(100% - 48px); text-align: center; }

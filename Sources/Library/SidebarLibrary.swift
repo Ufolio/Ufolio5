@@ -102,7 +102,7 @@ struct SidebarLibraryView: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text(Self.title(shown)).font(.system(size: 19, weight: .bold, design: .rounded)).foregroundStyle(.primary)
+                    Text(Self.title(shown)).font(.system(size: 19, weight: .bold)).tracking(-0.3).foregroundStyle(.primary)
                     Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).foregroundStyle(.secondary)
                 }
                 .contentShape(Rectangle())

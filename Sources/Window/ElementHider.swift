@@ -144,8 +144,8 @@ function boxOf(el) {
       var box = document.createElement('div'), tip = document.createElement('div'), hint = document.createElement('div');
       var z = '2147483647';
       box.style.cssText = 'position:fixed;pointer-events:none;z-index:' + z + ';border:2px solid #0a84ff;background:rgba(10,132,255,.14);border-radius:6px;box-sizing:border-box';
-      tip.style.cssText = 'position:fixed;pointer-events:none;z-index:' + z + ';font:600 11px -apple-system,system-ui;color:#fff;background:#0a84ff;padding:3px 7px;border-radius:5px;white-space:nowrap';
-      hint.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:' + z + ';font:500 13px -apple-system,system-ui;color:#fff;background:rgba(30,30,32,.86);-webkit-backdrop-filter:blur(20px);padding:9px 16px;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none';
+      tip.style.cssText = 'position:fixed;pointer-events:none;z-index:' + z + ';font:600 11px -apple-system,system-ui;-webkit-font-smoothing:antialiased;color:#fff;background:#0a84ff;padding:3px 7px;border-radius:5px;white-space:nowrap';
+      hint.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:' + z + ';font:500 13px -apple-system,system-ui;-webkit-font-smoothing:antialiased;color:#fff;background:rgba(30,30,32,.86);-webkit-backdrop-filter:blur(20px);padding:9px 16px;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none';
       hint.textContent = 'Click something to hide it · ↑ ↓ for more or less · Esc to stop';
       box.dataset.ufolioPicker = tip.dataset.ufolioPicker = hint.dataset.ufolioPicker = '1';
       document.documentElement.append(box, tip, hint);

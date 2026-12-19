@@ -185,8 +185,8 @@ final class ReaderView: NSView, WKNavigationDelegate {
         html[data-theme=sepia]{--bg:#f8f1e3;--fg:#4a3826;--muted:#7a6650;--link:#995510;--rule:rgba(74,56,38,.16);--code:rgba(74,56,38,.07)}
         html[data-theme=dark]{--bg:#1c1c1e;--fg:#e6e6e9;--muted:#a1a1a6;--link:#6cb4ff;--rule:rgba(255,255,255,.12);--code:rgba(255,255,255,.07);color-scheme:dark}
         @media (prefers-color-scheme:dark){html[data-theme=auto]{--bg:#1c1c1e;--fg:#e6e6e9;--muted:#a1a1a6;--link:#6cb4ff;--rule:rgba(255,255,255,.12);--code:rgba(255,255,255,.07);color-scheme:dark}}
-        html[data-font=serif]{--ff:"New York",ui-serif,Georgia,serif}
-        html[data-font=sans]{--ff:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+        html[data-font=serif]{--ff:ui-serif,"New York",serif}
+        html[data-font=sans]{--ff:-apple-system,system-ui,sans-serif}
         html,body{background:var(--bg)}
         body{margin:0;color:var(--fg);font:var(--fs)/1.62 var(--ff);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;hanging-punctuation:first}
         article{max-width:34em;margin:0 auto;padding:84px 36px 140px}
@@ -199,8 +199,8 @@ final class ReaderView: NSView, WKNavigationDelegate {
         figure{margin:1.8em 0} figure img{margin:0 auto .6em} figcaption{font:13.5px/1.45 -apple-system,system-ui;color:var(--muted);text-align:center}
         a{color:var(--link);text-decoration:none} a:hover{text-decoration:underline}
         blockquote{margin:1.5em 0;padding:.1em 0 .1em 1.1em;border-left:3px solid var(--rule);color:var(--muted);font-style:italic}
-        pre{overflow:auto;font:13.5px/1.5 ui-monospace,Menlo,monospace;background:var(--code);padding:14px 16px;border-radius:10px}
-        code{font-family:ui-monospace,Menlo,monospace;font-size:.86em;background:var(--code);padding:.1em .3em;border-radius:4px} pre code{background:none;padding:0}
+        pre{overflow:auto;font:13.5px/1.5 ui-monospace,"SF Mono",Menlo,monospace;background:var(--code);padding:14px 16px;border-radius:10px}
+        code{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:.86em;background:var(--code);padding:.1em .3em;border-radius:4px} pre code{background:none;padding:0}
         ul,ol{padding-left:1.4em} li{margin:.3em 0}
         table{border-collapse:collapse;width:100%;font-size:.84em;margin:1.4em 0} td,th{border:1px solid var(--rule);padding:6px 9px;text-align:left}
         hr{border:0;border-top:1px solid var(--rule);margin:2em 0}

@@ -23,7 +23,7 @@ struct PageCounts: View {
     private func tile(_ n: Int, _ title: String, _ tint: Color) -> some View {
         VStack(spacing: 1) {
             Text(n.formatted())
-                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .font(.system(size: 18, weight: .semibold)).tracking(-0.3)
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .contentTransition(.numericText(value: Double(n)))

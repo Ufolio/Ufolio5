@@ -20,6 +20,10 @@ materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15'
   what's chosen are the text colour (`Brand.ink`). Green is for the brand and for "on" or "safe": the alien, the website's
   headlines, the shield, and switches (`.switchTint()`). "Use your Mac's accent colour" overrides all of it. Never tint
   plain glass with `Brand.ink`: it fills the glass, so a button came out solid black in Light.
+- Type is Apple's only, through the system (`.system`, `-apple-system`, `ui-serif`, `ui-monospace`), never by a font file: SF Pro
+  for everything, SF Mono for keys and code, New York for Reader's serif. SF Rounded only inside art (a site's letter tile)
+  and in the tab strip. Ufolio's own web pages ask for smooth text; websites get it from Settings (Smooth text on websites, on
+  unless turned off); the app's own text is smoothed by macOS, as the Mac is set.
 - Cards and tiles on dark or coloured ground take `Design.Radius.tile` and `LitEdge`.
 
 ## Survey (19 December 2026)

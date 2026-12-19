@@ -24,7 +24,7 @@ struct RadarCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(page.count.formatted())
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.system(size: 30, weight: .bold)).tracking(-0.7)
                     .monospacedDigit()
                 Text(page.count == 0 ? "Watching this page" : "stopped on this page")
                     .font(.caption).foregroundStyle(.secondary)

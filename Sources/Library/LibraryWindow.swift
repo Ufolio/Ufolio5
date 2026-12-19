@@ -1450,7 +1450,7 @@ private struct GlanceCard<Extra: View>: View {
             Label(title, systemImage: symbol).font(.system(size: 12, weight: .semibold)).lineLimit(1)
             Spacer(minLength: 0)
             if let value {
-                Text(value).font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit()
+                Text(value).font(.system(size: 24, weight: .bold)).tracking(-0.5).monospacedDigit()
                     .contentTransition(.numericText())
                     .lineLimit(1).minimumScaleFactor(0.6)
             }

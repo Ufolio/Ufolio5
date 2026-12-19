@@ -89,7 +89,7 @@ enum PageError {
         <!doctype html><html><head><meta charset="utf-8"><title>\(escaped(title))</title>
         <meta name="color-scheme" content="light dark"><style>
         html, body { height: 100%; margin: 0; }
-        body { display: flex; align-items: center; justify-content: center; font: 13px -apple-system, sans-serif;
+        body { display: flex; align-items: center; justify-content: center; font: 13px -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
                color: #1d1d1f; background: #f5f5f7; -webkit-user-select: none; }
         @media (prefers-color-scheme: dark) { body { color: #f5f5f7; background: #1e1e20; } p { color: #a1a1a6; } }
         main { max-width: 420px; padding: 24px; text-align: center; }

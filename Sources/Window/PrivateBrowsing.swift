@@ -26,7 +26,7 @@ struct PrivateStartPage: View {
             VStack(spacing: 18) {
                 CloakedSaucer().frame(width: 150, height: 120)
                 Text("Private Browsing")
-                    .font(.system(size: 34, weight: .thin, design: .rounded))
+                    .font(.system(size: 34, weight: .semibold)).tracking(-0.8)
                     .foregroundStyle(.white)
                 Text("Ufolio won’t remember the pages you visit, what you search for or what you type in this window. Cookies and website data are kept in memory only and vanish when you close it.")
                     .font(.body)

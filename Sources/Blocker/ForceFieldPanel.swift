@@ -105,7 +105,7 @@ struct ForceFieldPanel: View {
                 .frame(width: 28, height: 28)
                 .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 8, style: .continuous), lit: true))
                 Text(host.map(Domains.site) ?? "Start Page")
-                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .font(.system(size: 19, weight: .bold)).tracking(-0.3)
                     .lineLimit(1).truncationMode(.middle)
             }
             HStack(spacing: 9) {
@@ -442,7 +442,7 @@ private struct StatTile: View {
                 Spacer(minLength: 0)
             }
             Text(value)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .font(.system(size: 22, weight: .semibold)).tracking(-0.4)
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
             if let sparkline {
