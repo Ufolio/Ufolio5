@@ -685,14 +685,14 @@ private final class SplitDivider: NSView {
     override func accessibilityPerformDecrement() -> Bool { onStep(-0.05); return true }
 }
 
-/// The frosted sheet behind the whole browser window: the system's sidebar material, blurring
+/// The frosted sheet behind the whole browser window: a light frost that lets plenty of the desktop through, blurring
 /// what's behind the window (never the page, which stays solid, so scrolling costs nothing extra).
 /// Plain when the window isn't in front and solid with Reduce Transparency, as Finder's sidebar.
 final class WindowFrost: NSVisualEffectView {
     /// `tint`: a colour laid over the frost (Private Browsing's purple).
     init(tint: NSColor? = nil) {
         super.init(frame: .zero)
-        material = .sidebar
+        material = Self.frost(for: effectiveAppearance)
         blendingMode = TestHooks.value("UFOLIO_SCROLL_VARIANT") == "nofrost" ? .withinWindow : .behindWindow   // scripts/measure-scroll.sh
         state = .followsWindowActiveState
         if let tint {
@@ -705,6 +705,17 @@ final class WindowFrost: NSVisualEffectView {
         siteVeil.wantsLayer = true
         siteVeil.isHidden = true
         addSubview(siteVeil)
+    }
+
+    /// In the dark the sidebar material let almost nothing through; the full-screen one shows the desktop's colours and
+    /// keeps the text clear. In the light that one turns a muddy grey under dark text, so the sidebar's stays.
+    private static func frost(for appearance: NSAppearance) -> Material {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .fullScreenUI : .sidebar
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        let wanted = Self.frost(for: effectiveAppearance)
+        if material != wanted { material = wanted }
     }
 
     private let veil = PassThroughView()

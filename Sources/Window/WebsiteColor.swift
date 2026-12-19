@@ -125,19 +125,17 @@ enum WebsiteColor {
         return c.withAlphaComponent(1)
     }
 
-    /// How much of the site's colour lies over the frost: enough to read as the site's, as Safari's does, with a little
-    /// of the frost still showing through it. (At 0.55 a white page or a dark one barely changed the frost of the
-    /// same shade: Google, GitHub and Amazon looked as if they had no colour.)
-    static let strength: CGFloat = 0.85
+    /// How much of the site's colour lies over the frost: half, so it still reads as the site's and the desktop shows
+    /// through it. (At 0.85 it was all but a solid wall of colour.)
+    static let strength: CGFloat = 0.5
 
-    /// Whether the frost with this colour over it is dark (so the toolbar's icons and text go light). `frostIsDark`:
-    /// the frost as it is now.
-    static func isDark(_ color: NSColor, over frostIsDark: Bool) -> Bool {
-        guard let c = color.usingColorSpace(.sRGB) else { return frostIsDark }
+    /// Whether this colour wants a dark window (so the toolbar's icons and text go light). The site's colour alone
+    /// decides: the frost under it turns dark or light with the window, so the two always match. (Reckoned over the
+    /// frost as it was, a dark site in light mode came out mid-grey, with black text on it.)
+    static func isDark(_ color: NSColor) -> Bool {
+        guard let c = color.usingColorSpace(.sRGB) else { return false }
         func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        let site = 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
-        let frost: CGFloat = frostIsDark ? 0.02 : 0.80   // the sidebar material's own, roughly
-        let seen = frost * (1 - strength) + site * strength
+        let seen = 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
         return seen < 0.18   // about mid-grey to the eye
     }
 }
