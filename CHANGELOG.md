@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.0.0-beta.15
+
+- FASTER LINK CLICKS: the moment the pointer settles on a link to another site, or presses it, Ufolio opens the connection to that site, so the page starts loading the instant you click (part of Head Start)
+- PAGES PAINT SOONER: uBlock's site-by-site hiding rules no longer slow down every other site; pages show about 65 ms sooner with its lists on
+- SNAPPIER WITH LOTS OF TABS: holding Next Tab through a hundred tabs no longer freezes the window (a sleeping tab wakes once you stop on it); resizing, history and bookmark suggestions as you type, and History itself are many times quicker with big collections
+- AUTO OPTIMISER, SHARPER: a runaway background tab is rested sooner, a quiet Mac is woken less, Low Power Mode is respected, and pages loaded ahead are let go as soon as your Mac starts to warm
+- LIQUID GLASS: the start page's cards and buttons, Reader's controls and the update screen are Liquid Glass on macOS 26 (the start of Project Beautify)
+- SETUP GUIDE STANDS ALONE: your browser window waits until the guide is finished, instead of showing behind it
+- TABS: the selected tab is a button with gentle corners rather than a pill
+- ANNOUNCEMENTS: Ufolio can show a short message about a new feature or a fix without needing an update
+- FIXES: closed windows now free their memory; quitting with "clear on quit" turned on can no longer hang; a filter list with a stray "||" line can no longer block every site; location watches no longer pile up on map sites; links, autofill offers, menus and Head Start keep working if your Mac's clock is set back; plus more across downloads, bookmarks, file tabs and updates
+
 ## 5.0.0-beta.14
 
 - UPDATES ON THE BETA CHANNEL: a beta copy that never chose a channel follows Beta again. Since Beta 11 it took Ufolio's built-in default for your choice and stayed on Stable, which offers no betas, so it said "up to date" while newer betas were out. If your copy is on Beta 11, 12 or 13 and hasn't offered this update, choose Beta under Update channel in Settings › Software Update (now called Updates), or download it from ufoliobrowser.com
