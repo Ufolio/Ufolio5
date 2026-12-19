@@ -194,14 +194,35 @@ enum FilterConverter {
                 "action": ["type": "css-display-none", "selector": selectors.joined(separator: ", ")],
             ])
         }
+        // Hidden on some sites only: one rule per site, its address in the rule's url-filter, its selectors together.
+        // Written as "every address (.*), on these sites (if-domain)", each of uBlock's 2,600 such rules matched every
+        // request every page made, hundreds a page, and WebKit only then sorted them by site: uBlock's filters cost a
+        // page's first paint about 110 ms. Anchored to the site, a request elsewhere never reaches them (about 65 ms
+        // of it won back, 19 December 2026). first-party: a page elsewhere that loads something from the site doesn't
+        // take on the site's hiding. Lists take this at their next daily update (no version bump: a bump turns lists
+        // imported from a file off until they're imported again).
+        var bySite: [String: [String]] = [:]
         for (domains, selectors) in scopedSelectors.sorted(by: { $0.key < $1.key }) {
             guard let scope = parseDomains(domains, separator: ",") else { continue }
-            var trigger: [String: Any] = ["url-filter": ".*"]
-            if !scope.include.isEmpty { trigger["if-domain"] = scope.include } else { trigger["unless-domain"] = scope.exclude }
+            if !scope.include.isEmpty {
+                for site in scope.include { bySite[String(site.dropFirst()), default: []] += selectors }   // "*a.com" → a.com
+                continue
+            }
             for chunk in stride(from: 0, to: selectors.count, by: selectorsPerRule) {
                 let group = selectors[chunk..<min(chunk + selectorsPerRule, selectors.count)]
                 cosmetic.append([
-                    "trigger": trigger,
+                    "trigger": ["url-filter": ".*", "unless-domain": scope.exclude],
+                    "action": ["type": "css-display-none", "selector": group.joined(separator: ", ")],
+                ])
+            }
+        }
+        for (site, all) in bySite.sorted(by: { $0.key < $1.key }) {
+            var seen = Set<String>()
+            let selectors = all.filter { seen.insert($0).inserted }
+            for chunk in stride(from: 0, to: selectors.count, by: selectorsPerRule) {
+                let group = selectors[chunk..<min(chunk + selectorsPerRule, selectors.count)]
+                cosmetic.append([
+                    "trigger": ["url-filter": domainFilter(site), "load-type": ["first-party"]],
                     "action": ["type": "css-display-none", "selector": group.joined(separator: ", ")],
                 ])
             }
