@@ -1348,19 +1348,19 @@ private struct HistoryList: View {
 }
 
 /// History at a glance, above the days: your week, its busiest sites, and what Force Field kept
-/// away. Each card names its own time span. Content, not controls, so solid colour, not glass.
+/// away. Each card names its own time span. The same quiet card as a bookmark's.
 private struct GlanceCards: View {
     let glance: LibraryModel.Glance
     @State private var icons = 0
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            GlanceCard(symbol: "calendar", color: Color.orange.mix(with: .red, by: 0.6, in: .device), shade: 0.22, title: "This Week",
+            GlanceCard(symbol: "calendar", color: .orange, title: "This Week",
                        value: glance.pagesThisWeek.formatted(),
                        caption: glance.pagesThisWeek == 0 ? "No pages yet" : "\(glance.pagesThisWeek == 1 ? "page" : "pages") on \(count(glance.sitesThisWeek, "site", "sites"))") {
                 EmptyView()
             }
-            GlanceCard(symbol: "chart.bar.fill", color: .blue, shade: 0.12, title: "Most Visited", value: nil,
+            GlanceCard(symbol: "chart.bar.fill", color: .blue, title: "Most Visited", value: nil,
                        caption: glance.topSites.isEmpty ? "Sites you visit most appear here" : nil) {
                 // As many icons as fit the card's width, busiest first.
                 ViewThatFits(in: .horizontal) {
@@ -1373,7 +1373,7 @@ private struct GlanceCards: View {
                 }
             }
             Button { SettingsWindow.show(.forceField) } label: {
-                GlanceCard(symbol: SettingsPane.forceField.symbol, color: .purple, shade: 0.13, title: "Force Field",
+                GlanceCard(symbol: SettingsPane.forceField.symbol, color: .purple, title: "Force Field",
                            value: glance.trackers.formatted(),
                            caption: "\(glance.trackers == 1 ? "tracker" : "trackers") stopped in 30 days") {
                     EmptyView()
@@ -1414,10 +1414,8 @@ private struct TopSite: View {
 
 private struct GlanceCard<Extra: View>: View {
     let symbol: String
+    /// The symbol's; the card itself was filled with it.
     let color: Color
-    /// How much darker than the colour the top is: the least that keeps white text at 4.5:1 or
-    /// more (measured for each card's colour in Dark Mode). It deepens a little towards the bottom.
-    let shade: Double
     let title: String
     let value: String?
     let caption: String?
@@ -1426,7 +1424,8 @@ private struct GlanceCard<Extra: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label(title, systemImage: symbol).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(color) }
+                .font(.system(size: 12, weight: .semibold)).lineLimit(1)
             Spacer(minLength: 0)
             if let value {
                 Text(value).font(.system(size: 24, weight: .bold)).tracking(-0.5).monospacedDigit()
@@ -1434,17 +1433,12 @@ private struct GlanceCard<Extra: View>: View {
                     .lineLimit(1).minimumScaleFactor(0.6)
             }
             extra
-            if let caption { Text(caption).font(.subheadline).lineLimit(2) }
+            if let caption { Text(caption).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
         }
-        .foregroundStyle(.white)
         .padding(14)
         // Equal shares of the row whatever's inside: minWidth 0 stops the icons claiming more.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-        .background(
-            Self.shape
-                .fill(LinearGradient(colors: [color.mix(with: .black, by: shade, in: .device), color.mix(with: .black, by: shade + 0.12, in: .device)],
-                                     startPoint: .top, endPoint: .bottom))
-        )
+        .background(Self.shape.fill(.primary.opacity(0.06)))
         .modifier(LitEdge(shape: Self.shape))
         .accessibilityElement(children: .contain)
     }
