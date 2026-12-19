@@ -7,6 +7,8 @@
 #
 #   ./scripts/try.sh            → build and open
 #   ./scripts/try.sh --no-open  → just build
+#   UFOLIO_TESTS=1 ./scripts/try.sh → with the test switches (UFOLIO_SETUP_TEST=1 and the rest), as build-app.sh
+#     takes them. The next try without it compiles everything once more, so no test switch is left in.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -40,11 +42,19 @@ ABS=()
 for f in "${SOURCES[@]}"; do ABS+=("$PWD/$f"); done
 
 echo "→ Trying Ufolio $VERSION (only what changed is compiled)"
+TEST_FLAGS=()
+if [ -n "${UFOLIO_TESTS:-}" ]; then TEST_FLAGS=(-D UFOLIO_TESTS); echo "  with test switches"; fi
+# Switched on or off since the last try: everything is compiled again (an unchanged file kept its old answer).
+SWITCHES="${UFOLIO_TESTS:+on}"
+if [ "$(cat "$OBJ/test-switches" 2>/dev/null)" != "$SWITCHES" ]; then
+  rm -f "$OBJ"/*.swiftdeps "$OBJ"/*.o
+  printf '%s' "$SWITCHES" > "$OBJ/test-switches"
+fi
 START=$(date +%s)
 swiftc -Onone -incremental -enable-batch-mode -j "$(sysctl -n hw.ncpu)" \
   -output-file-map "$MAP" -module-name Hush -parse-as-library \
   -sdk "$SDK" -target "$(uname -m)-apple-macos15.0" \
-  "${ABS[@]}" -o "$TRY/Hush"
+  ${TEST_FLAGS[@]+"${TEST_FLAGS[@]}"} "${ABS[@]}" -o "$TRY/Hush"
 echo "  compiled in $(( $(date +%s) - START ))s"
 
 # The bundle, as build-app.sh makes it (no zip, no installer, symbols kept for crash logs).

@@ -267,15 +267,7 @@ final class Updater: ObservableObject {
 
     // MARK: Where the latest release is
 
-    /// The newest release worth installing, however it was found.
-    private struct Found {
-        let version: String
-        let asset: URL?
-        let signature: URL?
-        let digest: String?
-        let notes: String?
-        let page: URL?
-    }
+    private typealias Found = UpdateReleases.Found
 
     /// When GitHub's API said it would answer again, after limiting this network.
     private var apiPausedUntil = Date.distantPast
@@ -295,42 +287,8 @@ final class Updater: ObservableObject {
         return URLSession(configuration: config)
     }()
 
-    /// From the API's answer: the newest release, with its files' addresses and fingerprint.
-    /// `skipping`: versions that failed their checks (see `unverified`), passed over.
     private static func fromAPI(_ data: Data, beta: Bool, skipping: Set<String> = []) throws -> Found? {
-        let decoded = try JSONSerialization.jsonObject(with: data)
-        // Only a plain version number goes into the download address (as from the website).
-        func versionOf(_ release: [String: Any]) -> String? {
-            guard let tag = (release["tag_name"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "vV")),
-                  isVersion(tag) else { return nil }
-            return tag
-        }
-        // A list (betas, or stable passing over a release) or the one latest release.
-        let all: [[String: Any]] = (decoded as? [[String: Any]]) ?? (decoded as? [String: Any]).map { [$0] } ?? []
-        let candidates = all.filter { release in
-            guard let version = versionOf(release), !isExperimental(version), !skipping.contains(version),
-                  (release["draft"] as? Bool) != true else { return false }
-            // Stable never takes a pre-release from the list (/releases/latest never gives one).
-            return beta || (release["prerelease"] as? Bool) != true
-        }
-        guard let json = candidates.max(by: { a, b in AppVersion.isNewer(versionOf(b) ?? "", than: versionOf(a) ?? "") }),
-              let version = versionOf(json) else { return nil }
-        let assets = json["assets"] as? [[String: Any]] ?? []
-        func link(_ name: String) -> (URL?, String?) {
-            let asset = assets.first { ($0["name"] as? String) == name }
-            return ((asset?["browser_download_url"] as? String).flatMap(URL.init(string:)), asset?["digest"] as? String)
-        }
-        // Ufolio's own name first. Releases also carry the same file under its old name
-        // (HushBrowser-…) for copies from before the rename, and older releases only that one.
-        var (zip, digest) = link("UfolioBrowser-\(version).zip")
-        var (sig, _) = link("UfolioBrowser-\(version).zip.sig")
-        if zip == nil || sig == nil {
-            (zip, digest) = link("HushBrowser-\(version).zip")
-            (sig, _) = link("HushBrowser-\(version).zip.sig")
-        }
-        return Found(version: version, asset: zip, signature: sig, digest: digest,
-                     notes: (json["body"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                     page: (json["html_url"] as? String).flatMap(URL.init(string:)))
+        try UpdateReleases.fromAPI(data, beta: beta, skipping: skipping)
     }
 
     /// From github.com's own pages, which aren't limited like the API: the latest release from
@@ -385,7 +343,7 @@ final class Updater: ObservableObject {
 
     /// An experimental build ("0.53.0-exp.1"), from when there was an Experimental channel:
     /// never offered.
-    static func isExperimental(_ version: String) -> Bool { version.contains("-exp") }
+    static func isExperimental(_ version: String) -> Bool { UpdateReleases.isExperimental(version) }
 
     /// Which builds this copy is offered: stored as the `betaUpdates` switch older versions used,
     /// so a copy keeps its channel across the update.
@@ -408,22 +366,15 @@ final class Updater: ObservableObject {
 
     static var channel: Channel {
         get {
-            // Only a value you chose, read on its own: copying the whole settings domain, History's big dictionaries
-            // included, ran three times per Software Update redraw. Read from your saved settings alone:
-            // CFPreferencesCopyAppValue also answers with the registered default (betaUpdates: false), which put every
-            // beta copy that never chose a channel on Stable, so it was never offered another beta.
-            let chosen = CFPreferencesCopyValue(Prefs.betaUpdates as CFString, kCFPreferencesCurrentApplication,
-                                                kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Bool
+            // Only a channel you chose: not the built-in default (see savedChoice).
+            let chosen = UpdateReleases.savedChoice(Prefs.betaUpdates)
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
             return AppVersion.followsBeta(version, chosen: chosen) ? .beta : .stable
         }
         set { UserDefaults.standard.set(newValue == .beta, forKey: Prefs.betaUpdates) }
     }
 
-    /// "0.51.4" or "0.52.0-beta.4", and nothing else.
-    private static func isVersion(_ text: String) -> Bool {
-        text.count <= 32 && text.range(of: #"\A[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?\z"#, options: .regularExpression) != nil
-    }
+    private static func isVersion(_ text: String) -> Bool { UpdateReleases.isVersion(text) }
 
     /// Stops at the first answer, so /releases/latest says where it points instead of going there.
     private final class NoRedirects: NSObject, URLSessionTaskDelegate {
