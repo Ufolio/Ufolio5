@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.0.0-beta.16
+
+- FOLDERS: group pinned tabs in a named folder that opens and closes in the sidebar, or sits as a button with a menu when your tabs run along the top. Make one from a tab's menu or Window › New Folder…, drop tabs on it to add them, and folders from Arc come across as real ones
+- GLANCE: Option-click a link and its page floats over the one you're on. Press Esc or click outside to put it away, open it as a tab, or place it beside your page in Split View (Settings › Shortcuts turns it off)
+- PINNED TABS: drag a tab on to the tiles to pin it and drag a tile down to unpin it, or use Pin Tab (⌃⌘P). Pin This Page Instead swaps the page a pinned tab opens
+- PROJECT BEAUTIFY: graphite and white controls in place of the green ones (green stays for Ufolio's own touches), matching cards across the start page, Settings, Bookmarks and History, and Apple's own fonts throughout. "Use your Mac's accent colour" still changes the controls to match your Mac
+- ONE BUTTON: every button outside the toolbar now shares one shape with gentle corners, and Ufolio asks its questions in its own box instead of the Mac's
+- GLIDING MENUS: the ⋯ menu, address suggestions and folders ease open and closed instead of popping, and small touches such as the bookmark star filling and Reload turning answer your click. All of it is still with Reduce Motion on
+- LIGHTER FROSTING: in the dark more of your desktop's colour comes through the window, and a site's own colour lies more softly over it
+- SMOOTHER: switching tabs drops far fewer frames, and resizing the window drops fewer too
+- FIXES: right-clicking a tab in the sidebar shows its menu; sidebar rows no longer turn black under the pointer in the dark; Clear History… opens its question straight from the menu, with every choice; a question stays with its own window instead of floating over the others; questions asked in Settings, Bookmarks, History and The Vault need a click to delete, not just Return
+
 ## 5.0.0-beta.15
 
 - FASTER LINK CLICKS: the moment the pointer settles on a link to another site, or presses it, Ufolio opens the connection to that site, so the page starts loading the instant you click (part of Head Start)
