@@ -374,15 +374,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         window?.close()
     }
 
+    /// The window that opened at last time's place, until it closes.
+    private static weak var personalInPlace: BrowserWindowController?
+    private static weak var privateInPlace: BrowserWindowController?
+
     /// Its size and place: last time's, or a step down and across from the window in front.
     private func place(_ window: NSWindow) {
         window.center()
-        // Another window already has the name (only one can): this one would open exactly on top of it, so it steps
-        // down and across from the window in front, as new windows do on the Mac.
-        let name = isPrivate ? "PrivateWindow" : "BrowserWindow"
-        if window.frameAutosaveName == name {
-            window.setFrameUsingName(name)   // a spare that had the name already: naming it again moves nothing
-        } else if !window.setFrameAutosaveName(name), let front = NSApp.mainWindow ?? NSApp.orderedWindows.first(where: { $0 is BrowserWindow && $0 !== window }) {
+        // Only one window of each kind opens there: the next would land exactly on top of it, so it steps down and
+        // across from the window in front, as new windows do on the Mac. Not macOS's autosave name, which wrote to
+        // Ufolio's settings at every step of a resize (9% of each step): `rememberSize` saves once, at the end.
+        let holder = isPrivate ? Self.privateInPlace : Self.personalInPlace
+        if holder == nil || holder === self {
+            if isPrivate { Self.privateInPlace = self } else { Self.personalInPlace = self }
+            window.setFrameUsingName(isPrivate ? "PrivateWindow" : "BrowserWindow")
+        } else if let front = NSApp.mainWindow ?? NSApp.orderedWindows.first(where: { $0 is BrowserWindow && $0 !== window }) {
             window.setFrame(NSRect(origin: window.frame.origin, size: front.frame.size), display: false)
             window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: front.frame.minX, y: front.frame.maxY)))
         }
@@ -2042,7 +2048,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     func windowDidEndLiveResize(_ notification: Notification) { rememberSize() }
     /// Once the window has come to rest: a drag moves it many times over, and each save was a write to Ufolio's settings
     /// that every window then caught up with.
-    func windowDidMove(_ notification: Notification) {
+    func windowDidMove(_ notification: Notification) { rememberWhenStill() }
+    /// Zoomed, tiled or sized by a menu (a drag saves as it ends).
+    func windowDidResize(_ notification: Notification) { if window?.inLiveResize == false { rememberWhenStill() } }
+    private func rememberWhenStill() {
         rememberSoon?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.rememberSize() } }
         rememberSoon = work
@@ -2051,6 +2060,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var rememberSoon: DispatchWorkItem?
 
     func windowWillClose(_ notification: Notification) {
+        if Self.personalInPlace === self { Self.personalInPlace = nil }
+        if Self.privateInPlace === self { Self.privateInPlace = nil }
         rememberSoon?.cancel()
         if !isSpare { rememberSize() }
         if !mergedAway, !isSpare { MenuFiller.shared.windowClosed(savedWindow) }   // History › Reopen Last Closed Window

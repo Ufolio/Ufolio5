@@ -74,3 +74,17 @@ close 99 tabs: 99 steps, median 1.3 ms, worst 6.5 ms · 0 frames missed of 299 (
 memory after closing them: 161 MB
 ```
 
+## 2026-12-19 22:45 · Beta 17
+```
+memory at start: 39 MB
+open 99 tabs: 99 steps, median 3.7 ms, worst 45.6 ms · 35 frames missed of 334 (10.5%), worst frame 170 ms
+memory with 100 tabs: 68 MB
+switch through 100 tabs: 100 steps, median 3.3 ms, worst 93.8 ms · 59 frames missed of 358 (16.5%), worst frame 357 ms
+memory after switching: 73 MB
+sidebar with 100 tabs: 4 steps, median 8.6 ms, worst 8.6 ms · 3 frames missed of 242 (1.2%), worst frame 33 ms
+resize with 100 tabs: 240 steps, median 11.8 ms, worst 17.3 ms · 116 frames missed of 355 (32.7%), worst frame 71 ms
+open + close 10 windows: 20 steps, median 165.9 ms, worst 463.3 ms · 478 frames missed of 807 (59.2%), worst frame 612 ms
+memory after the windows: 112 MB · closed windows still in memory: 0 of 10
+close 99 tabs: 100 steps, median 1.4 ms, worst 8.5 ms · 0 frames missed of 299 (0.0%), worst frame 19 ms
+memory after closing them: 103 MB
+```

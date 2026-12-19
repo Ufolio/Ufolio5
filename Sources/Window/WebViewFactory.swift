@@ -9,7 +9,7 @@ enum WebViewFactory {
     /// `extensions` false: a page never shown (the cache warmer's) runs no extension scripts.
     static func make(configuration: WKWebViewConfiguration? = nil, store: WKWebsiteDataStore? = nil, extensions: Bool = true) -> WKWebView {
         let config = configuration ?? WKWebViewConfiguration()
-        if PagePool.isOn, configuration == nil { config.processPool = PagePool.shared }   // a page's own comes with its opener's
+        if configuration == nil { PagePool.join(config) }   // a page's own comes with its opener's
         // A page opened by a private page already carries its opener's store.
         if let store, configuration == nil { config.websiteDataStore = store }
         let isPrivate = !config.websiteDataStore.isPersistent

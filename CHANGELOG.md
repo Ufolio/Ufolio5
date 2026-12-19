@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.0.0-beta.17
+
+- FROSTING AT 65%: the window's frost now hides the same amount of your desktop in light and dark. Dark windows are a little more solid, so text reads more clearly over bright wallpapers; light windows let far more of your desktop's colour through
+- NEW WINDOWS: ⌘N opens a window in about a seventh of the time. Ufolio makes the next one ready while you pause, and lets it go if your Mac runs short of memory
+- FASTER PAGES: pages start to appear about a quarter sooner, as Ufolio keeps a page process ready the way Safari does
+- SMOOTHER: resizing a window with your tabs in the sidebar drops fewer frames
+- FORCE FIELD: the saucer at the head of the slide-out lights up silver when Force Field is on
+- POLISH: rows in Settings, Downloads and the Library ease in and out as they come and go, a menu's highlight follows the menu's own corners, marks and drop outlines that were still blue are Ufolio's graphite and white, and Private Browsing's card matches the rest
+
 ## 5.0.0-beta.16
 
 - FOLDERS: group pinned tabs in a named folder that opens and closes in the sidebar, or sits as a button with a menu when your tabs run along the top. Make one from a tab's menu or Window › New Folder…, drop tabs on it to add them, and folders from Arc come across as real ones

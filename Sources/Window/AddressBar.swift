@@ -231,7 +231,13 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        let list = NSView()
+        let effect = NSVisualEffectView()
+        effect.material = .menu
+        effect.state = .active
+        effect.wantsLayer = true
+        effect.layer?.cornerRadius = Design.Radius.card
+        effect.layer?.cornerCurve = .continuous
+        effect.layer?.masksToBounds = true
         let column = NSTableColumn(identifier: .init("s"))
         table.addTableColumn(column)
         table.headerView = nil
@@ -250,33 +256,14 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        list.addSubview(scroll)
+        effect.addSubview(scroll)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: list.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: list.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: list.topAnchor, constant: 4),
-            scroll.bottomAnchor.constraint(equalTo: list.bottomAnchor, constant: -4),
+            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: 4),
+            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -4),
         ])
-        // Liquid Glass on macOS 26, as the Favourites sheet that opens in the same place; the menu's frost before it.
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = Design.Radius.card
-            glass.contentView = list
-            glass.wantsLayer = true
-            panel.hasShadow = false   // the glass draws its own
-            panel.contentView = glass
-        } else {
-            let effect = NSVisualEffectView()
-            effect.material = .menu
-            effect.state = .active
-            effect.wantsLayer = true
-            effect.layer?.cornerRadius = Design.Radius.card
-            effect.layer?.cornerCurve = .continuous
-            effect.layer?.masksToBounds = true
-            list.autoresizingMask = [.width, .height]
-            effect.addSubview(list)
-            panel.contentView = effect
-        }
+        panel.contentView = effect
     }
 
     var selected: Suggestion? { items.indices.contains(table.selectedRow) ? items[table.selectedRow] : nil }

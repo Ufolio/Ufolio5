@@ -119,3 +119,22 @@ Where the time goes (19 Dec, Beta 16's optimised build, sampled). A window openi
 cheap. So the next window is built ahead while you pause (SpareWindow). Resizing: 7-10 ms of layout a step, the toolbar
 and the SwiftUI views in the window. Every page made its own WebKit process pool (0.61 shared one, kept warm): PagePool.
 Not measured yet.
+
+## 2026-12-19 23:23 · Beta 17, against Beta 16 (four runs each, turn about; frames missed, averages)
+
+Resize with top tabs 8.0% (8.6%), resize with the sidebar 7.7% (9.7%), folder 3.5% (4.1%), menu 6.7% (6.6%: no change).
+⌘N with the spare window about 28 ms after the first (building one: about 190 ms). First paint 340 ms with the shared page pool,
+473 ms without, same build. macOS's autosave name for the window's frame wrote to the settings at every step of a resize, 9% of
+each step; Ufolio saves it once at the end instead. The last Beta 17 run:
+```
+resize (top tabs): 239 frames at 60Hz, 18 hitches, 18 frames missed (7.0%), p95 30.5 ms, worst 33.7 ms
+switch tabs: 215 frames at 60Hz, 6 hitches, 9 frames missed (4.0%), p95 22.8 ms, worst 68.4 ms
+sidebar slide: 359 frames at 60Hz, 1 hitches, 1 frames missed (0.3%), p95 16.8 ms, worst 33.4 ms
+resize (sidebar): 239 frames at 60Hz, 23 hitches, 23 frames missed (8.8%), p95 33.3 ms, worst 33.4 ms
+folder open + close: 359 frames at 60Hz, 12 hitches, 13 frames missed (3.5%), p95 17.0 ms, worst 50.0 ms
+menu open + close: 299 frames at 60Hz, 10 hitches, 21 frames missed (6.6%), p95 23.6 ms, worst 63.5 ms
+open + close windows: 299 frames at 60Hz, 22 hitches, 94 frames missed (23.9%), p95 31.3 ms, worst 245.3 ms
+  window opens: 173, 188, 196, 191 ms
+new windows, as ⌘N: 959 frames at 60Hz, 16 hitches, 87 frames missed (8.3%), p95 17.4 ms, worst 233.2 ms
+  window opens: 41, 26, 28, 26 ms
+```
