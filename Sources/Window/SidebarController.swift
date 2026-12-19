@@ -34,6 +34,14 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 
         var tab: TabState? { if case .tab(let tab, _) = self { tab } else { nil } }
         /// Nothing about the row looks different (a tab's page scrolling, or when it was last seen, doesn't).
+        /// Which row it is, whatever it shows.
+        var key: String {
+            switch self {
+            case .folder(let folder, _): "folder " + folder.id.uuidString
+            case .line: "line"
+            case .tab(let tab, _): "tab " + tab.id.raw.uuidString
+            }
+        }
         func looksLike(_ other: Row) -> Bool {
             switch (self, other) {
             case (.line, .line): true
@@ -245,10 +253,11 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         // Switching tabs changes nothing but the selection: rebuilding every row for it cost a
         // frame with a long list, and reset the row under the pointer mid-click.
         let same = split == self.split && rows.count == self.rows.count && zip(rows, self.rows).allSatisfy { $0.looksLike($1) }
+        let old = self.rows
         self.rows = rows
         self.split = split
         reloading = true
-        if !same { table.reloadData() }
+        if !same, !glideFolders(from: old) { table.reloadData() }
         if let selected, let row = row(of: selected) {
             table.selectRowIndexes([row], byExtendingSelection: false)
             if selected != lastSelected { table.scrollRowToVisible(row) }   // not when another tab's title changes
@@ -257,6 +266,41 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         }
         lastSelected = selected
         reloading = false
+    }
+
+    /// A folder opened or closed: its tabs slide out from under it, or back in, and the rows below make room. False: nothing
+    /// was done, as it's another change (or Reduce Motion is on), and the list is to be drawn afresh.
+    private func glideFolders(from old: [Row]) -> Bool {
+        guard !Motion.contentStill, table.window != nil, table.numberOfRows == old.count else { return false }
+        func open(_ rows: [Row]) -> [UUID: Bool] {
+            rows.reduce(into: [:]) { if case .folder(let folder, _) = $1 { $0[folder.id] = folder.isOpen } }
+        }
+        let before = open(old), after = open(rows)
+        guard before != after, Set(before.keys) == Set(after.keys) else { return false }
+        var gone = IndexSet(), come = IndexSet()
+        for change in rows.map(\.key).difference(from: old.map(\.key)) {
+            switch change {
+            case .remove(let i, _, _): gone.insert(i)
+            case .insert(let i, _, _): come.insert(i)
+            }
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.standard
+            context.timingFunction = Motion.glide
+            table.beginUpdates()
+            table.removeRows(at: gone, withAnimation: [.effectFade, .slideUp])
+            table.insertRows(at: come, withAnimation: [.effectFade, .slideDown])
+            table.endUpdates()
+        }
+        // The rows that stayed: the folder's own chevron and count, and anything else that changed with it.
+        for (i, row) in rows.enumerated() where !come.contains(i) {
+            switch (row, table.view(atColumn: 0, row: i, makeIfNecessary: false)) {
+            case (.folder(let folder, let count), let cell as FolderRow): cell.configure(folder, count: count)
+            case (.tab(let tab, let folder), let cell as TabRow): configure(cell, tab, folder: folder)
+            default: break
+            }
+        }
+        return true
     }
 
     /// A row's name: the page's title without the marks that turn text round (a page titled with them read as another
@@ -548,13 +592,20 @@ private final class FolderRow: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private var wasOpen = false
+
     func configure(_ folder: TabFolder, count n: Int) {
+        // Opened or closed as you look at it: the symbols change over rather than jump.
+        let turning = id == folder.id && wasOpen != folder.isOpen && window != nil && !Motion.contentStill
         id = folder.id
+        wasOpen = folder.isOpen
         name.stringValue = folder.name
         toolTip = folder.name
         count.stringValue = folder.isOpen ? "" : "\(n)"
-        icon.image = NSImage(systemSymbolName: folder.isOpen ? "folder" : "folder.fill", accessibilityDescription: nil)
-        chevron.image = NSImage(systemSymbolName: folder.isOpen ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        for (view, symbol) in [(icon, folder.isOpen ? "folder" : "folder.fill"), (chevron, folder.isOpen ? "chevron.down" : "chevron.right")] {
+            guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) else { continue }
+            if turning { view.setSymbolImage(image, contentTransition: .replace) } else { view.image = image }
+        }
         setAccessibilityLabel("\(folder.name), folder, \(n) \(n == 1 ? "tab" : "tabs")")
         setAccessibilityValue(folder.isOpen ? 1 : 0)
     }
