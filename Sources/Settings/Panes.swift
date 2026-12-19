@@ -351,6 +351,7 @@ struct TabsPane: View {
 /// Every key and click shortcut in one place, at the foot of the sidebar: they were spread through Tabs and Orbits.
 struct ShortcutsPane: View {
     @AppStorage(Prefs.commandClickTabs) private var commandClick = true
+    @AppStorage(Prefs.optionClickGlances) private var optionGlance = true
     @AppStorage(Prefs.newTabsActive) private var newActive = false
     @AppStorage(Prefs.commandNumberTabs) private var commandNumber = true
     @AppStorage(Prefs.commandOptionNumberFavourites) private var optionNumber = true
@@ -359,6 +360,8 @@ struct ShortcutsPane: View {
     var body: some View {
         SettingsPage(pane: .shortcuts) {
             Section {
+                SettingToggle(title: "Option-click opens a link in Glance",
+                              detail: "Its page floats over the one you’re on. Esc puts it away, or open it as a tab.", isOn: $optionGlance)
                 SettingToggle(title: "⌘-click opens a link in a new tab", isOn: $commandClick)
             } header: {
                 Text("Links")

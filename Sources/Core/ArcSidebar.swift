@@ -145,8 +145,8 @@ struct ArcImportSummary: Equatable {
 
 extension ArcSidebar {
     /// Each Space becomes an Orbit of the same name (or joins the one that has it), its pinned
-    /// tabs that Orbit's pinned tabs, its folders bookmark folders named "Space › Folder", and
-    /// Arc's Favourites Ufolio's Favourites. Anything already here is skipped.
+    /// tabs that Orbit's pinned tabs, its folders that Orbit's folders, and Arc's Favourites Ufolio's Favourites.
+    /// Anything already here is skipped. A folder there's no room for becomes a bookmark folder, "Space › Folder".
     func apply(to orbits: OrbitStore, bookmarks: BookmarkStore) -> ArcImportSummary {
         var summary = ArcImportSummary()
         // Arc's Favourites first: a page in a Space's folder too was kept there only (the first copy wins), and never
@@ -159,18 +159,24 @@ extension ArcSidebar {
             let before = orbits.orbits.count
             let name = OrbitStore.clean(space.title) ?? space.title   // as merge compares it
             let existing = orbits.orbits.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
-            let pinnedBefore = existing?.pinned.count ?? 0
+            let pinnedBefore = existing?.tiles.count ?? 0
             let result = orbits.merge(name: space.title, icon: space.emoji, colour: nil,
                                       pinned: space.pinned.map { PinnedPage(url: $0.url, title: $0.title) })
             if orbits.orbits.count > before { summary.orbits += 1 }
-            if let id = result.orbit { summary.pinned += (orbits.orbit(id)?.pinned.count ?? 0) - pinnedBefore }
+            if let id = result.orbit { summary.pinned += (orbits.orbit(id)?.tiles.count ?? 0) - pinnedBefore }
             for page in result.overflow {
                 overflowed.insert(marks.count)
                 marks.append(ImportedBookmark(title: page.title, url: page.url, folder: space.title))
             }
             for folder in space.folders {
                 let name = "\(space.title) › \(folder.name)"
-                for page in folder.pages { marks.append(ImportedBookmark(title: page.title, url: page.url, folder: name)) }
+                var left = folder.pages.map { PinnedPage(url: $0.url, title: $0.title) }
+                if let id = result.orbit {
+                    let merged = orbits.mergeFolder(name: folder.name, pages: left, into: id)
+                    if merged.added > 0 { summary.folders += 1 }
+                    left = merged.overflow
+                }
+                for page in left { marks.append(ImportedBookmark(title: page.title, url: page.url, folder: name)) }
             }
         }
         var seen = Set(bookmarks.items.map { BookmarkStore.key($0.url) })
@@ -181,7 +187,7 @@ extension ArcSidebar {
             if let folder = mark.folder, folder.contains(" › ") { folderNames.insert(folder) }
             if mark.folder == nil { summary.favourites += 1 }
         }
-        summary.folders = folderNames.count
+        summary.folders += folderNames.count
         bookmarks.importing(marks)
         return summary
     }

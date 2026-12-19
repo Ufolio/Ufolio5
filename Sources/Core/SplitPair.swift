@@ -44,7 +44,10 @@ extension TabList {
     }
 
     /// The tab is on screen: the one in front, or the other side of the split showing.
-    func isOnScreen(_ id: TabID) -> Bool { id == selectedID || shownSplit?.contains(id) == true }
+    func isOnScreen(_ id: TabID) -> Bool {
+        if id == selectedID || shownSplit?.contains(id) == true { return true }
+        return glance.map { $0.tab == id && ($0.over == selectedID || shownSplit?.contains($0.over) == true) } ?? false
+    }
 
     /// Which tab Split View pairs the selected one with when none is named: the next tab in the
     /// order shown, or nil when it's the last (a new tab is then opened for the other side).

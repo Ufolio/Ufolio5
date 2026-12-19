@@ -142,6 +142,81 @@ func registerOrbitTests() {
         expect(!store.isUsable && store.items.isEmpty, "unreadable: not usable")
         expect(BookmarkStore(file: nil).isUsable, "no file: usable")
     }
+    test("folders: made, filled, reordered, renamed and removed") {
+        let store = OrbitStore(file: nil)
+        let home = store.orbits[0].id
+        let news = store.addFolder(name: "  News ", to: home)!, work = store.addFolder(name: "", to: home)!
+        expect(news.name == "News" && work.name == "Folder", "names cleaned, never blank")
+        let tile = store.pin(url("t.example"), title: "T", to: home)!
+        let a = store.pin(url("a.example"), title: "A", to: home, folder: news.id)!
+        let b = store.pin(url("b.example"), title: "B", to: home, folder: news.id)!
+        let c = store.pin(url("c.example"), title: "C", to: home, folder: work.id)!
+        expect(store.orbits[0].tiles.map(\.id) == [tile.id], "a folder's pages aren't tiles")
+        expect(store.orbits[0].arranged.map(\.id) == [tile.id, a.id, b.id, c.id], "tiles, then folder by folder")
+        store.placePinned(c.id, in: news.id, at: 0)
+        expect(store.orbits[0].pages(in: news.id).map(\.id) == [c.id, a.id, b.id], "into another folder, first")
+        store.placePinned(c.id, in: news.id, at: 9)
+        expect(store.orbits[0].pages(in: news.id).map(\.id) == [a.id, b.id, c.id], "past the end: last")
+        store.placePinned(a.id, in: nil, at: 0)
+        expect(store.orbits[0].tiles.map(\.id) == [a.id, tile.id], "out, as the first tile")
+        store.moveFolder(work.id, to: 0)
+        expect(store.orbits[0].folders.map(\.id) == [work.id, news.id], "folders reordered")
+        store.renameFolder(news.id, to: " ")
+        store.setFolder(news.id, open: false)
+        expect(store.folder(news.id)?.name == "News" && store.folder(news.id)?.isOpen == false, "a blank name is ignored")
+        store.removeFolder(news.id)
+        expect(store.orbits[0].pinned.map(\.id).sorted(by: { $0.uuidString < $1.uuidString })
+               == [a.id, tile.id].sorted(by: { $0.uuidString < $1.uuidString }), "its pages go with it")
+        expect(store.pin(url("x.example"), title: "", to: home, folder: news.id) == nil, "nothing pinned into a folder that's gone")
+    }
+    test("folders: limits, and tiles keep their own") {
+        let store = OrbitStore(file: nil)
+        let home = store.orbits[0].id
+        let folder = store.addFolder(name: "F", to: home)!
+        for i in 0..<30 { store.pin(url("p\(i).example"), title: "", to: home, folder: folder.id) }
+        expect(store.orbits[0].pages(in: folder.id).count == 30, "more than 24 in a folder")
+        for i in 0..<30 { store.pin(url("t\(i).example"), title: "", to: home) }
+        expect(store.orbits[0].tiles.count == 24, "24 tiles as before")
+        let inside = store.orbits[0].pages(in: folder.id)[0]
+        expect(!store.placePinned(inside.id, in: nil, at: 0), "no room among the tiles")
+        expect(store.orbits[0].pages(in: folder.id).count == 30, "and it stays where it was")
+        for i in 0..<40 { store.addFolder(name: "\(i)", to: home) }
+        expect(store.orbits[0].folders.count == OrbitStore.folderLimit, "at most 20 folders")
+    }
+    test("folders: Orbits saved before folders still load, and folders are saved") {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("orbits-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let old = """
+        [{"id":"00000000-0000-0000-0000-0000000000B1","name":"Personal","icon":"house.fill","colour":"blue",
+          "pinned":[{"id":"00000000-0000-0000-0000-0000000000C1","url":"https://a.example/","title":"A"}]}]
+        """
+        try Data(old.utf8).write(to: file)
+        let store = OrbitStore(file: file)
+        expect(store.orbits[0].pinned.map(\.title) == ["A"], "its pinned tab kept")
+        let folder = store.addFolder(name: "News", to: store.orbits[0].id)!
+        store.placePinned(store.orbits[0].pinned[0].id, in: folder.id, at: 0)
+        let again = OrbitStore(file: file)
+        expect(again.orbits == store.orbits && again.orbits[0].pages(in: folder.id).count == 1, "kept")
+    }
+    test("glance: in no list, on screen with the tab under it, a tab once gone to") {
+        let store = OrbitStore(file: nil)
+        let home = store.orbits[0]
+        let list = TabList()
+        let under = list.open(url("a.example"), after: nil, select: true, now: t0)
+        let float = list.open(url("g.example"), after: under, select: false, now: t0)
+        let other = list.open(url("b.example"), after: float, select: false, now: t0)
+        list.setGlance(.init(tab: float, over: under))
+        expect(list.visible(in: home).map(\.id) == [under, other], "not among the tabs")
+        expect(list.isOnScreen(float), "on screen: it never sleeps there")
+        list.select(other, now: t0)
+        expect(!list.isOnScreen(float) && list.glance != nil, "out of sight with its tab, and kept")
+        expect(list.lastSelected(in: home.id) != float, "never the tab to go back to")
+        list.select(under, now: t0)
+        expect(list.close(under) == other, "closing the tab under it goes to the next tab, not the page that was over it")
+        list.setGlance(.init(tab: float, over: other))
+        list.select(float, now: t0)
+        expect(list.glance == nil && list.visible(in: home).map(\.id) == [float, other], "gone to: an ordinary tab")
+    }
     test("tabs: auto-close never closes a pinned tab") {
         let store = OrbitStore(file: nil)
         let list = TabList()
@@ -203,7 +278,11 @@ func registerArcImportTests() {
         expect(summary == ArcImportSummary(orbits: 2, pinned: 3, folders: 1, favourites: 1, overflow: 0), "counted: \(summary)")
         expect(orbits.orbits.map(\.name) == ["Personal", "Work", "Home"], "an Orbit per Space")
         expect(orbits.orbits[1].icon == "💼", "Work keeps its emoji")
-        expect(marks.items.filter { $0.folder == "Work › Projects" }.count == 2, "folder named Space › Folder")
+        let work = orbits.orbits[1]
+        expect(work.folders.map(\.name) == ["Projects"], "Arc's folder is a folder")
+        expect(work.pages(in: work.folders[0].id).map(\.title) == ["Tracker", "Archive"], "with its tabs")
+        expect(work.tiles.count == 2 && !work.folders[0].isOpen, "beside its pinned tabs, closed to begin with")
+        expect(!marks.items.contains { $0.folder != nil }, "none of it as bookmarks")
         expect(marks.favourites.map(\.title) == ["Music"], "Favourites")
         expect(summary.message == "Brought over 2 Orbits, 3 pinned tabs, 1 folder and 1 Favourite from Arc.", summary.message)
         let again = arc.apply(to: orbits, bookmarks: marks)

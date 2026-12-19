@@ -217,6 +217,8 @@ enum MainMenu {
             hiddenShortcut(item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "\u{19}", [.control, .shift])),
             hiddenShortcut(item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "\t", [.control, .shift])),
             item("Duplicate Tab", #selector(BrowserWindowController.duplicateTab(_:))),
+            item("Pin Tab", #selector(BrowserWindowController.togglePinTab(_:)), "p", [.command, .control]),
+            item("New Folder…", #selector(BrowserWindowController.newTabFolder(_:))),
             item("Mute Tab", #selector(BrowserWindowController.toggleMuteTab(_:))),
             item("Move Tab to New Window", #selector(BrowserWindowController.moveTabToNewWindow(_:))),
             item("Merge All Windows", #selector(AppDelegate.mergeAllWindows(_:))),
@@ -289,7 +291,7 @@ enum MainMenu {
         "Add Bookmark Folder…": "folder.badge.plus", "Favourites": "star",
         "Minimise": "minus", "Zoom": "square.resize", "Show Previous Tab": "chevron.backward.square", "Show Next Tab": "chevron.forward.square",
         "Duplicate Tab": "plus.square.on.square", "Mute Tab": "speaker.slash", "Move Tab to New Window": "macwindow.badge.plus",
-        "Merge All Windows": "rectangle.stack", "Orbits": "circle.hexagongrid", "Bring All to Front": "square.2.layers.3d",
+        "Merge All Windows": "rectangle.stack", "Orbits": "circle.hexagongrid", "Pin Tab": "pin", "New Folder…": "folder.badge.plus", "Bring All to Front": "square.2.layers.3d",
         "Ufolio Browser Help": "questionmark.circle",
     ]
 }

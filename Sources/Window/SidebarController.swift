@@ -8,7 +8,15 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     var menuFor: (TabID) -> NSMenu? = { _ in nil }
     var onMute: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
-    var onMove: (TabID, Int) -> Void = { _, _ in }
+    /// A tab let go of somewhere else in the sidebar: among the tabs, in a folder, or among the pinned tiles. The
+    /// index is its place there without it.
+    enum DropTarget: Equatable { case loose(Int), folder(UUID, Int), tiles }
+    var onDropTab: (TabID, DropTarget) -> Void = { _, _ in }
+    /// A pinned tile dragged down here, by its id (nil: not one of this window's).
+    var tileNamed: (String) -> TabID? = { _ in nil }
+    var onToggleFolder: (UUID) -> Void = { _ in }
+    var onMoveFolder: (UUID, Int) -> Void = { _, _ in }
+    var folderMenu: (UUID) -> NSMenu? = { _ in nil }
     var onNewTab: () -> Void = {}
     /// A two-finger swipe across the tabs: +1 for the next Orbit (fingers to the left), -1 for the one before.
     var onSwipeOrbit: (Int) -> Void = { _ in }
@@ -18,7 +26,27 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     }
 
     private let table = NSTableView()
-    private var tabs: [TabState] = []
+    /// The list: each folder and (while it's open) its tabs, a line, then the other tabs.
+    private enum Row {
+        case folder(TabFolder, count: Int)
+        case tab(TabState, folder: UUID?)
+        case line
+
+        var tab: TabState? { if case .tab(let tab, _) = self { tab } else { nil } }
+        /// Nothing about the row looks different (a tab's page scrolling, or when it was last seen, doesn't).
+        func looksLike(_ other: Row) -> Bool {
+            switch (self, other) {
+            case (.line, .line): true
+            case let (.folder(a, n), .folder(b, m)): a == b && n == m
+            case let (.tab(a, f), .tab(b, g)):
+                f == g && a.id == b.id && a.title == b.title && a.url == b.url && a.isSuspended == b.isSuspended
+                    && a.audio == b.audio && a.capture == b.capture   // a speaker or camera mark that came or went
+            default: false
+            }
+        }
+    }
+    private var rows: [Row] = []
+    private func row(of id: TabID) -> Int? { rows.firstIndex { $0.tab?.id == id } }
     private var reloading = false
     private var lastSelected: TabID?
     /// Split View's two tabs (marked on their rows).
@@ -37,7 +65,15 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         table.focusRingType = .none
         table.dataSource = self
         table.delegate = self
-        table.registerForDraggedTypes([Self.dragType])
+        table.registerForDraggedTypes([Self.dragType, .string])   // a tab, a folder; a pinned tile (its id, as text)
+        table.target = self
+        table.action = #selector(rowClicked)
+        pinnedSlot.registerForDraggedTypes([Self.dragType])
+        pinnedSlot.onDrop = { [weak self] raw in
+            guard let self, let id = self.rows.lazy.compactMap({ $0.tab?.id }).first(where: { $0.raw.uuidString == raw }) else { return false }
+            self.onDropTab(id, .tiles)
+            return true
+        }
         table.setAccessibilityLabel("Tabs")
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -132,7 +168,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     private let addressSlot = NSView()
     private let panels = NSView()
     /// Where the pinned tiles and the row of Orbits go (empty, and no height, until there are some).
-    private let pinnedSlot = NSView()
+    private let pinnedSlot = PinDropView()
     private let orbitSlot = NSView()
 
     private weak var orbitModel: OrbitSidebarModel?
@@ -142,10 +178,11 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         guard orbitModel !== model else { return }   // made once, the first time tabs go down the side
         orbitModel = model
         _ = view
-        for (slot, root) in [(pinnedSlot, AnyView(PinnedTilesView(model: model))), (orbitSlot, AnyView(OrbitBarView(model: model)))] {
-            slot.subviews.forEach { $0.removeFromSuperview() }
+        for (slot, root) in [(pinnedSlot as NSView, AnyView(PinnedTilesView(model: model))), (orbitSlot, AnyView(OrbitBarView(model: model)))] {
             let host = NSHostingView(rootView: root.brandTint())
             host.sizingOptions = [.intrinsicContentSize]
+            if let slot = slot as? PinDropView { slot.setContent(host); continue }
+            slot.subviews.forEach { $0.removeFromSuperview() }
             host.translatesAutoresizingMaskIntoConstraints = false
             slot.addSubview(host)
             NSLayoutConstraint.activate([
@@ -181,25 +218,38 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 
     /// One tab's title or address changed: only its row.
     func refresh(_ tab: TabState) {
-        guard let row = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        tabs[row] = tab
-        (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow)?
-            .configure(id: tab.id, title: Self.rowTitle(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended, inSplit: split.contains(tab.id))
+        guard let row = row(of: tab.id), case .tab(_, let folder) = rows[row] else { return }
+        rows[row] = .tab(tab, folder: folder)
+        if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow { configure(cell, tab, folder: folder) }
     }
 
+    private func configure(_ cell: TabRow, _ tab: TabState, folder: UUID?) {
+        // A folder's tab asleep since launch has no page icon yet: the site's own, as the pinned tiles have.
+        let icon = Favicons.shared.icon(for: tab.url) ?? (folder == nil ? nil : tab.url.flatMap(TileIcons.shared.icon(for:)))
+        cell.configure(id: tab.id, title: Self.rowTitle(tab), icon: icon, audio: tab.audio, capture: tab.capture,
+                       asleep: tab.isSuspended, inSplit: split.contains(tab.id), inFolder: folder != nil)
+    }
+
+    /// A folder and the tabs of it to show: all of them, or with it closed only one in front.
+    typealias Folder = (folder: TabFolder, tabs: [TabState], count: Int)
+
     /// `split`: Split View's two tabs, marked so the pair can be found.
-    func reload(_ tabs: [TabState], selected: TabID?, split: Set<TabID>) {
+    func reload(_ tabs: [TabState], folders: [Folder] = [], selected: TabID?, split: Set<TabID>) {
+        var rows: [Row] = []
+        for (folder, inside, count) in folders {
+            rows.append(.folder(folder, count: count))
+            rows += inside.map { .tab($0, folder: folder.id) }
+        }
+        if !rows.isEmpty, !tabs.isEmpty { rows.append(.line) }
+        rows += tabs.map { .tab($0, folder: nil) }
         // Switching tabs changes nothing but the selection: rebuilding every row for it cost a
         // frame with a long list, and reset the row under the pointer mid-click.
-        let same = split == self.split && tabs.count == self.tabs.count && zip(tabs, self.tabs).allSatisfy {
-            $0.id == $1.id && $0.title == $1.title && $0.url == $1.url && $0.isSuspended == $1.isSuspended
-                && $0.audio == $1.audio && $0.capture == $1.capture   // a speaker or camera mark that came or went
-        }
-        self.tabs = tabs
+        let same = split == self.split && rows.count == self.rows.count && zip(rows, self.rows).allSatisfy { $0.looksLike($1) }
+        self.rows = rows
         self.split = split
         reloading = true
         if !same { table.reloadData() }
-        if let selected, let row = tabs.firstIndex(where: { $0.id == selected }) {
+        if let selected, let row = row(of: selected) {
             table.selectRowIndexes([row], byExtendingSelection: false)
             if selected != lastSelected { table.scrollRowToVisible(row) }   // not when another tab's title changes
         } else {
@@ -220,12 +270,39 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         return title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (tab.url?.host ?? "New Tab") : title
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { tabs.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if rows.indices.contains(row), case .line = rows[row] { 9 } else { tableView.rowHeight }
+    }
+
+    /// Only a tab is ever the one in front; a folder opens and closes instead.
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { rows.indices.contains(row) && rows[row].tab != nil }
+
+    @objc private func rowClicked() {
+        guard rows.indices.contains(table.clickedRow), case .folder(let folder, _) = rows[table.clickedRow] else { return }
+        onToggleFolder(folder.id)
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let cell = tableView.makeView(withIdentifier: .init("TabRow"), owner: nil) as? TabRow ?? TabRow()
-        let tab = tabs[row]
-        cell.configure(id: tab.id, title: Self.rowTitle(tab), icon: Favicons.shared.icon(for: tab.url), audio: tab.audio, capture: tab.capture, asleep: tab.isSuspended, inSplit: split.contains(tab.id))
+        guard rows.indices.contains(row) else { return nil }
+        switch rows[row] {
+        case .line:
+            return tableView.makeView(withIdentifier: .init("LineRow"), owner: nil) as? LineRow ?? LineRow()
+        case .folder(let folder, let count):
+            let cell = tableView.makeView(withIdentifier: .init("FolderRow"), owner: nil) as? FolderRow ?? FolderRow()
+            cell.configure(folder, count: count)
+            cell.onToggle = { [weak self] in self?.onToggleFolder($0) }
+            cell.menuFor = { [weak self] in self?.folderMenu($0) }
+            return cell
+        case .tab(let tab, let folder):
+            return tabRow(tab, folder: folder)
+        }
+    }
+
+    private func tabRow(_ tab: TabState, folder: UUID?) -> TabRow {
+        let cell = table.makeView(withIdentifier: .init("TabRow"), owner: nil) as? TabRow ?? TabRow()
+        configure(cell, tab, folder: folder)
         cell.onClose = { [weak self] in self?.onClose($0) }
         cell.onMute = { [weak self] in self?.onMute($0) }
         cell.onSelect = { [weak self] in self?.onSelect($0) }
@@ -235,9 +312,9 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !reloading else { return }
-        guard tabs.indices.contains(table.selectedRow) else {
+        guard rows.indices.contains(table.selectedRow), let picked = rows[table.selectedRow].tab else {
             // A click below the rows (or ⌘-click on the selected one) took the highlight off the tab still in front.
-            if let row = lastSelected.flatMap({ id in tabs.firstIndex { $0.id == id } }) {
+            if let row = lastSelected.flatMap(row(of:)) {
                 reloading = true
                 table.selectRowIndexes([row], byExtendingSelection: false)
                 reloading = false
@@ -247,31 +324,250 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         // Moved with the arrow keys: the keyboard stays in the list for the next tab (it went to the page, and the
         // next arrow scrolled the page instead).
         let byKeys = NSApp.currentEvent?.type == .keyDown && view.window?.firstResponder === table
-        onSelect(tabs[table.selectedRow].id)
+        onSelect(picked.id)
         if byKeys { view.window?.makeFirstResponder(table) }
     }
 
-    // Drag to reorder.
+    // MARK: Dragging: tabs to another place or folder, folders among themselves
+
+    private static let folderMark = "folder:"
+
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        // The tab (or folder) itself, not its row: a tab above it closing mid-drag moved a different tab.
+        guard rows.indices.contains(row) else { return nil }
+        let name: String
+        switch rows[row] {
+        case .line: return nil
+        case .folder(let folder, _): name = Self.folderMark + folder.id.uuidString
+        case .tab(let tab, _): name = tab.id.raw.uuidString
+        }
         let item = NSPasteboardItem()
-        // The tab itself, not its row: a tab above it closing mid-drag moved a different tab.
-        guard tabs.indices.contains(row) else { return nil }
-        item.setString(tabs[row].id.raw.uuidString, forType: Self.dragType)
+        item.setString(name, forType: Self.dragType)
         return item
     }
+
+    /// While a tab is dragged with nothing pinned yet, a place to pin it opens above the tabs.
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
+        guard let row = rowIndexes.first, rows.indices.contains(row), rows[row].tab != nil else { return }
+        pinnedSlot.offersPin = orbitModel?.tiles.isEmpty ?? false
+    }
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        pinnedSlot.offersPin = false
+    }
+
+    private enum Dragged { case tab(TabID), folder(UUID) }
+    /// Only this window's own: a drag names a tab, which means nothing in another window's list.
+    private func dragged(_ info: NSDraggingInfo) -> Dragged? {
+        guard let item = info.draggingPasteboard.pasteboardItems?.first else { return nil }
+        if info.draggingSource as? NSTableView === table, let name = item.string(forType: Self.dragType) {
+            if name.hasPrefix(Self.folderMark) { return UUID(uuidString: String(name.dropFirst(Self.folderMark.count))).map { .folder($0) } }
+            return rows.lazy.compactMap { $0.tab?.id }.first { $0.raw.uuidString == name }.map { .tab($0) }
+        }
+        return item.string(forType: .string).flatMap(tileNamed).map { .tab($0) }
+    }
+
+    /// Where a tab let go of above `row` (or on it) goes; nil: nowhere.
+    private func target(for id: TabID, row: Int, on: Bool) -> DropTarget? {
+        func tabs(of folder: UUID?, before end: Int) -> Int {
+            rows[..<end].reduce(0) { n, row in
+                if case .tab(let tab, let inside) = row, inside == folder, tab.id != id { n + 1 } else { n }
+            }
+        }
+        if on {
+            guard rows.indices.contains(row), case .folder(let folder, _) = rows[row] else { return nil }
+            return .folder(folder.id, Int.max)
+        }
+        guard row > 0 else {
+            if case .folder = rows.first { return nil }   // above the first folder: no tabs go there
+            return .loose(0)
+        }
+        switch rows[row - 1] {
+        case .line, .tab(_, folder: nil): return .loose(tabs(of: nil, before: row))
+        // A closed folder shows only the tab in front, so its place among the others isn't known: last.
+        case .folder(let folder, _): return .folder(folder.id, folder.isOpen ? 0 : Int.max)
+        case .tab(_, let folder?):
+            let isOpen = rows.contains { if case .folder(let f, _) = $0 { f.id == folder && f.isOpen } else { false } }
+            return .folder(folder, isOpen ? tabs(of: folder, before: row) : Int.max)
+        }
+    }
+
+    /// The rows a folder can be let go of above: another folder, or the line under the last.
+    private func folderSlot(near row: Int) -> Int {
+        rows.indices.dropFirst(max(0, min(row, rows.count))).first {
+            switch rows[$0] { case .folder, .line: true; case .tab(_, let folder): folder == nil }
+        } ?? rows.count
+    }
+
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                    proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
-        // Only its own rows: the drag names a row, which means another tab in another window's list.
-        op == .above && info.draggingSource as? NSTableView === tableView ? .move : []
+        switch dragged(info) {
+        case nil: return []
+        case .folder:
+            tableView.setDropRow(folderSlot(near: row), dropOperation: .above)
+            return .move
+        case .tab(let id):
+            if op == .on, target(for: id, row: row, on: true) == nil { tableView.setDropRow(row, dropOperation: .above) }   // between tabs
+            else if op == .on { return .move }
+            return target(for: id, row: row, on: false) == nil ? [] : .move
+        }
     }
+
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                    dropOperation: NSTableView.DropOperation) -> Bool {
-        guard let s = info.draggingPasteboard.pasteboardItems?.first?.string(forType: Self.dragType),
-              info.draggingSource as? NSTableView === tableView,
-              let from = tabs.firstIndex(where: { $0.id.raw.uuidString == s }) else { return false }
-        onMove(tabs[from].id, from < row ? row - 1 : row)
-        return true
+        switch dragged(info) {
+        case nil: return false
+        case .folder(let id):
+            let index = rows.prefix(max(0, row)).reduce(0) { n, row in
+                if case .folder(let folder, _) = row, folder.id != id { n + 1 } else { n }
+            }
+            onMoveFolder(id, index)
+            return true
+        case .tab(let id):
+            guard let target = target(for: id, row: row, on: dropOperation == .on) else { return false }
+            onDropTab(id, target)
+            return true
+        }
     }
+}
+
+/// Where the pinned tiles sit, which a tab can be dropped on to pin it. With nothing pinned it has no height, until a
+/// tab is dragged.
+@MainActor
+final class PinDropView: NSView {
+    /// (The dragged tab's id; whether it was taken.)
+    var onDrop: (String) -> Bool = { _ in false }
+    var offersPin = false {
+        didSet {
+            guard offersPin != oldValue else { return }
+            label.isHidden = !offersPin
+            room.isActive = offersPin
+            needsDisplay = true
+        }
+    }
+    private var isOver = false { didSet { if isOver != oldValue { needsDisplay = true } } }
+    private let label = NSTextField(labelWithString: "Drop here to pin")
+    private lazy var room = heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.textColor = .secondaryLabelColor
+        label.isHidden = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: centerXAnchor),
+                                     label.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2)])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// The tiles, filling it (the label stays).
+    func setContent(_ view: NSView) {
+        for old in subviews where old !== label { old.removeFromSuperview() }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        let bottom = view.bottomAnchor.constraint(equalTo: bottomAnchor)
+        bottom.priority = .defaultHigh   // gives way to the place to pin
+        NSLayoutConstraint.activate([view.topAnchor.constraint(equalTo: topAnchor), bottom,
+                                     view.leadingAnchor.constraint(equalTo: leadingAnchor),
+                                     view.trailingAnchor.constraint(equalTo: trailingAnchor)])
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard offersPin || isOver else { return }
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: TabRowView.inset + 1, dy: 3), xRadius: Design.Radius.item, yRadius: Design.Radius.item)
+        Design.fill(isOver ? .selected : .hover).setFill()
+        shape.fill()
+        guard offersPin else { return }
+        shape.setLineDash([4, 3], count: 2, phase: 0)
+        NSColor.tertiaryLabelColor.setStroke()
+        shape.stroke()
+    }
+
+    private func name(_ info: NSDraggingInfo) -> String? {
+        let type = NSPasteboard.PasteboardType("com.danxharvard.hushbrowser.tab")
+        guard (info.draggingSource as? NSView)?.window === window, let name = info.draggingPasteboard.string(forType: type),
+              UUID(uuidString: name) != nil else { return nil }   // a tab, not a folder
+        return name
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { isOver = name(sender) != nil; return isOver ? .move : [] }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { isOver ? .move : [] }
+    override func draggingExited(_ sender: NSDraggingInfo?) { isOver = false }
+    override func draggingEnded(_ sender: NSDraggingInfo) { isOver = false }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { name(sender).map(onDrop) ?? false }
+}
+
+/// The line between the folders and the other tabs.
+private final class LineRow: NSView {
+    init() { super.init(frame: .zero); identifier = .init("LineRow") }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.separatorColor.setFill()
+        NSRect(x: TabRowView.inset + Design.Space.m, y: bounds.midY.rounded(), width: bounds.width - 2 * (TabRowView.inset + Design.Space.m), height: 1).fill()
+    }
+}
+
+/// A folder in the sidebar: click to open or close it, drop a tab on it to put it in.
+@MainActor
+private final class FolderRow: NSTableCellView {
+    var onToggle: (UUID) -> Void = { _ in }
+    var menuFor: (UUID) -> NSMenu? = { _ in nil }
+    private var id: UUID?
+    private let icon = NSImageView()
+    private let name = NSTextField(labelWithString: "")
+    private let count = NSTextField(labelWithString: "")
+    private let chevron = NSImageView()
+    private var tracking: NSTrackingArea?
+
+    init() {
+        super.init(frame: .zero)
+        identifier = .init("FolderRow")
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+        icon.contentTintColor = .secondaryLabelColor
+        name.font = .systemFont(ofSize: 13, weight: .medium)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        count.textColor = .tertiaryLabelColor
+        chevron.symbolConfiguration = .init(pointSize: 9, weight: .bold)
+        chevron.contentTintColor = .tertiaryLabelColor
+        textField = name
+        for v in [icon, name, count, chevron] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            icon.centerXAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + Design.Space.m + Design.Size.favicon / 2),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            name.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + Design.Space.m + Design.Size.favicon + Design.Space.s),
+            name.centerYAnchor.constraint(equalTo: centerYAnchor),
+            count.leadingAnchor.constraint(greaterThanOrEqualTo: name.trailingAnchor, constant: 6),
+            count.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -6),
+            count.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevron.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -(TabRowView.inset + 18)),
+            chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.disclosureTriangle)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ folder: TabFolder, count n: Int) {
+        id = folder.id
+        name.stringValue = folder.name
+        toolTip = folder.name
+        count.stringValue = folder.isOpen ? "" : "\(n)"
+        icon.image = NSImage(systemSymbolName: folder.isOpen ? "folder" : "folder.fill", accessibilityDescription: nil)
+        chevron.image = NSImage(systemSymbolName: folder.isOpen ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        setAccessibilityLabel("\(folder.name), folder, \(n) \(n == 1 ? "tab" : "tabs")")
+        setAccessibilityValue(folder.isOpen ? 1 : 0)
+    }
+    override func accessibilityPerformPress() -> Bool { if let id { onToggle(id) }; return id != nil }
+    override func menu(for event: NSEvent) -> NSMenu? { id.flatMap(menuFor) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard tracking == nil else { return }
+        tracking = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(tracking!)
+    }
+    override func mouseEntered(with event: NSEvent) { (superview as? TabRowView)?.hovering = true }
+    override func mouseExited(with event: NSEvent) { (superview as? TabRowView)?.hovering = false }
 }
 
 @MainActor
@@ -290,6 +586,8 @@ final class TabRow: NSTableCellView {
     /// One of Split View's two tabs: a small split mark before its name.
     private let splitMark = NSImageView(image: NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "In Split View") ?? NSImage())
     private var splitMarkWidth: NSLayoutConstraint?
+    /// Further in for a folder's tab.
+    private var iconLeading: NSLayoutConstraint?
     private var tracking: NSTrackingArea?
 
     init() {
@@ -318,9 +616,11 @@ final class TabRow: NSTableCellView {
         imageView = icon
         title.font = Design.Font.row(selected: false)
         title.textColor = .labelColor
+        let leading = icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + Design.Space.m)
+        iconLeading = leading
         // A 16-point icon, 8 points before the name, inside the row's rounded highlight.
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: TabRowView.inset + Design.Space.m),
+            leading,
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: Design.Size.favicon),
             icon.heightAnchor.constraint(equalToConstant: Design.Size.favicon),
@@ -340,8 +640,10 @@ final class TabRow: NSTableCellView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio, capture: TabCapture, asleep: Bool, inSplit: Bool) {
+    func configure(id: TabID, title: String, icon image: NSImage?, audio: TabAudio, capture: TabCapture, asleep: Bool, inSplit: Bool, inFolder: Bool) {
         self.id = id
+        let indent = TabRowView.inset + Design.Space.m + (inFolder ? Design.Space.l : 0)
+        if iconLeading?.constant != indent { iconLeading?.constant = indent }
         if splitMark.isHidden == inSplit {
             splitMark.isHidden = !inSplit
             splitMarkWidth?.constant = inSplit ? 12 + Design.Space.xxs : 0

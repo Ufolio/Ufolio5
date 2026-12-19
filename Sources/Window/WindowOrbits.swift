@@ -184,7 +184,7 @@ extension BrowserWindowController {
     }
 
     /// A pinned page's name: never the title of Ufolio's "can't open this page", nor blank (its tile and tooltip were).
-    private func pinTitle(_ id: TabID, _ state: TabState) -> String {
+    func pinTitle(_ id: TabID, _ state: TabState) -> String {
         let live = webView(for: id).flatMap { PageError.isShowing($0) ? "" : $0.title } ?? state.title
         return live.isEmpty ? (pageURL(id).map(TileIcons.host) ?? "") : live
     }
@@ -212,9 +212,8 @@ extension BrowserWindowController {
     /// Pins a tab to its Orbit (its page becomes the pinned page), or unpins it.
     func togglePin(_ id: TabID) {
         guard let state = tab(id) else { return }
-        if let page = state.pinnedPage {
-            tabs.update(id) { $0.pinnedPage = nil }
-            orbitStore.unpin(page)
+        if state.pinnedPage != nil {
+            detachPin(id)
         } else {
             guard let url = pageURL(id), let page = orbitStore.pin(url, title: pinTitle(id, state), to: state.orbit) else {
                 NSSound.beep(); return
@@ -283,7 +282,14 @@ extension BrowserWindowController {
             let back = ActionMenuItem(title: "Back to Pinned Page") { [weak self] in self?.backToPinnedPage(id) }
             back.isEnabled = !PageRules.same(pageURL(id) ?? page.url, page.url)
             items.append(back)
+            let use = ActionMenuItem(title: "Pin This Page Instead") { [weak self] in
+                guard let self, let url = self.pageURL(id), let state = self.tab(id) else { return }
+                self.orbitStore.setPinned(pageID, url: url, title: self.pinTitle(id, state))
+            }
+            use.isEnabled = back.isEnabled
+            items.append(use)
         }
+        items += folderItems(for: id)
         if orbitStore.inUse, state.pinnedPage == nil {
             let move = NSMenuItem(title: "Move to Orbit", action: nil, keyEquivalent: "")
             let sub = NSMenu(title: "Move to Orbit")
