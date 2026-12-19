@@ -1072,7 +1072,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         frost.siteColor = color
         let appDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let wantDark = color.map { WebsiteColor.isDark($0, over: appDark) } ?? appDark
+        let wantDark = color.map(WebsiteColor.isDark) ?? appDark
         let chrome: NSAppearance? = wantDark == appDark ? nil : NSAppearance(named: wantDark ? .darkAqua : .aqua)
         if window.appearance?.name != chrome?.name {
             // The pages keep the app's own look (a site's dark mode follows Ufolio's, not the toolbar's colour). Pinned
