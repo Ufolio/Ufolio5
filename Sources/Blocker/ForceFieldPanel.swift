@@ -287,7 +287,7 @@ struct ForceFieldPanel: View {
 
     private var siteDisclosure: some View {
         VStack(spacing: 8) {
-            Button { showSite.toggle() } label: {
+            Button { withAnimation(Motion.contentSmooth) { showSite.toggle() } } label: {
                 HStack(spacing: 10) {
                     SymbolTile(symbol: "slider.horizontal.3", tint: GuardPalette.violet)
                     Text("This site").font(.headline)
@@ -305,7 +305,7 @@ struct ForceFieldPanel: View {
             .buttonStyle(.plain)
             .guardCard()
             .accessibilityHint(showSite ? "Hides this site’s settings" : "Shows this site’s settings")
-            if showSite, let host {
+            if showSite, let host { Group {
                 if shieldsUp {
                     SiteSwitches(host: host, isPrivate: isPrivate, onChange: onSiteChange)
                 } else {
@@ -315,7 +315,7 @@ struct ForceFieldPanel: View {
                 }
                 // With Force Field off here too: Show Hidden Items, Shred Site and Keep Data couldn't be reached.
                 SiteToolsRow(host: host, tools: tools, isPrivate: isPrivate, onChange: onSiteChange)
-            }
+            }.transition(.unfold) }
         }
     }
 

@@ -454,7 +454,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         isShown = true
         closing += 1   // a fade-out still running mustn't put it away now
         panel.orderFront(nil)
-        if appearing { Motion.popIn(panel) } else { panel.alphaValue = 1 }
+        if appearing { Motion.glideIn(panel) } else { panel.alphaValue = 1 }
     }
 
     /// Open as far as typing is concerned (it may still be fading out after closing).
@@ -469,7 +469,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         isShown = false
         closing += 1
         let this = closing
-        Motion.fadeOut(panel) { [weak self] in
+        Motion.glideOut(panel) { [weak self] in
             guard let self, self.closing == this else { return }
             self.panel.parent?.removeChildWindow(self.panel)
             self.panel.orderOut(nil)

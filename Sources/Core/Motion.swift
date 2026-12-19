@@ -48,6 +48,12 @@ extension ButtonStyle where Self == PopButtonStyle {
     static var pop: PopButtonStyle { PopButtonStyle() }
 }
 
+extension AnyTransition {
+    /// A section opening under its heading: it fades in while easing down a little. (Moved in by its whole height, it
+    /// slid across the heading and whatever was above.)
+    static var unfold: AnyTransition { .opacity.combined(with: .offset(y: -8)) }
+}
+
 extension View {
     /// A switch that's on is the system's green, as on iPhone (the controls' graphite looked too much like off), unless
     /// Ufolio follows the Mac's accent colour. Kept in Core, so Force Field's card can use it too.

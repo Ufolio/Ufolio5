@@ -417,7 +417,7 @@ struct BlockedHereDisclosure: View {
         let rows = rows
         let blocked = rows.filter { $0.count > 0 }.count
         VStack(spacing: 8) {
-            Button { open.toggle() } label: {
+            Button { withAnimation(Motion.contentSmooth) { open.toggle() } } label: {
                 HStack(spacing: 10) {
                     SymbolTile(symbol: "hand.raised.slash.fill", tint: .red)
                     Text("Blocked on this page").font(.headline)
@@ -438,7 +438,7 @@ struct BlockedHereDisclosure: View {
             .guardCard()
             .accessibilityLabel(blocked == 0 ? "Blocked on this page" : "Blocked on this page, \(blocked) \(blocked == 1 ? "company" : "companies")")
             .accessibilityHint(open ? "Hides what was blocked" : "Shows what was blocked, and lets you allow a company on this site")
-            if open {
+            if open { Group {
                 if rows.isEmpty {
                     Text(blocking ? "Nothing blocked on this page yet." : "Force Field is off here, so nothing is blocked.")
                         .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
@@ -448,7 +448,7 @@ struct BlockedHereDisclosure: View {
                         .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
                 }
-            }
+            }.transition(.unfold) }
         }
     }
 
@@ -466,7 +466,7 @@ struct BlockedHereDisclosure: View {
         // The hairlines between rows too: without them the last row was cut off by a few points.
         .frame(height: min(CGFloat(rows.count), 5.5) * rowHeight + CGFloat(max(0, min(rows.count, 6) - 1)))
         .guardCard()
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .transition(.unfold)
     }
 
     private func rowView(_ row: BlockedCompany) -> some View {

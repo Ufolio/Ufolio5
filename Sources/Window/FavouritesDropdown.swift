@@ -115,7 +115,7 @@ final class FavouritesDropdown {
         isShown = true
         closing += 1
         panel.orderFront(nil)
-        if appearing { Motion.popIn(panel) } else { panel.alphaValue = 1 }
+        if appearing { Motion.glideIn(panel) } else { panel.alphaValue = 1 }
     }
 
     /// The window was resized while it's open: it stays under the field, at the field's width.
@@ -142,7 +142,7 @@ final class FavouritesDropdown {
         isShown = false
         closing += 1
         let this = closing
-        Motion.fadeOut(panel) { [weak self] in
+        Motion.glideOut(panel) { [weak self] in
             guard let self, self.closing == this else { return }
             self.panel.parent?.removeChildWindow(self.panel)
             self.panel.orderOut(nil)

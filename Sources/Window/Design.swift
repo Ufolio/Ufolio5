@@ -101,42 +101,63 @@ extension Motion {
         })
     }
 
-    /// A floating panel opening (the address suggestions): it fades in while growing from just
-    /// under full size, out of the edge it hangs from, settling with the slightest spring.
-    /// Only the fade with Reduce Motion.
+    /// A menu or drop-down list opening: it fades in while gliding out of the point it hangs from (`point`, in its content;
+    /// nil: the middle of its top edge), settling without a bounce. Simply there with Reduce Motion.
     @MainActor
-    static func popIn(_ panel: NSWindow) {
-        guard !reduced else { panel.alphaValue = 1; return }
+    static func glideIn(_ panel: NSWindow, from point: NSPoint? = nil) {
+        panel.ignoresMouseEvents = false
+        let layer = panel.contentView?.layer
+        layer?.removeAnimation(forKey: "glideOut")
+        guard !contentStill else { panel.alphaValue = 1; return }
         panel.alphaValue = 0
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = quick
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
         }
-        guard !reduced, let layer = panel.contentView?.layer else { return }
-        let b = layer.bounds
-        // Scaled about the middle of its top edge (the layer's origin is its bottom-left corner).
-        let shrunk = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-b.midX, -b.maxY, 0),
-                                                             CATransform3DMakeScale(0.97, 0.97, 1)),
-                                         CATransform3DMakeTranslation(b.midX, b.maxY + 4, 0))
-        let pop = CASpringAnimation(keyPath: "transform")
-        pop.fromValue = NSValue(caTransform3D: shrunk)
-        pop.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        pop.stiffness = 520
-        pop.damping = 34   // a touch under critical: it settles with a hint of give
-        pop.duration = pop.settlingDuration
-        layer.add(pop, forKey: "pop")
+        guard let layer else { return }
+        let spring = CASpringAnimation(keyPath: "transform")
+        spring.fromValue = NSValue(caTransform3D: shrunk(layer, to: 0.95, about: point))
+        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        spring.stiffness = 380
+        spring.damping = 39   // critical: it glides to a stop, with no pop past its size
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: "glideIn")
     }
 
-    /// A floating panel closing: a quick fade (kept with Reduce Motion: a fade isn't movement),
-    /// then `done` puts it away.
+    /// The same on the way out, quicker: it fades while drawing back towards where it came from, then `done` puts it away.
+    /// It takes no clicks meanwhile. `guide`: the setup guide's window, which only fades. At once with Reduce Motion.
     @MainActor
-    static func fadeOut(_ panel: NSWindow, guide: Bool = false, then done: @escaping @MainActor @Sendable () -> Void) {
-        if !guide || guideStill { panel.alphaValue = 0; done(); return }
+    static func glideOut(_ panel: NSWindow, to point: NSPoint? = nil, guide: Bool = false, then done: @escaping @MainActor @Sendable () -> Void) {
+        if contentStill { panel.alphaValue = 0; done(); return }
+        let easeIn = CAMediaTimingFunction(name: .easeIn)
+        if !guide {
+            panel.ignoresMouseEvents = true
+            if let layer = panel.contentView?.layer {
+                let back = CABasicAnimation(keyPath: "transform")
+                back.fromValue = NSValue(caTransform3D: layer.presentation()?.transform ?? CATransform3DIdentity)
+                back.toValue = NSValue(caTransform3D: shrunk(layer, to: 0.97, about: point))
+                back.duration = 0.14
+                back.timingFunction = easeIn
+                back.fillMode = .forwards
+                back.isRemovedOnCompletion = false   // held until it's put away, or opened again
+                layer.removeAnimation(forKey: "glideIn")
+                layer.add(back, forKey: "glideOut")
+            }
+        }
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.12
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            context.duration = 0.14
+            context.timingFunction = easeIn
             panel.animator().alphaValue = 0
         }, completionHandler: { MainActor.assumeIsolated { done() } })
+    }
+
+    /// `layer` at `scale`, held at `point` (its origin is its bottom-left corner).
+    @MainActor
+    private static func shrunk(_ layer: CALayer, to scale: CGFloat, about point: NSPoint?) -> CATransform3D {
+        let p = point ?? NSPoint(x: layer.bounds.midX, y: layer.bounds.maxY)
+        return CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-p.x, -p.y, 0), CATransform3DMakeScale(scale, scale, 1)),
+                                   CATransform3DMakeTranslation(p.x, p.y, 0))
     }
 
     /// A small button pressed: its symbol dips to 88% while the mouse is down and springs back on

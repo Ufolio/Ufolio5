@@ -471,7 +471,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         // the choices before it opens, so it opens at its own size, under the field.
         let pop = popover ?? NSPopover()
         pop.behavior = .transient
-        pop.animates = !Motion.reduced
+        pop.animates = !Motion.contentStill
         pop.setSwiftUI(AutofillMenu(
             rows: options.map { option in
                 switch option {

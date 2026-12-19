@@ -374,7 +374,13 @@ extension BrowserWindowController {
         let manage = NSMenuItem(title: "Manage Extensions…", action: #selector(manageExtensions(_:)), keyEquivalent: "")
         manage.target = self
         menu.addItem(manage)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+        // As the ⋯ menu, gliding; the Mac's own, which scrolls, when there are more than fit on the screen.
+        let room = (sender.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        if CGFloat(menu.items.count) * 24 > room - 120 {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+        } else {
+            GlideMenu.show(menu, from: sender)
+        }
     }
 
     @objc func runExtension(_ sender: NSMenuItem) {

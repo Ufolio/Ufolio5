@@ -105,7 +105,7 @@ enum SetupGuide {
         // From Settings: the windows put away come back as the guide fades.
         showHidden()
         guard let window else { return }
-        Motion.fadeOut(window, guide: true) { window.close() }
+        Motion.glideOut(window, guide: true) { window.close() }
     }
 }
 

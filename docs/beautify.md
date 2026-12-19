@@ -16,6 +16,9 @@ materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15'
 - The toolbar, tabs, sidebar and frosting stay as they are, and stay still (`Motion.reduced`, `.pop`).
 - Content moves lightly (the owner's call, 19 December 2026): hover, press and things arriving, through `Motion.content…` and
   `.press`. Nothing over a third of a second, nothing that runs by itself, nothing with Reduce Motion on.
+- Menus and drop-down lists glide out of what opened them and draw back into it (`Motion.glideIn`, `glideOut`); sections unfold
+  under their heading (`withAnimation(Motion.contentSmooth)`, `.unfold`). No bounce, no popping. A toolbar button's menu is a
+  `GlideMenu`; right-click menus and pickers are the Mac's own, which open as macOS opens them.
 - Controls are neutral (the owner's call, 19 December 2026): fills are graphite (`Brand.accent`), words and the outline round
   what's chosen are the text colour (`Brand.ink`). Green is for the brand and for "on" or "safe": the alien, the website's
   headlines, the shield, and switches (`.switchTint()`). "Use your Mac's accent colour" overrides all of it. Never tint

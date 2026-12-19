@@ -1,10 +1,10 @@
 import AppKit
 
 /// Ufolio's gliding menu for toolbar buttons (⋯, and others that want it): any NSMenu, shown as a
-/// frosted panel that grows out of its button with a soft spring and fades away when done.
+/// frosted panel that glides out of its button and draws back into it when done (Motion.glideIn, glideOut).
 /// It reads the menu as built (titles, symbols, shortcuts, checkmarks, badges, submenus, rows
 /// with their own view) and runs items as a menu would. Arrow keys, Return, Esc and typing a
-/// name work; VoiceOver hears a menu. Only a fade with Reduce Motion. Right-click menus stay
+/// name work; VoiceOver hears a menu. Simply there, and gone, with Reduce Motion. Right-click menus stay
 /// the system's.
 @MainActor
 final class GlideMenu: NSObject {
@@ -34,6 +34,8 @@ final class GlideMenu: NSObject {
     private weak var anchor: NSView?
     private weak var owner: NSWindow?
     private let panel: GlidePanel
+    /// Where it grows from and draws back to: the button, or the row a submenu comes from (in the panel's content).
+    private var source: NSPoint?
     private var rows: [GlideRow] = []
     private var highlighted: GlideRow? { didSet { oldValue?.highlighted = false; highlighted?.highlighted = true } }
     private var monitor: Any?
@@ -103,29 +105,9 @@ final class GlideMenu: NSObject {
         panel.contentView = GlideSurface.shadowed(content, radius: Self.radius)
         window.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
-        glideIn(from: NSPoint(x: point.x + room, y: point.y + room))
+        source = NSPoint(x: point.x + room, y: point.y + room)
+        Motion.glideIn(panel, from: source)
         if parent == nil { watch() }
-    }
-
-    /// Grows out of the button (or the row a submenu comes from) with a soft spring, fading in.
-    private func glideIn(from point: NSPoint) {
-        guard !Motion.reduced else { panel.alphaValue = 1; return }
-        panel.alphaValue = 0
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Motion.quick
-            panel.animator().alphaValue = 1
-        }
-        guard let layer = panel.contentView?.layer else { return }
-        let start = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-point.x, -point.y, 0),
-                                                            CATransform3DMakeScale(0.9, 0.9, 1)),
-                                        CATransform3DMakeTranslation(point.x, point.y, 0))
-        let spring = CASpringAnimation(keyPath: "transform")
-        spring.fromValue = NSValue(caTransform3D: start)
-        spring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        spring.stiffness = 420
-        spring.damping = 30   // settles with a hint of give
-        spring.duration = spring.settlingDuration
-        layer.add(spring, forKey: "glide")
     }
 
     /// Closes this menu and its submenu (not the menu it came from).
@@ -136,7 +118,7 @@ final class GlideMenu: NSObject {
         menu.delegate?.menuDidClose?(menu)
         let panel = self.panel
         panel.parent?.removeChildWindow(panel)
-        Motion.fadeOut(panel) { panel.orderOut(nil) }
+        Motion.glideOut(panel, to: source) { panel.orderOut(nil) }
     }
 
     /// Closes the whole menu, back to the window.
@@ -161,7 +143,7 @@ final class GlideMenu: NSObject {
             let retarget = MainActor.assumeIsolated { () -> (window: Int, at: NSPoint)? in
                 let clicked = NSApp.window(withWindowNumber: number)
                 let point = clicked.map { $0.convertPoint(toScreen: inWindow) } ?? NSEvent.mouseLocation
-                let menus = NSApp.windows.compactMap { $0 as? GlidePanel }.filter { $0.isVisible && $0.body.contains(point) }
+                let menus = NSApp.windows.compactMap { $0 as? GlidePanel }.filter { $0.isVisible && !$0.ignoresMouseEvents && $0.body.contains(point) }   // not one on its way out
                 guard let hit = menus.first(where: { $0 === clicked }) ?? menus.first else { self?.closeAll(); return nil }
                 return hit === clicked ? nil : (hit.windowNumber, hit.convertPoint(fromScreen: point))
             }
