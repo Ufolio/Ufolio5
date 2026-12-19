@@ -408,9 +408,12 @@ final class Updater: ObservableObject {
 
     static var channel: Channel {
         get {
-            // Only a value you chose (not the registered default), read on its own: copying the whole
-            // settings domain, History's big dictionaries included, ran three times per Software Update redraw.
-            let chosen = CFPreferencesCopyAppValue(Prefs.betaUpdates as CFString, kCFPreferencesCurrentApplication) as? Bool
+            // Only a value you chose, read on its own: copying the whole settings domain, History's big dictionaries
+            // included, ran three times per Software Update redraw. Read from your saved settings alone:
+            // CFPreferencesCopyAppValue also answers with the registered default (betaUpdates: false), which put every
+            // beta copy that never chose a channel on Stable, so it was never offered another beta.
+            let chosen = CFPreferencesCopyValue(Prefs.betaUpdates as CFString, kCFPreferencesCurrentApplication,
+                                                kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? Bool
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
             return AppVersion.followsBeta(version, chosen: chosen) ? .beta : .stable
         }
