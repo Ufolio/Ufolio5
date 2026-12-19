@@ -240,7 +240,7 @@ private struct ReaderControls: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 38)
-        .background(Capsule().fill(.regularMaterial))
+        .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 19, style: .continuous)))   // a capsule: glass on 26
         .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
     }

@@ -140,7 +140,7 @@ private struct UpdateGateScreen: View {
             }
             .padding(28)
             .frame(width: 400)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 18, style: .continuous)))
             .shadow(color: .black.opacity(0.18), radius: 24, y: 8)
         }
     }

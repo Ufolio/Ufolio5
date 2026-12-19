@@ -47,13 +47,11 @@ final class StartPageModel: ObservableObject {
         self.space = space
         self.showsReport = showsReport
         self.suggests = suggests
-        historyWatch = space.history.$entries
-            .dropFirst()
+        historyWatch = space.history.entriesChanged
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown == true { self?.reload() } } }
         // A Favourite added, renamed or deleted (in the bar above, say) shows at once.
-        favouritesWatch = space.bookmarks.$items
-            .dropFirst()
+        favouritesWatch = space.bookmarks.itemsChanged
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown == true { self?.reload() } } }
     }
@@ -539,14 +537,19 @@ private struct SuggestionCard: View {
 
 // MARK: Extensions and the Privacy Report
 
-/// A pane of flat frosted glass, as the rest of Ufolio's surfaces (never Liquid Glass).
+/// A pane of Liquid Glass over the wallpaper on macOS 26 (Project Beautify: one glass everywhere); flat frosted glass
+/// on 15.
 private struct StartGlass: ViewModifier {
     static let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
     func body(content: Content) -> some View {
-        content
-            .background(Self.shape.fill(Color.white.opacity(0.06)))
-            .background(.ultraThinMaterial, in: Self.shape)
-            .overlay(Self.shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: Self.shape)
+        } else {
+            content
+                .background(Self.shape.fill(Color.white.opacity(0.06)))
+                .background(.ultraThinMaterial, in: Self.shape)
+                .overlay(Self.shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+        }
     }
 }
 
@@ -561,13 +564,21 @@ private struct FrostedButtonStyle: ButtonStyle {
         @State private var hovering = false
         var body: some View {
             let shape = ControlShape(height: 30)
-            configuration.label
+            let label = configuration.label
                 .font(.system(size: 13, weight: .medium))
                 .padding(.horizontal, 14)
                 .frame(height: 30)
-                .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.22 : hovering ? 0.16 : 0.10)))
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+            Group {
+                if #available(macOS 26.0, *) {
+                    // Interactive glass: it answers the pointer and the press itself, as the system's buttons do.
+                    label.glassEffect(.regular.interactive(), in: shape)
+                } else {
+                    label
+                        .background(shape.fill(Color.white.opacity(configuration.isPressed ? 0.22 : hovering ? 0.16 : 0.10)))
+                        .background(.ultraThinMaterial, in: shape)
+                        .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
+                }
+            }
                 .scaleEffect(configuration.isPressed ? 0.97 : 1)
                 .onHover { hovering = $0 }
                 .animation(Motion.hover, value: hovering)
