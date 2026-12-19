@@ -166,12 +166,12 @@ struct StartPageView: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .onAppear { arrived = true }
-        // The website's wallpaper (ufoliobrowser.com's night sky), exactly; on World UFO Day, the saucer's night.
+        // Black with the saucer embossed in it; on World UFO Day, the saucer's night.
         .background {
             if ufoDay {
                 UFODaySky(still: still).ignoresSafeArea()
             } else {
-                WebsiteSky().ignoresSafeArea()
+                UfolioWallpaper().ignoresSafeArea()
             }
         }
         .modifier(NightSky(on: true))   // light text on the sky, whatever the Mac's appearance
@@ -202,7 +202,6 @@ struct StartPageView: View {
             header.riseIn(0, arrived)
             if promo, showsExtensions {
                 ExtensionsCard(model: model) { withAnimation(Motion.contentSmooth) { extensionsHidden = true } }
-                    .perchedAlien(true)
                     .riseIn(1, arrived)
             }
             if recent, !closed.tabs.isEmpty {
@@ -220,8 +219,7 @@ struct StartPageView: View {
             }
             .riseIn(2, arrived)
             if privacy, model.report.sitesVisited > 0 {
-                // Without the Extensions card, the alien sits on the Privacy Report instead.
-                PrivacyReportSection(report: model.report, perch: !(promo && showsExtensions)).riseIn(3, arrived)
+                PrivacyReportSection(report: model.report).riseIn(3, arrived)
             }
             if suggestions, !model.frequent.isEmpty {
                 StartSection(title: "Suggestions") {
@@ -448,7 +446,7 @@ struct SiteTile: View {
     }
 }
 
-/// A suggestion from your history: a card tinted with the site's own colour, its icon, name,
+/// A suggestion from your history: a quiet dark card with the site's icon, name,
 /// address and when you were last there.
 private struct SuggestionCard: View {
     let site: StartPageModel.Site
@@ -469,35 +467,22 @@ private struct SuggestionCard: View {
             resting?.cancel()   // clicked before the rest: nothing to load ahead now (as a Favourites bar chip)
             model.onOpen(site.url, NSEvent.modifierFlags.contains(.command))
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 3) {
                 SiteArtwork(url: site.url, title: site.title)
-                .frame(width: 52, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: .black.opacity(0.2), radius: 6, y: 3)
-                .frame(maxWidth: .infinity)
-                .frame(height: 84)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(site.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                    Text(TileIcons.host(site.url)).font(.system(size: 12)).opacity(0.75).lineLimit(1)
-                    Spacer(minLength: 10)
-                    // Each minute too, so a card left on screen past midnight doesn't still say "Today".
-                    if let date = site.lastVisit { TimelineView(.everyMinute) { _ in Text(Self.when(date)).font(.system(size: 12)).opacity(0.7) } }
-                }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 12)
-                .frame(height: 80, alignment: .top)
+                    .frame(width: 40, height: 40)
+                    .clipShape(RoundedRectangle(cornerRadius: 40 * 0.235, style: .continuous))
+                    .padding(.bottom, 11)
+                Text(site.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                Text(TileIcons.host(site.url)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 8)
+                // Each minute too, so a card left on screen past midnight doesn't still say "Today".
+                if let date = site.lastVisit { TimelineView(.everyMinute) { _ in Text(Self.when(date)).font(.system(size: 12)).foregroundStyle(.secondary) } }
             }
-            .foregroundStyle(.white)
-            .background(
-                RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
-                    .fill(SiteArt.gradient(site.url))
-            )
-            .overlay(alignment: .top) {
-                // A soft sheen across the top, like light on glass.
-                RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
-                    .fill(LinearGradient(colors: [.white.opacity(0.14), .clear], startPoint: .top, endPoint: .center))
-                    .allowsHitTesting(false)
-            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 144, alignment: .top)
+            // Dark like the page's other cards: each was filled with its site's colour, and a row of them outshone everything.
+            .background(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous).fill(Color(white: hovering ? 0.13 : 0.09)))
             .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: hovering))
             // Lifted on hover rather than enlarged (scaling made its text go soft).
             .shadow(color: .black.opacity(hovering ? 0.26 : 0.16), radius: hovering ? 10 : 4, y: hovering ? 6 : 2)
@@ -563,34 +548,20 @@ private struct StartGlass: ViewModifier {
     }
 }
 
-/// Extensions, as Safari's start page offers them: a few in a cluster, a line on what they do and
+/// Extensions, as Safari's start page offers them: a line on what they do and
 /// a way to the Chrome Web Store. Gone once you've added one, or with its ×.
 private struct ExtensionsCard: View {
     @ObservedObject var model: StartPageModel
     let hide: () -> Void
 
-    /// Stand-ins for the kinds of extension there are (no other company's icons).
-    private static let tiles: [(symbol: String, colours: [Color], x: CGFloat, y: CGFloat, size: CGFloat)] = [
-        ("moon.fill", [Color(red: 0.55, green: 0.25, blue: 0.95), Color(red: 0.30, green: 0.10, blue: 0.65)], 0, 22, 36),
-        ("tag.fill", [Color(red: 1.0, green: 0.84, blue: 0.25), Color(red: 0.95, green: 0.62, blue: 0.10)], 26, 0, 40),
-        ("shield.lefthalf.filled", [Color(red: 0.92, green: 0.28, blue: 0.30), Color(red: 0.66, green: 0.10, blue: 0.16)], 52, 16, 46),
-        ("clock.fill", [Color(red: 0.95, green: 0.45, blue: 0.85), Color(red: 0.70, green: 0.20, blue: 0.70)], 92, 0, 40),
-        ("command", [Color(red: 0.80, green: 0.12, blue: 0.20), Color(red: 0.55, green: 0.04, blue: 0.10)], 104, 24, 38),
-    ]
-
     var body: some View {
         HStack(spacing: 22) {
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(Self.tiles.enumerated()), id: \.offset) { _, tile in
-                    RoundedRectangle(cornerRadius: tile.size * 0.25, style: .continuous)
-                        .fill(LinearGradient(colors: tile.colours, startPoint: .top, endPoint: .bottom))
-                        .overlay(Image(systemName: tile.symbol).font(.system(size: tile.size * 0.44, weight: .semibold)).foregroundStyle(.white))
-                        .frame(width: tile.size, height: tile.size)
-                        .shadow(color: .black.opacity(0.22), radius: 3, y: 2)
-                        .offset(x: tile.x, y: tile.y)
-                }
-            }
-            .frame(width: 142, height: 64, alignment: .topLeading)
+            // One quiet glyph (it was a heap of brightly coloured tiles).
+            Image(systemName: "puzzlepiece.extension.fill")
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.85))
+                .frame(width: 48, height: 48)
+                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Extensions").font(.system(size: 17, weight: .semibold)).tracking(-0.3)
@@ -627,7 +598,6 @@ private struct ExtensionsCard: View {
 /// you visited tried to contact one, and the tracker seen on the most sites.
 private struct PrivacyReportSection: View {
     let report: PrivacyLog.Report
-    var perch = false
 
     var body: some View {
         StartSection(title: "Privacy Report") {
@@ -656,7 +626,6 @@ private struct PrivacyReportSection: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .perchedAlien(perch, inset: 60)
         }
     }
 
@@ -693,38 +662,6 @@ private struct RiseIn: ViewModifier {
 
 private extension View {
     func riseIn(_ order: Int, _ arrived: Bool) -> some View { modifier(RiseIn(order: order, arrived: arrived)) }
-}
-
-// MARK: The website's sky
-
-/// ufoliobrowser.com's wallpaper, the very file (Resources/Wallpaper.svg, the site's assets/img/wallpaper.svg): faint
-/// saucers, planets and sparkles in grey line on black, laid as the site lays it (site.css): 1600 × 1600 tiles across
-/// a black page, centred across and from the top.
-struct WebsiteSky: View {
-    /// Read once: the drawing is the same for every start page.
-    private static let tile: NSImage? = Bundle.main.url(forResource: "Wallpaper", withExtension: "svg").flatMap(NSImage.init(contentsOf:))
-    private static let side: CGFloat = 1600
-
-    var body: some View {
-        Canvas { context, size in
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
-            guard let tile = Self.tile else { return }
-            let image = context.resolve(Image(nsImage: tile))
-            // "50% 0": a tile's middle at the page's middle, its top at the top; repeated out to both sides.
-            var x = size.width / 2 - Self.side / 2
-            while x > 0 { x -= Self.side }
-            while x < size.width {
-                var y: CGFloat = 0
-                while y < size.height {
-                    context.draw(image, in: CGRect(x: x, y: y, width: Self.side, height: Self.side))
-                    y += Self.side
-                }
-                x += Self.side
-            }
-        }
-        .drawingGroup()
-        .accessibilityHidden(true)
-    }
 }
 
 // MARK: World UFO Day

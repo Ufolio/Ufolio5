@@ -175,7 +175,7 @@ private struct SetupGuideView: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .ignoresSafeArea()
-        .background(WebsiteSky().ignoresSafeArea())   // the website's own wallpaper, on black, as the start page
+        .background(UfolioWallpaper().ignoresSafeArea())   // the start page's
 
         .foregroundStyle(.white)
     }
