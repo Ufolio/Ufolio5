@@ -1,5 +1,5 @@
-// The beam, the logo tile, the little green man and the wordmark. The saucer is UfolioArt's; the tile is the app
-// icon itself.
+// The beam, the logo tile, the little green man and the wordmark. The saucer is the app icon's, and the tile is
+// the icon itself.
 import SwiftUI
 
 /// The tractor beam: a cone widening downwards.
@@ -15,41 +15,30 @@ struct BeamShape: Shape {
     }
 }
 
-/// The full-colour saucer, as ufoliobrowser.com draws it: the sticker saucer (UfolioArt), its alien under the dome,
-/// gold rim lights and, with `beam`, its green beam. Drawn once per size into a picture and reused: the start page
-/// shows it on every new tab.
+/// The saucer in colour, exactly the app icon's: white, its green alien in the dome and, with `beam` (0 to 1, how
+/// strong), its amber beam. For dark grounds, as the icon's is. Without the beam the saucer alone is centred.
 struct SaucerArt: View {
     var beam: CGFloat = 1
-    @Environment(\.displayScale) private var scale
 
     var body: some View {
-        GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height)
-            if let picture = SaucerPictures.picture(side: side, beam: beam, scale: scale) {
-                Image(nsImage: picture).resizable().frame(width: geo.size.width, height: geo.size.height)
-            } else {
-                StickerSaucer(beam: beam)
+        Canvas { context, size in
+            let k = min(size.width, size.height) / 216
+            var c = context
+            c.translateBy(x: size.width / 2, y: size.height / 2)
+            c.scaleBy(x: k, y: k)
+            c.translateBy(x: -128, y: beam > 0 ? -129 : -95)
+            if beam > 0 {
+                var light = c
+                light.opacity = Double(min(beam, 1))
+                light.fill(IconSaucer.beam, with: .color(UfolioArt.color(0xffc23d)))
             }
+            c.fill(IconSaucer.dome, with: .color(.white))
+            c.fill(IconSaucer.disc, with: .color(.white))
+            for part in [IconSaucer.head, IconSaucer.antennae] { c.fill(part, with: .color(UfolioArt.color(0x5fd95f))) }
+            c.fill(IconSaucer.eyes, with: .color(UfolioArt.color(0x1c1c1e)))
         }
         .aspectRatio(1, contentMode: .fit)
-    }
-}
-
-/// The saucers drawn so far, by size (a few dozen at most).
-@MainActor
-private enum SaucerPictures {
-    private static var made: [String: NSImage] = [:]
-
-    static func picture(side: CGFloat, beam: CGFloat, scale: CGFloat) -> NSImage? {
-        guard side >= 4, side <= 600 else { return nil }
-        let key = "\(Int((side * 2).rounded()))|\(beam)|\(scale)"
-        if let picture = made[key] { return picture }
-        let renderer = ImageRenderer(content: StickerSaucer(beam: beam).frame(width: side, height: side))
-        renderer.scale = max(scale, 1)
-        guard let picture = renderer.nsImage else { return nil }
-        if made.count > 40 { made.removeAll() }
-        made[key] = picture
-        return picture
+        .accessibilityHidden(true)
     }
 }
 

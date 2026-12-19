@@ -12,7 +12,7 @@ enum PageError {
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         arriving[ObjectIdentifier(webView)] = url
-        // Offline: the alien who's lost contact, and a game while you wait.
+        // Offline: the saucer that's lost contact, and a game while you wait.
         if [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed].contains(error.code) {
             webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: OfflinePage.html(for: url))
             return
@@ -91,7 +91,7 @@ enum PageError {
         html, body { height: 100%; margin: 0; }
         body { display: flex; align-items: center; justify-content: center; font: 13px -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
                color: #1d1d1f; background: #f5f5f7; -webkit-user-select: none; }
-        @media (prefers-color-scheme: dark) { body { color: #f5f5f7; background: #1e1e20; } p { color: #a1a1a6; } }
+        @media (prefers-color-scheme: dark) { body { color: #f5f5f7; background: #000; } p { color: #a1a1a6; } }
         main { max-width: 420px; padding: 24px; text-align: center; }
         h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 8px; }
         p { color: #6e6e73; line-height: 1.45; margin: 0 0 20px; }

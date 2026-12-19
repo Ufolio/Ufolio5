@@ -1,6 +1,6 @@
 import Foundation
 
-/// The page for when the Mac is offline: the little alien with a bent antenna, "Lost contact with
+/// The page for when the Mac is offline: Ufolio's saucer with its beam out, "Lost contact with
 /// Earth", Try Again, and a game to play while you wait: steer a saucer and beam up the cows (beaming
 /// drains its power, which comes back while it rests). The page tries the address again by itself
 /// the moment the Mac is back online. Nothing is saved: the best score lasts as long as the page.
@@ -17,9 +17,9 @@ enum OfflinePage {
     html, body { height: 100%; margin: 0; }
     body { display: flex; align-items: center; justify-content: center; font: 13px -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
            -webkit-user-select: none; cursor: default; color: #1d1d1f;
-           background: radial-gradient(120% 90% at 70% 10%, #ece6ff 0%, #f6f3ff 45%, #f5f5f7 100%); }
+           background: #f5f5f7; }
     main { width: 460px; max-width: calc(100% - 48px); text-align: center; }
-    svg.alien { width: 92px; height: 92px; display: block; margin: 0 auto 14px; }
+    svg.saucer { --hull: #1d1d1f; width: 124px; height: 64px; display: block; margin: 0 auto 22px; }
     h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 6px; }
     p { color: #6e6e73; line-height: 1.45; margin: 0 0 18px; }
     .row { display: flex; gap: 10px; justify-content: center; }
@@ -29,38 +29,24 @@ enum OfflinePage {
     .go { color: #fff; background: #1d1d1f; }
     .play { color: inherit; background: rgba(0,0,0,0.06); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.1); }
     .game { margin-top: 22px; border-radius: 20px; padding: 10px; display: none;
-            background: rgba(255,255,255,0.55); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.08), 0 10px 30px rgba(60,30,120,0.10);
+            background: rgba(255,255,255,0.55); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.08), 0 10px 30px rgba(0,0,0,0.08);
             -webkit-backdrop-filter: blur(20px); }
     .game.on { display: block; }
     canvas { display: block; width: 100%; height: 210px; border-radius: 12px; outline: none; }
     .help { font-size: 11px; color: #86868b; margin: 8px 0 2px; }
     @media (prefers-color-scheme: dark) {
-      body { color: #f5f5f7; background: radial-gradient(120% 90% at 70% 10%, #3b2a78 0%, #211a45 45%, #15131f 100%); }
+      body { color: #f5f5f7; background: #000; }
+      svg.saucer { --hull: #fff; }
       p { color: #a1a1a6; } .help { color: #8e8e93; }
       .go { color: #1d1d1f; background: #f5f5f7; }
       .play { background: rgba(255,255,255,0.10); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.16); }
       .game { background: rgba(255,255,255,0.07); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.14), 0 10px 30px rgba(0,0,0,0.25); }
     }
     </style></head><body><main>
-    <svg class="alien" viewBox="0 0 92 92" aria-hidden="true">
-      <defs>
-        <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9eff8c"/><stop offset="1" stop-color="#33b366"/></linearGradient>
-        <radialGradient id="tip"><stop offset="0" stop-color="#e0ffd6"/><stop offset=".45" stop-color="#8cff8c" stop-opacity=".7"/><stop offset="1" stop-color="#8cff8c" stop-opacity="0"/></radialGradient>
-      </defs>
-      <ellipse cx="46" cy="86" rx="22" ry="3.5" fill="#000" opacity=".12"/>
-      <g class="me">
-        <path d="M37 22 Q35 13 28 8" stroke="#2e9e5b" stroke-width="2.4" fill="none" stroke-linecap="round"/>
-        <circle cx="28" cy="8" r="7" fill="url(#tip)"/><circle cx="28" cy="8" r="2.6" fill="#e6ffe0"/>
-        <path d="M55 22 Q57 15 60 13 L66 15 L70 10" stroke="#2e9e5b" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="70" cy="10" r="2.4" fill="#9aa39a"/>
-        <path d="M74 5 l3 -2 M75 11 l4 0 M73 15 l3 2" stroke="#ffd36b" stroke-width="1.4" stroke-linecap="round"/>
-        <path d="M30 62 Q46 54 62 62 L64 80 Q46 88 28 80 Z" fill="url(#skin)"/>
-        <ellipse cx="46" cy="40" rx="25" ry="22" fill="url(#skin)"/>
-        <ellipse cx="38" cy="25" rx="9" ry="4" fill="#fff" opacity=".22"/>
-        <g transform="translate(36 40) rotate(-24)"><ellipse rx="8.6" ry="6.2" fill="#0a0f14"/><ellipse cx="-2.6" cy="-2.2" rx="2.3" ry="1.6" fill="#fff" opacity=".92"/></g>
-        <g transform="translate(56 40) rotate(24)"><ellipse rx="8.6" ry="6.2" fill="#0a0f14"/><ellipse cx="-2.6" cy="-2.2" rx="2.3" ry="1.6" fill="#fff" opacity=".92"/></g>
-        <ellipse cx="46" cy="53" rx="2.6" ry="2" fill="#1f6b3c" opacity=".55"/>
-      </g>
+    <svg class="saucer" viewBox="16 38 224 116" aria-hidden="true">
+      <path fill="var(--hull)" fill-rule="evenodd" d="M73.01 89.42A56 56 0 0 1 182.99 89.42A113 35 0 0 0 73.01 89.42ZM24 120a104 26 0 1 0 208 0a104 26 0 1 0 -208 0ZM75 120a9 9 0 1 0 18 0a9 9 0 1 0 -18 0ZM119 120a9 9 0 1 0 18 0a9 9 0 1 0 -18 0ZM163 120a9 9 0 1 0 18 0a9 9 0 1 0 -18 0Z"/>
+      <path fill="#5FD95F" d="M106.04 69.14C106.04 54.5 149.96 54.5 149.96 69.14C149.96 77.68 136.54 85 128 85C119.46 85 106.04 77.68 106.04 69.14ZM121.16 58.83L118.09 53.04L115.36 54.66L118.43 59.33ZM137.57 59.33L140.64 54.66L137.91 53.04L134.84 58.83ZM110.19 50.23a4.39 4.39 0 1 0 8.78 0a4.39 4.39 0 1 0 -8.78 0ZM137.03 50.23a4.39 4.39 0 1 0 8.78 0a4.39 4.39 0 1 0 -8.78 0Z"/>
+      <path fill="#1C1C1E" d="M113.36 68.58A5.61 4.64 12 1 0 124.34 70.92A5.61 4.64 12 1 0 113.36 68.58ZM131.66 70.92A5.61 4.64 -12 1 0 142.64 68.58A5.61 4.64 -12 1 0 131.66 70.92Z"/>
     </svg>
     <h1>Lost contact with Earth</h1>
     <p>Your Mac isn’t connected to the internet. This page opens by itself once it’s back online.</p>
@@ -134,9 +120,9 @@ enum OfflinePage {
       const d = dark.matches, g = ground();
       ctx.clearRect(0, 0, W, H);
       const sky = ctx.createLinearGradient(0, 0, 0, g);
-      sky.addColorStop(0, d ? '#1b1640' : '#dcd3ff'); sky.addColorStop(1, d ? '#2d2466' : '#f1edff');
+      sky.addColorStop(0, d ? '#0b0b0c' : '#e3e6ea'); sky.addColorStop(1, d ? '#1c1c1e' : '#f5f5f7');
       ctx.fillStyle = sky; ctx.fillRect(0, 0, W, g);
-      ctx.fillStyle = d ? 'rgba(255,255,255,.7)' : 'rgba(120,100,200,.35)';
+      ctx.fillStyle = d ? 'rgba(255,255,255,.7)' : 'rgba(0,0,0,.18)';
       for (let i = 0; i < 24; i++) { const x = (i * 97.3) % W, y = (i * 53.7) % (g - 40); ctx.fillRect(x, y, 1.2, 1.2); }
       ctx.fillStyle = d ? '#24483a' : '#a6dd9a'; ctx.beginPath(); ctx.moveTo(0, g);
       for (let x = 0; x < W + 20; x += 20) ctx.lineTo(Math.min(x, W), g - 4 - Math.sin(Math.min(x, W) / 60) * 3);
@@ -145,7 +131,7 @@ enum OfflinePage {
       const y = 48 + Math.sin(ufo.t * 2.2) * 2.5, tilt = Math.max(-.25, Math.min(.25, ufo.v / 900));
       if (ufo.beam) {
         const b = ctx.createLinearGradient(0, y, 0, g);
-        b.addColorStop(0, 'rgba(158,240,122,.65)'); b.addColorStop(1, 'rgba(158,240,122,.08)');
+        b.addColorStop(0, 'rgba(255,194,61,.65)'); b.addColorStop(1, 'rgba(255,194,61,.08)');
         ctx.fillStyle = b; ctx.beginPath(); ctx.moveTo(ufo.x - 10, y + 6); ctx.lineTo(ufo.x + 10, y + 6);
         ctx.lineTo(ufo.x + 26, g + 4); ctx.lineTo(ufo.x - 26, g + 4); ctx.fill();
       }
@@ -162,9 +148,9 @@ enum OfflinePage {
       ctx.fillStyle = 'rgba(200,232,255,.75)'; ctx.beginPath(); ctx.ellipse(0, -5, 9, 8, 0, Math.PI, 0); ctx.fill();
       ctx.fillStyle = '#6fd65a'; ctx.beginPath(); ctx.arc(0, -4, 3.6, 0, 7); ctx.fill();
       ctx.fillStyle = '#0a0f14'; ctx.fillRect(-2, -5, 1.4, 1.4); ctx.fillRect(.6, -5, 1.4, 1.4);
-      const disc = ctx.createLinearGradient(0, -4, 0, 6); disc.addColorStop(0, '#e0daff'); disc.addColorStop(1, '#8a7fd6');
+      const disc = ctx.createLinearGradient(0, -4, 0, 6); disc.addColorStop(0, '#ffffff'); disc.addColorStop(1, '#b9bdc6');
       ctx.fillStyle = disc; ctx.beginPath(); ctx.ellipse(0, 1, 24, 6, 0, 0, 7); ctx.fill();
-      const cols = ['#ffd36b', '#ff7b9c', '#7be0ff', '#ffd36b', '#9ff07a'];
+      const cols = ['#1c1c1e', '#ffc23d', '#1c1c1e', '#ffc23d', '#1c1c1e'];
       cols.forEach((col, i) => { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(-16 + i * 8, 2 + (i === 2 ? 1 : 0), 1.4, 0, 7); ctx.fill(); });
       ctx.restore();
     }

@@ -455,7 +455,7 @@ private struct NoticeCard: View {
 }
 
 
-/// Each notice's little illustration, in Ufolio's deep-space tile: the saucer beaming up the site
+/// Each notice's little illustration, in a tile like the app icon's: the saucer beaming up the site
 /// Head Start preloaded, a little green man celebrating a milestone, the logo with a tick for an
 /// update. The saucer and the alien bob gently once as it arrives (still with Reduce Motion).
 private struct NoticeArt: View {
@@ -478,7 +478,7 @@ private struct NoticeArt: View {
                         .frame(width: side * 0.36, height: side * 0.36)
                         .clipShape(RoundedRectangle(cornerRadius: side * 0.09, style: .continuous))
                         .offset(y: side * (arrived ? 0.22 : 0.27))
-                    SaucerArt()
+                    SaucerArt(beam: 0)
                         .frame(width: side * 0.78, height: side * 0.78)
                         .offset(y: -side * (arrived ? 0.16 : 0.12))
                 }
@@ -530,7 +530,7 @@ private struct NoticeArt: View {
     }
 }
 
-/// Ufolio's deep-space tile (the app icon's), with two stars, holding a little scene.
+/// The app icon's graphite tile, with two stars, holding a little scene.
 private struct SpaceTile<Content: View>: View {
     let side: CGFloat
     @ViewBuilder let content: Content
@@ -538,10 +538,8 @@ private struct SpaceTile<Content: View>: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: side * 0.225, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.42, green: 0.25, blue: 0.80),
-                                              Color(red: 0.20, green: 0.12, blue: 0.45),
-                                              Color(red: 0.05, green: 0.06, blue: 0.20)],
-                                     startPoint: .topTrailing, endPoint: .bottomLeading))
+                .fill(LinearGradient(colors: [UfolioArt.color(0x2b2b2e), UfolioArt.color(0x121214)], startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: side * 0.225, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
             Circle().fill(.white.opacity(0.9)).frame(width: side * 0.04).offset(x: side * 0.32, y: -side * 0.34)
             Circle().fill(.white.opacity(0.6)).frame(width: side * 0.03).offset(x: -side * 0.34, y: -side * 0.26)
             content

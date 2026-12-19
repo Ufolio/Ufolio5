@@ -13,7 +13,7 @@ let appCenter = CGPoint(x: 170, y: 250)
 let applicationsCenter = CGPoint(x: 470, y: 250)
 /// How far below an icon's centre Finder writes its name (128-point icons, 13-point names).
 let labelDrop: CGFloat = 83
-/// The website's wallpaper, bundled with Ufolio for its start page.
+/// The website's wallpaper (the browser draws its own, the same saucers embossed).
 /// Run from the repository (as build-app.sh does), or found beside this script.
 let wallpaper = [URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/Wallpaper.svg"),
                  URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("../Resources/Wallpaper.svg")]
@@ -126,28 +126,17 @@ func render(scale: CGFloat) -> NSBitmapImageRep {
         cg.restoreGState()
     }
 
-    // The headline, as the website's h1: 700 weight, tracked in by 0.045em, filled with a gradient.
+    // The headline, as the website's h1: 700 weight, tracked in by 0.035em, filled with a gradient.
     let size: CGFloat = 46
     let font = NSFont.systemFont(ofSize: size, weight: .bold)
-    let kern = -0.045 * size
+    let kern = -0.035 * size
     func words(_ string: String) -> NSAttributedString {
         NSAttributedString(string: string, attributes: [.font: font, .kern: kern, .foregroundColor: NSColor.white])
     }
     /// Draws `string` with its top-left at `origin` (AppKit space), its letters filled with `colors` from top to bottom.
-    func gradientText(_ string: String, at origin: CGPoint, colors: [NSColor], locations: [CGFloat], glow: NSColor? = nil) {
+    func gradientText(_ string: String, at origin: CGPoint, colors: [NSColor], locations: [CGFloat]) {
         let line = CTLineCreateWithAttributedString(words(string))
         let bounds = CTLineGetBoundsWithOptions(line, [])
-        if let glow {
-            // The soft green glow breathing behind "Ufolio" on the site: the word, blurred, under itself.
-            cg.saveGState()
-            cg.setShadow(offset: .zero, blur: 22, color: glow.cgColor)
-            cg.textPosition = origin
-            cg.setTextDrawingMode(.fill)
-            cg.setFillColor(glow.withAlphaComponent(0.45).cgColor)
-            let glowLine = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [.font: font, .kern: kern, .foregroundColor: glow.withAlphaComponent(0.45)]))
-            CTLineDraw(glowLine, cg)
-            cg.restoreGState()
-        }
         cg.saveGState()
         cg.textPosition = origin
         cg.setTextDrawingMode(.clip)
@@ -170,7 +159,7 @@ func render(scale: CGFloat) -> NSBitmapImageRep {
     let baseline1 = height - 76, baseline2 = height - 126
     gradientText("Meet ", at: CGPoint(x: x, y: baseline1), colors: white, locations: whiteStops)
     x += advance("Meet ")
-    gradientText("Ufolio", at: CGPoint(x: x, y: baseline1), colors: green, locations: greenStops, glow: hex(0x5fd95f))
+    gradientText("Ufolio", at: CGPoint(x: x, y: baseline1), colors: green, locations: greenStops)
     x += advance("Ufolio")
     gradientText(",", at: CGPoint(x: x, y: baseline1), colors: white, locations: whiteStops)
     let two = "the coolest browser yet."

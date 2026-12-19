@@ -6,19 +6,19 @@ import SwiftUI
 // and draws through Sticker. Needs nothing but SwiftUI.
 
 enum UfolioArt {
-    /// Ufolio's colours (the website's UFOLIO palette).
+    /// Ufolio's colours: the app icon's white, green, amber and graphite, with a silver hull (it was violet).
     static func hex(_ role: Sticker.Role) -> UInt32 {
         switch role {
-        case .main: 0x6c3fd1
-        case .gold: 0xffd23f
-        case .tint: 0xe9e2ff
-        case .ok: 0x6bdb5c
+        case .main: 0xc3c7cf
+        case .gold: 0xffc23d
+        case .tint: 0xe8eef2
+        case .ok: 0x5fd95f
         case .hot: 0xff5a5f
         case .deep: 0x36b3a8
         case .white: 0xffffff
-        case .grey: 0xd9d6e6
-        case .paper: 0xf5f3ff
-        case .ink: 0x120d2b
+        case .grey: 0xd6d8dd
+        case .paper: 0xf5f5f7
+        case .ink: 0x1c1c1e
         }
     }
 
@@ -42,7 +42,7 @@ enum UfolioArt {
 
     // MARK: The saucer (common.js)
 
-    /// The saucer, about 0, 0 with its hull's rim at y 22: glass dome, the alien, the violet hull, its white top and deck.
+    /// The saucer, about 0, 0 with its hull's rim at y 22: glass dome, the alien, the silver hull, its white top and deck.
     static let saucerBody: [Sticker.Shape] = [
         Sticker.Shape(outline: Sticker.ellipse(0, -26, 66, 58), fill: .role(.tint), depth: 0.25),
         Sticker.Shape(outline: Sticker.ellipse(0, -36, 26, 30), fill: .role(.ok), depth: 0.3),
@@ -78,52 +78,5 @@ enum UfolioArt {
     /// A white four point sparkle.
     static func sparkle(_ p: CGPoint, _ r: CGFloat) -> Sticker.Shape {
         Sticker.Shape(outline: Sticker.spark(p.x, p.y, r), fill: .role(.white))
-    }
-
-    // MARK: Still pictures
-
-    /// The saucer on its own in a 400 unit square, centred, or with `beam` higher up, its beam reaching to the foot:
-    /// the beam and the saucer, apart, so the beam can fade.
-    static func saucer(beam: Bool) -> (beam: Sticker.Scene?, art: Sticker.Scene) { beam ? beaming : alone }
-    /// Made once each: StickerSaucer built its scene afresh every time it drew.
-    private static let beaming = makeSaucer(beam: true), alone = makeSaucer(beam: false)
-
-    private static func makeSaucer(beam: Bool) -> (beam: Sticker.Scene?, art: Sticker.Scene) {
-        let craft = Sticker.Layer(id: "craft", p: pt(200, beam ? 140 : 203))
-        let art = Sticker.Scene(frames: 1, layers: [craft, Sticker.Layer(parent: "craft", shapes: saucerBody)] + lights(on: "craft", chasing: false))
-        let beamed = beam ? Sticker.Scene(frames: 1, layers: [craft, Sticker.Layer(parent: "craft", shapes: Self.beam(52, 150, 250))]) : nil
-        return (beamed, art)
-    }
-}
-
-/// The saucer on its own, still: the start page, Private Browsing, notices and the setup guide draw it. `beam`, 0 to 1,
-/// is how strongly it beams (0: no beam, the saucer centred); the beam fades out before its foot.
-struct StickerSaucer: View {
-    var beam: CGFloat = 0
-    var grey = false
-    @Environment(\.displayScale) private var scale
-
-    var body: some View {
-        Canvas { ctx, size in
-            let k = min(size.width, size.height) / 400
-            var c = ctx
-            c.translateBy(x: (size.width - 400 * k) / 2, y: (size.height - 400 * k) / 2)
-            c.scaleBy(x: k, y: k)
-            let parts = UfolioArt.saucer(beam: beam > 0)
-            let colour = { (paint: Sticker.Paint) in UfolioArt.colour(paint, grey: grey) }
-            if let lit = parts.beam {
-                c.drawLayer { layer in
-                    layer.opacity = Double(min(beam, 1))
-                    Sticker.draw(lit, frame: 0, in: layer, pixels: k * scale, colour: colour)
-                    layer.blendMode = .destinationIn
-                    layer.fill(Path(CGRect(x: 0, y: 0, width: 400, height: 400)),
-                               with: .linearGradient(MothershipScene.melt,
-                                                     startPoint: CGPoint(x: 0, y: 236), endPoint: CGPoint(x: 0, y: 392)))
-                }
-            }
-            Sticker.draw(parts.art, frame: 0, in: c, pixels: k * scale, colour: colour)
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .accessibilityHidden(true)
     }
 }

@@ -943,7 +943,7 @@ private struct BookmarkList: View {
     }
 }
 
-/// A bookmark as a card: its site's colour, its icon, its name and where it goes.
+/// A bookmark as a card: its site's icon, its name and where it goes.
 private struct BookmarkCard: View {
     let mark: Bookmark
     let icons: Int
@@ -954,31 +954,20 @@ private struct BookmarkCard: View {
         let _ = icons   // redraws as icons arrive
         Button(action: open) {
             VStack(alignment: .leading, spacing: 0) {
-                // On a white plate, so an icon in the card's own colour (YouTube's red) still stands out.
                 SiteArtwork(url: mark.url, title: mark.title)
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .padding(5)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .shadow(color: .black.opacity(0.2), radius: 4, y: 2)
+                    .frame(width: 38, height: 38)
+                    .clipShape(RoundedRectangle(cornerRadius: 38 * 0.235, style: .continuous))
                 Spacer(minLength: 12)
                 Text(mark.title.isEmpty ? TileIcons.host(mark.url) : mark.title)
                     .font(.system(size: 13, weight: .semibold)).lineLimit(2)
-                Text(TileIcons.host(mark.url)).font(.subheadline).opacity(0.78).lineLimit(1)
+                Text(TileIcons.host(mark.url)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
-            .foregroundStyle(.white)
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 128, alignment: .topLeading)
-            .background(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous).fill(SiteArt.gradient(mark.url)))
-            .overlay(alignment: .top) {
-                // A soft sheen across the top, like light on glass (as the start page's cards).
-                RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
-                    .fill(LinearGradient(colors: [.white.opacity(0.14), .clear], startPoint: .top, endPoint: .center))
-                    .allowsHitTesting(false)
-            }
+            // The same quiet card for every site, as the start page's Suggestions (each was filled with its site's colour).
+            .background(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous).fill(.primary.opacity(hovering ? 0.10 : 0.06)))
             .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: hovering))
             // Lifted on hover rather than enlarged, which makes text go soft.
-            .shadow(color: .black.opacity(hovering ? 0.26 : 0.14), radius: hovering ? 10 : 3, y: hovering ? 6 : 2)
             .offset(y: hovering && !Motion.contentStill ? -2 : 0)
             .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
         }

@@ -65,7 +65,6 @@ mv "$BUILD/Hush" "$APP/Contents/MacOS/Hush"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/${VERSION%%-*}/g" Resources/Info.plist > "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp rules/youtube-ads.js "$APP/Contents/Resources/youtube-ads.js"   # YouTube ad blocking (updates itself, signed)
-cp Resources/Wallpaper.svg "$APP/Contents/Resources/Wallpaper.svg"   # the website's wallpaper, behind the start page
 cp rules/youtube-shield.js "$APP/Contents/Resources/youtube-shield.js"   # YouTube shield (stops ads being planned; updates itself, signed)
 cp rules/forcefield.json "$APP/Contents/Resources/forcefield.json"   # Force Field rules pack (updates itself, signed)
 printf 'APPL????' > "$APP/Contents/PkgInfo"

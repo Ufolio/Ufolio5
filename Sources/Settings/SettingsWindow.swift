@@ -519,7 +519,7 @@ private struct SettingsHome: View {
     // MARK: Parts
 
     /// As the website's hero: the "landed" pill, a two-line headline with its second line in alien green, a line
-    /// under it, and the saucer beside it (beaming while Force Field's on).
+    /// under it, and the app icon beside it.
     private var header: some View {
         let state = headline
         return HStack(alignment: .center, spacing: 12) {
@@ -545,9 +545,10 @@ private struct SettingsHome: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            SetupMothership(on: BlockingMode(rawValue: mode) != .off)   // the set-up guide's mothership
-                .frame(width: 160, height: 187)
-                .padding(.trailing, -6)
+            UfolioLogoTile(size: 104)   // the app icon, as the setup guide and start page have it; grey with Force Field off
+                .saturation(BlockingMode(rawValue: mode) == .off ? 0 : 1)
+                .opacity(BlockingMode(rawValue: mode) == .off ? 0.6 : 1)
+                .padding(.trailing, 10)
                 .accessibilityHidden(true)
         }
     }
@@ -648,12 +649,11 @@ private struct SettingsHome: View {
 
 /// The website's colours (ufoliobrowser.com, styles.css).
 enum Website {
-    static let violet = Color(red: 0x9d / 255, green: 0x7b / 255, blue: 0xff / 255)   // the site's violet, lifted to read on space
-    static let green = Color(red: 0x6b / 255, green: 0xdb / 255, blue: 0x5c / 255)
-    static let gold = Color(red: 1, green: 0xd2 / 255, blue: 0x3f / 255)
+    static let green = Color(red: 0x5f / 255, green: 0xd9 / 255, blue: 0x5f / 255)
+    static let gold = Color(red: 1, green: 0xc2 / 255, blue: 0x3d / 255)
     static let hot = Color(red: 1, green: 0x5a / 255, blue: 0x5f / 255)
     static let teal = Color(red: 0x5f / 255, green: 0xd4 / 255, blue: 0xc8 / 255)
-    static let text2 = Color(red: 0xb9 / 255, green: 0xb2 / 255, blue: 0xd6 / 255)
+    static let text2 = Color.white.opacity(0.62)
 }
 
 /// Liquid Glass on macOS 26 (tinted if asked, and lively under the pointer), flat frosted glass before it, as the
@@ -680,7 +680,7 @@ private struct WeekReading: View {
     let action: () -> Void
     @ObservedObject private var stats = BlockStats.shared
     var body: some View {
-        Reading(title: "This week", value: "\(stats.week.formatted()) stopped", tint: Website.violet, action: action)
+        Reading(title: "This week", value: "\(stats.week.formatted()) stopped", tint: .white, action: action)
     }
 }
 

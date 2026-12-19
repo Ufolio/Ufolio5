@@ -29,9 +29,8 @@ func registerMothershipTests() {
         expect(c0 == CGPoint(x: 250, y: 132) && abs(c90.y - 142) < 0.001, "the saucer floats 10 down and back")
     }
     test("Ufolio's art is the website's saucer") {
-        expect(UfolioArt.hex(.main) == 0x6c3fd1 && UfolioArt.hex(.ok) == 0x6bdb5c && UfolioArt.hex(.ink) == 0x120d2b, "the website's colours")
+        expect(UfolioArt.hex(.gold) == 0xffc23d && UfolioArt.hex(.ok) == 0x5fd95f && UfolioArt.hex(.ink) == 0x1c1c1e, "the app icon's colours")
         expect(UfolioArt.saucerBody.contains { $0.fill == .role(.ok) }, "the alien rides in the dome")
-        expect(UfolioArt.saucer(beam: false).beam == nil && UfolioArt.saucer(beam: true).beam != nil, "the still saucer beams when asked")
     }
 
 }

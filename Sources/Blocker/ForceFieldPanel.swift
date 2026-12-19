@@ -367,8 +367,8 @@ enum SlideOut {
     static var aurora: AngularGradient { AngularGradient(colors: colours, center: .center, angle: .degrees(-90)) }
 }
 
-/// Ufolio's saucer at the head of the card, stamped into the frost (CornerStamp). Its beam reaches down and melts
-/// into the card. With Force Field off (or lowered) the halo greys and the beam goes, as the website's saucer does.
+/// Ufolio's saucer at the head of the card, embossed as it is on the start page (EmbossedSaucer). With Force Field off
+/// (or lowered) its halo greys and it fades back.
 /// Equatable, so it's drawn again only when Force Field goes on or off, not each time a block is counted (the
 /// card's counts change several times a second, and the stamp's big blur redrawn with them flickered).
 private struct CornerSaucer: View, Equatable {
@@ -376,12 +376,11 @@ private struct CornerSaucer: View, Equatable {
     @Environment(\.colorScheme) private var scheme
     static func == (a: Self, b: Self) -> Bool { a.on == b.on }
     var body: some View {
-        // The set-up guide's mothership, beaming while Force Field's on; off, its beam is out and it greys.
         CornerStamp(lit: on) {
-            // The scene itself (SetupMothership's StillArt lives with the windows, which the tests don't build).
-            MothershipScene(on: on, t: nil, light: scheme == .light)
-                .aspectRatio(384.0 / 448.0, contentMode: .fit)
-                .frame(width: 106, height: 124).offset(x: -18, y: -4)   // in the head, clear of the card's edge and the counts
+            if let picture = scheme == .dark ? EmbossedSaucer.dark : EmbossedSaucer.light {
+                Image(decorative: picture, scale: 1).resizable().interpolation(.high)
+                    .frame(width: 124, height: 124).offset(x: -18, y: 0)   // in the head, clear of the card's edge and the counts
+            }
         }
     }
 }
