@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.0.0-beta.19
+
+- LIVE SEARCH RESULTS: a new design for the list under the address field. A large first row shows what Return will do, your own tabs, bookmarks and history come next, then your search engine's suggestions, with what each one adds to your words standing out. The row under the pointer lights up, and the list always fits your screen
+- FAVOURITES: the sheet under the address field opens when you click in or press ⌘L, no longer by itself with each new tab or window
+
 ## 5.0.0-beta.18
 
 - FASTER PAGES: Force Field checks far fewer rules on every page, and pages started to appear about a tenth sooner in our tests. What it leaves out are rules that only matter on other sites or in webmail, which still get them. uBlock's lists switch over the next time they update, usually within a day

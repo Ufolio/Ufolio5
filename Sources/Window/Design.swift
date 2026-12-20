@@ -14,7 +14,7 @@ enum Design {
         static func control(_ height: CGFloat) -> CGFloat { min(height / 2, (height * 0.28).rounded()) }
         /// A tab, a sidebar row, a list row's highlight.
         static let item: CGFloat = 10
-        /// A small card or pop-up list (the address suggestions).
+        /// A small card or pop-up list.
         static let card: CGFloat = 12
         /// A card in a grid: a suggestion, a bookmark, a Settings pane.
         static let tile: CGFloat = 16

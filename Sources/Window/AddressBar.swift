@@ -208,8 +208,13 @@ struct Suggestion: Equatable {
 @MainActor
 final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private let panel: NSPanel
-    private let table = NSTableView()
+    private let table = SuggestionTable()
     private(set) var items: [Suggestion] = []
+    /// The table's rows: `items` in their sections, with headings between them.
+    private var rows: [SuggestionRow] = []
+    /// What `items` answer: the part of each that you typed is told apart.
+    private var query = ""
+    private var hoveredRow = -1
     private var typed = ""
     private var fetch: Task<Void, Never>?
     private weak var field: NSTextField?
@@ -235,25 +240,20 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        let effect = NSVisualEffectView()
-        effect.material = .menu
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = Design.Radius.card
-        effect.layer?.cornerCurve = .continuous
-        effect.layer?.masksToBounds = true
+        let effect = SuggestionPanelView(frame: .zero)
         let column = NSTableColumn(identifier: .init("s"))
         table.addTableColumn(column)
         table.headerView = nil
-        table.style = .inset
-        table.rowHeight = 26
+        table.style = .plain   // the rows draw their own highlight, inset by the panel
+        table.selectionHighlightStyle = .none
         table.backgroundColor = .clear
-        table.intercellSpacing = NSSize(width: 0, height: 2)
+        table.intercellSpacing = NSSize(width: 0, height: SuggestionRow.spacing)
         table.dataSource = self
         table.delegate = self
         table.target = self
         table.action = #selector(clicked)
         table.refusesFirstResponder = true
+        table.onHover = { [weak self] row in self?.hover(row) }
         table.setAccessibilityLabel("Suggestions")
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -262,15 +262,24 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         scroll.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(scroll)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: 4),
-            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -4),
+            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: SuggestionRow.inset),
+            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -SuggestionRow.inset),
+            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: SuggestionRow.inset),
+            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -SuggestionRow.inset),
         ])
         panel.contentView = effect
     }
 
-    var selected: Suggestion? { items.indices.contains(table.selectedRow) ? items[table.selectedRow] : nil }
+    var selected: Suggestion? { item(at: table.selectedRow).map { items[$0] } }
+
+    /// The suggestion a row of the table shows (nil: a heading, or no row).
+    private func item(at row: Int) -> Int? {
+        guard rows.indices.contains(row), case .pick(let i) = rows[row] else { return nil }
+        return i
+    }
+    private func row(of item: Int) -> Int? {
+        rows.firstIndex { if case .pick(item) = $0 { true } else { false } }
+    }
 
     // MARK: Typing
 
@@ -283,13 +292,14 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         fetch?.cancel()
         preloadWork?.cancel()   // a row rested on before you typed again
         guard !q.isEmpty else { hide(); onPreload(nil); return }
+        query = q
         let looksLikeAddress = AddressInput.isAddress(q)
         var local = [Suggestion(kind: .search, text: q)]
         if looksLikeAddress { local.insert(Suggestion(kind: .website, text: q), at: 0) }
         // Not the typed words again in other capitals ("apple" under "Apple"): the remote list leaves those out too.
         let earlier = items.filter { $0.kind == .search && $0.text.lowercased().hasPrefix(q.lowercased()) && $0.text.lowercased() != q.lowercased() }
         let pastBefore = items.filter { $0.isPage && ($0.title.lowercased().contains(q.lowercased()) || $0.text.lowercased().contains(q.lowercased())) }
-        show(local + pastBefore + earlier.prefix(7))
+        show(local + pastBefore + earlier.prefix(Self.searches(beside: pastBefore)))
         fetch = Task { [weak self] in
             // Pages you've been to first (on this Mac, nothing leaves it), as Safari's Top Hits:
             // open tabs, then bookmarks, then history, as Settings › Search chooses.
@@ -298,12 +308,12 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
                 .map { LocalPage(source: .history, url: $0.url, title: $0.title) } : []
             guard !Task.isCancelled, let self, self.typed == raw else { return }
             let past = self.localPages(q, history: visited)
-            self.show(local + past + earlier.prefix(7))
+            self.show(local + past + earlier.prefix(Self.searches(beside: past)))
             try? await Task.sleep(nanoseconds: 90_000_000)   // a pause in typing
             guard !Task.isCancelled, !self.isPrivate, Prefs.bool(Prefs.searchSuggestions), Live.isOn("suggestions"), !looksLikeAddress, !q.contains("://") else { return }
             let remote = await Self.fetchSuggestions(q)
             guard !Task.isCancelled, self.typed == raw else { return }
-            let more = remote.filter { $0.lowercased() != q.lowercased() }.prefix(7).map { Suggestion(kind: .search, text: $0) }
+            let more = remote.filter { $0.lowercased() != q.lowercased() }.prefix(Self.searches(beside: past)).map { Suggestion(kind: .search, text: $0) }
             self.show(local + past + more)
             // Head Start: after a pause, the search you're typing is loaded ahead.
             try? await Task.sleep(nanoseconds: 260_000_000)
@@ -311,6 +321,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             self.onPreload(self.searchURL(q))
         }
     }
+
+    /// How many of the search engine's suggestions to show: fewer under your own pages, so the list stays short.
+    private static func searches(beside pages: [Suggestion]) -> Int { pages.isEmpty ? 7 : 5 }
 
     /// Up and down move through the list (the field shows the pick); Escape closes it.
     func handle(_ command: Selector) -> Bool {
@@ -340,10 +353,14 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     private func move(_ delta: Int) {
         guard isShown, !items.isEmpty else { return }
-        var next = table.selectedRow + delta
-        if next < -1 { next = items.count - 1 }
-        if next >= items.count { next = -1 }
-        if next < 0 { table.deselectAll(nil) } else { table.selectRowIndexes([next], byExtendingSelection: false); table.scrollRowToVisible(next) }
+        // With nothing picked, Return does what the first row says (it's lit): Down goes on to the second, and Up from
+        // there comes back to what you typed.
+        var next = (item(at: table.selectedRow) ?? 0) + delta
+        if next < 0 { next = items.count - 1 }
+        if next > 0, let row = row(of: next) {
+            table.selectRowIndexes([row], byExtendingSelection: false)
+            table.scrollRowToVisible(row)
+        } else { table.deselectAll(nil) }
         show(selected?.text ?? typed)
         (field?.currentEditor() as? NSTextView)?.moveToEndOfDocument(nil)
         // Loaded ahead once you rest on a row: holding an arrow down the list doesn't build a
@@ -363,8 +380,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     private var preloadWork: DispatchWorkItem?
 
     @objc private func clicked() {
-        guard let pick = selected else { return }
-        open(pick)
+        // The row clicked, not the one picked: a click on a heading opened whatever the arrows had picked.
+        guard let i = item(at: table.clickedRow) else { return }
+        open(items[i])
     }
 
     /// A row chosen: its tab comes forward (or, gone since, its page opens), a search is searched, anything else
@@ -426,20 +444,28 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     // MARK: Panel
 
     private func show(_ list: [Suggestion]) {
+        guard let shape = anchor ?? field, let window = shape.window else { return }
+        let rect = window.convertToScreen(shape.convert(shape.bounds, to: nil))
+        // Only as many as fit between the field and the foot of the screen: the last ones go first.
+        let room = rect.minY - 6 - ((window.screen ?? NSScreen.main)?.visibleFrame.minY ?? 0) - 8
+        var list = list
+        var laid = SuggestionRow.rows(for: list, query: query, engine: engineName)
+        while list.count > 1, laid.reduce(SuggestionRow.inset * 2, { $0 + $1.height + SuggestionRow.spacing }) > room {
+            list.removeLast()
+            laid = SuggestionRow.rows(for: list, query: query, engine: engineName)
+        }
         // The same list again (typing often gives one): the rows stay as they are.
         if list != items || !isShown {
             let picked = selected
             items = list
+            rows = laid
+            hoveredRow = -1
             table.reloadData()
-            if let picked, let row = items.firstIndex(of: picked) { table.selectRowIndexes([row], byExtendingSelection: false) }
+            if let picked, let i = items.firstIndex(of: picked), let row = row(of: i) { table.selectRowIndexes([row], byExtendingSelection: false) }
         }
-        guard let shape = anchor ?? field, let window = shape.window else { return }
-        let rect = window.convertToScreen(shape.convert(shape.bounds, to: nil))
-        // Measured from the table itself: its inset style pads above and below the rows, which
-        // a sum of row heights left out, cutting the last suggestion off.
         guard !items.isEmpty else { hide(); return }
-        let rows = table.rect(ofRow: items.count - 1).maxY + table.rect(ofRow: 0).minY
-        let height = ceil(rows) + 8
+        // Measured from the table itself, so the last suggestion is never cut off.
+        let height = ceil(table.rect(ofRow: rows.count - 1).maxY) + SuggestionRow.inset * 2
         // At least wide enough to read (the field in the sidebar is narrow).
         var frame = NSRect(x: rect.minX, y: rect.minY - height - 6, width: max(rect.width, 460), height: height)
         // Kept on the screen: widened past a field near the screen's right edge (a narrow window there), the end of
@@ -448,13 +474,18 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             frame.size.width = min(frame.width, screen.width - 8)
             frame.origin.x = max(screen.minX + 4, min(frame.minX, screen.maxX - frame.width - 4))
         }
-        if panel.frame != frame { panel.setFrame(frame, display: false) }
+        if panel.frame != frame {
+            panel.setFrame(frame, display: false)
+            panel.contentView?.layoutSubtreeIfNeeded()
+            table.sizeLastColumnToFit()
+        }
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
         // The window's look, not the app's: a child panel doesn't inherit it (a light list under a private window, or
         // under a toolbar a site's colour had turned dark).
         if panel.appearance?.name != window.effectiveAppearance.name { panel.appearance = window.effectiveAppearance }
         let appearing = !isShown
         isShown = true
+        refreshHighlights()
         closing += 1   // a fade-out still running mustn't put it away now
         if appearing { panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded() }   // drawn before it moves, not during
         panel.orderFront(nil)
@@ -468,9 +499,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     func hide() {
         fetch?.cancel()
         preloadWork?.cancel()
+        let wasShown = isShown
+        isShown = false   // first: the highlight stays on the row you picked as the list fades
         table.deselectAll(nil)
-        guard isShown else { return }
-        isShown = false
+        guard wasShown else { return }
         closing += 1
         let this = closing
         Motion.glideOut(panel) { [weak self] in
@@ -482,51 +514,102 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     // MARK: Table
 
-    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
-    private static let searchIcon = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage()
-    private static let bookmarkIcon = NSImage(systemSymbolName: "book", accessibilityDescription: nil) ?? NSImage()
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { item(at: row) != nil }
+    func tableViewSelectionDidChange(_ notification: Notification) { refreshHighlights() }
+
+    private static func symbol(_ name: String) -> NSImage { NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage() }
+    private static let searchIcon = symbol("magnifyingglass")
+    private static let bookmarkMark = symbol("star")
+    private static let historyMark = symbol("clock")
+
+    /// The row Return opens: the one picked, else the first.
+    private var litRow: Int { table.selectedRow >= 0 ? table.selectedRow : 0 }
+
+    private func hover(_ row: Int) {
+        let row = item(at: row) == nil ? -1 : row
+        guard row != hoveredRow else { return }
+        hoveredRow = row
+        refreshHighlights()
+    }
+
+    private func refreshHighlights() {
+        guard isShown else { return }
+        let lit = litRow
+        table.enumerateAvailableRowViews { view, row in
+            guard let view = view as? SuggestionRowView else { return }
+            view.lit = row == lit
+            view.hovering = row == hoveredRow
+            // Not view(atColumn:): it asserts while the table is still building the row.
+            view.subviews.lazy.compactMap { $0 as? SuggestionTopCell }.first?.takesReturn = row == lit
+        }
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let view = tableView.makeView(withIdentifier: SuggestionRowView.id, owner: nil) as? SuggestionRowView ?? SuggestionRowView(frame: .zero)
+        view.lit = row == litRow
+        view.hovering = row == hoveredRow
+        return view
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let item = items[row]
         // Rows are reused as you type, not built afresh for every keystroke.
-        let cell = tableView.makeView(withIdentifier: SuggestionCell.id, owner: nil) as? SuggestionCell ?? SuggestionCell()
-        cell.icon.image = switch item.kind {
-        case .history, .openTab: Favicons.shared.icon(for: URL(string: item.text)) ?? Favicons.placeholder
-        case .bookmark: Favicons.shared.icon(for: URL(string: item.text)) ?? Self.bookmarkIcon
-        case .website: Favicons.placeholder
-        case .search: Self.searchIcon
+        switch rows[row] {
+        case .heading(let name):
+            let cell = tableView.makeView(withIdentifier: SuggestionHeadingCell.id, owner: nil) as? SuggestionHeadingCell ?? SuggestionHeadingCell()
+            cell.show(name)
+            return cell
+        case .pick(0):
+            let cell = tableView.makeView(withIdentifier: SuggestionTopCell.id, owner: nil) as? SuggestionTopCell ?? SuggestionTopCell()
+            fill(cell, with: items[0])
+            cell.takesReturn = row == litRow
+            return cell
+        case .pick(let i):
+            let cell = tableView.makeView(withIdentifier: SuggestionCell.id, owner: nil) as? SuggestionCell ?? SuggestionCell()
+            fill(cell, with: items[i])
+            return cell
         }
-        switch item.kind {
-        case .website: cell.label.stringValue = "Go to \(item.text)"
-        case .search: cell.label.stringValue = item.text
-        case .history, .bookmark, .openTab:
-            // The page's title, then its site in grey, as Safari shows a Top Hit ("Switch to tab"
-            // for one that's open).
-            let host = URL(string: item.text)?.host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? item.text
-            // In the row's own font: an attributed line without one drew in 12-point Helvetica, unlike the search rows.
-            let font = cell.label.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-            // One line, cut off with "…": styled text ignores the field's own truncation, so a long title wrapped and
-            // its site ran into the row below.
-            let oneLine = NSMutableParagraphStyle()
-            oneLine.lineBreakMode = .byTruncatingTail
-            // The title made plain: a page's marks that turn text round ran on into the site after it, so "\u{202E}moc.knab"
-            // from evil.com read "moc.live — bank.com" (and VoiceOver read it so too).
-            let title = BrowserWindowController.plainTitle(item.title)
-            let line = NSMutableAttributedString(string: title.isEmpty ? host : title,
-                                                 attributes: [.foregroundColor: NSColor.labelColor, .font: font, .paragraphStyle: oneLine])
-            let after = item.kind == .openTab ? "Switch to tab" : title.isEmpty ? nil : host
-            if let after {
-                line.append(NSAttributedString(string: " — \(after)", attributes: [.foregroundColor: NSColor.secondaryLabelColor, .font: font, .paragraphStyle: oneLine]))
-            }
-            cell.label.attributedStringValue = line
+    }
+
+    private var engineName: String { (isPrivate ? SearchEngine.currentPrivate : SearchEngine.current).name }
+
+    /// The first row: the address or the search Return opens.
+    private func fill(_ cell: SuggestionTopCell, with item: Suggestion) {
+        if item.kind == .website {
+            let site = AddressInput.resolve(item.text, search: searchURL)
+            cell.show(item.text, detail: "Go to this address", image: Favicons.shared.icon(for: site) ?? Favicons.placeholder)
+            cell.setAccessibilityLabel("Go to \(item.text)")
+        } else {
+            cell.show(item.text, detail: "Search \(engineName)", image: Self.searchIcon)
+            cell.setAccessibilityLabel("Search \(engineName) for \(item.text)")
         }
-        let spoken: String? = switch item.kind {
-        case .openTab: "Switch to tab: \(item.title.isEmpty ? item.text : BrowserWindowController.plainTitle(item.title))"
-        case .bookmark: "Bookmark: \(cell.label.stringValue)"
-        default: nil
+    }
+
+    private func fill(_ cell: SuggestionCell, with item: Suggestion) {
+        guard item.isPage else {
+            // What you've typed in grey, so what each suggestion adds stands out.
+            let typed = item.text.range(of: query, options: [.caseInsensitive, .anchored])
+            let added = typed.flatMap { $0.upperBound < item.text.endIndex ? NSRange($0.upperBound..., in: item.text) : nil }
+            // The typed words themselves, under an address: searched for instead.
+            let instead = item.text == query
+            cell.show(item.text, strong: added, quietRest: true, image: Self.searchIcon, detail: instead ? "Search \(engineName)" : "")
+            cell.setAccessibilityLabel(instead ? "Search \(engineName) for \(item.text)" : item.text)
+            return
         }
-        cell.setAccessibilityLabel(spoken)
-        return cell
+        let url = URL(string: item.text)
+        let host = url?.host?.strippingWWW ?? item.text
+        // The title made plain: a page's marks that turn text round ran on into the site after it, so "\u{202E}moc.knab"
+        // from evil.com read "moc.live — bank.com" (and VoiceOver read it so too).
+        let title = BrowserWindowController.plainTitle(item.title)
+        let name = title.isEmpty ? host : title
+        let switches = item.kind == .openTab
+        cell.show(name, strong: name.range(of: query, options: .caseInsensitive).map { NSRange($0, in: name) },
+                  image: Favicons.shared.icon(for: url) ?? Favicons.placeholder,
+                  detail: switches || title.isEmpty ? "" : host,
+                  mark: switches ? nil : item.kind == .bookmark ? Self.bookmarkMark : Self.historyMark, switches: switches)
+        let place = title.isEmpty ? host : "\(title), \(host)"
+        cell.setAccessibilityLabel(switches ? "Switch to tab: \(place)" : item.kind == .bookmark ? "Bookmark: \(place)" : "History: \(place)")
     }
 
     /// Suggestions go without cookies or a cache, so the search engine can't tie your typing to you.
@@ -763,34 +846,4 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) { completionHandler() }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) { completionHandler(false) }
-}
-
-/// One suggestion: the site's icon (or a magnifying glass), then the line.
-private final class SuggestionCell: NSTableCellView {
-    static let id = NSUserInterfaceItemIdentifier("suggestion")
-    let icon = NSImageView()
-    let label = NSTextField(labelWithString: "")
-
-    init() {
-        super.init(frame: .zero)
-        identifier = Self.id
-        icon.contentTintColor = .secondaryLabelColor
-        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        icon.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        label.lineBreakMode = .byTruncatingTail
-        label.maximumNumberOfLines = 1
-        label.cell?.usesSingleLineMode = true
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)   // narrows (with "…") to fit the row
-        let stack = NSStackView(views: [icon, label])
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        textField = label
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-    }
-    required init?(coder: NSCoder) { fatalError() }
 }
