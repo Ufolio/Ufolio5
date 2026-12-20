@@ -60,6 +60,13 @@ final class Boomerang: ObservableObject {
         save()
     }
 
+    /// A profile deleted: its pages go with it.
+    func forget(profile: UUID) {
+        guard items.contains(where: { $0.profile == profile }) else { return }
+        items.removeAll { $0.profile == profile }
+        save()
+    }
+
     func due(by now: Date) -> [Item] { items.filter { $0.due <= now } }
 
     private let saveQueue = DispatchQueue(label: "Ufolio.boomerang.save", qos: .utility)

@@ -49,7 +49,8 @@ extension BrowserWindowController {
                 if !last {
                     switch finding {
                     case .trial(let trial): if trial.ends == nil { return }
-                    case .receipt(let receipt): if receipt.total == nil { return }
+                    // (Nor its number: offered without it, then with it, the same order was kept twice.)
+                    case .receipt(let receipt): if receipt.total == nil || receipt.order == nil { return }
                     }
                 }
                 await MainActor.run {
@@ -144,8 +145,11 @@ extension BrowserWindowController {
                     guard let self else { return }
                     let when = reminder.map { Self.whenReminded($0) }
                         ?? "That day has already gone, so there’s no reminder."
-                    self.notices.show(.feature("trialKept", symbol: "bell.fill", title: reminder == nil ? "No reminder set" : "Reminder set",
-                                               detail: kept ? when : when + " Its details couldn’t be kept in The Vault."))
+                    // Never "set" when it couldn't be written down: it went as Ufolio quit, and the trial charged.
+                    let lost = reminder.map { !Reminders.shared.landed($0.id) } ?? false
+                    self.notices.show(.feature("trialKept", symbol: "bell.fill", title: reminder == nil ? "No reminder set" : lost ? "Reminder not saved" : "Reminder set",
+                                               detail: (lost ? "Ufolio couldn’t save it, so it may be lost when you quit. Check your disk isn’t full." : when)
+                                                   + (kept ? "" : " Its details couldn’t be kept in The Vault.")))
                 }
             }
         }

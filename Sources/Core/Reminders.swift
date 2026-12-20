@@ -52,7 +52,8 @@ final class Reminders: ObservableObject {
     /// One you've already seen to stays quiet unless its date changes. Returns it if there's one still to come.
     @discardableResult
     func follow(_ item: VaultItem, now: Date = Date(), calendar: Calendar = .current) -> Item? {
-        guard let record = item.record else { return nil }
+        // Its own fields all taken out in The Vault: an ordinary item now, and its reminder still came.
+        guard let record = item.record else { forget(item.id); return nil }
         let day = item.date(for: record == .trial ? VaultItem.Key.trialEnds : VaultItem.Key.returnBy)
         guard let day, let remind = Self.time(for: day, now: now, calendar: calendar) else { forget(item.id); return nil }
         let old = items.first { $0.id == item.id }
@@ -98,6 +99,19 @@ final class Reminders: ObservableObject {
             return moved
         }.filter { $0.day >= today }
         if kept != items { items = kept; save() }
+    }
+
+    /// Whether it's worth a macOS notification: still to come, and by the last day. Said on that day, its next time is the
+    /// day after, and "Cancel before then" was sent once it had already charged.
+    nonisolated static func sends(_ item: Item, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        !item.done && item.remind > now && calendar.startOfDay(for: item.remind) <= item.day
+    }
+
+    /// Whether it's really on disk: with a full disk, or a file that couldn't be opened, it goes when Ufolio quits.
+    func landed(_ id: UUID) -> Bool {
+        flush()
+        guard let data = try? Data(contentsOf: file), let saved = try? JSONDecoder.keptDates.decode([Item].self, from: data) else { return false }
+        return saved.contains { $0.id == id }
     }
 
     func forgetAll() { items = []; unreadable = false; save() }

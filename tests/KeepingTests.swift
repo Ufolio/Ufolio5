@@ -44,6 +44,10 @@ func registerKeepingTests() {
             let nowhere = Boomerang(file: URL(fileURLWithPath: "/dev/null/Boomerang.json"))
             expect(nowhere.add(URL(string: "https://a.example/")!, title: "", profile: profile, orbit: nil, due: at(2026, 12, 22), now: now) == nil
                    && nowhere.items.isEmpty, "can't be written down: not thrown")
+            let other = UUID()
+            again.add(URL(string: "https://work.example/")!, title: "Work", profile: other, orbit: nil, due: at(2026, 12, 23), now: now)
+            again.forget(profile: other); again.flush()
+            expect(Boomerang(file: file).items.map(\.title) == ["Soon", "b.example"], "a deleted profile's go, the others stay")
             again.remove(again.items[0].id); again.flush()
             expect(Boomerang(file: file).items.count == 1, "gone once it's back")
             try? Data("not json".utf8).write(to: file)
@@ -140,6 +144,11 @@ func registerKeepingTests() {
         let soon = Reminders.Item(id: UUID(), kind: .returns, name: "Shop", day: at(2026, 12, 22), remind: now)
         expect(Reminders.words(soon, now: now, calendar: calendar).title.hasSuffix("tomorrow"), "tomorrow")
         expect(!Reminders.words(soon, now: now, dated: true, calendar: calendar).title.contains("tomorrow"), "a notification gives the date")
+        func sends(_ remind: Date) -> Bool {
+            Reminders.sends(.init(id: UUID(), kind: .trial, name: "Shop", day: at(2026, 12, 22), remind: remind), now: now, calendar: calendar)
+        }
+        expect(sends(at(2026, 12, 22, 10)), "sent on its last day")
+        expect(!sends(at(2026, 12, 23, 10)), "never once it's over")
     }
 
     test("Reminders follow their Vault item, and stay quiet once seen to") {
@@ -152,6 +161,9 @@ func registerKeepingTests() {
             let made = store.follow(item, now: now)
             expect(made?.kind == .trial && made?.link?.absoluteString == "https://shop.example/cancel", "made, with its page")
             store.flush()
+            expect(store.landed(item.id) && !store.landed(UUID()), "known to be on disk")
+            let nowhere = Reminders(file: URL(fileURLWithPath: "/dev/null/Reminders.json"))
+            expect(nowhere.follow(item, now: now) != nil && !nowhere.landed(item.id), "couldn't be written: not said to be saved")
             let disk = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
             item.set(VaultItem.Key.trialPrice, "£9.99 a month"); store.follow(item, now: now); store.flush()
             expect(disk.contains("Shop Plus") && !((try? String(contentsOf: file, encoding: .utf8)) ?? "9.99").contains("9.99"), "its price stays in The Vault")
@@ -172,6 +184,9 @@ func registerKeepingTests() {
             expect(store.items.isEmpty, "no date, no reminder")
             item.set(VaultItem.Key.trialCancel, "javascript:alert(1)")
             expect(item.link == nil, "only a web address is ever opened")
+            item.set(VaultItem.Key.trialEnds, "9 January 2027"); store.follow(item, now: now)
+            item.fields = []; store.follow(item, now: now)
+            expect(store.items.isEmpty, "no longer a trial, no reminder")
         }
     }
 

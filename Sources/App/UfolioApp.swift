@@ -582,6 +582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func deleteProfile(_ id: UUID) {
         guard id != Profiles.personalID else { return }
         for controller in windows where controller.space.id == id { controller.window?.close() }
+        Boomerang.shared.forget(profile: id)   // its pages stayed listed, and came back in Personal
         MenuFiller.shared.forgetWindows(of: id)   // after closing: each closed window was just listed
         LibraryWindow.forget(profile: id)   // its History & Bookmarks window stayed open, listing what was being deleted
         Profiles.remove(id)

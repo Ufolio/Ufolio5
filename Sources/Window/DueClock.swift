@@ -39,6 +39,9 @@ final class DueClock {
             if self.mayStillBeUp { self.quietUntil = max(self.quietUntil, Date().addingTimeInterval(12)) }
             self.checkSoon()
         }.store(in: &watches)
+        // Planned again: quitting before macOS had your answer about notifications, or before the plan was done, left a
+        // reminder that was never sent. (Not with none: the file may just not have opened, and what's planned stands.)
+        if !Reminders.shared.items.isEmpty { ReminderAlerts.shared.plan() }
         checkSoon()
     }
 
@@ -193,7 +196,7 @@ final class ReminderAlerts: NSObject, UNUserNotificationCenterDelegate {
             guard mine == wanted else { return }
             let center = UNUserNotificationCenter.current()
             await Self.clear(center, keeping: Set(Reminders.shared.items.filter { !$0.done }.map { Self.prefix + $0.id.uuidString }))
-            let items = Reminders.shared.items.filter { !$0.done && $0.remind > Date() }
+            let items = Reminders.shared.items.filter { Reminders.sends($0) }
             guard !items.isEmpty, (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
             for item in items {
                 guard mine == wanted else { return }

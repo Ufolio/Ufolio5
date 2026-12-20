@@ -82,8 +82,9 @@ extension BrowserWindowController {
             return
         }
         Boomerang.shared.flush()   // on disk before the tab goes
-        // The last tab: your page takes its place, as when you close it, so the window stays.
-        if visibleTabs.count == 1 { _ = openTab(Self.newPage(Prefs.lastTabPage), select: true) }
+        // The last tab: your page takes its place, as when you close it, so the window stays. (This tab, not one in another
+        // Orbit: Throw Again on that opened an empty tab over the only one here.)
+        if visibleTabs.map(\.id) == [id] { _ = openTab(Self.newPage(Prefs.lastTabPage), select: true) }
         closeTabs([id], remembering: false)   // not "recently closed": it's coming back
         notices.show(.feature("boomerang", symbol: "arrow.uturn.left", title: "Back \(BoomerangTimes.said(due))",
                               detail: "“\(MenuFiller.shortened(item.title))” comes back by itself. See what’s away in Window › Boomerang."),
