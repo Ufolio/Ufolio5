@@ -298,6 +298,7 @@ func registerVaultFeaturesTests() {
         expect(VaultImport.host(from: "HTTPS://www.Example.com/a?b") == "example.com", "full address, as AutoFill keeps it")
         expect(VaultImport.host(from: "https://example.com:8443/") == "example.com:8443", "a port kept")
         expect(VaultImport.host(from: "android://x@com.app") == nil, "app")
+        expect(VaultImport.host(from: "androidapp://com.app,https://a.com/x,https://b.com") == "a.com", "several in one cell: the first website")
         expect(VaultImport.host(from: "My Bank") == nil, "a title isn't a host")
         expect(VaultImport.date("1700000000000") == Date(timeIntervalSince1970: 1_700_000_000), "Firefox milliseconds")
     }

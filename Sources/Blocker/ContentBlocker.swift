@@ -153,10 +153,10 @@ final class ContentBlocker: ObservableObject {
          Prefs.blockThirdPartyCookies, Prefs.httpsUpgrade, Prefs.globalPrivacyControl, Prefs.sessionTrackingGuard, Prefs.smoothText,
          Prefs.fingerprintProtection, Prefs.deAMP, Prefs.blockAnnoyances, Prefs.blockChatWidgets,
          Prefs.adWallRemover, Prefs.hideAppBanners, Prefs.blockMiners,
-         Prefs.blockPopups, Prefs.fraudWarning, Prefs.autoplayWaits]   // autoplay: open tabs follow the switch
+         Prefs.blockPopups, Prefs.fraudWarning, Prefs.autoplayWaits, Prefs.preloadPages]   // autoplay: open tabs follow the switch
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + Prefs.string(Prefs.blockingMode)
             + Prefs.string(Prefs.scriptPolicy) + Prefs.string(Prefs.fingerprintMode) + Prefs.string(Prefs.cookiePolicy)
-            + Prefs.string(ShieldSettings.sitesKey) + Prefs.string(Prefs.styleSheet)
+            + Prefs.string(ShieldSettings.sitesKey) + Prefs.string(Prefs.styleSheet) + Prefs.string(Prefs.performanceMode)
     }
 
     // MARK: Setup
@@ -588,7 +588,8 @@ final class ContentBlocker: ObservableObject {
         // Passkeys kept in The Vault, offered when a site asks for one (see PasskeyCenter).
         if PasskeyScript.isEnabled { controller.addUserScript(PasskeyScript.script) }
         // Videos wait for a click: the site's own choice (Settings' is built into the tab when it's made).
-        if ShieldSettings.shared.effective(for: host, privately: privately).autoplayWaits { controller.addUserScript(SiteAutoplay.script) }
+        // Off with Force Field: a player it upset stayed paused, with no switch left to let it play.
+        if shieldsOn, ShieldSettings.shared.effective(for: host, privately: privately).autoplayWaits { controller.addUserScript(SiteAutoplay.script) }
         if RemoteRules.shared.isOn("videoCodecs"), let codecs = VideoCodecs.script { controller.addUserScript(codecs) }   // hardware-decoded YouTube
         for script in Self.keptScripts where !Self.isKeptOut(script) { controller.addUserScript(script) }
         // Settings › Advanced › Style sheet. Added here, as the scripts above are set again for
@@ -788,6 +789,12 @@ final class ContentBlocker: ObservableObject {
                 if data.count > limit { throw tooLarge }
                 await importList(data: data, name: name ?? url.host ?? "Filter list", source: url)
             } catch {
+                // Offline: due again at the next look, not in a day (it counted as that day's try).
+                if let problem = error as? URLError, [.notConnectedToInternet, .networkConnectionLost].contains(problem.code) {
+                    await MainActor.run {
+                        if let i = self.lists.firstIndex(where: { $0.sourceURL == url }) { self.lists[i].triedAt = nil; self.saveLists() }
+                    }
+                }
                 await report("Couldn’t download the list: \(error.localizedDescription)", error: true)
             }
         }
@@ -953,7 +960,7 @@ final class ContentBlocker: ObservableObject {
                     // was nothing to remove): it was added anyway, and blocked with the switch off. Only a first
                     // download: an update to a uBlock list you'd added yourself had its rules and files deleted while
                     // it stayed in your lists, and it blocked nothing from the next launch.
-                    || (existing == nil && UBlockOrigin.isUBlock(source) && !UBlockOrigin.isOn)
+                    || (existing == nil && UBlockOrigin.isManaged(source) && !UBlockOrigin.isOn)
             }
             if removedMeanwhile {
                 let ids = parts.map(\.0)
@@ -1428,6 +1435,7 @@ enum UserScripts {
       window.__hushSweep = function () {
         if (!active) {
           active = true;
+          listen();
           if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
         }
         // Through the same pacing as every other scan (once every 0.8 s at most, never while you
@@ -1504,7 +1512,6 @@ enum UserScripts {
       // (endless feeds stop costing anything after that).
       var timer = null, lastScroll = 0, observer = null, deadToo = false;
       function scrolled() { lastScroll = Date.now(); }
-      window.addEventListener('scroll', scrolled, { passive: true, capture: true });
       function schedule() {
         if (sweeps >= 15) {   // done with this page: nothing more is heard (scrolling was, for as long as it stayed open)
           if (observer) { observer.disconnect(); observer = null; }
@@ -1519,7 +1526,11 @@ enum UserScripts {
           idle(function (d) { sweep(d, dead ? function () { sweepDeadSlots(); } : null); });
         }, 800);
       }
-      document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(); });
+      // Listened for only once there's something to tidy: on every page, they were heard for nothing.
+      function listen() {
+        window.addEventListener('scroll', scrolled, { passive: true, capture: true });
+        document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(); });
+      }
     })();
     """#, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)
 

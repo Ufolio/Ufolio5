@@ -377,6 +377,8 @@ extension BrowserWindowController {
         currentOrbit = tab(selected)?.orbit ?? first
         tabs.ensurePinned(shownOrbit, now: Date())   // pinned since, or never opened in this window
         select(selected)
+        // The first tab opened was counted as the one just left: it came forward in its Orbit, and never closed by itself.
+        if ids[0] != selected, let seen = saved.tabs[0].lastSelected { tabs.update(ids[0]) { $0.lastSelected = seen } }
         refreshOrbitUI()
     }
 

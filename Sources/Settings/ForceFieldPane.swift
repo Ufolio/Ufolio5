@@ -109,7 +109,7 @@ struct ForceFieldPane: View {
             Section {
                 // Only the lists Extra Block List looks after are left out: another HaGeZi list you added yourself
                 // (tif.txt, say) was in force but listed nowhere, so it couldn't be switched off or removed.
-                ForEach(blocker.lists.filter { !HaGeZi.isManaged($0) && !UBlockOrigin.isUBlock($0.sourceURL) }) { list in
+                ForEach(blocker.lists.filter { !HaGeZi.isManaged($0) && !UBlockOrigin.isManaged($0.sourceURL) }) { list in
                     // Kept in the lists' own file, not settings: "Saved" is told itself.
                     Toggle(isOn: Binding(get: { list.enabled }, set: { blocker.setEnabled(list, $0); SettingsWindow.model.saved += 1 })) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -288,7 +288,7 @@ private struct UBlockSection: View {
                               if value { UpdateCenter.shared.checkNow() }
                           }))
             if on {
-                let lists = blocker.lists.filter { UBlockOrigin.isUBlock($0.sourceURL) }
+                let lists = blocker.lists.filter { UBlockOrigin.isManaged($0.sourceURL) }
                 let rules = lists.reduce(0) { $0 + $1.ruleCount }
                 LabeledContent("In force") {
                     Text(lists.isEmpty ? "Downloading…"

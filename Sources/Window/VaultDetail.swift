@@ -244,7 +244,7 @@ private struct EditorFrame<Content: View>: View {
             Text(title).font(.headline)
             content
             if let problem {
-                Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red).font(.callout)
+                Label(problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(VaultLight.wrong.color).font(.callout)
             }
             HStack {
                 Spacer()
@@ -264,6 +264,8 @@ private struct LoginEditor: View {
     @State private var username = ""
     @State private var password = ""
     @State private var showPassword = false
+    /// The site and username whose saved password you've agreed to replace.
+    @State private var agreed = ""
     @State private var loading = false
     @State private var saving = false
     @State private var problem: String?
@@ -309,11 +311,20 @@ private struct LoginEditor: View {
         guard let host = PasswordVault.host(from: website) else { problem = "Enter a website, like example.com."; return }
         saving = true
         let account = username.trimmingCharacters(in: .whitespacesAndNewlines), password = password, original = original
-        AutofillWork.run({ () -> Bool in
+        let key = host + "\u{0}" + account, agreed = agreed == key
+        // nil: another login already has this site and username. Asked first: its password was replaced without a word.
+        AutofillWork.run({ () -> Bool? in
+            if !agreed, original?.host != host || original?.account != account,
+               Vault.read().logins.contains(where: { $0.host == host && $0.account == account }) { return nil }
             if let original { return PasswordVault.replace(original, host: host, account: account, password: password) }
             return PasswordVault.save(host: host, account: account, password: password)
         }) { ok in
             saving = false
+            guard let ok else {
+                self.agreed = key
+                problem = "There’s already a password for \(account.isEmpty ? "this website" : account) on \(host). Save again to replace it."
+                return
+            }
             if ok { done("l" + host + "\u{0}" + account) } else { problem = "It couldn’t be saved. Is The Vault still unlocked?" }
         }
     }
@@ -329,6 +340,8 @@ private struct CardEditor: View {
     @State private var saving = false
     @State private var problem: String?
 
+    /// Saved with no expiry (some imported cards are): it stays so unless you choose one.
+    private var undated: Bool { original.map { !(1...12).contains($0.expMonth) || $0.expYear <= 0 } ?? false }
     private var digits: String { number.filter { $0.isASCII && $0.isNumber } }
 
     var body: some View {
@@ -339,11 +352,13 @@ private struct CardEditor: View {
                 TextField("Name on Card", text: $name).autocorrectionDisabled()
                 TextField("Card Number", text: $number).autocorrectionDisabled()
                 Picker("Expiry Month", selection: $month) {
+                    if undated { Text("None").tag(0) }
                     ForEach(1...12, id: \.self) { m in Text(String(format: "%02d", m)).tag(m) }
                 }
                 Picker("Expiry Year", selection: $year) {
+                    if undated { Text("None").tag(0) }
                     let now = Calendar.current.component(.year, from: Date())
-                    ForEach(Array(Set((now - 1)...(now + 20)).union([year])).sorted(), id: \.self) { y in Text(String(y)).tag(y) }
+                    ForEach(Array(Set((now - 1)...(now + 20)).union(year > 0 ? [year] : [])).sorted(), id: \.self) { y in Text(String(y)).tag(y) }
                 }
             }
             .formStyle(.grouped)
@@ -353,9 +368,9 @@ private struct CardEditor: View {
         .onAppear {
             guard let original else { return }
             name = original.name; number = original.digits
-            // A card saved with no expiry keeps the pickers on a real month and year (they showed blank).
-            if (1...12).contains(original.expMonth) { month = original.expMonth }
-            if original.expYear > 0 { year = original.expYear }
+            // One with no expiry shows None (given a made-up month and year, AutoFill typed them at checkouts).
+            month = undated ? 0 : original.expMonth
+            year = undated ? 0 : original.expYear
         }
     }
 
@@ -363,9 +378,10 @@ private struct CardEditor: View {
         guard SavedCard.isValidNumber(digits) else { problem = "That isn’t a card number. Check the digits."; return }
         // An expiry in the past, as Settings › Passwords refuses it (it was saved, and offered at checkouts to be
         // declined). An old card kept as it was can still have its name corrected.
+        guard (month == 0) == (year == 0) else { problem = "Choose both an expiry month and year, or neither."; return }
         let now = Calendar.current.dateComponents([.year, .month], from: Date())
         let dateChanged = original.map { $0.expMonth != month || $0.expYear != year } ?? true
-        if dateChanged, year < now.year ?? 0 || (year == now.year && month < now.month ?? 0) {
+        if dateChanged, month > 0, year < now.year ?? 0 || (year == now.year && month < now.month ?? 0) {
             problem = "That card has expired."
             return
         }
@@ -436,7 +452,7 @@ private struct ItemEditor: View {
                         .frame(height: item.kind == .note ? 160 : 80)
                         .scrollContentBackground(.hidden)
                         .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.06)))
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
                 }
                 .padding(.vertical, 2)
             }
@@ -473,12 +489,15 @@ struct ChangeCodesSheet: View {
     var body: some View {
         VaultPanel(width: 360) {
             VaultHeading(title: "CHANGE CODES", subtitle: "Your current code and password, then new ones. Your recovery key stays the same.")
-            PINBoxes(pin: $pin, focused: $focus, field: .currentPIN, onComplete: { focus = .current })
+            caption("Your current 4-digit code")
+            PINBoxes(pin: $pin, focused: $focus, field: .currentPIN, onComplete: { focus = .current }, label: "Current 4-digit code")
             VaultSecureField(title: "Current password", text: $password, focused: $focus, field: .current)
             Divider().overlay(Color.white.opacity(0.1))
             // The new code twice, as when setting up: one mistyped digit used to lock you out until the recovery key.
-            PINBoxes(pin: $newPIN, focused: $focus, field: .newPIN, onComplete: { focus = .confirmPIN })
-            PINBoxes(pin: $confirmPIN, focused: $focus, field: .confirmPIN, onComplete: { focus = .newPassword })
+            caption("A new 4-digit code")
+            PINBoxes(pin: $newPIN, focused: $focus, field: .newPIN, onComplete: { focus = .confirmPIN }, label: "New 4-digit code")
+            caption("The new code again")
+            PINBoxes(pin: $confirmPIN, focused: $focus, field: .confirmPIN, onComplete: { focus = .newPassword }, label: "New 4-digit code again")
             VaultSecureField(title: "New password", text: $newPassword, focused: $focus, field: .newPassword)
             VaultSecureField(title: "New password again", text: $confirm, focused: $focus, field: .confirm, onSubmit: go)
             PasswordChecklist(password: newPassword).frame(maxWidth: .infinity, alignment: .leading)
@@ -491,6 +510,10 @@ struct ChangeCodesSheet: View {
         .padding(20)
         .background(Color.black)
         .onAppear { focus = .currentPIN }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text).font(.system(size: 11)).foregroundStyle(.white.opacity(0.6)).accessibilityHidden(true)
     }
 
     private var mismatch: String? {

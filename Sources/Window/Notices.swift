@@ -442,11 +442,12 @@ private struct NoticeCard: View {
                     .foregroundStyle(hoveringClose ? .primary : .secondary)
                     .frame(width: 18, height: 18)
                     .modifier(CloseGlass())
+                    .padding(5)   // easier to hit than it looks: 28 points
                     .contentShape(Circle())
             }
             .buttonStyle(.pop)
             .onHover { hoveringClose = $0 }
-            .offset(x: -6, y: -6)
+            .offset(x: -11, y: -11)
             .opacity(hovering ? 1 : 0)
             .animation(Motion.hover, value: hovering)
             .help("Dismiss")

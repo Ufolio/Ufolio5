@@ -306,6 +306,8 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
         // Nor a download (an <a download> its script clicks), as Head Start turns away: allowed, WebKit makes it one, from
         // a page fetched unseen.
         let ok = ["http", "https", "about", "blob", "data"].contains(scheme) && !unasked && !action.shouldPerformDownload
+        // Each page it moves on to has its own site's rules, as Head Start's: a redirect kept the first site's.
+        if ok, action.targetFrame?.isMainFrame ?? true { ContentBlocker.shared.update(webView.configuration.userContentController, forHost: action.request.url?.host) }
         // A site set to Force Field's "Block all" scripts runs none here either, as in a tab or Head Start (its scripts
         // ran each time it was fetched ahead).
         let host = (action.targetFrame?.isMainFrame ?? true) ? action.request.url?.host : webView.url?.host

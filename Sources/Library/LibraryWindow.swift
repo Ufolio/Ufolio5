@@ -717,7 +717,7 @@ private struct SiteIcon: View {
     var body: some View {
         Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) { arrived += 1 } ?? Favicons.placeholder)
             .resizable().interpolation(.high).frame(width: 16, height: 16)
-            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
             .foregroundStyle(.secondary)
             .accessibilityHidden(true)
     }
@@ -1596,6 +1596,7 @@ private struct PreviewWebView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         ContentBlocker.shared.attach(config.userContentController)   // Force Field, as in a tab
+        ContentBlocker.shared.update(config.userContentController, forHost: url.host)   // the site's own settings, too
         let view = WKWebView(frame: .zero, configuration: config)
         view.load(URLRequest(url: url))
         return view

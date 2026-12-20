@@ -44,7 +44,7 @@ extension BrowserWindowController {
     /// selected tab is the last (it's then the active side, ready for an address).
     func openSplitView(with other: TabID?) {
         guard let current = tabs.selectedID else { return }
-        var partner = other ?? TabList.splitPartner(for: current, in: visibleTabs.map(\.id))
+        var partner = other ?? TabList.splitPartner(for: current, in: reachableTabs.map(\.id))
         let fresh = partner == nil
         if partner == nil { partner = openTab(nil, select: false, after: current) }
         let replaced = tabs.shownSplit?.partner(of: current)

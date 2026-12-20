@@ -1,5 +1,9 @@
 import SwiftUI
 
+enum GuardPalette {
+    static let violet = Color(red: 0.55, green: 0.42, blue: 1.0)
+}
+
 /// At the top of the Force Field pop-up: the page's ads, trackers and companies, each a small glass tile.
 struct PageCounts: View {
     @ObservedObject var page: PageBlockCount

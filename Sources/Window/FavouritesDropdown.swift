@@ -110,6 +110,8 @@ final class FavouritesDropdown {
         let frame = NSRect(x: x, y: fieldRect.minY - height - 6, width: width, height: height)
         if panel.frame != frame { panel.setFrame(frame, display: false) }
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+        // The window's look, not the app's: a child panel doesn't inherit it (a light sheet under a private window).
+        if panel.appearance?.name != window.effectiveAppearance.name { panel.appearance = window.effectiveAppearance }
         watchMoves(of: shape)
         let appearing = !isShown
         isShown = true
@@ -182,7 +184,7 @@ struct FavouritesDropdownView: View {
 
     private func section(_ title: String, _ sites: [StartPageModel.Site]) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4)   // as Settings' headings
+            Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)   // as Settings' headings
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.gap, alignment: .top),
                                      count: min(Self.across, max(1, sites.count))),
                       alignment: .leading, spacing: 16) {
@@ -201,7 +203,7 @@ private struct DropdownGlass: ViewModifier {
         } else {
             content
                 .background(.regularMaterial, in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
+                .overlay(shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
         }
     }
 }

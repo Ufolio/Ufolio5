@@ -99,6 +99,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var committedURLs: [ObjectIdentifier: URL] = [:]
     private var askedURLs: [ObjectIdentifier: URL] = [:]
     private var provisional = Set<ObjectIdentifier>()
+    /// Pages that have shown something: a tab woken offline hasn't, and was left blank.
+    private var arrived = Set<ObjectIdentifier>()
+    /// Pages with a warning up or waiting, and the last input when you chose Go Back on one: a page sending itself to a
+    /// warned address again and again queued box after box, with no end to them.
+    private var warning = Set<ObjectIdentifier>()
+    private var turnedBack: [ObjectIdentifier: (site: String, input: TimeInterval)] = [:]
 
     /// A load Ufolio starts in place of the page's own (a cleaned link, a skipped redirect, past a warning): marked as
     /// under way first. The web view takes the new address at once, before WebKit says it's loading, and with nothing
@@ -135,6 +141,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func forgetAddresses(_ webView: WKWebView) {
         let key = ObjectIdentifier(webView)
         committedURLs[key] = nil; askedURLs[key] = nil; provisional.remove(key); latestMainRequest[key] = nil
+        arrived.remove(key); warning.remove(key); turnedBack[key] = nil
     }
     /// Each page's newest main-frame load allowed: an older one's "cancelled" arriving after it (another link clicked
     /// before the first page came) isn't taken as this one failing.
@@ -148,7 +155,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard let webView, let pending = webView.url else { return nil }
         let key = ObjectIdentifier(webView)
         // No load under way: a change of address is the page's own (pushState, #), on the page you see.
-        guard provisional.contains(key) else { committedURLs[key] = pending; return pending }
+        // (Nor one you asked for that WebKit hasn't begun: a download typed over a page was taken as that page's address,
+        // and gave it the download site's Force Field rules.)
+        let asked = webView.isLoading && askedURLs[key] == pending && committedURLs[key] != pending
+        guard provisional.contains(key) || asked else { committedURLs[key] = pending; return pending }
         guard let committed = committedURLs[key] else { return askedURLs[key] == pending ? pending : nil }
         if pending == committed || askedURLs[key] == pending { return pending }
         if let a = pending.host?.lowercased(), let b = committed.host?.lowercased(),
@@ -245,7 +255,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let madeDropdown { return madeDropdown }
         let made = FavouritesDropdown(field: addressField, space: space, privately: isPrivate) { [weak self] url, newTab in
             guard let self else { return }
-            if newTab { self.openTab(url, select: true) } else { self.go(to: url.absoluteString) }
+            if newTab { self.openTab(url, select: Prefs.bool(Prefs.newTabsActive)) } else { self.go(to: url.absoluteString) }
         }
         made.anchor = { [weak self] in self?.suggestions.anchor }
         // As the start page's tiles: a tile you rest on loads ahead (the sheet never preloaded).
@@ -304,7 +314,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     @objc func showThrowawayEmail(_ sender: Any?) {
         if emailCard.isOpen || emailCard.justClosedFromToolbar { emailCard.close(); return }
         closeSlideOuts(except: emailCard)
-        emailCard.setContent(ThrowawayEmailPanel())
+        // Its links open in this window: from a private one they opened in a normal window, with its cookies and History.
+        emailCard.setContent(ThrowawayEmailPanel { [weak self] in self?.openTab($0, select: true) })
         container.layoutSubtreeIfNeeded()
         emailCard.open()
     }
@@ -551,7 +562,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             }
         }
         windowObservers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.placeFavourites(); self?.madeDropdown?.follow() }
+            MainActor.assumeIsolated { self?.placeFavourites(); self?.madeDropdown?.follow(); self?.suggestions.follow() }
         })
         applyPagePreferences()
         applyCompactMode()
@@ -661,7 +672,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             reloadTabBar()
             return id
         }
-        let webView = makeWebView(for: id, configuration: configuration)
+        let webView = makeWebView(for: id, configuration: configuration ?? extensionConfiguration(for: url))
         ExtensionEvents.tabOpened(id, in: self)
         // With Back and Forward given (Duplicate Tab), the page comes from them: loaded first as well, it was fetched twice.
         if let url, let history, !url.isFileURL { noteAsked(url, for: webView); webView.interactionState = history }
@@ -690,7 +701,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let webView = makeWebView(for: id, configuration: configuration)
         openedByPage.insert(id)
         ExtensionEvents.tabOpened(id, in: self)
-        if select { self.select(id) } else { reloadTabBar() }
+        if select { self.select(id, forPage: true) } else { reloadTabBar() }
         return webView
     }
 
@@ -709,7 +720,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// sleeping tab passed by wakes only once you stop on it. Woken at each step, it started a web process for every
     /// tab passed and ended one for the tab put to sleep, and with 100 tabs frames froze for up to 5 seconds (stress
     /// test, 19 December 2026).
-    func select(_ id: TabID, settling: Bool = false) {
+    ///
+    /// `forPage`: a page opened it, and its address is on the way: the keyboard goes to the page. With nothing loading yet
+    /// it was taken for an empty tab, and Space or an arrow after following a link typed in the address field.
+    func select(_ id: TabID, settling: Bool = false, forPage: Bool = false) {
         let now = CACurrentMediaTime()
         let rapid = settling && now - lastKeyboardSwitch < 0.25
         if settling { lastKeyboardSwitch = now }
@@ -735,11 +749,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         tabs.select(id, now: Date())
         if rapid, container.webView(for: id) == nil, tabs.shownSplit == nil {
             settleWake?.cancel()
+            // Still asleep until you stop on it: marked awake with no page, its place on the page wasn't saved.
+            tabs.update(id) { $0.isSuspended = true }
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.tabs.selectedID == id, self.container.webView(for: id) == nil else { return }
                     self.wake(id)
                     self.showPages()
+                    self.refreshTabUI(id)
                     self.refreshChrome()
                     if let webView = self.container.webView(for: id), self.window?.firstResponder === self.window { self.window?.makeFirstResponder(webView) }
                 }
@@ -764,7 +781,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         refreshChrome()
         if madeForceFieldCard?.isOpen == true { prepareForceField() }   // the card shows the tab now in front
         // An empty tab: typing goes to the address field (as ⌘T's), not the blank page hidden under the start page.
-        if selectedTabIsEmpty { focusAddressField() } else if let webView = frontWebView { window?.makeFirstResponder(webView) }
+        if selectedTabIsEmpty, !forPage { focusAddressField() } else if let webView = frontWebView { window?.makeFirstResponder(webView) }
         showPermissionBar(for: frontID ?? id)   // a request waiting on this tab comes back with it
         updateCaptureCapsule()
     }
@@ -772,7 +789,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// A sleeping tab's page loads again, where it was.
     func wake(_ id: TabID) {
         guard container.webView(for: id) == nil else { return }
-        let webView = makeWebView(for: id, configuration: nil)
+        let webView = makeWebView(for: id, configuration: extensionConfiguration(for: tab(id)?.url))
         if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
             if tab.scrollY > 0 { pendingScroll[id] = (url, tab.scrollY) }
             // Its Back and Forward history comes back with it, where there is one; else just the page.
@@ -863,6 +880,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var lastKeyboardSwitch: CFTimeInterval = 0
     private var settleWake: DispatchWorkItem?
 
+    private static func isExtensionPage(_ url: URL?) -> Bool { url?.scheme?.lowercased() == "webkit-extension" }
+
+    /// What an extension's own page (its settings, its welcome page) has to be made with: WebKit turns it away in any
+    /// other web view, and the tab stayed blank. nil for every other page.
+    private func extensionConfiguration(for url: URL?) -> WKWebViewConfiguration? {
+        guard #available(macOS 15.4, *), let url, Self.isExtensionPage(url), !isPrivate else { return nil }
+        let configuration = ExtensionManager.shared.controller.extensionContext(for: url)?.webViewConfiguration
+        configuration?.userContentController = WKUserContentController()   // this tab's own page rules
+        return configuration
+    }
+
+    /// The tab's web view, ready for `url`: a new one if it's going from a website to an extension's page or back
+    /// (neither kind can show the other).
+    func webView(for id: TabID, going url: URL) -> WKWebView? {
+        guard let now = container.webView(for: id) else { return nil }
+        guard Self.isExtensionPage(now.url) != Self.isExtensionPage(url) else { return now }
+        forgetWebView(id)
+        let fresh = makeWebView(for: id, configuration: extensionConfiguration(for: url))
+        showPages()
+        return fresh
+    }
+
     private func makeWebView(for id: TabID, configuration: WKWebViewConfiguration?) -> WKWebView {
         let webView = WebViewFactory.make(configuration: configuration, store: privateStore ?? (space.isPersonal ? nil : space.dataStore))
         webView.navigationDelegate = self
@@ -906,6 +945,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         let after = tabs.tabs.first { $0.id == id }
         guard after?.title != before?.title || after?.url != before?.url else { return }   // KVO fires with nothing new
+        // On to another page without loading one, as many sites do: it isn't the page that was translated (Show Original
+        // was offered for it, and gave it the old page's title).
+        if let a = after?.url, let b = before?.url, a.absoluteString.prefix(while: { $0 != "#" }) != b.absoluteString.prefix(while: { $0 != "#" }) { PageTranslator.forget(webView) }
         // Only this tab's button or row is redrawn (redrawing all of them for one title cost
         // real CPU with hundreds of tabs and a chat site changing its title every few seconds).
         if after != nil { refreshTabUI(id) }
@@ -1665,7 +1707,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             adopt(ready, for: id)
             window?.makeFirstResponder(ready)
             if finished { announceHeadStart(url) }
-        } else if let webView = selectedWebView {
+        } else if let id = tabs.selectedID, let webView = webView(for: id, going: url) {
             userLoad(webView, url)
             window?.makeFirstResponder(webView)
         } else {
@@ -2098,6 +2140,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // A website linked from an extension's page can't open in a web view made for the extension.
+        if Self.isExtensionPage(webView.url), let url = navigationAction.request.url, !Self.isExtensionPage(url) {
+            if ["http", "https"].contains(url.scheme?.lowercased() ?? "") { openTab(url, select: true) }
+            return nil
+        }
         // Settings › Tabs › Open pages in tabs instead of windows (Automatically: a page asking
         // for a small window of its own, like a sign-in pop-up, gets one).
         // The right-click menu's Open Link in New Tab / New Window (BrowserWebView).
@@ -2181,7 +2228,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if fallBackToHTTP(webView, after: error) { return }
         // Back or Forward that couldn't load (offline, say): the page you were on stays, and so
         // does the history. An error page here would be a new entry, wiping out Forward.
-        if wasHistoryMove, (error as NSError).code != NSURLErrorCancelled {
+        // (A sleeping tab waking is a history move too, with no page to stay on: it gets the error page.)
+        if wasHistoryMove, arrived.contains(ObjectIdentifier(webView)), (error as NSError).code != NSURLErrorCancelled {
             NSSound.beep()
             return
         }
@@ -2282,6 +2330,14 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
         let mainFrame = action.targetFrame?.isMainFrame ?? true
+        if mainFrame, action.targetFrame != nil, Self.isExtensionPage(webView.url), let url = action.request.url,
+           ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let id = tabID(of: webView) {
+            decisionHandler(.cancel, preferences)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { if let self, let fresh = self.webView(for: id, going: url) { self.userLoad(fresh, url) } }
+            }
+            return
+        }
         if mainFrame {
             if action.navigationType == .backForward || action.navigationType == .reload, let url = action.request.url {
                 askedURLs[ObjectIdentifier(webView)] = url
@@ -2422,6 +2478,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             }
             return
         }
+        let key = ObjectIdentifier(webView)
+        if warning.contains(key) { return }
+        // Turned back from this site, and you've done nothing since: the page is asking again by itself.
+        if let last = turnedBack[key], last.site == site, last.input == (window as? BrowserWindow)?.lastInput { return }
+        warning.insert(key)
         let alert = UfolioAlert()
         alert.alertStyle = .warning
         alert.symbol = "exclamationmark.shield.fill"
@@ -2438,8 +2499,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             MainActor.assumeIsolated {
                 guard let self, let webView else { return }
                 DialogGuard.untrack(alert, for: webView)
+                self.warning.remove(key)
                 guard self.tabID(of: webView) != nil else { return }
                 guard answer == .alertSecondButtonReturn else {
+                    if let browser = self.window as? BrowserWindow { self.turnedBack[key] = (site, browser.lastInput) }
                     // Go Back: off the error page behind the question, to the page before.
                     if PageError.isShowing(webView), webView.canGoBack { webView.goBack() }
                     return
@@ -2456,6 +2519,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         denyPendingPermissions(in: webView)   // the page that asked has gone
         upgrading[ObjectIdentifier(webView)] = nil   // the secure page opened
+        arrived.insert(ObjectIdentifier(webView))
         provisional.remove(ObjectIdentifier(webView))
         committedURLs[ObjectIdentifier(webView)] = webView.url
         askedURLs[ObjectIdentifier(webView)] = nil

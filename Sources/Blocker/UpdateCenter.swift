@@ -102,6 +102,8 @@ final class UpdateCenter: ObservableObject {
 
     /// Settings' Check Now: every source, whatever its schedule.
     func checkNow() {
+        // The lists too, however lately they were fetched (it said "Checked", and none had been).
+        if Prefs.bool(Prefs.autoUpdateLists) { BlockListSummary.refreshable(ContentBlocker.shared.lists).forEach(ContentBlocker.shared.update) }
         for source in sources { run(source) }
     }
 

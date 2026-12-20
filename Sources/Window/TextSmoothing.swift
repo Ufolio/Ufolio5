@@ -25,7 +25,8 @@ enum TextSmoothing {
     (() => {
       const style = document.createElement("style");
       style.textContent = "* { -webkit-font-smoothing: auto !important; }";
-      (document.head || document.documentElement).appendChild(style);
+      const root = document.head || document.documentElement;   // a frame can have neither yet
+      if (root) root.appendChild(style);
     })();
     """
 }

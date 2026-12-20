@@ -425,7 +425,7 @@ extension ExtensionTab: WKWebExtensionTab {
         // tabs.update loads in place; a sleeping tab is woken to load, staying in the background.
         if let window {
             if window.webView(for: id) == nil { window.wakeInBackground(id) }
-            window.webView(for: id)?.load(URLRequest(url: url))
+            window.webView(for: id, going: url)?.load(URLRequest(url: url))
         }
         completionHandler(nil)
     }

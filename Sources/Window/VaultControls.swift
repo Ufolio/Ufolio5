@@ -12,6 +12,8 @@ struct PINBoxes: View {
     /// Runs once the fourth digit is in.
     var onComplete: () -> Void = {}
     var accent = VaultLight.idle.color
+    /// What VoiceOver calls it: every box in a form was read as the same code.
+    var label = "4-digit code"
 
     var body: some View {
         ZStack {
@@ -22,7 +24,7 @@ struct PINBoxes: View {
                 .tint(.clear)
                 .focused(focused, equals: field)
                 .opacity(0.02)
-                .accessibilityLabel("4-digit code")
+                .accessibilityLabel(label)
                 .onChange(of: pin) { old, new in
                     let clean = { (s: String) in String(s.filter { $0.isASCII && $0.isNumber }.prefix(4)) }
                     let digits = clean(new)

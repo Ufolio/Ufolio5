@@ -573,7 +573,7 @@ private struct SettingsHome: View {
                     .accessibilityHidden(true)
             } else {
                 Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
-                    .buttonStyle(.plain).accessibilityLabel("Clear search")
+                    .buttonStyle(.press).help("Clear").accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, 14)

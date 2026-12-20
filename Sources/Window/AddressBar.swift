@@ -31,15 +31,13 @@ final class AddressField: NSTextField {
         return isEditing
     }
 
-    /// The right-click menu while typing: Paste and Go after Paste, as in Safari ("Paste and
-    /// Search" when the clipboard holds words rather than an address). The window carries it out.
+    /// The right-click menu while typing: Paste and Go after Paste, as in Safari. The window carries it out.
     @objc(textView:menu:forEvent:atIndex:)
     func textView(_ textView: NSTextView, menu: NSMenu, for event: NSEvent, at charIndex: Int) -> NSMenu? {
         guard let paste = menu.items.firstIndex(where: { $0.action == #selector(NSText.paste(_:)) }) else { return menu }
-        let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let item = NSMenuItem(title: AddressInput.isAddress(text) || text.isEmpty ? "Paste and Go" : "Paste and Search",
-                              action: #selector(BrowserWindowController.pasteAndGo(_:)), keyEquivalent: "")
-        item.isEnabled = !text.isEmpty
+        // Only whether there's text: reading it here copied the whole clipboard, and the Mac counts that as pasting.
+        let item = NSMenuItem(title: "Paste and Go", action: #selector(BrowserWindowController.pasteAndGo(_:)), keyEquivalent: "")
+        item.isEnabled = NSPasteboard.general.availableType(from: [.string]) != nil
         menu.insertItem(item, at: paste + 1)
         return menu
     }
@@ -361,8 +359,16 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             table.selectRowIndexes([row], byExtendingSelection: false)
             table.scrollRowToVisible(row)
         } else { table.deselectAll(nil) }
+        // Results still on their way stay out of a list you're choosing from: they took the highlight off your pick.
+        if selected != nil { fetch?.cancel() }
         show(selected?.text ?? typed)
         (field?.currentEditor() as? NSTextView)?.moveToEndOfDocument(nil)
+        // The keyboard stays in the field, so VoiceOver is told which row it's on.
+        if NSWorkspace.shared.isVoiceOverEnabled, selected != nil,
+           let name = table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true)?.accessibilityLabel() ?? selected?.text {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: name, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
         // Loaded ahead once you rest on a row: holding an arrow down the list doesn't build a
         // page for every row it passes.
         preloadWork?.cancel()
@@ -483,6 +489,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         // The window's look, not the app's: a child panel doesn't inherit it (a light list under a private window, or
         // under a toolbar a site's colour had turned dark).
         if panel.appearance?.name != window.effectiveAppearance.name { panel.appearance = window.effectiveAppearance }
+        watchMoves(of: shape)
         let appearing = !isShown
         isShown = true
         refreshHighlights()
@@ -490,6 +497,20 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         if appearing { panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded() }   // drawn before it moves, not during
         panel.orderFront(nil)
         if appearing { Motion.glideIn(panel) } else { panel.alphaValue = 1 }
+    }
+
+    /// The field moved or changed size (the sidebar, the window, full screen): the list goes with it.
+    func follow() { if isShown { show(items) } }
+    private var anchorWatch: NSObjectProtocol?
+    private weak var watchedAnchor: NSView?
+    private func watchMoves(of view: NSView) {
+        guard watchedAnchor !== view else { return }
+        if let anchorWatch { NotificationCenter.default.removeObserver(anchorWatch) }
+        watchedAnchor = view
+        view.postsFrameChangedNotifications = true
+        anchorWatch = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.follow() }
+        }
     }
 
     /// Open as far as typing is concerned (it may still be fading out after closing).

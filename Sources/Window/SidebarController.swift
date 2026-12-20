@@ -138,6 +138,10 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     private var swipeMonitor: Any?
     private var swipeDistance: CGFloat = 0
     private var swipeDone = false
+    /// Which way this gesture goes, settled once its first few points say: one sideways event in a scroll stopped the
+    /// tabs scrolling until you lifted your fingers.
+    private var swipeSideways: Bool?
+    private var swipeStart = CGSize.zero
 
     override func viewDidAppear() {
         super.viewDidAppear()
@@ -161,12 +165,18 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     private func swipe(_ event: NSEvent) -> Bool {
         guard event.window === view.window, event.hasPreciseScrollingDeltas, let tabsView, tabsView.superview != nil,
               tabsView.bounds.contains(tabsView.convert(event.locationInWindow, from: nil)) else { return false }
-        if event.phase == .began { swipeDistance = 0; swipeDone = false }
+        if event.phase == .began { swipeDistance = 0; swipeDone = false; swipeSideways = nil; swipeStart = .zero }
         // The glide after a swipe is used up too; scrolling with no gesture phases (some mice)
         // never is, or after one swipe the tabs wouldn't scroll with it.
         guard event.momentumPhase.isEmpty, !event.phase.isEmpty else { return swipeDone && !event.momentumPhase.isEmpty }
         let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
-        guard swipeDistance != 0 || abs(dx) > abs(dy) * 1.5 else { return false }   // up and down scroll the tabs
+        if swipeSideways == nil {
+            swipeStart.width += dx; swipeStart.height += dy
+            guard max(abs(swipeStart.width), abs(swipeStart.height)) >= 4 else { return false }
+            swipeSideways = abs(swipeStart.width) > abs(swipeStart.height) * 1.5
+        }
+        // Up and down scroll the tabs. The gesture's end always reaches them: they've seen it begin.
+        guard swipeSideways == true, event.phase != .ended, event.phase != .cancelled else { return false }
         swipeDistance += event.isDirectionInvertedFromDevice ? dx : -dx   // the way the fingers moved
         if !swipeDone, abs(swipeDistance) > 50 {
             swipeDone = true
@@ -326,8 +336,13 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { rows.indices.contains(row) && rows[row].tab != nil }
 
     @objc private func rowClicked() {
-        guard rows.indices.contains(table.clickedRow), case .folder(let folder, _) = rows[table.clickedRow] else { return }
-        onToggleFolder(folder.id)
+        guard rows.indices.contains(table.clickedRow) else { return }
+        switch rows[table.clickedRow] {
+        case .folder(let folder, _): onToggleFolder(folder.id)
+        // The tab you're on: the page takes the keyboard (the list kept it, and Space did nothing).
+        case .tab(let tab, _) where tab.id == lastSelected: onSelect(tab.id)
+        default: break
+        }
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {

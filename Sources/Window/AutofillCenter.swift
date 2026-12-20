@@ -429,7 +429,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 let kept = VaultItems.identities().prefix(5).map { item in
                     Option.identity(item.id, item.title.isEmpty ? (item.value(for: "name") ?? "Address") : item.title)
                 }
-                return throwaway + Array(kept)
+                let status = MyCard.status
+                guard status != .denied, status != .restricted else { return throwaway + Array(kept) }
+                return throwaway + Array(kept) + [.contact(status == .authorized ? MyCard.displayName : nil)]
             }
         case "card":
             guard Prefs.bool(Prefs.autofillCards) else { return }
@@ -646,7 +648,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             // No username (a page left without signing in, or a form that hides it): any saved
             // login here with this password is the same one, not a new one to offer.
             if username.isEmpty, logins.contains(where: { $0.password == password }) { return (nil, true) }
-            let saved = logins.first { $0.account == username }
+            // A change-password page with no username box: the site's one login is the one changed (it was saved beside
+            // it as a second login with no name, and the old password kept filling).
+            let saved = logins.first { $0.account == username } ?? (username.isEmpty && logins.count == 1 ? logins[0] : nil)
             return (saved.map { SavedLogin(host: $0.host, account: $0.account, modified: $0.modified) }, saved?.password == password)
         }) { [weak self, weak webView] found in
             guard let self, let webView, !found.unchanged else { return }
@@ -659,6 +663,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         // Not shown (the tab went, or another sheet is up): signing in again offers it again.
         guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil, !UfolioAlert.isShowing(over: window) else { lastSaveOffer = nil; return }
 
+        let username = existing?.account ?? username
         let who = username.isEmpty ? "" : " for “\(PasswordVault.shownName(username))”"
         let alert = UfolioAlert()
         alert.symbol = "key.fill"

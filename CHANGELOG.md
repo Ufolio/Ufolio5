@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.0.0-beta.20
+
+- TABS: following a link that opens a new tab leaves the keyboard on the page, not in the address field. Scrolling the sidebar no longer sticks when your fingers drift sideways, clicking the tab you're on gives its page the keyboard, and a sleeping tab woken with no connection says so instead of staying blank
+- SEARCH RESULTS: the list under the address field stays with it as the window or sidebar changes size, and keeps your pick when late results arrive. The Favourites sheet matches a dark window, and follows your choice about switching to new tabs
+- THE VAULT: saving a password that would replace another one asks first. Cards without an expiry stay that way, changing a password updates the one you had, Bitwarden logins with several addresses fill, and The Vault can't open just as your Mac locks
+- FORCE FIELD: frames from blocked companies are stopped in more places, "Videos wait for a click" goes off with Force Field, uBlock lists you add yourself can be removed, and Check Now really checks your filter lists
+- EXTENSIONS: an extension's settings and welcome pages are opened the way macOS asks for
+- PRIVATE WINDOWS: a Throwaway Email link opens in the window you're in, never in a normal one
+- WARNINGS: a page that keeps sending itself to a warned address can't pile up boxes
+- DOWNLOADS: "Ask where to save" asks for links that open a new tab too
+- SYNC: a setting you change while Sync is working no longer flips back
+- VOICEOVER: hears each address suggestion and menu item as you move through them, and tells The Vault's code boxes apart
+- TIDIER: old drawing code Ufolio no longer used is gone, and pages run a little less of Ufolio's own script
+
 ## 5.0.0-beta.19
 
 - LIVE SEARCH RESULTS: a new design for the list under the address field. A large first row shows what Return will do, your own tabs, bookmarks and history come next, then your search engine's suggestions, with what each one adds to your words standing out. The row under the pointer lights up, and the list always fits your screen

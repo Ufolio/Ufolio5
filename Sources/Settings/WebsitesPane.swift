@@ -94,6 +94,7 @@ private struct SiteRow: View {
                 Image(nsImage: icon)
                     .resizable()
                     .frame(width: 16, height: 16)
+                    .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
                     .accessibilityHidden(true)
                 Text(requester.displayName)
                     .lineLimit(1)

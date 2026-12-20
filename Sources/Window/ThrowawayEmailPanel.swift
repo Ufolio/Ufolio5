@@ -5,6 +5,9 @@ import SwiftUI
 /// code or confirmation link in one ready to copy or open. Kept outside The Vault, so nothing needs unlocking.
 struct ThrowawayEmailPanel: View {
     static let title = "Throwaway Email", symbol = "envelope.badge.shield.half.filled.fill"
+    /// Opens an email's link in the window the card is in.
+    let openLink: (URL) -> Void
+    init(openLink: @escaping (URL) -> Void) { self.openLink = openLink }
     /// The tick after Copy Address, and which copy it's for.
     @State private var justCopied = false
     @State private var copies = 0
@@ -165,7 +168,7 @@ struct ThrowawayEmailPanel: View {
                     .buttonStyle(UfolioButtonStyle(prominent: true))
             }
             if let link = found.link {
-                Button { LibraryWindow.open(link, newTab: true) } label: { Label("Open Confirmation Link", systemImage: "arrow.up.forward").frame(maxWidth: .infinity) }
+                Button { openLink(link) } label: { Label("Open Confirmation Link", systemImage: "arrow.up.forward").frame(maxWidth: .infinity) }
                     .buttonStyle(UfolioButtonStyle()).help(link.absoluteString)
             }
             Text(opening ? "Opening…" : text.isEmpty ? "This email has no text." : text)
@@ -221,7 +224,7 @@ struct ThrowawayEmailPanel: View {
             defer { if shown?.id == alias.id || shown == nil { checking = false } }
             do {
                 let list = try await Task.detached { try await EmailAliases.messages(for: alias) }.value
-                if shown?.id == alias.id { messages = list }
+                if shown?.id == alias.id { messages = list; if opened == nil { problem = nil } }
             } catch {
                 if !quietly { problem = AutofillCenter.aliasProblem(error) }
             }

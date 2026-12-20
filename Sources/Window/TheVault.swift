@@ -115,10 +115,14 @@ final class TheVault {
         }
         busy = true
         problem = nil
+        let before = locks
         Task.detached(priority: .userInitiated) {
             let ok = Vault.unlock(pin: pin, password: password)
             await MainActor.run {
                 self.busy = false
+                // The Mac slept or its screen locked while the codes were checked: it stays locked (it opened behind the
+                // lock screen, and stayed open).
+                if ok, self.locks != before { Vault.lockNow(); done(false); return }
                 if ok { self.opened() } else { self.wrong() }
                 done(ok)
             }
@@ -185,6 +189,8 @@ final class TheVault {
         return minutes == 1 ? "1 minute" : "\(minutes) minutes"
     }
 
+    /// How many times it has been told to lock (see unlock).
+    private var locks = 0
     private static let guessesKey = "theVault.wrongGuesses"
     private static let waitKey = "theVault.waitUntil"
 
@@ -193,6 +199,7 @@ final class TheVault {
     /// Locks it. `keepForFilling`: only for being left alone, so AutoFill can reopen it with Touch ID
     /// or the Mac's password; everything else (Lock, sleep, the screen locking) locks it fully.
     func lock(keepForFilling: Bool = false) {
+        locks += 1
         guard state == .open else {
             if !keepForFilling { Vault.lockNow() }   // a key kept for filling goes too
             return

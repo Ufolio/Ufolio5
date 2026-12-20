@@ -378,7 +378,10 @@ private struct VaultCodesView: View {
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
-            AutofillWork.run({ OneTimeCodes.delete(code.id) }) { _ in TheVault.shared.changed() }
+            AutofillWork.run({ OneTimeCodes.delete(code.id) }) { ok in
+                TheVault.shared.changed()
+                if !ok { VaultDelete.failed(over: window) }
+            }
         }
     }
 
@@ -537,7 +540,10 @@ private struct VaultPasskeysView: View {
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
-            AutofillWork.run({ PasskeyAuthenticator.delete(key.id) }) { _ in TheVault.shared.changed() }
+            AutofillWork.run({ PasskeyAuthenticator.delete(key.id) }) { ok in
+                TheVault.shared.changed()
+                if !ok { VaultDelete.failed(over: window) }
+            }
         }
     }
 
@@ -714,7 +720,10 @@ private struct VaultDocumentsView: View {
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
-            AutofillWork.run({ VaultDocuments.delete(doc.id) }) { _ in TheVault.shared.changed() }
+            AutofillWork.run({ VaultDocuments.delete(doc.id) }) { ok in
+                TheVault.shared.changed()
+                if !ok { VaultDelete.failed(over: window) }
+            }
         }
     }
 }
@@ -837,5 +846,18 @@ struct VaultImportSheet: View {
             saving = false
             if ok { imported = true; TheVault.shared.changed() } else { problem = "The Vault couldn’t save the import. Is it still unlocked?" }
         }
+    }
+}
+
+/// A delete The Vault refused (it has just locked, say): said, rather than the item simply staying.
+@MainActor
+private enum VaultDelete {
+    static func failed(over window: NSWindow) {
+        let alert = UfolioAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "That couldn’t be deleted"
+        alert.informativeText = "Check The Vault is still unlocked, then try again."
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window) { _ in }
     }
 }

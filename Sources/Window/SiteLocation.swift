@@ -87,7 +87,7 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
     /// decided for this site (without asking).
     private static let script = """
     (() => {
-      if (!window.Geolocation) return;
+      if (!window.Geolocation || !window.isSecureContext) return;   // only secure pages can ask
       // Its own copies, taken before any page script runs: a page can't listen in by replacing them.
       const listen = EventTarget.prototype.addEventListener, unlisten = EventTarget.prototype.removeEventListener;
       const dispatch = EventTarget.prototype.dispatchEvent, Custom = CustomEvent, parse = JSON.parse, text = JSON.stringify;

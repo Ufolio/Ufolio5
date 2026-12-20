@@ -241,6 +241,10 @@ final class SuggestionCell: NSTableCellView {
         super.init(frame: .zero)
         identifier = Self.id
         icon.contentTintColor = .secondaryLabelColor
+        icon.wantsLayer = true
+        icon.layer?.cornerRadius = Design.Radius.favicon   // site icons, as in the tabs
+        icon.layer?.cornerCurve = .continuous
+        icon.layer?.masksToBounds = true
         mark.contentTintColor = .secondaryLabelColor
         mark.symbolConfiguration = .init(pointSize: 11, weight: .regular)
         detail.textColor = .secondaryLabelColor

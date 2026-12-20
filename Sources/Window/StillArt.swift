@@ -4,7 +4,7 @@ import SwiftUI
 /// draw its paths again each time it's shown. Drawn at the size it's given, for the screen's pixels and
 /// the Mac's Light or Dark, so it's as sharp as drawing it live; another size or look is drawn and kept too.
 ///
-///     StillArt("setup.mothership") { MothershipScene(on: true, t: nil, light: false) }
+///     StillArt("a.picture") { SomeDrawing() }
 struct StillArt<Content: View>: View {
     private let key: String
     private let content: () -> Content

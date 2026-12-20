@@ -524,15 +524,10 @@ extension BrowserWindowController {
 /// A toolbar button's pop-up. A transient pop-up closes itself as the mouse goes down outside it,
 /// its own button included, and the button's click then opened it straight back up: a click on the
 /// button now closes it, as in Safari.
-///
-/// It also tells its content when it has finished opening (`settle`, see PopoverSettle), so
-/// nothing in it animates while it grows, and nothing draws once it's closed.
 @MainActor
 final class ToolbarPopover: NSPopover {
     private var closedAt = Date.distantPast
     private var watches: [NSObjectProtocol] = []
-    /// Open (its opening animation done), for the content's own animations.
-    let settle = PopoverSettle(settled: false)
     /// What the timing log calls it (its content's type).
     var traceName = "pop-up"
     private var showStarted: CFTimeInterval = 0
@@ -555,7 +550,6 @@ final class ToolbarPopover: NSPopover {
             center.addObserver(forName: NSPopover.didCloseNotification, object: self, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.closedAt = Date()
-                    self?.settle.set(false)
                     // Timing log: closed before it said it was open (no didShow), its frame counter ran on for good.
                     self?.frameLink?.invalidate()
                     self?.frameLink = nil
@@ -570,23 +564,15 @@ final class ToolbarPopover: NSPopover {
 
     private func willShow() {
         showStarted = CACurrentMediaTime()
-        settle.set(false)
         if PopoverTrace.isOn, let view = contentViewController?.view {
             frames = []
             frameLink?.invalidate()
             frameLink = view.displayLink(target: self, selector: #selector(frameDrawn(_:)))
             frameLink?.add(to: .main, forMode: .common)
         }
-        // didShow is AppKit's word that it's open; if it never comes, the content moves anyway.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, self.isShown, !self.settle.settled else { return }
-            self.settle.set(true)
-            PopoverTrace.log("\(self.traceName): open (fallback, no didShow) after 350 ms")
-        }
     }
 
     private func didShow() {
-        settle.set(true)
         PopoverTrace.log("\(traceName): opening animation took \(PopoverTrace.ms(since: showStarted))")
         guard frameLink != nil else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reportFrames() }
@@ -639,15 +625,12 @@ extension NSPopover {
     ///
     /// The views are made once and then updated: a click on the button used to build the whole
     /// pop-up from nothing (every view, its layout, its first drawing) before it could appear.
-    ///
-    /// In a ToolbarPopover the content also learns when the pop-up has finished opening
-    /// (`\.popoverSettle`), so its own animations wait for that.
     func setSwiftUI<Content: View>(_ view: Content) {
         let start = CACurrentMediaTime()
         let toolbar = self as? ToolbarPopover
         let name = PopoverTrace.isOn ? PopoverTrace.name(of: Content.self) : ""
         toolbar?.traceName = name
-        install(view.brandTint().environment(\.popoverSettle, toolbar?.settle))
+        install(view.brandTint())
         PopoverTrace.log("\(name): content made and measured in \(PopoverTrace.ms(since: start))")
     }
 

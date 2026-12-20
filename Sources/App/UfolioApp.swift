@@ -538,7 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // In their order, after the tab you're on; pinned tabs are already in every window.
             var after = front.tabs.selectedID
             // Each keeps its Orbit and title (they all landed in the Orbit in front, untitled).
-            for state in other.tabs.tabs where state.pinnedPage == nil {
+            for state in other.tabs.tabs where state.pinnedPage == nil && state.id != other.tabs.glance?.tab {
                 guard let url = other.webView(for: state.id)?.url ?? state.url else { continue }
                 let title = other.webView(for: state.id)?.title ?? state.title
                 // A sleeping tab stays asleep: merging used to load every one of them at once.
@@ -547,6 +547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 front.tabs.update(id) { $0.orbit = state.orbit; if !title.isEmpty { $0.title = title } }
                 after = id
             }
+            front.reloadTabBar()   // the last one in kept its old place and no title
             front.refreshOrbitUI()
             other.mergedAway = true   // not offered by Reopen Last Closed Window: its tabs are all still open
             other.window?.close()

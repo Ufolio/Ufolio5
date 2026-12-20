@@ -242,6 +242,10 @@ final class GlideMenu: NSObject {
         let now = highlighted.flatMap { usable.firstIndex(of: $0) }
         let next = now.map { ($0 + step + usable.count) % usable.count } ?? (step > 0 ? 0 : usable.count - 1)
         highlighted = usable[next]
+        if NSWorkspace.shared.isVoiceOverEnabled {
+            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                 userInfo: [.announcement: usable[next].item.title, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
     }
 
     /// Arrow keys, Return, Esc, and typing the start of a name. Shortcuts with ⌘ close the menu
@@ -299,6 +303,11 @@ final class GlidePanel: NSPanel {
     }
     /// The menu itself, inside the clear room for its shadow (in screen points).
     var body: NSRect { frame.insetBy(dx: GlideSurface.shadowRoom, dy: GlideSurface.shadowRoom) }
+    /// ⌘ shortcuts come here first, before any keyDown: the menu stayed up over what the shortcut did.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.modifierFlags.contains(.command) else { return super.performKeyEquivalent(with: event) }
+        return MainActor.assumeIsolated { glide?.handleKey(event) } ?? false
+    }
     override func keyDown(with event: NSEvent) {
         if MainActor.assumeIsolated({ glide?.handleKey(event) }) != true { super.keyDown(with: event) }
     }

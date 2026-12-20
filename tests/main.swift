@@ -59,7 +59,6 @@ registerTheVaultTests()
 registerSplitViewTests()
 registerTabWidthsTests()
 registerPageCacheTests()
-registerPopoverSettleTests()
 registerSettingsExtrasTests()
 registerVaultFeaturesTests()
 

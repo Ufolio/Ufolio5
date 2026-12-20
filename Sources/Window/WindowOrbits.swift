@@ -50,7 +50,10 @@ extension BrowserWindowController {
     private func orbitsChanged() {
         if isSpare { showSavedOrbit(); refreshOrbitUI(); return }   // no tabs to move, and none to open yet
         let known = Set(orbitStore.orbits.map(\.id))
-        for orphan in Set(tabs.tabs.map(\.orbit)).subtracting(known) { tabs.moveTabs(from: orphan, to: orbitStore.orbits[0].id) }
+        for orphan in Set(tabs.tabs.map(\.orbit)).subtracting(known) {
+            dropPlaceholders(in: orphan)   // Undo of an Arc import goes this way too, not through OrbitActions
+            tabs.moveTabs(from: orphan, to: orbitStore.orbits[0].id)
+        }
         if !known.contains(currentOrbit) {
             // Its tabs moved on (to the Orbit after it): the window goes with them.
             let heir = tabs.selectedID.flatMap { id in tabs.tabs.first { $0.id == id }?.orbit }
@@ -60,6 +63,16 @@ extension BrowserWindowController {
         tabs.ensurePinned(shownOrbit, now: Date())
         reloadTabBar()
         refreshOrbitUI()
+    }
+
+    /// An Orbit's pinned tabs never opened in this window are only placeholders: they go with it, rather than arriving in
+    /// the next Orbit as ordinary tabs (the same set in every window that had ever shown it).
+    func dropPlaceholders(in orbit: OrbitID) {
+        let placeholders = tabs.tabs.filter {
+            $0.orbit == orbit && $0.pinnedPage != nil && $0.lastSelected == .distantPast
+                && $0.id != tabs.selectedID && tabs.split?.partner(of: $0.id) == nil
+        }.map(\.id)
+        if !placeholders.isEmpty, placeholders.count < tabs.tabs.count { closeTabs(placeholders, remembering: false) }
     }
 
     /// Selecting a tab in another Orbit shows that Orbit (without picking a tab for it).
@@ -270,7 +283,7 @@ extension BrowserWindowController {
         // The page floating over it goes along.
         let moving = [id] + (tabs.glance.flatMap { $0.over == id ? [$0.tab] : nil } ?? [])
         if tabs.selectedID == id {
-            if let next = TabList.neighbour(of: id, in: visibleTabs.map(\.id), closing: [id]) {
+            if let next = TabList.neighbour(of: id, in: reachableTabs.map(\.id), closing: [id]) {
                 select(next)
             } else {
                 for tab in moving { tabs.update(tab) { $0.orbit = orbit } }
@@ -335,13 +348,7 @@ enum OrbitActions {
     static func delete(_ id: OrbitID, in space: ProfileSpace, store: OrbitStore) {
         guard let target = store.delete(id) else { return }
         for window in AppDelegate.shared?.allWindows ?? [] where window.space === space && !window.isPrivate {
-            // Its pinned tabs never opened in this window are only placeholders: they go, rather than arriving in
-            // the next Orbit as ordinary tabs (the same set in every window that had ever shown it).
-            let placeholders = window.tabs.tabs.filter {
-                $0.orbit == id && $0.pinnedPage != nil && $0.lastSelected == .distantPast
-                    && $0.id != window.tabs.selectedID && window.tabs.split?.partner(of: $0.id) == nil
-            }.map(\.id)
-            if !placeholders.isEmpty, placeholders.count < window.tabs.tabs.count { window.closeTabs(placeholders, remembering: false) }
+            window.dropPlaceholders(in: id)
             window.tabs.moveTabs(from: id, to: target)
         }
     }

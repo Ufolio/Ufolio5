@@ -274,12 +274,12 @@ enum FilterConverter {
         if parts.isEmpty && !tail.isEmpty { parts = [tail] }
 
         guard !parts.isEmpty else { throw ConversionError.noUsableRules(skipped: skipped) }
-        let json = try parts.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+        let json = try parts.map { String(decoding: try JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]), as: UTF8.self) }
         let format = hostLines > abpLines ? "Hosts file" : "Ad-block filter list"
         var output = Output(json: json[0], extraParts: Array(json.dropFirst()), ruleCount: min(next, rules.count) + tail.count,
                             skipped: skipped, format: format, title: title)
         if parts.count == 1, let lean = Self.lean(parts[0], emailFilters: emailFilters) {
-            output.leanJSON = String(decoding: try JSONSerialization.data(withJSONObject: lean.rules), as: UTF8.self)
+            output.leanJSON = String(decoding: try JSONSerialization.data(withJSONObject: lean.rules, options: [.sortedKeys]), as: UTF8.self)
             output.fullSites = lean.fullSites
         }
         return output
@@ -360,7 +360,7 @@ enum FilterConverter {
             rules = Array(rules.prefix(maxRules))
         }
         guard !rules.isEmpty else { throw ConversionError.badJSON }
-        let out = try JSONSerialization.data(withJSONObject: rules)
+        let out = try JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys])
         return Output(json: String(decoding: out, as: UTF8.self), ruleCount: rules.count,
                       skipped: skipped, format: "Safari content blocker", title: nil)
     }
@@ -535,7 +535,9 @@ enum FilterConverter {
         // No types named: everything a page loads, but not the page itself, as other blockers do.
         // (Left open, a rule meant for an ad's script blocked any page whose address matched; and an exception
         // matched the page itself, where ignore-previous-rules undid every element-hiding rule before it.)
-        else { trigger["resource-type"] = loadedTypes }
+        // A third-party rule takes frames too, at no cost: the page itself is never third-party. (An ad's frame from a
+        // blocked company loaded, with whatever was written in it.)
+        else { trigger["resource-type"] = trigger["load-type"] as? [String] == ["third-party"] ? ["document"] + loadedTypes : loadedTypes }
         rules.append(["trigger": trigger, "action": action])
         return (rules, isException, important)
     }

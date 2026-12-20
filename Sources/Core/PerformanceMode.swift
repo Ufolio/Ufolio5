@@ -78,8 +78,6 @@ enum PerformanceMode: String, CaseIterable, Identifiable {
     /// 3D graphics on the energy-saving graphics chip, and background pages' timers slowing the
     /// longer they're hidden.
     var savesEnergy: Bool { self == .glide }
-    /// How often Ufolio's own animations draw (the Force Field scene).
-    var animationRate: Double { self == .glide ? 30 : 60 }
 
     /// Minutes before a background tab sleeps: your choice, sooner in Glide (Never stays never).
     func sleepAfter(minutes: Double) -> Double {

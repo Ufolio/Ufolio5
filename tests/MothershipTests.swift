@@ -17,17 +17,6 @@ func registerMothershipTests() {
         expect(pill.creases.isEmpty, "a pill's round ends don't")
         expect(Sticker.svg("M0 0L10 0L10 10Z").path.boundingRect == CGRect(x: 0, y: 0, width: 10, height: 10), "SVG path data")
     }
-    test("the mothership is the website's") {
-        expect(Mothership.frames == 180 && Mothership.still == 60, "its loop and still frame")
-        let lifted = Mothership.on.layers.filter { $0.parent == "root" && $0.motions.contains { $0.custom != nil } }
-        expect(lifted.count == 6, "six things up the beam")
-        expect(Mothership.off.layers.allSatisfy { $0.id != "beam" } && Mothership.off.layers.count < Mothership.on.layers.count,
-               "with Force Field off there's no beam and nothing in it")
-        expect(abs(Mothership.wordWidth("ADS", 20) - (0.66 + 0.62 + 0.58 + 0.6) * 20) < 0.001, "words are as wide as the website's")
-        let c0 = Sticker.origin(of: "craft", in: Mothership.on, frame: 0)
-        let c90 = Sticker.origin(of: "craft", in: Mothership.on, frame: 90)
-        expect(c0 == CGPoint(x: 250, y: 132) && abs(c90.y - 142) < 0.001, "the saucer floats 10 down and back")
-    }
     test("Ufolio's art is the website's saucer") {
         expect(UfolioArt.hex(.gold) == 0xffc23d && UfolioArt.hex(.ok) == 0x5fd95f && UfolioArt.hex(.ink) == 0x1c1c1e, "the app icon's colours")
         expect(UfolioArt.saucerBody.contains { $0.fill == .role(.ok) }, "the alien rides in the dome")

@@ -41,6 +41,9 @@ final class UBlockOrigin: ObservableObject {
         guard let url else { return false }
         return url.host == "raw.githubusercontent.com" && url.path.hasPrefix("/uBlockOrigin/uAssets/")
     }
+    /// One of the lists this switch looks after. Any other of uBlock's you add yourself is yours (it was in force but
+    /// listed nowhere, so it couldn't be removed).
+    nonisolated static func isManaged(_ url: URL?) -> Bool { lists.contains { $0.blocks && $0.url == url } }
     /// The list Quick fixes is: uBlock updates it several times a day, so it's fetched far more often.
     nonisolated static func isQuickFixes(_ url: URL?) -> Bool { isUBlock(url) && url?.lastPathComponent == "quick-fixes.txt" }
 
@@ -160,7 +163,7 @@ final class UBlockOrigin: ObservableObject {
             if Self.isOn, installed == nil { blocker.importFromWeb(list.url, name: list.name) }
             if !Self.isOn, let installed { blocker.remove(installed) }
         }
-        if !Self.isOn { blocker.cancelWaiting { Self.isUBlock($0) } }
+        if !Self.isOn { blocker.cancelWaiting { Self.isManaged($0) } }
         guard reconfiguring else { return }
         // Only tabs whose scriptlets change: on sites that had some, or have some now. Every tab in every window was
         // set up again (the lists' own change sets up the rule lists anyway).

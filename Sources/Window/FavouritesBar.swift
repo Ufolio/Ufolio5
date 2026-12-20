@@ -159,7 +159,7 @@ private struct Chip: View {
         }
         .padding(.horizontal, 7)
         .frame(height: 24)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hovering ? Color(nsColor: Design.fill(.hover)) : .clear))
         .contentShape(Rectangle())
         .onHover { inside in
             hovering = inside

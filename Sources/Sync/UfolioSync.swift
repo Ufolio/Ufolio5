@@ -413,6 +413,7 @@ final class UfolioSync: ObservableObject {
             // Joining if any other Mac is there, read yet or not (iCloud may still be bringing its file down):
             // otherwise a Mac that just paired sends its starter bookmarks to every Mac.
             let joining = !others.isEmpty || !read.present.isEmpty
+            let settingsBefore = syncs(.settings) ? settingsNow() : nil
             var here = take()
             let merged = await Task.detached(priority: .utility) { [mine] in
                 var file = mine
@@ -426,7 +427,7 @@ final class UfolioSync: ObservableObject {
             }.value
             guard round == generation, isOn else { return }
             mine = merged.file
-            let marksPut = applyHere(history: merged.history, ifStill: here.history?.version, bookmarksStill: here.bookmarks)
+            let marksPut = applyHere(history: merged.history, ifStill: here.history?.version, bookmarksStill: here.bookmarks, settingsStill: settingsBefore)
             here = take()   // what was just put in place counts as this Mac's own now
             // Bookmarks not put in place (you changed them meanwhile): the other Macs' new ones
             // aren't here, so keeping them in this Mac's records would mark them deleted. The
@@ -610,7 +611,7 @@ final class UfolioSync: ObservableObject {
     /// never lost: the next round has it). False if bookmarks were left as they are for that reason.
     @discardableResult
     private func applyHere(history wanted: [String: HistoryEntry]?, ifStill before: Int?,
-                           bookmarksStill marksBefore: [Bookmark]? = nil) -> Bool {
+                           bookmarksStill marksBefore: [Bookmark]? = nil, settingsStill settingsBefore: [String]? = nil) -> Bool {
         applying = true
         defer { DispatchQueue.main.async { self.applying = false } }
         var marksPut = true
@@ -631,7 +632,14 @@ final class UfolioSync: ObservableObject {
             else { store.replaceFromSync(wanted) }
         }
         if syncs(.settings) {
-            let changes = SyncEngine.settingsToApply(from: mine, defaults: .standard)
+            var changes = SyncEngine.settingsToApply(from: mine, defaults: .standard)
+            // One you changed while Sync was working stays as you set it (it flipped back): the next round sends it.
+            if let settingsBefore {
+                for (key, (before, now)) in zip(SyncEngine.settings, zip(settingsBefore, settingsNow())) where before != now {
+                    changes[key] = nil
+                    localChanged = true
+                }
+            }
             for (key, value) in changes { UserDefaults.standard.set(value, forKey: key) }
             if changes[Prefs.historyRetention] != nil { HistoryStore.shared.prune() }
             settingsSeen = settingsNow()   // put in place by Sync: not a change to send back

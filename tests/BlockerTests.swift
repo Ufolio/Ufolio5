@@ -187,6 +187,12 @@ func registerBlockerTests() {
         expect(out.ruleCount == 1, "only the real rule (got \(out.ruleCount)): \(out.json)")
         expect(out.json.contains("ads"), "the real rule kept: \(out.json)")
     }
+    test("third-party rules take frames too; others leave the page itself alone") {
+        let third = try FilterConverter.convert("||ads.example^$third-party"), any = try FilterConverter.convert("||ads.example^")
+        expect(third.json.contains("\"document\""), "an ad company's frame is stopped")
+        expect(!any.json.contains("\"document\""), "a page you open yourself isn't")
+    }
+
     test("blocked third-party scripts are counted as trackers") {
         expect(BuiltInRules.category(of: "hush-thirdPartyScripts-abc") == .trackers, "third-party scripts")
         expect(BuiltInRules.category(of: "hush-thirdPartyCookies-abc") == .other, "cookies still not counted")

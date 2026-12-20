@@ -247,7 +247,7 @@ private struct SidebarLibraryRow: View {
             HStack(spacing: 8) {
                 Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) { arrived += 1 } ?? Favicons.placeholder)
                     .resizable().interpolation(.high).frame(width: 16, height: 16)
-                    .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)   // VoiceOver read "image" before every row
                 Text(title.isEmpty ? (url.host ?? url.absoluteString) : title).lineLimit(1)
@@ -341,7 +341,7 @@ private struct Save4LaterRow: View {
                 } else {
                     Image(nsImage: Favicons.shared.icon(for: item.url) ?? TileIcons.shared.icon(for: item.url) { arrived += 1 } ?? Favicons.placeholder)
                         .resizable().interpolation(.high).frame(width: 16, height: 16)
-                        .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
                         .padding(.top, 2)
                         .accessibilityHidden(true)
                 }

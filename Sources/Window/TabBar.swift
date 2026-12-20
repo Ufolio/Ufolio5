@@ -903,6 +903,7 @@ final class TabButton: NSView {
         needsLayout = true
     }
 
+    private var pressedInFront = false
     /// Selected as the button goes down, as Safari's tabs; dragging past a few points moves it.
     override func mouseDown(with event: NSEvent) {
         // Control-click is a right-click on the Mac: the tab's menu, as a right-click gives (it only selected the tab).
@@ -911,6 +912,7 @@ final class TabButton: NSView {
             return
         }
         pressAt = event.locationInWindow
+        pressedInFront = isSelected
         if !isSelected { onSelect(id) }
     }
     override func mouseDragged(with event: NSEvent) {
@@ -929,7 +931,10 @@ final class TabButton: NSView {
             isDragging = false
             updateWash()
             onDrag(id, .ended, 0)
+        } else if pressedInFront, pressAt != nil {
+            onSelect(id)   // the tab you're on: the keyboard goes back to its page
         }
+        pressedInFront = false
         pressAt = nil
     }
     /// The middle button closes the tab only when it was pressed and let go on it: a press that

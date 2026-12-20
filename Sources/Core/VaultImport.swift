@@ -323,8 +323,12 @@ enum VaultImport {
     /// A saved login's host from whatever the export wrote: a full address, a bare host, or a host
     /// with a path. App logins (android://, iOS app ids) have no website and aren't brought in.
     static func host(from text: String) -> String? {
-        let t = text.trimmingCharacters(in: .whitespaces)
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
+        // Bitwarden puts a login's addresses in one cell, with commas between: the first that's a website. (Read as one
+        // address, the login was brought in under a site that doesn't exist and never filled.)
+        let several = t.split(whereSeparator: { $0 == "," || $0.isNewline }).map(String.init)
+        if several.count > 1 { return several.lazy.compactMap { host(from: $0) }.first }
         let lower = t.lowercased()
         if lower.hasPrefix("android://") || lower.hasPrefix("androidapp://") || lower.hasPrefix("ios://") { return nil }
         if lower.contains("://"), !(lower.hasPrefix("http://") || lower.hasPrefix("https://")) { return nil }

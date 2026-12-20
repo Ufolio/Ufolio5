@@ -33,9 +33,16 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         DownloadAutoRemover.start()
         download.delegate = self
         let item = DownloadItem(download: download, center: self)
+        // Where its page is now: a tab opened only for a download has gone by the time it asks where to save.
+        item.startedIn = download.webView?.window
+        item.startedShown = download.webView.map(Self.isShown) ?? false
         byDownload[ObjectIdentifier(download)] = item
         items.insert(item, at: 0)
         refresh()
+    }
+
+    private static func isShown(_ page: WKWebView) -> Bool {
+        page.window?.isVisible == true && !page.isHiddenOrHasHiddenAncestor && page.visibleRect.width > 0
     }
 
     func remove(_ item: DownloadItem) {
@@ -131,9 +138,10 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         let page = download.webView
         // Resume in Downloads is you asking: its save box comes over the window in front, whichever tab it came from.
         // A minimised window’s page isn’t on screen either: its save box came up over the window you were using.
-        let shown = item.resumedByYou || (page.map { $0.window?.isVisible == true && !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.width > 0 } ?? false)
+        let gone = page?.window == nil
+        let shown = item.resumedByYou || (gone ? item.startedShown && item.startedIn?.isVisible == true : page.map(Self.isShown) ?? false)
         // The main window, not the key one: that's the Downloads pop-up's, and the save box came down from it.
-        let window = item.resumedByYou ? (NSApp.mainWindow ?? page?.window) : page?.window
+        let window = item.resumedByYou ? (NSApp.mainWindow ?? page?.window) : page?.window ?? item.startedIn
         item.resumedByYou = false
         if !shown, DownloadsFolder.location == .ask {
             // A tab in the background asks nothing over the page you're on: it waits in Downloads, stopped, and Resume
@@ -199,6 +207,9 @@ final class DownloadItem: ObservableObject, Identifiable {
     let store: WKWebsiteDataStore?
     /// Its private window has closed: it leaves the list once it ends.
     var dropWhenDone = false
+    /// The window its page was in, and whether you could see it, as it began.
+    weak var startedIn: NSWindow?
+    var startedShown = false
 
     /// Shown only in windows with the same website data: a private window's downloads never
     /// appear in a normal window, nor one profile's in another's.
@@ -339,9 +350,14 @@ final class DownloadItem: ObservableObject, Identifiable {
     func cancel() {
         guard state == .running, let download else { return }
         state = .stopped
-        download.cancel { [weak self] data in
+        // Let go of once it has stopped: kept, a private window's website data stayed in memory until Ufolio quit.
+        let key = ObjectIdentifier(download)
+        download.cancel { [weak self, weak center] data in
             // Nothing to carry on from: what the failure had saved stays (set to nil, Resume started again from nothing).
-            Task { @MainActor in if let data { self?.resumeData = data } }
+            Task { @MainActor in
+                if let data { self?.resumeData = data }
+                center?.forget(key)
+            }
         }
         center?.refresh()
     }
@@ -392,6 +408,8 @@ final class DownloadItem: ObservableObject, Identifiable {
 
 extension DownloadCenter {
     /// A resumed or restarted download carries on as the same item in the list.
+    fileprivate func forget(_ key: ObjectIdentifier) { byDownload[key] = nil }
+
     fileprivate func reattach(_ download: WKDownload, to item: DownloadItem) {
         byDownload[ObjectIdentifier(download)] = item
     }
