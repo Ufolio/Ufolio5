@@ -2,6 +2,9 @@
 
 ## 5.0.0-beta.20
 
+- BOOMERANG: send a tab away and it comes back by itself when you choose. Right-click a tab, or look in Window › Boomerang to see what's away
+- TRIAL ALARM: when a page says a free trial has started, Ufolio offers to remind you before it charges. Kept in The Vault, and you can add one by hand
+- RECEIPTS: when an order goes through, Ufolio offers to keep the receipt in The Vault, with a reminder before the time to return it runs out. Nothing is saved until you say so, and nothing leaves your Mac
 - TABS: following a link that opens a new tab leaves the keyboard on the page, not in the address field. Scrolling the sidebar no longer sticks when your fingers drift sideways, clicking the tab you're on gives its page the keyboard, and a sleeping tab woken with no connection says so instead of staying blank
 - SEARCH RESULTS: the list under the address field stays with it as the window or sidebar changes size, and keeps your pick when late results arrive. The Favourites sheet matches a dark window, and follows your choice about switching to new tabs
 - THE VAULT: saving a password that would replace another one asks first. Cards without an expiry stay that way, changing a password updates the one you had, Bitwarden logins with several addresses fill, and The Vault can't open just as your Mac locks
