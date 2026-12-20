@@ -416,9 +416,9 @@ extension BrowserWindowController: NSTextFieldDelegate {
 }
 
 extension BrowserWindowController {
-    /// Clicking in (or ⌘L) shows your Favourites under the field; leaving it puts them away.
-    func addressFocusChanged(_ editing: Bool) {
-        guard editing else { madeDropdown?.hide(); return }
+    /// Clicking in (or ⌘L) shows your Favourites under the field; a new tab or window, which puts you there by itself,
+    /// doesn't. Leaving the field puts them away (controlTextDidEndEditing).
+    func askedForFavourites() {
         // After the click that focused it has selected the address, so the panel opens on a settled field.
         DispatchQueue.main.async { [weak self] in
             guard let self, self.addressField.isEditing else { return }
@@ -471,7 +471,7 @@ extension BrowserWindowController {
         focusAddressField()
     }
     @objc func closeCurrentTab(_ sender: Any?) { if shownGlance != nil { closeGlance() } else if let id = tabs.selectedID { closeTabByUser(id) } else { window?.close() } }
-    @objc func openLocation(_ sender: Any?) { focusAddressField() }
+    @objc func openLocation(_ sender: Any?) { focusAddressField(); askedForFavourites() }
     @objc func nextTab(_ sender: Any?) { selectTab(offset: 1) }
     @objc func previousTab(_ sender: Any?) { selectTab(offset: -1) }
     @objc func selectTabByNumber(_ sender: NSMenuItem) { selectTab(number: sender.tag) }

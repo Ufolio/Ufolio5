@@ -9,11 +9,12 @@ final class AddressField: NSTextField {
     /// Whether you've clicked in since the field took focus or its page changed: the first
     /// click selects everything, so the address (or what's there) goes with one keystroke.
     private var clickedIn = false
-    private(set) var isEditing = false { didSet { if isEditing != oldValue { onEditingChange(isEditing); onFocusChange(isEditing) } } }
+    private(set) var isEditing = false { didSet { if isEditing != oldValue { onEditingChange(isEditing) } } }
     /// Typing starts or ends.
     var onEditingChange: (Bool) -> Void = { _ in }
-    /// The same, for the window (the Favourites under the field): kept apart, as the toolbar sets onEditingChange.
-    var onFocusChange: (Bool) -> Void = { _ in }
+    /// You clicked in, with nothing typed yet: the window shows your Favourites. Only a click, not focus: a new tab or
+    /// window puts you in the field by itself, and the Favourites came out over the page each time.
+    var onClickIn: () -> Void = {}
 
     /// In the toolbar's glass, which shows no focus outline at all. The system's box round the
     /// text was still drawn inside it at times (an empty field on the start page), whatever
@@ -47,7 +48,10 @@ final class AddressField: NSTextField {
     /// caret. Passed on, that first click dropped a caret where it landed, undoing the selection,
     /// which then had to be made again: the field flickered three times as you clicked in.
     override func mouseDown(with event: NSEvent) {
-        defer { clickedIn = true }
+        defer {
+            clickedIn = true
+            if let editor = currentEditor(), editor.string.isEmpty || editor.string == fullAddress { onClickIn() }
+        }
         if currentEditor() == nil, window?.makeFirstResponder(self) == true {
             currentEditor()?.selectAll(nil)
             return
