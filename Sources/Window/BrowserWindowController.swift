@@ -1985,8 +1985,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         (() => {
           const fields = document.querySelectorAll('textarea, input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]):not([type=reset]):not([type=range]):not([type=color]):not([type=file])');
           const changed = [...fields].some(f => f.value !== f.defaultValue);
-          const a = document.activeElement;
-          const writing = !!a && a.isContentEditable && a.textContent.trim().length > 0;
+          let a = document.activeElement;
+          // Into a site's own components, whose fields the page can't list: a comment half-written in one was lost.
+          while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+          const typed = !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && /^(text|search|email|url|tel|number|password)$/.test(a.type)))
+            && a.value !== a.defaultValue;
+          const writing = typed || (!!a && a.isContentEditable && a.textContent.trim().length > 0);
           return [window.scrollY, changed || writing];
         })()
         """
@@ -2298,6 +2302,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
                 self.tabs.update(id) { $0.url = nil; $0.title = "" }
                 self.refreshTabUI(id)
                 if self.tabs.isOnScreen(id) { self.refreshChrome() }
+                // Typing goes to the address field, as on any empty tab: it went to the blank page hidden under the start page.
+                if self.tabs.selectedID == id, self.window?.firstResponder === webView { self.focusAddressField() }
             }
         }
     }

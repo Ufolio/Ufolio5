@@ -97,6 +97,10 @@ final class TileIcons {
     /// Moves on with each Clear History or Forget: an icon still being fetched then is let go, not kept (it was
     /// written back to disk after the clear, and the folder listed the site again).
     private var generation = 0
+    /// Of the icons being fetched, those of sites forgotten since: let go as they arrive. (All of them were, and the other
+    /// sites' tiles kept their letters.)
+    private var letGo: Set<String> = []
+    private var clears = 0
     /// Disk work in the order it was asked for: a write queued before a clear could otherwise land after it.
     nonisolated private static let disk = DispatchQueue(label: "ufolio.tile-icons.disk", qos: .utility)
 
@@ -111,12 +115,13 @@ final class TileIcons {
         if let date = noIcon[host] ?? ((try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date),
            Date().timeIntervalSince(date) < 7 * 86_400 { noIcon[host] = date; loading.remove(host); return }
         noIcon[host] = nil
-        let asked = generation
+        let asked = clears
         Task { @MainActor in
             defer { loading.remove(host) }
             let (found, answered) = await fetch(host)
             let waiting = fetchers.removeValue(forKey: host) ?? []
-            guard asked == generation else { return }   // cleared meanwhile
+            let forgotten = letGo.remove(host) != nil
+            guard asked == clears, !forgotten else { return }   // cleared meanwhile
             guard let image = found else {
                 // Only a site that answered and has no icon is left alone for a week: offline,
                 // or a site that's down, it's tried again next time.
@@ -145,6 +150,7 @@ final class TileIcons {
     /// Clear History: the icons kept for sites go too, so the folder doesn't list where you've been.
     func removeAll() {
         generation += 1
+        clears += 1
         cache.removeAllObjects()
         notOnDisk = []
         noIcon = [:]
@@ -163,6 +169,7 @@ final class TileIcons {
         noIcon = noIcon.filter { $0.key != site && !$0.key.hasSuffix("." + site) }
         // The cache can't be listed for the site's subdomains: it's emptied (the rest come back from disk).
         generation += 1
+        letGo.formUnion(loading.filter { $0 == site || $0.hasSuffix("." + site) })
         cache.removeAllObjects()
         let folder = self.folder
         Self.disk.async {
@@ -183,6 +190,7 @@ final class TileIcons {
         notOnDisk.subtract(hosts)
         noIcon = noIcon.filter { !hosts.contains($0.key) }
         generation += 1   // an icon still being fetched for one of them isn't kept
+        letGo.formUnion(loading.intersection(hosts))
         for host in hosts { cache.removeObject(forKey: host as NSString) }
         let folder = self.folder
         Self.disk.async {

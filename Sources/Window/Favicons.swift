@@ -169,7 +169,7 @@ final class Favicons {
         for index in 0..<min(CGImageSourceGetCount(source), 16) {
             guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any],
                   let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
-                  w > 0, h > 0, w * h <= maxPixels else { continue }
+                  w > 0, h > 0, w <= maxPixels / h else { continue }
             if let p = pick {
                 let better = p.width < side ? w > p.width : (w >= side && w < p.width)
                 if better { pick = (index, w, h) }

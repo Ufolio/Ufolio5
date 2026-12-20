@@ -460,6 +460,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
               target.tabs.index(of: ref.tab) != nil else { return false }
         field?.window?.makeFirstResponder(nil)
         target.select(ref.tab)
+        if target.window?.isMiniaturized == true { target.window?.deminiaturize(nil) }   // it could stay in the Dock
         target.window?.makeKeyAndOrderFront(nil)
         if let page = target.webView(for: ref.tab) { target.window?.makeFirstResponder(page) }
         return true

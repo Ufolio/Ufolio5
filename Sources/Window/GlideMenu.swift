@@ -416,13 +416,14 @@ final class GlideRow: NSView {
         self.item = item
         self.metrics = metrics
         super.init(frame: frame)
+        // The Zoom row too: without it the row you came from stayed lit, its submenu open.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
         guard item.view == nil else { setAccessibilityElement(false); return }   // its controls speak, and take the pointer, for themselves
         setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
         setAccessibilityLabel(item.title)
         setAccessibilityEnabled(item.isEnabled)
         if item.state == .on { setAccessibilityValue(true) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
     required init?(coder: NSCoder) { fatalError() }
 
