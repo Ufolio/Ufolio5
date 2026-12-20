@@ -25,6 +25,38 @@ struct SuggestionSourceRows: View {
 
 // MARK: General › Downloads
 
+/// How long history is kept. It was a year, with nothing here to show or change it.
+struct HistorySettingsSection: View {
+    @AppStorage(Prefs.historyRetention) private var stored = HistoryRetention.year.rawValue
+    /// A shorter time picked, until you've said yes: it deletes pages straight away.
+    @State private var shorter: HistoryRetention?
+
+    private var current: HistoryRetention { HistoryRetention(rawValue: stored) ?? .year }
+    private var selection: Binding<HistoryRetention> {
+        Binding(get: { current }, set: { picked in
+            if (picked.maxAge ?? .infinity) < (current.maxAge ?? .infinity) { shorter = picked } else { stored = picked.rawValue }
+        })
+    }
+
+    var body: some View {
+        Section("History") {
+            Picker("Remove history items", selection: selection) {
+                ForEach(HistoryRetention.allCases) { Text($0.label).tag($0) }
+            }
+            .accessibilityHint("How long Ufolio remembers the pages you’ve visited. Manually keeps them until you clear them.")
+            // On the row, not the Section: a Section's modifiers go on each of its rows, and it would ask twice.
+            .ask(about: $shorter) { picked in
+                .delete("Remove history \(picked.label.lowercased())?",
+                        "Pages you last visited longer ago than that are removed now, in every profile. If you sync settings, your other Macs do the same. This can’t be undone.",
+                        button: "Remove") {
+                    stored = picked.rawValue
+                    ProfileSpace.pruneHistories()
+                }
+            }
+        }
+    }
+}
+
 struct DownloadsSettingsSection: View {
     @AppStorage(Prefs.downloadsFolder) private var stored = ""
     @AppStorage(Prefs.removeDownloads) private var removeAfter = DownloadAutoRemove.manually.rawValue

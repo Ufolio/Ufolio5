@@ -44,6 +44,12 @@ final class ProfileSpace {
         Save4Later.shared.flush()   // written off the main thread: the last page kept before ⌘Q lands first
     }
 
+    /// How long history is kept was changed: old pages go now in every open profile (the rest when they open).
+    static func pruneHistories() {
+        HistoryStore.shared.prune()
+        for space in spaces.values where !space.isPersonal { space.history.prune() }
+    }
+
     static func space(for id: UUID) -> ProfileSpace {
         if let space = spaces[id] { return space }
         let space = ProfileSpace(id: id)

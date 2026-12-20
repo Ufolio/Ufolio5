@@ -189,10 +189,18 @@ func registerSyncStartOverTests() {
         if case .ready = later {} else { expect(false, "makes the first pairing in the end") }
         expect(FileManager.default.fileExists(atPath: f.appendingPathComponent("pairing.json").path), "pairing written")
     }
-    test("A Mac with other Macs' files, or a code of its own, doesn't wait") {
+    test("A Mac without a code never makes a second pairing beside other Macs' files; one with a code doesn't wait") {
         let f = folder(), codeFile = f.appendingPathComponent("code")
         try? Data("x".utf8).write(to: f.appendingPathComponent(".A.json.icloud"))
-        if case .ready = SyncLock.state(in: f, codeFile: codeFile) {} else { expect(false, "other Macs listed: no wait") }
+        let t0 = Date()
+        for later in [0, SyncLock.firstPairingWait + 1, 86_400 * 30] {
+            if case .waitingForMacs = SyncLock.state(in: f, codeFile: codeFile, now: t0.addingTimeInterval(later)) {} else { expect(false, "waits for their pairing") }
+        }
+        expect(!FileManager.default.fileExists(atPath: f.appendingPathComponent("pairing.json").path), "no pairing of its own")
+        expect(!FileManager.default.fileExists(atPath: codeFile.path), "no code of its own")
+        // You start afresh: Set Up New Sync.
+        SyncLock.startOver(in: f, codeFile: codeFile)
+        if case .ready = SyncLock.state(in: f, codeFile: codeFile) {} else { expect(false, "set up afresh: no wait") }
         let g = folder(), gCode = g.appendingPathComponent("code")
         try? Data(SyncLock.newCode().utf8).write(to: gCode)
         if case .ready = SyncLock.state(in: g, codeFile: gCode) {} else { expect(false, "has a code (Set Up New Sync): no wait") }

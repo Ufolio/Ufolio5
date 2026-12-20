@@ -23,6 +23,9 @@ enum SyncLock {
         case needsCode
         /// iCloud is still bringing the pairing file down: try again shortly.
         case waiting
+        /// Your other Macs' files are here but not their pairing, and this Mac has no code: it never makes a second
+        /// pairing by itself, which would unpair them all.
+        case waitingForMacs
     }
 
     private struct Pairing: Codable {
@@ -154,13 +157,19 @@ enum SyncLock {
             return .waiting
         }
         // A new Mac sees an empty folder: iCloud may not have listed your other Macs' files yet.
-        // Wait a while before making a second pairing, but not for ever (it may be the first Mac).
+        // Wait a while before making a pairing, but not for ever (it may be the first Mac).
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         // A Mac that was paired and finds the pairing gone: another Mac has most likely just run Set Up New Sync
         // (which clears the folder, then writes a new pairing). Writing one straight away with the old code would
         // undo that, so it waits for the new one; only if none comes does it put its own back.
         let vanished = saved != nil && FileManager.default.fileExists(atPath: lastGood.path)
-        let empty = saved == nil && !names.contains(where: { $0.hasSuffix(".json") || $0.hasSuffix(".json.icloud") })
+        // Other Macs already sync here, but their pairing hasn't arrived: a new one written now would go over it and
+        // unpair every one of them. Only you can start afresh (Set Up New Sync, in Settings › Sync).
+        if saved == nil, names.contains(where: { $0.hasSuffix(".json") || $0.hasSuffix(".json.icloud") }) {
+            emptySince[folder.path] = nil
+            return .waitingForMacs
+        }
+        let empty = saved == nil
         if vanished || empty {
             // A clock set back since: counted from now, or the wait lasted until the clock caught up again (days, perhaps).
             let since = min(emptySince[folder.path] ?? now, now)

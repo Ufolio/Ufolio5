@@ -115,6 +115,7 @@ struct GeneralPane: View {
                     HomepageShortcuts(choose: setHomepage)
                 }
             }
+            HistorySettingsSection()   // Remove history items (SettingsExtras.swift)
             DownloadsSettingsSection()   // Save downloads to, Remove download items (SettingsExtras.swift)
         }
         .onAppear { isDefault = DefaultBrowser.isDefault; homepageDraft = homepage }

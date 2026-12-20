@@ -225,7 +225,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// Words a search in the sidebar matches, beyond the title.
     var keywords: String {
         switch self {
-        case .general: "default browser homepage new window new tab opens with setup guide last tab downloads save folder remove download items"
+        case .general: "default browser homepage new window new tab opens with setup guide last tab downloads save folder remove download items history keep delete clear"
         case .appearance: "layout vertical original sidebar full address picture in picture motion zoom compact accent colour color website colour sound arrival launch dark light mode theme system reduce"
         case .tabs: "open pages windows tabs active orbits close tabs automatically pop-up pinned next to current last used favourites bookmarks picture"
         case .search: "engine google duckduckgo bing brave ecosia suggestions private head start preload history bookmarks open tabs"

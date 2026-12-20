@@ -32,6 +32,8 @@ final class UfolioSync: ObservableObject {
     @Published private(set) var lastSynced: Date?
     /// Rounds in a row that found iCloud still bringing the pairing down.
     private var waits = 0
+    /// Other Macs' files are in iCloud Drive without their pairing: Settings › Sync says so, and offers to start afresh.
+    @Published private(set) var waitingForMacs = false
 
     private enum Key {
         static let on = "sync.on", device = "sync.device", name = "sync.name", last = "sync.last"
@@ -214,6 +216,7 @@ final class UfolioSync: ObservableObject {
         status = .off
         devices = []
         waits = 0
+        waitingForMacs = false
         unreadable = [:]
     }
 
@@ -395,10 +398,13 @@ final class UfolioSync: ObservableObject {
                 switch lock {
                 case .ready(let key): return (lock, [], try Self.readOthers(in: folder, except: me, known: known, key: key))
                 case .needsCode: return (lock, SyncLock.macs(in: folder, except: me), nil)
-                case .waiting: return (lock, [], nil)
+                case .waiting, .waitingForMacs: return (lock, [], nil)
                 }
             }.value
             guard round == generation, isOn else { return }   // turned off or started over meanwhile
+            var forMacs = false
+            if case .waitingForMacs = found.lock { forMacs = true }
+            if waitingForMacs != forMacs { waitingForMacs = forMacs }
             switch found.lock {
             case .ready: break
             case .needsCode:
@@ -407,11 +413,14 @@ final class UfolioSync: ObservableObject {
                 if macsInCloud != found.macs { macsInCloud = found.macs }
                 if status != .needsCode { status = .needsCode }
                 return
-            case .waiting:
+            case .waiting, .waitingForMacs:
                 // iCloud hasn't brought the pairing down yet: tried again, less and less often, and said so after
                 // a minute or so, rather than every 5 seconds forever while the panel still said "Up to date".
                 waits += 1
-                if waits >= 5 { status = .failed("Waiting for iCloud Drive to bring Sync’s files to this Mac.") }
+                if waits >= 5 {
+                    status = .failed(forMacs ? "Waiting for your other Macs. Open Ufolio on one that already syncs."
+                                             : "Waiting for iCloud Drive to bring Sync’s files to this Mac.")
+                }
                 syncSoon(after: min(5 * pow(2, Double(waits - 1)), 300))
                 return
             }
@@ -678,7 +687,7 @@ final class UfolioSync: ObservableObject {
                 localChanged = true
             }
             for (key, value) in changes { UserDefaults.standard.set(value, forKey: key) }
-            if changes[Prefs.historyRetention] != nil { HistoryStore.shared.prune() }
+            if changes[Prefs.historyRetention] != nil { ProfileSpace.pruneHistories() }
             settingsSeen = settingsNow()   // put in place by Sync: not a change to send back
         }
         return (marksPut, settingsPut)

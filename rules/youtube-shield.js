@@ -1,4 +1,4 @@
-// Ufolio: YouTube shield. Version: 2026122001
+// Ufolio: YouTube shield. Version: 2026122002
 // Runs inside YouTube's own page (youtube.com only), before YouTube's code, so YouTube's player never
 // learns an ad was planned. Ported from uBlock Origin's YouTube filters (uAssets, GPL-3.0), the same
 // rules Brave's blocker runs. Updated and signed like youtube-ads.js; Ufolio refuses an unsigned copy.
@@ -93,7 +93,7 @@
   // The rest arrive through fetch and XMLHttpRequest.
   const realFetch = window.fetch;
   const shieldedFetch = function (input, init) {
-    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    const url = typeof input === 'string' ? input : (input && (input.url || input.href)) || '';   // a Request, or a URL
     const result = Reflect.apply(realFetch, this, arguments);
     if (!AD_URL.test(url) || isTV) return result;
     return result.then(response => {
@@ -121,7 +121,11 @@
       get() {
         const value = desc.get.call(this);
         const url = xhrURL.get(this) || '';
-        if (typeof value !== 'string' || this.readyState !== 4 || !AD_URL.test(url) || premium()) return value;
+        if (this.readyState !== 4 || !AD_URL.test(url) || premium()) return value;
+        if (key === 'response' && this.responseType === 'json') {   // already read into an object
+          try { return prune(value); } catch (e) { return value; }
+        }
+        if (typeof value !== 'string') return value;
         return cleanText(value, url);
       },
     });

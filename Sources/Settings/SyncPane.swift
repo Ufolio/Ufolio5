@@ -62,6 +62,20 @@ struct SyncPane: View {
                 }
             }
 
+            // Other Macs' files without their pairing: Sync waits for it, and only you can start afresh.
+            if sync.isOn && sync.waitingForMacs {
+                Section {
+                    HStack {
+                        Spacer()
+                        Button("Set Up New Sync…") { confirmingStartOver = true }
+                    }
+                } header: {
+                    Text("Waiting for your other Macs")
+                } footer: {
+                    Text("Your other Macs’ files are in iCloud Drive, but not their pairing yet. Open Ufolio on a Mac that already syncs and leave it a few minutes. If you no longer have one, set up a new Sync.").foregroundStyle(.secondary)
+                }
+            }
+
             if sync.isOn, let code = pairingCode, sync.status != .needsCode {
                 Section {
                     LabeledContent("Pairing code") {
