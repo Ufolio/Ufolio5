@@ -33,7 +33,23 @@ enum ReaderExtract {
       var KEEP = { P: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, UL: 1, OL: 1, LI: 1, BLOCKQUOTE: 1, PRE: 1, CODE: 1, EM: 1, I: 1, STRONG: 1, B: 1,
                    FIGURE: 1, FIGCAPTION: 1, TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TD: 1, TH: 1, SUP: 1, SUB: 1, DL: 1, DT: 1, DD: 1 };
       var words = 0;
+      // Footnotes and contents: links to a place inside the article go there, in Reader. They loaded the page instead,
+      // and threw you out of Reader. One to somewhere Reader leaves out is plain text.
+      var here = location.href.split('#')[0], places = Object.create(null);
+      function place(a) {
+        if ((a.href || '').indexOf('#') < 0 || a.href.split('#')[0] !== here) return null;
+        var id = a.hash.slice(1); try { id = decodeURIComponent(id); } catch (e) {}
+        return id;
+      }
+      best.querySelectorAll('a[href*="#"]').forEach(function (a) {
+        var id = place(a), to = id && (document.getElementById(id) || document.getElementsByName(id)[0]);
+        if (to && best.contains(to)) places[id] = 1;
+      });
       function walk(n) {
+        var s = part(n), id = n.nodeType === 1 && (n.id || n.getAttribute('name'));
+        return id && places[id] ? '<a id="' + esc(id) + '"></a>' + s : s;
+      }
+      function part(n) {
         if (n.nodeType === 3) { words += (n.nodeValue.match(/\S+/g) || []).length; return esc(n.nodeValue); }
         if (n.nodeType !== 1 || n.matches(SKIP)) return '';
         var st = getComputedStyle(n);
@@ -48,7 +64,10 @@ enum ReaderExtract {
         if (tag === 'HR') return '<hr>';
         var inner = '';
         for (var k = 0; k < n.childNodes.length; k++) inner += walk(n.childNodes[k]);
-        if (tag === 'A') { var h = n.href || ''; return /^https?:/i.test(h) && inner.trim() ? '<a href="' + esc(h) + '">' + inner + '</a>' : inner; }
+        if (tag === 'A') {
+          var h = n.href || '', to = place(n);
+          if (to !== null) return to && places[to] && inner.trim() ? '<a href="#' + esc(encodeURIComponent(to)) + '">' + inner + '</a>' : inner;
+          return /^https?:/i.test(h) && inner.trim() ? '<a href="' + esc(h) + '">' + inner + '</a>' : inner; }
         if (tag === 'H1') return '<h2>' + inner + '</h2>';
         if (KEEP[tag]) { if (!inner.trim() && tag !== 'TD' && tag !== 'TH') return ''; var t = tag.toLowerCase(); return '<' + t + '>' + inner + '</' + t + '>'; }
         if (/^(DIV|SECTION|ARTICLE|MAIN|HEADER)$/.test(tag)) return inner + '\n';
@@ -159,6 +178,11 @@ final class ReaderView: NSView, WKNavigationDelegate {
 
     // Links open in the tab (⌘-click: a new tab), leaving Reader; nothing else navigates.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        // To a footnote or back, within the article.
+        if action.navigationType == .linkActivated, let url = action.request.url, url.scheme == "about", url.fragment != nil {
+            decisionHandler(.allow)
+            return
+        }
         guard action.navigationType == .other, action.request.url?.scheme == "about" || action.request.url == nil else {
             decisionHandler(.cancel)
             if let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
