@@ -338,7 +338,11 @@ enum Sticker {
         guard let moved = face.copy(using: &end) else { return face }
         return face.union(moved).union(band)
     }
-    nonisolated(unsafe) private static let slabs = NSCache<NSString, CGPath>()
+    nonisolated(unsafe) private static let slabs: NSCache<NSString, CGPath> = {
+        let cache = NSCache<NSString, CGPath>()
+        cache.countLimit = 500   // keyed by place as well as shape: moving art added one after another
+        return cache
+    }()
 
     // MARK: Outlines (wobli's builders)
 

@@ -7,6 +7,8 @@ import AppKit
 enum SpareWindow {
     private static var ready: BrowserWindowController?
     private static var waiting: Timer?
+    /// Let go (or not yet made) only because Ufolio was in the background: made once you're back.
+    private static var whenBack = false
     /// UFOLIO_NO_SPARE (test copies only): every window built when asked for, to measure against.
     private static let isOn = TestHooks.value("UFOLIO_NO_SPARE") == nil
     static var isReady: Bool { ready != nil }
@@ -23,7 +25,7 @@ enum SpareWindow {
         let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated {
                 // Behind another app: stopped until you're back (it looked every second for as long as you were away).
-                guard NSApp.isActive else { waiting?.invalidate(); waiting = nil; return }
+                guard NSApp.isActive else { waiting?.invalidate(); waiting = nil; whenBack = true; return }
                 guard NSApp.modalWindow == nil, sinceInput > 1 else { return }
                 waiting?.invalidate()
                 waiting = nil
@@ -36,8 +38,17 @@ enum SpareWindow {
         waiting = timer
     }
 
-    /// Short of memory, or Ufolio left alone in the background: not kept (the next window opened makes another).
-    static func letGo() {
+    /// Ufolio is in front again. Not after the Mac ran short of memory: coming back made another straight away.
+    static func appReturned() {
+        guard whenBack else { return }
+        whenBack = false
+        prepareWhenIdle()
+    }
+
+    /// Short of memory: not kept (the next window opened makes another). `untilBack`: Ufolio left alone in the
+    /// background, so one is made again when you're back.
+    static func letGo(untilBack: Bool = false) {
+        whenBack = untilBack && (whenBack || ready != nil || waiting != nil)
         waiting?.invalidate()
         waiting = nil
         take()?.discardSpare()

@@ -356,7 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.windows.filter { $0.window?.isMiniaturized == false }.forEach { $0.appReturned() }
-                if !self.windows.isEmpty { SpareWindow.prepareWhenIdle() }   // let go while Ufolio was away
+                if !self.windows.isEmpty { SpareWindow.appReturned() }
             }
         }
         center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: nil, queue: .main) { [weak self] note in
@@ -462,6 +462,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.windows.forEach { $0.memoryPressure(critical: critical) }
                 SpareWindow.letGo()
                 PagePool.letGo()
+                LibraryWindow.letGoClosed()
                 // Critical: WebKit's in-memory cache of images and files goes too (pages reload them from disk).
                 // Every open window's store, not only Personal's: other profiles' and private windows' caches stayed put.
                 if critical {

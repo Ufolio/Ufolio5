@@ -134,6 +134,9 @@ final class GlanceView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Its window closed with it still up: the watch for Esc goes too.
+    deinit { if let keyMonitor { NSEvent.removeMonitor(keyMonitor) } }
+
     override func updateLayer() {}
     /// Esc is watched for while it's up: the page has the keyboard, and kept it to itself.
     override func viewDidMoveToWindow() {

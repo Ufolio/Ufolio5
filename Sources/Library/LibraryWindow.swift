@@ -73,6 +73,17 @@ enum LibraryWindow {
         NSWindow.removeFrame(usingName: "Library \(id.uuidString)")   // where its window sat stayed in settings for good
     }
 
+    /// Short of memory, or Ufolio left alone in the background: library windows you've closed go, with the whole of
+    /// History they had sorted (each was kept until Ufolio quit). Made again when next opened.
+    static func letGoClosed() {
+        guard !NSApp.isHidden else { return }   // hidden with ⌘H, an open window says it isn't visible
+        for (id, controller) in controllers {
+            guard let window = controller.window, !window.isVisible, !window.isMiniaturized else { continue }
+            controllers[id] = nil
+            models[id] = nil
+        }
+    }
+
     /// The profile of the library window you're in (Personal from anywhere else). Its sheet counts too: Quick Look's
     /// Open in New Tab opened a Work page in a Personal window, with Personal's cookies.
     private static var keyProfile: UUID {

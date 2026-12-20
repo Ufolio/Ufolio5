@@ -283,8 +283,9 @@ final class AutoOptimiser: ObservableObject {
         for store in stores { store.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) {} }
         // What was made ready for your next move goes too: the next window, pages loaded ahead, processes kept for sites
         // you've left. Made again once you're back.
-        SpareWindow.letGo()
+        SpareWindow.letGo(untilBack: true)
         PagePool.letGo()
+        LibraryWindow.letGoClosed()
         for window in windows { window.headStart.discard() }
         // WebKit gives the memory back over the next few seconds.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
