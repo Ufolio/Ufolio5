@@ -507,17 +507,32 @@ private struct GuidePage<Picture: View, Content: View>: View {
     }
 }
 
-/// The saucer from Downloads, lifting a page up its beam, over the browsers it comes from.
+/// The app icon's saucer (SaucerArt), lifting a bookmark up its amber beam, over the browsers it comes from.
 private struct BeamPicture: View {
     let icons: [NSImage]
     let beaming: Bool
     let done: Bool
 
+    /// The saucer's side; the beam's foot and top below its middle, from the icon's own drawing (IconSaucer.beam).
+    private static let side: CGFloat = 170
+    private static let foot = side * 62 / 216, top = side * 30 / 216
+
     var body: some View {
         VStack(spacing: Design.Space.s) {
-            DownloadSaucerArt(parts: done && !beaming ? [.saucer, .beam] : .all, progress: beaming ? 0 : 1)
-                .frame(width: 188, height: 160)
-                .animation(Motion.guideStill ? nil : .easeIn(duration: 0.85), value: beaming)
+            ZStack {
+                SaucerArt(beam: done && !beaming ? 0.55 : 1)
+                // Waiting at the beam's foot, then taken up into the saucer.
+                Image(systemName: "star.fill")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                    .scaleEffect(beaming ? 0.6 : 1)
+                    .offset(y: beaming ? Self.top : Self.foot)
+                    .opacity(beaming || done ? 0 : 1)
+                    .animation(Motion.guideStill ? nil : .easeIn(duration: 0.85), value: beaming)
+            }
+            .frame(width: Self.side, height: Self.side)
+            .animation(Motion.guideSpring, value: done)
             if !icons.isEmpty {
                 HStack(spacing: Design.Space.m) {
                     ForEach(Array(icons.enumerated()), id: \.offset) { _, icon in
