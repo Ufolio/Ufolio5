@@ -11,6 +11,8 @@ struct HistoryTrip: Identifiable, Equatable {
     let entries: [HistoryEntry]
     /// Named for what its pages are about, not for the one site they're on.
     let isTopic: Bool
+    /// The word its pages share, whatever the trip is called just now ("Lisbon Hotels" one day, "Lisbon" the next).
+    var subject = ""
 
     /// By its oldest page, so a trip keeps its place (and stays open in the list) as more pages join it.
     var id: String { name + "\u{0}" + (entries.last?.id ?? "") }
@@ -59,7 +61,7 @@ struct HistoryTrip: Identifiable, Equatable {
         let recent = entries.filter { $0.lastVisit >= since && $0.lastVisit <= now }.sorted { $0.lastVisit > $1.lastVisit }
         var seen = hidden, out: [HistoryTrip] = []
         for trip in trips(in: recent.prefix(1_500)) where trip.isTopic && out.count < limit {
-            if seen.insert(trip.name.lowercased()).inserted { out.append(trip) }
+            if seen.insert(trip.subject).inserted { out.append(trip) }
         }
         return out
     }
@@ -81,7 +83,7 @@ struct HistoryTrip: Identifiable, Equatable {
         }
         var out: [HistoryTrip] = []
         while let (word, pages) = subject(of: left) {
-            out.append(HistoryTrip(name: name(for: word, in: pages), entries: pages.map(\.entry), isTopic: true))
+            out.append(HistoryTrip(name: name(for: word, in: pages), entries: pages.map(\.entry), isTopic: true, subject: word))
             let taken = Set(pages.map(\.entry.id))
             left.removeAll { taken.contains($0.entry.id) }
         }

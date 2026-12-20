@@ -15,7 +15,8 @@ extension BrowserWindowController {
 
     /// Not while a company's exception is still being made: the page would load with it stopped as before. (Ten tries
     /// at most, so it can't wait for ever.)
-    private func loadChangedSitesWhenReady(tries: Int = 10) {
+    func loadChangedSitesWhenReady(tries: Int = 10) {
+        pendingSiteLoad?.cancel()   // the panel closing as one waits: one load, not two
         guard AllowRules.shared.isBusy, tries > 0 else { loadChangedSites(); return }
         let load = DispatchWorkItem { [weak self] in self?.loadChangedSitesWhenReady(tries: tries - 1) }
         pendingSiteLoad = load
@@ -33,8 +34,10 @@ extension BrowserWindowController {
     /// Show on Page: a mark in each place an advert was taken out of the tab's page, or the marks taken off again.
     func markBlocked(_ show: Bool, in id: TabID) {
         guard let page = webView(for: id), let count = blockCounts[id] else { return }
-        page.evaluateJavaScript(BlockedMarks.script(show: show), in: nil, in: .defaultClient) { [weak count] result in
+        page.evaluateJavaScript(BlockedMarks.script(show: show), in: nil, in: .defaultClient) { [weak self, weak count] result in
             guard show, case .success(let value) = result, let n = value as? Int else { count?.shownOnPage = nil; return }
+            // The panel closed before the page answered: its marks go too (they stayed until it next loaded).
+            guard let self, self.madeForceFieldCard?.isOpen == true else { self?.markBlocked(false, in: id); return }
             count?.shownOnPage = n
         }
     }

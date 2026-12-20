@@ -301,7 +301,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // The site's switches take effect on the page once the card goes (one reload, not one per switch), or with the
         // page beside it, a moment after the last change (siteShieldsChanged).
         card.onClose = { [weak self] in
-            self?.loadChangedSites()
+            self?.loadChangedSitesWhenReady()
             self?.clearPageMarks()
         }
         container.forceFieldCard = card
@@ -1357,9 +1357,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let notices = WindowNotices(in: container)
         notices.roomOnLeft = container.roomOnLeft
         notices.roomOnRight = container.roomOnRight
-        container.onRoomBeside = { [weak notices] left, right in
+        container.onRoomBeside = { [weak self, weak notices] left, right in
             notices?.roomOnLeft = left
             notices?.roomOnRight = right
+            self?.permissionBar.keepClear(left: left, right: right)
         }
         return notices
     }()
@@ -1829,6 +1830,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         pageChanged(id, webView, titleChanged: true)   // loaded ahead: its title is its own
         if !isPrivate, let url = webView.url, let title = webView.title, !title.isEmpty { space.history.updateTitle(url, title: title) }
+        // Force Field's panel is for this page now. It had arrived before it was put here, so didCommit never said so, and
+        // the panel's switches (and Shred Site) still acted on the last site.
+        if madeForceFieldCard?.isOpen == true, id == tabs.selectedID { prepareForceField() }
         refreshChrome()
     }
 
@@ -2726,6 +2730,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             // Every tab on that site gets the icon, not only the one that fetched it.
             // Compared without making new strings per tab: hundreds of icons arrive as a session restores.
             for tab in self.tabs.tabs where tab.url?.host?.caseInsensitiveCompare(host) == .orderedSame { self.refreshTabUI(tab.id) }
+            // Force Field's too: a site's first visit showed a globe there for as long as the panel stayed open.
+            if self.madeForceFieldCard?.isOpen == true, webView === self.selectedWebView { self.prepareForceField() }
         }
         // Only on the page it was saved for: a load that failed or went elsewhere first left it
         // waiting, and some later page jumped to the old place.
@@ -2783,8 +2789,7 @@ extension BrowserWindowController {
     @objc func showForceField(_ sender: Any?) {
         if forceFieldCard.isOpen || forceFieldCard.justClosedFromToolbar { forceFieldCard.close(); return }
         guard prepareForceField() else { return }
-        closeSlideOuts(except: forceFieldCard)
-        shieldSiteChanged = []
+        closeSlideOuts(except: forceFieldCard)   // a change still waiting to load is left to: forgotten here, it never did
         container.slideOut(forceFieldCard)
     }
 
@@ -2812,7 +2817,8 @@ extension BrowserWindowController {
             guard let self else { return }
             // Its switches changed: the page reloads as the card goes, so the picker waits for the new page (started
             // at once, it went into the page being replaced, and never appeared).
-            if self.shieldSiteChanged.contains(id), let page = self.webView(for: id) { self.pickWhenLoaded = ObjectIdentifier(page) }
+            // Beside the page, it may be loading again already.
+            if let page = self.webView(for: id), self.shieldSiteChanged.contains(id) || self.provisional.contains(ObjectIdentifier(page)) { self.pickWhenLoaded = ObjectIdentifier(page) }
             self.forceFieldCard.close()
             if self.pickWhenLoaded == nil { self.hideElement(nil) }
         }, shred: { [weak self] done in

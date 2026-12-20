@@ -10,6 +10,8 @@ struct VaultInterior: View {
     @State private var place: VaultPlace = .today
     /// One kind within the place; nil for all of it.
     @State private var category: VaultCategory?
+    /// Something just saved, to be shown in its place even from Today.
+    @State private var added: VaultEntry.ID?
     @State private var search = ""
     @State private var selection: VaultEntry.ID?
     @State private var editing: VaultEditTarget?
@@ -50,7 +52,6 @@ struct VaultInterior: View {
         .environment(\.colorScheme, .dark)
         .onAppear { model.load() }
         .onChange(of: vault.revision) { _, _ in model.load() }
-
         .onChange(of: place) { _, _ in if !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
         .onChange(of: category) { _, _ in if !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
         // A search that hides the one you had open moves to the first it finds (it stayed showing, beside a list without it).
@@ -58,16 +59,17 @@ struct VaultInterior: View {
         .onChange(of: model.entries) { _, _ in
             // Something just added that belongs elsewhere (a card, from Passwords): to its place, or it was saved and
             // nowhere in the list.
-            if search.isEmpty, place != .today, let entry = model.entries.first(where: { $0.id == selection }), !shown.contains(where: { $0.id == entry.id }) {
+            if search.isEmpty, place != .today || added == selection, let entry = model.entries.first(where: { $0.id == selection }), !shown.contains(where: { $0.id == entry.id }) {
                 category = nil
                 place = VaultPlace.holding(entry)
             }
+            added = nil
             if selection == nil || !model.entries.contains(where: { $0.id == selection }) { selection = shown.first?.id }
         }
         .sheet(item: $editing) { target in
             VaultEditor(target: target) { saved in
                 editing = nil
-                if let saved { selection = saved; vault.changed() }
+                if let saved { selection = saved; added = saved; vault.changed() }
             }
         }
         .sheet(isPresented: $changingCodes) { ChangeCodesSheet { changingCodes = false } }
@@ -397,6 +399,7 @@ final class VaultContents {
         generation += 1
         let asked = generation
         loading = entries.isEmpty
+        let done = Set(Reminders.shared.items.filter(\.done).map(\.id))
         AutofillWork.run({ () -> Found in
             guard !Vault.isLocked else { return Found() }
             let contents = Vault.read()
@@ -406,7 +409,7 @@ final class VaultContents {
             let all = (logins + cards + items).sorted { $0.sortKey < $1.sortKey }
             let reports = PasswordHealth.reports(for: contents.logins, breaches: contents.breachChecks ?? [], breachKey: Vault.derivedKey(for: "breach fingerprints"))
             let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            return Found(entries: all, unreadable: Vault.isUnreadable(), needs: VaultNeed.all(items: contents.items ?? [], reports: reports),
+            return Found(entries: all, unreadable: Vault.isUnreadable(), needs: VaultNeed.all(items: contents.items ?? [], reports: reports, done: done),
                          lately: VaultLately.recent(among: all.map(\.id)).prefix(4).compactMap { byID[$0] })
         }) { [weak self] result in
             guard let self, asked == self.generation else { return }

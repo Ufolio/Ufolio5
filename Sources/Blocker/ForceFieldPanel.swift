@@ -147,6 +147,9 @@ struct ForceFieldPanel: View {
 
     private var levelDetail: String {
         switch level {
+        // Standard is what Settings says to block, which is nothing here: picked, it went straight back to Off without a word.
+        case .off where shieldsUp && everywhereOff && !Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled):
+            "Standard needs ad or tracker blocking turned on in Settings."
         case .off: "Nothing is blocked on this site."
         case .standard: "Blocks ads and trackers without breaking sites."
         case .strict: "Also blocks social widgets and tracking pings."
@@ -343,7 +346,12 @@ private struct ShredButton: View {
     var body: some View {
         Button {
             shredding = true
-            shred { shredding = false; shredded = true }
+            shred {
+                shredding = false
+                shredded = true
+                // A moment's tick, then ready again: the panel can stay open beside the page.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { shredded = false }
+            }
         } label: {
             Label(shredded ? "Shredded" : "Shred Site", systemImage: shredded ? "checkmark" : "flame")
         }

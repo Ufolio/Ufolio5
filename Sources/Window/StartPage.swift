@@ -140,7 +140,7 @@ final class StartPageModel: ObservableObject {
     }
     /// Not shown under Carry On again; its pages stay in History.
     func hide(_ trip: HistoryTrip) {
-        hiddenTrips.insert(trip.name.lowercased())
+        hiddenTrips.insert(trip.subject)
         trips.removeAll { $0.id == trip.id }
         reload()
     }
@@ -209,10 +209,12 @@ struct StartPageView: View {
         let across = min(tiles, max(1, model.favourites.count))
         // With no Favourites yet, Suggestions fill the page whether chosen or not.
         let suggests = suggestions && (showsSuggestions || (showsFavourites && model.favourites.isEmpty))
+        let carriesOn = carryOn && showsCarryOn && (!model.trips.isEmpty || !closed.tabs.isEmpty)
         let shownCards = suggests ? min(cards, model.frequent.count) : 0
-        let column = min(width, max(showsFavourites ? Self.span(across, Self.tile, Self.tileGap) : 0, Self.span(shownCards, Self.card, Self.cardGap), 620))
+        let column = min(width, max(showsFavourites ? Self.span(across, Self.tile, Self.tileGap) : 0, Self.span(shownCards, Self.card, Self.cardGap),
+                                    carriesOn || (showsFavourites && model.favourites.isEmpty) ? 620 : 0))
         return VStack(alignment: .leading, spacing: spacing) {
-            header.riseIn(0, arrived)
+            header.fixedSize().frame(maxWidth: .infinity).riseIn(0, arrived)
             if showsFavourites {
                 StartSection(title: "Favourites") {
                     if model.favourites.isEmpty {
@@ -226,7 +228,7 @@ struct StartPageView: View {
                 }
                 .riseIn(1, arrived)
             }
-            if carryOn, showsCarryOn, !model.trips.isEmpty || !closed.tabs.isEmpty {
+            if carriesOn {
                 CarryOnSection(model: model, closed: closed).riseIn(2, arrived)
             }
             if suggests, !model.frequent.isEmpty {
@@ -359,7 +361,7 @@ private struct CarryOnSection: View {
         let tabs = closed.tabs.filter { !inTrips.contains($0.id) }.prefix(Self.most - trips.count)
         if !trips.isEmpty || !tabs.isEmpty {
             StartSection(title: "Carry On") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: Self.most), spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: max(2, trips.count + tabs.count)), spacing: 12) {
                     ForEach(trips) { trip in
                         CarryOnCard(url: trip.entries[0].url, title: trip.name, pages: trip.entries.count, date: trip.latest, model: model) {
                             model.onOpenAll(trip.openable)
@@ -445,6 +447,7 @@ private struct CarryOnCard: View {
     private static let ago: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.dateTimeStyle = .named
+        f.unitsStyle = .short   // three cards side by side leave no room for "minutes"
         return f
     }()
     private func detail(at now: Date) -> String {

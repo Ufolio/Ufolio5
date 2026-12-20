@@ -18,10 +18,11 @@ enum VaultNeed: Identifiable, Equatable {
     /// Dates are shown from a week before.
     static let ahead = 7
 
-    static func all(items: [VaultItem], reports: [PasswordHealth.Report], now: Date = Date(), calendar: Calendar = .current) -> [VaultNeed] {
+    /// `done`: those whose reminder you've said Done to.
+    static func all(items: [VaultItem], reports: [PasswordHealth.Report], done: Set<UUID> = [], now: Date = Date(), calendar: Calendar = .current) -> [VaultNeed] {
         let today = calendar.startOfDay(for: now)
         var dated: [(days: Int, need: VaultNeed)] = []
-        for item in items {
+        for item in items where !done.contains(item.id) {
             guard let record = item.record, let day = item.date(for: record == .trial ? VaultItem.Key.trialEnds : VaultItem.Key.returnBy),
                   let days = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: day)).day, (0...ahead).contains(days) else { continue }
             dated.append((days, record == .trial ? .trial(item, days: days) : .returns(item, days: days)))

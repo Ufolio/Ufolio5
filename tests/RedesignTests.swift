@@ -68,6 +68,7 @@ func registerRedesignTests() {
         let needs = VaultNeed.all(items: items, reports: [report("w.example", [.weak]), report("b.example", [.breached, .weak]), report("o.example", [.old])], now: now)
         expect(needs.map(\.title) == ["Today is the last day to return The Shop", "Shop Plus trial ends in 3 days",
                                       "1 password has been in a data breach", "1 password is easy to guess"], "\(needs.map(\.title))")
+        expect(!VaultNeed.all(items: items, reports: [], done: [trial.id], now: now).contains { $0.id == trial.id.uuidString }, "said Done to: not mentioned again")
         expect(needs[1].detail == "Then £9.99 a month", needs[1].detail)
     }
 

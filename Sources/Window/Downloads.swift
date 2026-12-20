@@ -53,8 +53,9 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
     }
 
     /// Clears a window's finished, failed and stopped downloads from its list (finished files stay).
-    func clear(in data: WKWebsiteDataStore) {
-        let going = items.filter { $0.state != .running && $0.belongs(to: data) }
+    /// `keepingPaused`: those you can carry on with stay, with what has arrived (Clear sent a paused file's to the Bin).
+    func clear(in data: WKWebsiteDataStore, keepingPaused: Bool = false) {
+        let going = items.filter { $0.state != .running && $0.belongs(to: data) && !(keepingPaused && $0.isPaused) }
         going.forEach(Self.trashPartial)
         items.removeAll { item in going.contains { $0 === item } }
         refresh()
@@ -261,6 +262,10 @@ final class DownloadItem: ObservableObject, Identifiable {
         guard state == .failed || state == .stopped, !changing, webView != nil else { return false }
         return resumeData != nil || ["http", "https"].contains(source?.scheme?.lowercased() ?? "")
     }
+
+    /// Can be stopped and carried on with later.
+    var canPause: Bool { ["http", "https"].contains(source?.scheme?.lowercased() ?? "") }
+    var isPaused: Bool { state == .stopped && canPause && webView != nil }
 
     private func watch(_ download: WKDownload) {
         // Bytes arrive with every network chunk, thousands of times a second on a fast link: the
@@ -659,11 +664,13 @@ struct DownloadsPanel: View {
 
     var body: some View {
         let shown = center.items.filter { $0.belongs(to: data) }
-        let coming = shown.filter { $0.state == .running }, rest = shown.filter { $0.state != .running }
+        let coming = shown.filter { $0.state == .running }, paused = shown.filter(\.isPaused)
+        let rest = shown.filter { $0.state != .running && !$0.isPaused }
         let today = rest.filter { Calendar.current.isDateInToday($0.began) }, earlier = rest.filter { !Calendar.current.isDateInToday($0.began) }
         VStack(alignment: .leading, spacing: 12) {
-            header(coming, any: !shown.isEmpty)
-            ForEach(coming) { ComingCard(item: $0) }
+            header(coming, paused: paused.count, rest: rest)
+            // A paused one keeps its card and its place, to carry on from.
+            ForEach(shown.filter { $0.state == .running || $0.isPaused }) { ComingCard(item: $0) }
             if !today.isEmpty { section("Today", today, clears: true) }
             if !earlier.isEmpty { section("Earlier", earlier, clears: today.isEmpty) }
             Spacer(minLength: 0)
@@ -676,10 +683,10 @@ struct DownloadsPanel: View {
     }
 
     /// The title and how it's going, with Ufolio's saucer in the corner lowering the file as it comes.
-    private func header(_ coming: [DownloadItem], any: Bool) -> some View {
+    private func header(_ coming: [DownloadItem], paused: Int, rest: [DownloadItem]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Downloads").font(.system(size: 22, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-            Text(summary(coming, any: any)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            Text(summary(coming, paused: paused, rest: rest)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4)
@@ -700,8 +707,13 @@ struct DownloadsPanel: View {
         }
     }
 
-    private func summary(_ coming: [DownloadItem], any: Bool) -> String {
-        guard !coming.isEmpty else { return any ? "All done" : "Files you download show here." }
+    private func summary(_ coming: [DownloadItem], paused: Int, rest: [DownloadItem]) -> String {
+        guard !coming.isEmpty else {
+            if rest.isEmpty, paused == 0 { return "Files you download show here." }
+            let unfinished = rest.filter { $0.state != .done }.count
+            let said = [paused > 0 ? "\(paused) paused" : nil, unfinished > 0 ? "\(unfinished) didn’t finish" : nil].compactMap { $0 }
+            return said.isEmpty ? "All done" : said.joined(separator: ", ")
+        }
         let count = "\(coming.count) on \(coming.count == 1 ? "its" : "their") way"
         // All together, and only when every one of them says how big it is.
         let speed = coming.reduce(0) { $0 + $1.bytesPerSecond }
@@ -716,7 +728,7 @@ struct DownloadsPanel: View {
                 Text(title).font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if clears {
-                    Button("Clear") { withAnimation(Motion.contentSmooth) { center.clear(in: data) } }
+                    Button("Clear") { withAnimation(Motion.contentSmooth) { center.clear(in: data, keepingPaused: true) } }
                         .buttonStyle(.link).font(.callout)
                         .help("Takes these off the list. The files stay where they are.")
                 }
@@ -741,12 +753,15 @@ private struct ComingCard: View {
             Text(item.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
                 .help(item.name)
             // A download that never says how big it is has no "how far": the moving bar, rather than one stuck at nothing.
-            if let fraction = item.fraction { ProgressView(value: fraction) } else { ProgressView().progressViewStyle(.linear) }
+            if let fraction = item.fraction { ProgressView(value: fraction) } else if item.state == .running { ProgressView().progressViewStyle(.linear) }
             HStack {
                 Text(DownloadRow.detail(of: item)).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 Spacer(minLength: 8)
-                Button("Pause") { item.cancel() }.buttonStyle(UfolioButtonStyle()).fixedSize()
-                    .accessibilityLabel("Pause \(item.name)")
+                let action = item.state != .running ? "Carry On" : item.canPause ? "Pause" : "Stop"
+                Button(action) { if item.state == .running { item.cancel() } else { item.resume() } }
+                    .buttonStyle(UfolioButtonStyle()).fixedSize()
+                    .disabled(item.state != .running && !item.canResume)   // a moment, while what has arrived is put by
+                    .accessibilityLabel("\(action) \(item.name)")
             }
         }
         .tint(.blue)
@@ -837,7 +852,9 @@ private struct DownloadRow: View {
         // The size it came to (a site that never said how big it was showed "Zero KB").
         case .done: return bytes(item.total > 0 ? item.total : item.received)
         case .failed: return "Failed"
-        case .stopped: return item.received > 0 ? "Stopped at \(bytes(item.received))" : "Stopped"
+        case .stopped:
+            let word = item.isPaused ? "Paused" : "Stopped"
+            return item.received > 0 ? "\(word) at \(bytes(item.received))" : word
         case .running:
             guard item.total > 0 else { return item.received > 0 ? bytes(item.received) : "Starting…" }
             var text = "\(bytes(item.received)) of \(bytes(item.total))"

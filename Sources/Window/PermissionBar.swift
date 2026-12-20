@@ -28,7 +28,18 @@ final class PermissionBarHost {
     private var host: NSView?
     private let model = Model()
 
+    private var leading: NSLayoutConstraint?, trailing: NSLayoutConstraint?
+    private var left: CGFloat = 0, right: CGFloat = 0
+
     init(in container: NSView) { self.container = container }
+
+    /// How much of each side a panel has: the bar keeps to the page (it covered the panel's heading).
+    func keepClear(left: CGFloat, right: CGFloat) {
+        self.left = left
+        self.right = right
+        leading?.constant = left + Design.Space.s
+        trailing?.constant = -(right + Design.Space.s)
+    }
 
     func show(_ requester: PermissionRequester, kinds: Set<PermissionKind>) {
         // The same request again (the tab came back to the front): keep the bar, and its click guard.
@@ -81,10 +92,13 @@ final class PermissionBarHost {
         view.sizingOptions = [.intrinsicContentSize]
         view.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(view)
+        let leading = view.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: left + Design.Space.s)
+        let trailing = view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -(right + Design.Space.s))
+        self.leading = leading
+        self.trailing = trailing
         NSLayoutConstraint.activate([
             view.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: Design.Space.s),
-            view.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Design.Space.s),
-            view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Design.Space.s),
+            leading, trailing,
         ])
         host = view
     }

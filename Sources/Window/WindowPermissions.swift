@@ -106,6 +106,8 @@ extension BrowserWindowController {
             hidePermissionBar()
             return
         }
+        _ = notices   // made first: it passes on how much of each side a panel has
+        permissionBar.keepClear(left: container.roomOnLeft, right: container.roomOnRight)
         permissionBar.show(requester, kinds: kinds)
     }
 

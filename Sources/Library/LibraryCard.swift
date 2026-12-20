@@ -327,7 +327,7 @@ final class CardBody: NSView {
         layer?.cornerCurve = .continuous
         layer?.cornerRadius = plain ? plainRadius : 0
         layer?.masksToBounds = plain && plainRadius > 0
-        if plain { host?.frame = bounds; layer?.shadowPath = nil; return }
+        if plain { host?.frame = bounds; layer?.shadowPath = nil; styleForAppearance(); return }
         if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
             glass.frame = bounds
             glass.cornerRadius = radius
@@ -337,6 +337,7 @@ final class CardBody: NSView {
         frost.frame = clip.bounds
         host?.frame = clip.bounds
         clip.layer?.cornerRadius = radius
+        styleForAppearance()
         layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
 
@@ -348,7 +349,8 @@ final class CardBody: NSView {
     private func styleForAppearance() {
         guard glass == nil else { return }   // the glass has its own edge and depth
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        layer?.shadowOpacity = dark ? 0.45 : 0.18
+        // Plain, it lies flat under the page (with no edge of its own, its words cast the shadow instead).
+        layer?.shadowOpacity = plain ? 0 : dark ? 0.45 : 0.18
         clip.layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.10)).cgColor
         clip.layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.03) : NSColor.white.withAlphaComponent(0.35)).cgColor
     }
