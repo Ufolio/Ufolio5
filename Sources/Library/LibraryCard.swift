@@ -72,6 +72,7 @@ final class LibraryCard: NSView, AsideCard {
             guard pageRadius != oldValue else { return }
             layer?.cornerRadius = pageRadius   // the card's shadow stays inside the page's own corners
             card.radius = max(pageRadius - Self.inset, 10)
+            card.plainRadius = pageRadius   // as the page beside it
         }
     }
     private var sliding = false
@@ -80,7 +81,7 @@ final class LibraryCard: NSView, AsideCard {
 
     /// Where the card sits while it's out: down the page's left edge, the page's height.
     private var shownFrame: NSRect {
-        if isAside { return backingAlignedRect(NSRect(x: 0, y: 0, width: Self.width, height: bounds.height), options: .alignAllEdgesNearest) }
+        if isAside { return backingAlignedRect(NSRect(x: 0, y: 0, width: Self.width - Self.inset, height: bounds.height), options: .alignAllEdgesNearest) }
         return backingAlignedRect(NSRect(x: Self.inset, y: Self.inset, width: min(Self.width, bounds.width - Self.inset * 2),
                                   height: max(0, bounds.height - Self.inset * 2)), options: .alignAllEdgesNearest)
     }
@@ -261,6 +262,8 @@ final class CardBody: NSView {
             needsLayout = true
         }
     }
+    /// Its corners while plain.
+    var plainRadius: CGFloat = 0 { didSet { if plainRadius != oldValue { needsLayout = true } } }
     private func placeHost() {
         guard let host else { return }
         if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
@@ -319,6 +322,10 @@ final class CardBody: NSView {
 
     override func layout() {
         super.layout()
+        // Plain, it still has corners: the glow behind its picture runs to its edge, and stopped there square.
+        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = plain ? plainRadius : 0
+        layer?.masksToBounds = plain && plainRadius > 0
         if plain { host?.frame = bounds; layer?.shadowPath = nil; return }
         if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
             glass.frame = bounds
