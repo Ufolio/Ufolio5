@@ -203,7 +203,8 @@ final class WindowNotices {
     /// window isn't the one in front, nor while you're away from the Mac (a minute without a key or click). It used
     /// to count down regardless, so a notice for a window behind another came and went unseen.
     private var readable: Bool {
-        guard !hovering, NSApp.isActive, container?.window?.isKeyWindow == true else { return false }
+        // Nor with its ⋯ menu open (the pointer is on the menu, not the bar): it went from under your choice.
+        guard !hovering, RunLoop.main.currentMode != .eventTracking, NSApp.isActive, container?.window?.isKeyWindow == true else { return false }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         return idle < 60
     }

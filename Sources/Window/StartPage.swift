@@ -308,7 +308,9 @@ private struct StoppedToday: View {
 
     var body: some View {
         Button { SettingsWindow.show(.forceField) } label: {
-            Label(words, systemImage: "shield.lefthalf.filled").monospacedDigit().contentShape(Rectangle())
+            // Each minute too: yesterday's count stayed as today's until something was next stopped.
+            TimelineView(.everyMinute) { _ in Label(words, systemImage: "shield.lefthalf.filled").monospacedDigit() }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.press)
         .help("Open Force Field’s settings")

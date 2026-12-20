@@ -1159,7 +1159,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private lazy var libraryCard: LibraryCard = {
         let card = LibraryCard(model: LibraryModel(space: space), canSave: !isPrivate) { [weak self] url, newTab in
             if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
-        }
+        } openAll: { [weak self] in self?.openBehind($0) }
         card.onClose = { [weak self] in self?.showLibraryButton(open: false) }
         container.libraryCard = card
         return card
@@ -1681,8 +1681,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Several pages at once (a trip from History): the first here, the rest in tabs behind it, in order.
     private func openTogether(_ urls: [URL]) {
         guard let first = urls.first else { return }
-        for url in urls.dropFirst() { openTab(url, select: false) }
+        openBehind(Array(urls.dropFirst()))
         go(to: first.absoluteString)
+    }
+
+    /// Pages in tabs behind this one, in the order given: each after the last (with Open New Tabs Next to the Current
+    /// One, every tab went in right beside it, so they came out backwards).
+    private func openBehind(_ urls: [URL]) {
+        var last: TabID?
+        for url in urls {
+            let after = Prefs.bool(Prefs.newTabsNextToCurrent) ? last : nil
+            last = openTab(url, select: false, after: after)
+        }
     }
 
     /// The side of Split View you're not in: a start page too if its tab hasn't been anywhere yet.

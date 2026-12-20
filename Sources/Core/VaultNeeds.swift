@@ -37,7 +37,8 @@ enum VaultNeed: Identifiable, Equatable {
 
     var title: String {
         switch self {
-        case .trial(let item, let days): return "\(item.title.isEmpty ? "A free trial" : item.title + " trial") ends \(Self.when(days))"
+        case .trial(let item, let days): let name = item.title.isEmpty ? "A free trial" : item.title.lowercased().contains("trial") ? item.title : item.title + " trial"
+            return "\(name) ends \(Self.when(days))"
         case .returns(let item, let days):
             let name = item.title.isEmpty ? "an order" : item.title
             return days == 0 ? "Today is the last day to return \(name)" : days == 1 ? "1 day left to return \(name)" : "\(days) days left to return \(name)"
@@ -45,7 +46,7 @@ enum VaultNeed: Identifiable, Equatable {
             let one = hosts.count == 1, count = one ? "1 password" : "\(hosts.count.formatted()) passwords"
             switch issue {
             case .breached: return count + (one ? " has" : " have") + " been in a data breach"
-            case .reused: return count + (one ? " is" : " are") + " used on another site too"
+            case .reused: return one ? "1 login shares its password with another site" : "\(hosts.count.formatted()) logins share a password with another site"
             default: return count + (one ? " is" : " are") + " easy to guess"
             }
         }
@@ -58,7 +59,9 @@ enum VaultNeed: Identifiable, Equatable {
             return price.isEmpty ? "Cancel before then if you don’t want to be charged." : "Then \(price)"
         case .returns(let item, _): return [item.value(for: VaultItem.Key.total), item.value(for: VaultItem.Key.returnBy).map { "Return by " + $0 }]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        case .passwords(_, let hosts): return hosts.prefix(3).joined(separator: ", ") + (hosts.count > 3 ? " and \((hosts.count - 3).formatted()) more" : "")
+        case .passwords(_, let all):
+            let hosts = all.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }   // two accounts on a site, named once
+            return hosts.prefix(3).joined(separator: ", ") + (hosts.count > 3 ? " and \((hosts.count - 3).formatted()) more" : "")
         }
     }
 

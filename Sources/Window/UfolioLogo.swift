@@ -86,16 +86,3 @@ struct UfolioLogoTile: View {
             .shadow(color: .black.opacity(0.22 * eclipse), radius: size * 0.16, y: size * 0.08)
     }
 }
-
-/// "Ufolio", as the website sets it: the system font, semibold and tight. `size` is the letters' point size.
-struct AlienTitle: View {
-    var text = "Ufolio"
-    var size: CGFloat = 50
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: size * 0.82, weight: .semibold))
-            .tracking(-0.025 * size * 0.82)
-            .foregroundStyle(.primary)
-    }
-}

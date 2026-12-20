@@ -131,6 +131,7 @@ final class ProfileSpace {
         // suggestions (sites it had been to). They stayed for good.
         UserDefaults.standard.removeObject(forKey: BookmarkStore.emptyFoldersDefaultsKey(folder(id).appendingPathComponent("bookmarks.json")))
         UserDefaults.standard.removeObject(forKey: "startPage.hiddenSuggestions.\(id.uuidString)")
+        UserDefaults.standard.removeObject(forKey: "startPage.hiddenSuggestions.\(id.uuidString).trips")
         UserDefaults.standard.removeObject(forKey: "orbits.last.\(id.uuidString)")   // the Orbit its windows last showed (WindowOrbits)
     }
 

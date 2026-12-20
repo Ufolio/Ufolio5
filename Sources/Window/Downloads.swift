@@ -198,7 +198,9 @@ final class DownloadItem: ObservableObject, Identifiable {
     let source: URL?
     @Published private(set) var name: String
     @Published private(set) var file: URL?
-    @Published private(set) var state: State = .running
+    /// The list sorts by this, so the list hears of it too: with two downloads of unknown size, pausing one changed
+    /// nothing the list watches, and it stayed where it was.
+    @Published private(set) var state: State = .running { didSet { if state != oldValue { center?.objectWillChange.send() } } }
     @Published private(set) var received: Int64 = 0
     @Published private(set) var total: Int64 = 0
     @Published private(set) var bytesPerSecond: Double = 0

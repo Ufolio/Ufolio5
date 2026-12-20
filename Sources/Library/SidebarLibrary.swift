@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 struct SidebarLibraryView: View {
     @ObservedObject var model: LibraryModel
     let open: (URL, Bool) -> Void
+    /// Several pages, in tabs behind the one in front.
+    let openAll: ([URL]) -> Void
     /// Puts the card away.
     let close: () -> Void
     /// Save4Later takes links and photos dragged in (never in a private window).
@@ -242,11 +244,13 @@ struct SidebarLibraryView: View {
     private static func sections(_ days: ArraySlice<LibraryModel.Day>) -> [Part] {
         var out: [Part] = []
         for day in days {
+            // Just after a search is cleared, the days are still the search's, not grouped yet: its pages, not a blank list.
+            let trips = day.trips.isEmpty ? day.entries.prefix(LibraryModel.listedPages).map(HistoryTrip.single) : day.trips
             guard let first = day.entries.first, Calendar.current.isDateInToday(first.lastVisit) else {
-                out.append(Part(title: day.title, trips: day.trips))
+                out.append(Part(title: day.title, trips: trips))
                 continue
             }
-            for trip in day.trips {
+            for trip in trips {
                 let hour = Calendar.current.component(.hour, from: trip.latest)
                 let title = hour < 12 ? "This Morning" : hour < 18 ? "This Afternoon" : "This Evening"
                 if out.last?.title == title { out[out.count - 1].trips.append(trip) } else { out.append(Part(title: title, trips: [trip])) }
@@ -264,10 +268,10 @@ struct SidebarLibraryView: View {
             TripRow(trip: trip, isOpen: isOpen) {
                 withAnimation(Motion.contentSmooth) { if isOpen { opened.remove(trip.id) } else { opened.insert(trip.id) } }
             }
-            .contextMenu { Button(Self.openAllTitle(trip)) { openAll(trip) } }
+            .contextMenu { Button(Self.openAllTitle(trip)) { openAll(trip.openable) } }
             if isOpen {
                 ForEach(trip.entries) { row($0.title, $0.url).padding(.leading, 26) }
-                Button(Self.openAllTitle(trip)) { openAll(trip) }
+                Button(Self.openAllTitle(trip)) { openAll(trip.openable) }
                     .buttonStyle(.link).font(.callout).padding(.leading, 26)
             }
         }
@@ -276,7 +280,6 @@ struct SidebarLibraryView: View {
     private static func openAllTitle(_ trip: HistoryTrip) -> String {
         trip.entries.count > HistoryTrip.mostOpened ? "Open the Latest \(HistoryTrip.mostOpened) in Tabs" : "Open All \(trip.entries.count) in Tabs"
     }
-    private func openAll(_ trip: HistoryTrip) { trip.openable.forEach { open($0, true) } }
 
     private func row(_ title: String, _ url: URL) -> some View {
         SidebarLibraryRow(title: title, url: url, open: open)

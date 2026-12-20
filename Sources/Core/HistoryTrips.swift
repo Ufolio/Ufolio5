@@ -92,7 +92,8 @@ struct HistoryTrip: Identifiable, Equatable {
         return out.sorted { $0.latest != $1.latest ? $0.latest > $1.latest : $0.id < $1.id }
     }
 
-    private static func single(_ entry: HistoryEntry) -> HistoryTrip {
+    /// A page by itself.
+    static func single(_ entry: HistoryEntry) -> HistoryTrip {
         HistoryTrip(name: entry.title.isEmpty ? (entry.url.host ?? entry.id) : entry.title, entries: [entry], isTopic: false)
     }
 

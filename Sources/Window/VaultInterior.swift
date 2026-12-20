@@ -55,7 +55,15 @@ struct VaultInterior: View {
         .onChange(of: category) { _, _ in if !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
         // A search that hides the one you had open moves to the first it finds (it stayed showing, beside a list without it).
         .onChange(of: search) { _, _ in if !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
-        .onChange(of: model.entries) { _, _ in if selection == nil || !model.entries.contains(where: { $0.id == selection }) { selection = shown.first?.id } }
+        .onChange(of: model.entries) { _, _ in
+            // Something just added that belongs elsewhere (a card, from Passwords): to its place, or it was saved and
+            // nowhere in the list.
+            if search.isEmpty, place != .today, let entry = model.entries.first(where: { $0.id == selection }), !shown.contains(where: { $0.id == entry.id }) {
+                category = nil
+                place = VaultPlace.holding(entry)
+            }
+            if selection == nil || !model.entries.contains(where: { $0.id == selection }) { selection = shown.first?.id }
+        }
         .sheet(item: $editing) { target in
             VaultEditor(target: target) { saved in
                 editing = nil

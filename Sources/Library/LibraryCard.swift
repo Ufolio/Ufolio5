@@ -32,7 +32,7 @@ final class LibraryCard: NSView, AsideCard {
     private var clickMonitor: Any?
     private var keyMonitor: Any?
 
-    init(model: LibraryModel, canSave: Bool = true, open: @escaping (URL, _ newTab: Bool) -> Void) {
+    init(model: LibraryModel, canSave: Bool = true, open: @escaping (URL, _ newTab: Bool) -> Void, openAll: @escaping ([URL]) -> Void) {
         self.model = model
         super.init(frame: .zero)
         // This view covers the page exactly (WebContainer keeps it there): it clips the card as it
@@ -52,7 +52,7 @@ final class LibraryCard: NSView, AsideCard {
             // A page opened here: put the card away to show it. One opened behind (⌘) keeps it out, as does a page in
             // full view beside it.
             if !newTab, self?.isAside != true { self?.close() }
-        }, close: { [weak self] in self?.close() }, canSave: canSave).brandTint())
+        }, openAll: openAll, close: { [weak self] in self?.close() }, canSave: canSave).brandTint())
     }
     required init?(coder: NSCoder) { fatalError() }
 
