@@ -1352,7 +1352,8 @@ enum UserScripts {
       // arrived late stayed hidden for good).
       function reviveFilled() {
         var all = document.querySelectorAll('[data-hush-collapsed]');
-        for (var i = 0; i < all.length; i++) {
+        // Innermost first: what filled a box counts for the wrapper hidden with it only once the box itself shows.
+        for (var i = all.length - 1; i >= 0; i--) {
           var el = all[i], old = was.get(el);
           // One named as an ad stays away however late the ad in it came, unless it's a form.
           if (!old || !(hasFields(el) || (!isAdNamed(el) && (hasLateText(el) || hasBigPicture(el) || hasLiveFrame(el))))) continue;
@@ -1680,7 +1681,11 @@ enum UserScripts {
       }
       function attempt() {
         if (done) return;
-        for (var i = 0; i < DIRECT.length; i++) {
+        // OneTrust keeps its hidden settings, Reject button and all, on pages where you've already chosen (it leaves
+        // this cookie once you have): pressed there, it undid cookies you'd since allowed, on every page.
+        var answered = false;
+        try { answered = /(^|;\s*)OptanonAlertBoxClosed=/.test(document.cookie); } catch (e) {}
+        for (var i = answered ? 2 : 0; i < DIRECT.length; i++) {   // the first two are OneTrust's
           if (pressKnown(document.querySelector(DIRECT[i]))) return;
         }
         var uc = document.querySelector('#usercentrics-root');

@@ -21,6 +21,9 @@ enum ForgetPolicy {
     /// while you keep any site, unless `chosenForSite` (you turned forgetting on for that very site).
     static func mayClear(_ site: String, kept: Set<String>, chosenForSite: Bool) -> Bool {
         guard !site.isEmpty, !kept.contains(site) else { return false }
+        // Nor a host you keep someone's address on: WebKit has one record for all of substack.com, so closing
+        // substack.com itself signed you out of the "name.substack.com" you keep (see Shredder.isKept).
+        if kept.contains(where: { $0.hasSuffix("." + site) }) { return false }
         if !kept.isEmpty, isIdentitySite(site), !chosenForSite { return false }
         return true
     }

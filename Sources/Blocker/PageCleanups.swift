@@ -60,8 +60,9 @@ enum PageCleanups {
             var WALLS = \(adWall), BANNERS = \(appBanners);
             // Never the page itself or its main parts, whatever class names they carry
             // (a site may mark <body> "has-app-banner" while one shows), nor a wrapper holding the
-            // page's content ("page has-app-banner" around everything blanked the page).
-            var KNOWN = \(String(reflecting: appBannerSelectors.map { $0 + ":not(html):not(body):not(main):not(header):not(nav):not(#root):not(#app):not(#__next):not(:has(main, article, [role=main], h1))" }.joined(separator: ", ")));
+            // page's content ("page has-app-banner" around everything blanked the page). Nor a shop's "whatsapp-banner",
+            // its way to reach it.
+            var KNOWN = \(String(reflecting: appBannerSelectors.map { $0 + ":not(html):not(body):not(main):not(header):not(nav):not(#root):not(#app):not(#__next):not(:has(main, article, [role=main], h1)):not([class*='whatsapp' i]):not([id*='whatsapp' i])" }.joined(separator: ", ")));
             if (BANNERS) {
               var addSheet = function () {
                 var root = document.head || document.documentElement; if (!root) return false;
