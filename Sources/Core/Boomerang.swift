@@ -44,7 +44,13 @@ final class Boomerang: ObservableObject {
                         scrollY: scrollY.isFinite ? max(0, scrollY) : 0, thrown: now, due: due)
         items.append(item)
         items.sort { $0.due < $1.due }
-        save()
+        // Waited for, and only yes if it's on disk: a write that failed (a full disk) was never noticed, the tab closed,
+        // and it was gone for good once Ufolio quit.
+        let kept = items, file = self.file
+        guard saveQueue.sync(execute: { Self.write(kept, to: file) }) else {
+            items.removeAll { $0.id == item.id }
+            return nil
+        }
         return item
     }
 
@@ -63,7 +69,11 @@ final class Boomerang: ObservableObject {
     private func save() {
         guard !unreadable else { return }
         let items = self.items, file = self.file
-        saveQueue.async { if let data = try? JSONEncoder.keptDates.encode(items) { try? data.write(to: file, options: .atomic) } }
+        saveQueue.async { _ = Self.write(items, to: file) }
+    }
+    nonisolated private static func write(_ items: [Item], to file: URL) -> Bool {
+        guard let data = try? JSONEncoder.keptDates.encode(items) else { return false }
+        do { try data.write(to: file, options: .atomic); return true } catch { return false }
     }
 }
 
@@ -104,6 +114,8 @@ enum BoomerangTimes {
         case 1: return "tomorrow at \(time)"
         case -1: return "yesterday at \(time)"
         case 2...6: return "\(date.formatted(.dateTime.weekday(.wide))) at \(time)"
+        // With its year once the day alone could be taken for this year's.
+        case 300...: return "\(date.formatted(.dateTime.day().month(.wide).year())) at \(time)"
         default: return "\(date.formatted(.dateTime.day().month(.wide))) at \(time)"
         }
     }

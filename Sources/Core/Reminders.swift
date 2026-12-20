@@ -14,6 +14,8 @@ final class Reminders: ObservableObject {
         var name: String
         /// The day it ends (its first moment: a trial can charge from midnight).
         var day: Date
+        /// The same day as a date ("4 January 2027"), whatever the time zone: `day` is put right from it when you travel.
+        var date: String?
         var link: URL?
         /// When to say so next.
         var remind: Date
@@ -55,8 +57,9 @@ final class Reminders: ObservableObject {
         guard let day, let remind = Self.time(for: day, now: now, calendar: calendar) else { forget(item.id); return nil }
         let old = items.first { $0.id == item.id }
         var new = Item(id: item.id, kind: record == .trial ? .trial : .returns, name: item.title.isEmpty ? record.title : item.title,
-                       day: day, link: item.link, remind: remind)
-        if let old, old.day == day { new.remind = old.remind; new.done = old.done }
+                       day: day, date: RecordDate.text(day), link: item.link, remind: remind)
+        // The same date in another time zone is the same day: one you'd seen to was said again once you'd travelled.
+        if let old, old.day == day || (old.date != nil && old.date == new.date) { new.remind = old.remind; new.done = old.done }
         if new != old {
             items.removeAll { $0.id == item.id }
             items.append(new)
@@ -83,11 +86,18 @@ final class Reminders: ObservableObject {
         change(id) { $0.remind = tomorrow ?? now.addingTimeInterval(86_400) }
     }
 
-    /// Those whose day is past go.
+    /// Those whose day is past go. Days are put to this time zone first: kept as a moment, 4 January set in London was
+    /// 3 January in New York, said a day early and dropped on the day itself.
     func tidy(now: Date = Date(), calendar: Calendar = .current) {
         let today = calendar.startOfDay(for: now)
-        let kept = items.filter { $0.day >= today }
-        if kept.count != items.count { items = kept; save() }
+        let kept = items.map { item -> Item in
+            guard let date = item.date, let day = RecordDate.read(date), day != item.day else { return item }
+            var moved = item
+            if item.remind > now { moved.remind = item.remind.addingTimeInterval(day.timeIntervalSince(item.day)) }
+            moved.day = day
+            return moved
+        }.filter { $0.day >= today }
+        if kept != items { items = kept; save() }
     }
 
     func forgetAll() { items = []; unreadable = false; save() }
@@ -99,13 +109,14 @@ final class Reminders: ObservableObject {
         if item != items[i] { items[i] = item; save() }
     }
 
-    /// What a reminder says.
-    nonisolated static func words(_ item: Item, now: Date = Date(), calendar: Calendar = .current) -> (title: String, detail: String) {
+    /// What a reminder says. `dated`: always the date, for a notification that may be seen a day after it was sent.
+    nonisolated static func words(_ item: Item, now: Date = Date(), dated: Bool = false, calendar: Calendar = .current) -> (title: String, detail: String) {
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: item.day)).day ?? 0
-        let when = days <= 0 ? "today" : days == 1 ? "tomorrow" : "on " + item.day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        let near = !dated && days <= 1
+        let when = near ? (days <= 0 ? "today" : "tomorrow") : "on " + item.day.formatted(.dateTime.weekday(.wide).day().month(.wide))
         switch item.kind {
         case .trial: return ("\(item.name): your free trial ends \(when)", "Cancel before then if you don’t want to be charged.")
-        case .returns: return ("\(item.name): last day to return it is \(days <= 0 || days == 1 ? when : String(when.dropFirst(3)))", "Send it back by then if you’re not keeping it.")
+        case .returns: return ("\(item.name): last day to return it is \(near ? when : String(when.dropFirst(3)))", "Send it back by then if you’re not keeping it.")
         }
     }
 

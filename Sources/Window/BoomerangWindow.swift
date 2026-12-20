@@ -78,7 +78,7 @@ extension BrowserWindowController {
         let title = page.map { PageError.isShowing($0) ? "" : ($0.title ?? state.title) } ?? state.title
         guard let item = Boomerang.shared.add(url, title: title, profile: space.id, orbit: state.orbit.raw, scrollY: scrollY, due: due) else {
             notices.show(.feature("boomerang", symbol: "arrow.uturn.left", title: "That tab couldn’t be thrown",
-                                  detail: "Ufolio couldn’t open its list of Boomerangs, so the tab stays where it is."))
+                                  detail: "Ufolio couldn’t save it to the list of Boomerangs, so the tab stays where it is."))
             return
         }
         Boomerang.shared.flush()   // on disk before the tab goes
@@ -113,6 +113,10 @@ extension BrowserWindowController {
 @MainActor
 final class BoomerangMenuFiller: NSObject, NSMenuDelegate {
     static let shared = BoomerangMenuFiller()
+
+    /// No shortcuts in here. Without saying so, AppKit filled it, icons and all, before every shortcut you typed.
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+                              action: UnsafeMutablePointer<Selector?>) -> Bool { false }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()

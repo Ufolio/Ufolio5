@@ -32,18 +32,26 @@ extension BrowserWindowController {
         for delay in [1.2, 4.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak webView] in
                 guard let self, let webView, webView.url == url, webView === self.selectedWebView else { return }
-                self.readForPurchase(webView, url)
+                self.readForPurchase(webView, url, last: delay > 2)
             }
         }
     }
 
-    private func readForPurchase(_ webView: WKWebView, _ url: URL) {
+    private func readForPurchase(_ webView: WKWebView, _ url: URL, last: Bool) {
+        let trials = Prefs.bool(Prefs.offerTrials), receipts = Prefs.bool(Prefs.offerReceipts)
         webView.evaluateJavaScript(Self.read, in: nil, in: .defaultClient) { [weak self, weak webView] result in
             guard let found = (try? result.get()) as? [String: Any], let text = found["text"] as? String else { return }
             let page = PurchaseSpotter.Page(url: url, title: webView?.title ?? "", siteName: found["site"] as? String ?? "", text: text,
                                             cancelLinks: (found["links"] as? [String] ?? []).compactMap(URL.init(string:)))
             Task.detached(priority: .utility) {
-                guard let finding = PurchaseSpotter.look(at: page) else { return }
+                guard let finding = PurchaseSpotter.look(at: page, trials: trials, receipts: receipts) else { return }
+                // Half filled in: each is offered once, so it waits for the second look rather than miss the day or the total.
+                if !last {
+                    switch finding {
+                    case .trial(let trial): if trial.ends == nil { return }
+                    case .receipt(let receipt): if receipt.total == nil { return }
+                    }
+                }
                 await MainActor.run {
                     guard let self, let webView, webView.url == url, webView === self.selectedWebView else { return }
                     self.offer(finding, from: url)
@@ -52,7 +60,16 @@ extension BrowserWindowController {
         }
     }
 
-    private func offer(_ finding: PurchaseSpotter.Finding, from url: URL) {
+    private func offer(_ finding: PurchaseSpotter.Finding, from url: URL, tries: Int = 0) {
+        // Another notice is up (a reminder, a tab just back): this waits its turn, while you're still on the page.
+        if notices.isPassing {
+            guard tries < 12 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self, self.selectedWebView?.url == url else { return }
+                self.offer(finding, from: url, tries: tries + 1)
+            }
+            return
+        }
         let site = Domains.site(url.host ?? "")
         switch finding {
         case .trial(let trial):
@@ -64,7 +81,9 @@ extension BrowserWindowController {
                                   detail: "\(trial.name): \(ends) Ufolio can remind you in time to cancel."),
                          buttons: [NoticeButton(title: "Remind Me…", prominent: true) { [weak self] in self?.addTrial(trial, from: url) }], stays: 20)
         case .receipt(let receipt):
-            guard Prefs.bool(Prefs.offerReceipts), Self.offered.insert("receipt \(site) \(receipt.order ?? url.path)").inserted else { return }
+            guard Prefs.bool(Prefs.offerReceipts), Self.offered.insert("receipt \(site) \(receipt.order ?? url.path)").inserted,
+                  // One you've kept, its page opened again another day.
+                  !Reminders.shared.items.contains(where: { $0.kind == .returns && $0.link == url }) else { return }
             let total = receipt.total.map { ", \($0)" } ?? ""
             notices.show(.feature("receipt", symbol: "bag.fill", title: "Keep this receipt?",
                                   detail: "\(receipt.shop)\(total). Kept in The Vault, with the last day to return it."),
@@ -75,23 +94,25 @@ extension BrowserWindowController {
     // MARK: By hand
 
     /// Window › Add a Trial Reminder…: whatever the page in front says, or nothing but the site's name.
-    @objc func addTrialReminder(_ sender: Any?) { readFront { [weak self] finding, url in
+    @objc func addTrialReminder(_ sender: Any?) { readFront(for: .trial) { [weak self] finding, url in
         if case .trial(let trial)? = finding { self?.addTrial(trial, from: url) }
         else { self?.addTrial(.init(name: url?.host?.strippingWWW ?? ""), from: url) }
     } }
-    @objc func addReceiptByHand(_ sender: Any?) { readFront { [weak self] finding, url in
+    @objc func addReceiptByHand(_ sender: Any?) { readFront(for: .receipt) { [weak self] finding, url in
         if case .receipt(let receipt)? = finding { self?.addReceipt(receipt, from: url) }
         else { self?.addReceipt(.init(shop: url?.host?.strippingWWW ?? ""), from: url) }
     } }
 
-    private func readFront(_ done: @escaping @MainActor (PurchaseSpotter.Finding?, URL?) -> Void) {
+    /// Only what was asked for: an order's page that mentions a trial gave Keep a Receipt… an empty form.
+    private func readFront(for wanted: VaultItem.Record, _ done: @escaping @MainActor (PurchaseSpotter.Finding?, URL?) -> Void) {
         guard let webView = selectedWebView, let url = shownURL(webView), ["http", "https"].contains(url.scheme ?? "") else { done(nil, nil); return }
         var answered = false
         let finish: @MainActor (PurchaseSpotter.Finding?) -> Void = { if !answered { answered = true; done($0, url) } }
         webView.evaluateJavaScript(Self.read, in: nil, in: .defaultClient) { result in
             let found = (try? result.get()) as? [String: Any]
             finish(PurchaseSpotter.look(at: .init(url: url, siteName: found?["site"] as? String ?? "", text: found?["text"] as? String ?? "",
-                                                  cancelLinks: (found?["links"] as? [String] ?? []).compactMap(URL.init(string:)))))
+                                                  cancelLinks: (found?["links"] as? [String] ?? []).compactMap(URL.init(string:))),
+                                        trials: wanted == .trial, receipts: wanted == .receipt))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { finish(nil) }   // a hung page
     }
@@ -108,7 +129,7 @@ extension BrowserWindowController {
         let cancel = form.text("Cancel page", trial.cancel?.absoluteString ?? home, placeholder: "example.com/account")
         let alert = form.alert(title: "Remind Me Before It Charges", symbol: "bell.fill", button: "Remind Me")
         alert.informativeText = trial.ends == nil ? "Check the day it ends: Ufolio couldn’t find it on this page. You’ll be reminded two days before."
-            : "Check these are right. You’ll be reminded two days before it ends."
+            : "Check these are right. You’ll be reminded " + ((trial.ends?.timeIntervalSinceNow ?? 0) > 2 * 86_400 ? "two days before it ends." : "before it ends.")
         alert.beginSheetModal(for: window) { [weak self] answer in
             MainActor.assumeIsolated {
                 guard answer == .alertFirstButtonReturn else { return }
@@ -121,10 +142,10 @@ extension BrowserWindowController {
                 let reminder = Reminders.shared.follow(item)
                 self?.keep(item) { kept in
                     guard let self else { return }
-                    let when = reminder.map { $0.remind <= Date() ? "It ends so soon that Ufolio will remind you now." : "Ufolio will remind you \(BoomerangTimes.said($0.remind))." }
+                    let when = reminder.map { Self.whenReminded($0) }
                         ?? "That day has already gone, so there’s no reminder."
                     self.notices.show(.feature("trialKept", symbol: "bell.fill", title: reminder == nil ? "No reminder set" : "Reminder set",
-                                               detail: kept ? when : when + " Its details aren’t in The Vault, as it wasn’t opened."))
+                                               detail: kept ? when : when + " Its details couldn’t be kept in The Vault."))
                 }
             }
         }
@@ -152,15 +173,20 @@ extension BrowserWindowController {
                 item.set(VaultItem.Key.returnBy, date: returns.state == .on ? by.dateValue : nil)
                 item.set(VaultItem.Key.page, url?.absoluteString)
                 self?.keep(item) { kept in
+                    let reminder = kept ? Reminders.shared.follow(item) : nil   // whether or not this window is still open
                     guard let self else { return }
-                    let reminder = kept ? Reminders.shared.follow(item) : nil
                     self.notices.show(.feature("receiptKept", symbol: "bag.fill", title: kept ? "Receipt kept" : "Receipt not kept",
-                                               detail: !kept ? "The Vault wasn’t opened, so nothing was saved."
-                                                   : "It’s in The Vault." + (reminder.map { " Ufolio will remind you \(BoomerangTimes.said($0.remind))." } ?? "")),
+                                               detail: !kept ? "It couldn’t be put in The Vault, so nothing was saved."
+                                                   : "It’s in The Vault." + (reminder.map { " " + Self.whenReminded($0) } ?? "")),
                                       buttons: kept ? [NoticeButton(title: "Show") { VaultWindow.show() }] : [])
                 }
             }
         }
+    }
+
+    private static func whenReminded(_ reminder: Reminders.Item) -> String {
+        guard reminder.remind <= Date() else { return "Ufolio will remind you \(BoomerangTimes.said(reminder.remind))." }
+        return reminder.kind == .trial ? "It ends so soon that Ufolio will remind you now." : "The last day is so soon that Ufolio will remind you now."
     }
 
     /// Into The Vault, unlocking it first if need be. Before it's set up it's kept as saved passwords are, and moves in

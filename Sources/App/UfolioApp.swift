@@ -386,6 +386,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProfileSpace.saveAll()   // every profile's history, bookmarks and closed tabs, Personal's included
         saveSession(waiting: true)
         PrivacyLog.shared.saveNow(waiting: true)
+        Boomerang.shared.flush()   // a tab just back, or a reminder just seen to: its write lost, it came round again
+        Reminders.shared.flush()
         BlockStats.shared.save()   // its counts save every 30 s; quitting would lose the rest
         let shred = Prefs.bool(Prefs.autoShredOnQuit), clearCache = Prefs.bool(Prefs.clearCacheOnQuit)
         guard shred || clearCache else { return .terminateNow }

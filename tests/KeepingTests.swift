@@ -41,6 +41,9 @@ func registerKeepingTests() {
             expect(again.items.first?.orbit == orbit && again.items.first?.scrollY == 420, "its Orbit and place")
             expect(again.due(by: at(2026, 12, 22, 8, 59)).isEmpty, "not early")
             expect(again.due(by: at(2026, 12, 24)).map(\.title) == ["Soon"], "late if Ufolio was closed, but back")
+            let nowhere = Boomerang(file: URL(fileURLWithPath: "/dev/null/Boomerang.json"))
+            expect(nowhere.add(URL(string: "https://a.example/")!, title: "", profile: profile, orbit: nil, due: at(2026, 12, 22), now: now) == nil
+                   && nowhere.items.isEmpty, "can't be written down: not thrown")
             again.remove(again.items[0].id); again.flush()
             expect(Boomerang(file: file).items.count == 1, "gone once it's back")
             try? Data("not json".utf8).write(to: file)
@@ -54,7 +57,7 @@ func registerKeepingTests() {
 
     test("Dates are read off a page however they're written") {
         func read(_ text: String, dayFirst: Bool = true) -> Date? { RecordDate.read(text, now: now, dayFirst: dayFirst, calendar: calendar) }
-        for text in ["12 January 2027", "12th January 2027", "12 Jan 2027", "January 12, 2027", "Jan 12th 2027", "2027-01-12", "Tue 12 January", "12/01/2027", "the 12th of January"] {
+        for text in ["12 January 2027", "12th January 2027", "12 Jan 2027", "January 12, 2027", "Jan 12th 2027", "2027-01-12", "Tue 12 January", "12/01/2027", "12-Jan-2027", "the 12th of January"] {
             expect(read(text) == at(2027, 1, 12), "\(text)")
         }
         expect(read("01/12/2027", dayFirst: false) == at(2027, 1, 12), "month first, as the Mac's region has it")
@@ -80,7 +83,14 @@ func registerKeepingTests() {
         expect(trial("Your trial ends on 28 December. First payment on 1 January 2027")?.ends == at(2026, 12, 28), "the first that's said")
         expect(trial("Your Premium trial is active") != nil, "no date known: offered, with none made up")
         expect(trial("Your Premium trial is active")?.ends == nil, "none made up")
-        for quiet in ["Start your free trial today. 30 days free, then £5 a month", "Try it: 14-day free trial, cancel any time", "Your trial ended on 1 December 2025", "How free trials work"] {
+        expect(trial("Your Disney+ free trial has started")  != nil, "a name with a + in it")
+        expect(trial("Your free trial ends in 14 days")?.ends == at(2027, 1, 4), "in 14 days")
+        expect(trial("Your trial ends tomorrow")?.ends == at(2026, 12, 22), "tomorrow")
+        expect(trial("Your trial is active. You were charged £0.00 on 21 December 2026. You'll be charged £9.99 on 4 January 2027")?.ends == at(2027, 1, 4), "not the day it was taken out")
+        expect(trial("Your trial is active. £12.99/month starting 20 January 2027")?.ends == at(2027, 1, 20), "starting")
+        expect(trial("Your trial is active, then £7.99 monthly")?.price == "£7.99 a month", "monthly")
+        for quiet in ["We'll remind you before your free trial ends", "If you're on a free trial, you can cancel in Settings", "After your trial ends on 4 January 2027 it's £5 a month",
+                      "When your free trial has started, you'll get an email", "Start your free trial today. 30 days free, then £5 a month", "Try it: 14-day free trial, cancel any time", "Your trial ended on 1 December 2025", "How free trials work"] {
             expect(look(quiet) == nil, "nothing offered for: \(quiet)")
         }
     }
@@ -92,7 +102,18 @@ func registerKeepingTests() {
         let two = receipt("Your order has been placed. Order #AB12345. Subtotal: $1,200.00 Total: $1,299.50. Return by 31 January 2027")
         expect(two?.total == "$1,299.50" && two?.order == "AB12345" && two?.returnBy == at(2027, 1, 31) && two?.returnDays == nil, "\(String(describing: two))")
         expect(receipt("Order confirmed\nOrder number 998877")?.returnBy == nil, "no last day made up")
-        for quiet in ["Thank you for your order of service", "Basket total £40.00. Place your order", "Thank you for visiting", "Order by 12 noon for delivery tomorrow. Total £10.00"] {
+        expect(receipt("Thank you for your order\nTotal (3 items)\n\n£39.99")?.total == "£39.99", "a count and an empty line between")
+        expect(receipt("Thank you for your order\nTotal VAT £6.00\nTotal (incl. 20% VAT): £36.00")?.total == "£36.00", "not the VAT")
+        expect(receipt("Your order is confirmed\nOrder #2045")?.order == "2045", "a small shop's number isn't a year")
+        expect(receipt("Thanks for your order\nConfirmation\nOrder confirmation #W1234567")?.order == "W1234567", "confirmation number")
+        expect(receipt("Thank you for your order #12345\nYou have 30 days to return it")?.returnDays == 30, "days to return")
+        expect(receipt("Thank you for your order #12345\nRefunds are processed within 14 days")?.returnDays == nil, "how long a refund takes isn't how long you have")
+        expect(receipt("Thank you for your order #12345\nReturn by post. Order placed 21 December 2026")?.returnBy == nil, "another sentence's date")
+        expect(receipt("Order placed\n21 December 2026\nTotal\n£39.99") != nil, "placed today")
+        let both = PurchaseSpotter.Page(url: URL(string: "https://www.shop.example/thanks")!, siteName: "Shop", text: "Thank you for your order #12345. Enjoy your free trial of Plus")
+        if case .receipt? = PurchaseSpotter.look(at: both, trials: false, now: now, calendar: calendar, dayFirst: true) {} else { expect(false, "trials turned off: still a receipt") }
+        for quiet in ["Order placed\n3 November 2026\nTotal\n£39.99\nOrder # 204-1234567-1234567", "You'll get an email once your order is confirmed. Total £40.00",
+                      "Basket\nTotal £40.00\nThanks for shopping with us", "Thank you for your order of service", "Basket total £40.00. Place your order", "Thank you for visiting", "Order by 12 noon for delivery tomorrow. Total £10.00"] {
             expect(look(quiet) == nil, "nothing offered for: \(quiet)")
         }
     }
@@ -116,6 +137,9 @@ func registerKeepingTests() {
         expect(time(at(2026, 12, 22), now) == now, "tomorrow: now")
         expect(time(at(2026, 12, 21), now) == now, "today: now")
         expect(time(at(2026, 12, 20), now) == nil, "over")
+        let soon = Reminders.Item(id: UUID(), kind: .returns, name: "Shop", day: at(2026, 12, 22), remind: now)
+        expect(Reminders.words(soon, now: now, calendar: calendar).title.hasSuffix("tomorrow"), "tomorrow")
+        expect(!Reminders.words(soon, now: now, dated: true, calendar: calendar).title.contains("tomorrow"), "a notification gives the date")
     }
 
     test("Reminders follow their Vault item, and stay quiet once seen to") {
@@ -139,6 +163,11 @@ func registerKeepingTests() {
             expect(store.due(by: remind).count == 1 && store.due(by: remind.addingTimeInterval(-60)).isEmpty, "due at its time")
             store.said(item.id, now: remind)
             expect(store.due(by: remind).isEmpty && store.items[0].remind > remind, "said: again the next day")
+            store.tidy(now: at(2027, 1, 9, 12), calendar: calendar)
+            expect(store.items.count == 1, "kept all its last day")
+            store.tidy(now: at(2027, 1, 10, 12), calendar: calendar)
+            expect(store.items.isEmpty, "gone once it's over, however long Ufolio has been open")
+            store.follow(item, now: now)
             item.set(VaultItem.Key.trialEnds, ""); store.follow(item, now: now)
             expect(store.items.isEmpty, "no date, no reminder")
             item.set(VaultItem.Key.trialCancel, "javascript:alert(1)")

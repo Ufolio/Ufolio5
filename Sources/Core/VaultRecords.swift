@@ -102,7 +102,7 @@ enum RecordDate {
     private static let monthWord = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?"
     private static let shapes: [(NSRegularExpression, (year: Int, month: Int, day: Int))] = [
         ("\\b(\\d{4})-(\\d{2})-(\\d{2})\\b", (1, 2, 3)),
-        ("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?\(monthWord)(?:,?\\s+(\\d{4}))?\\b", (3, 2, 1)),
+        ("\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+(?:of\\s+)?\(monthWord)(?:,?[\\s-]+(\\d{4}))?\\b", (3, 2, 1)),
         ("\\b\(monthWord)\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b", (3, 1, 2)),
     ].map { (try! NSRegularExpression(pattern: $0.0, options: .caseInsensitive), $0.1) }
     private static let slashes = try! NSRegularExpression(pattern: "\\b(\\d{1,2})[/.](\\d{1,2})[/.](\\d{4}|\\d{2})\\b")
