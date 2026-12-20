@@ -2,196 +2,148 @@
   <img src="docs/icon.png" width="160" alt="The Ufolio icon">
 </p>
 
-<h1 align="center">Ufolio 🛸</h1>
+<h1 align="center">Ufolio</h1>
 
 <p align="center">
-  <b>Beyond light speed. Out of this world performance. Remarkably light on RAM.</b><br>
-  A native Mac browser built on WebKit, with an ad blocker at its core. Light enough to sip memory,
-  yet powerful enough to run 250 open tabs of all your favourite content.
+  <b>The coolest browser yet. Fast. Private. Light. Powerful when it matters.</b><br>
+  A native Mac browser built on Apple's WebKit, with ad and tracker blocking built in.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Ufolio/Ufolio5/releases"><b>Beam Ufolio down to your Mac</b></a>
-  &nbsp;·&nbsp; macOS 15 Sequoia or later &nbsp;·&nbsp; Apple Silicon &amp; Intel &nbsp;·&nbsp; Free and open source
+  <a href="https://github.com/Ufolio/Ufolio5/releases"><b>Download for Mac</b></a>
+  &nbsp;·&nbsp; <a href="https://ufoliobrowser.com">ufoliobrowser.com</a>
+  &nbsp;·&nbsp; <a href="CHANGELOG.md">What's new</a>
 </p>
 
 <p align="center">
-  New: <a href="https://github.com/Ufolio/Ufolio5/releases"><b>Ufolio 5 is here to try</b></a>,
-  rebuilt from the ground up as the V5 Beta Release.
+  Free and open source &nbsp;·&nbsp; macOS 15 Sequoia or later &nbsp;·&nbsp; Apple silicon &amp; Intel<br>
+  Ufolio 5 is in beta, with new versions arriving often.
 </p>
 
 ---
 
 ## At a glance
 
-- **Small but mighty.** A download of under 10 MB, about 60 MB of memory for the app itself, and every
-  feature you'd expect from a browser, plus plenty you won't find anywhere else.
-- **Extraordinarily fast.** Pages start loading before you click, and your favourite sites are
-  fetched the moment Ufolio opens.
-- **Light on RAM, yet powerful.** Tabs you're not using rest and hand their memory back, so Ufolio
-  stays light even with 250 tabs open, and every one wakes at the spot where you left it.
-- **An ad blocker at its core.** Force Field stops ads and trackers before they download, so pages
-  land sooner and use less data. On YouTube it blocks what it can (see below).
-- **Everything else on board:** Sync through iCloud, Chrome and Safari extensions, Split View,
-  Orbits, Profiles, Compact Mode, private windows, a password vault and more.
+- **Native and small.** A download of under 10 MB and about 60 MB of memory for the app itself. It uses
+  the WebKit already on your Mac, so there's no second browser engine on board.
+- **Quick where you feel it.** Head Start loads the page you're heading for before you press Return.
+- **Blocking built in.** Force Field stops ads, trackers, cookie banners and pop-ups, with uBlock Origin's
+  lists inside.
+- **Private by default.** No account and no analytics. Your history, bookmarks and passwords stay on
+  your Mac.
+- **Light with lots of tabs.** Tabs you're not using hand their memory back, even with 250 open.
 
 ---
 
-## Greetings, Earthling
+## What's on board
 
-Most browsers are hulking motherships: heavy, cluttered and busy scanning you. Ufolio is a
-**sleek little saucer**: light, quick and seriously capable.
+### Speed
 
-It's a **truly native Mac app** built on **WebKit**, the same engine that powers Safari, so it
-flies fast and sips memory and battery. Then we loaded the cargo bay: a **Force Field that zaps ads
-and trackers before they reach the page**, Orbits, Profiles, tabs along the top
-or down the side, and a **frosted, glass-canopy design**.
+- **Head Start** loads the search you've paused on, or the suggestion you've arrowed to, so it's ready when
+  you press Return. Resting on a link gets its site ready too, and on sites that allow it, fetches the next page
+  of the site you're on.
+- **New windows, ready.** The next window is prepared while you pause, so ⌘N feels instant.
+- **Tabs that rest.** Tabs you're not using give back their memory and wake where you left them, and Ufolio
+  keeps itself under a memory limit you set.
+- **Auto Optimiser** rests busy pages and clears spare memory by itself.
+- **Three performance modes**: Warp is the fastest, Cruise is balanced and Glide is for the longest battery life.
+  Ufolio switches to Glide when your Mac is in Low Power Mode.
 
-No bloat. No probing. No nonsense. Just *Ufolio*.
+### Force Field
 
----
+- **Blocks ads and trackers before they download**, and shows what it stopped on each page. Pages heavy with ads
+  gain the most; a page with few ads may load no faster than it would without blocking.
+- **uBlock Origin inside**: its filter lists and fixes, straight from its GitHub. Lists refresh daily, and
+  its Quick fixes every 3 hours.
+- **YouTube, honestly.** Force Field blocks and skips YouTube's ads where it can. YouTube changes how its ads
+  arrive all the time, so no browser can promise to stop every one. Fixes usually arrive within hours, with
+  no app update needed.
+- **Clears the clutter**: cookie banners, newsletter pop-ups, "Sign in with Google" pop-ups, "turn off your ad
+  blocker" walls and the gaps ads leave behind.
+- **Yours to adjust**: Standard, Strict or Off, for everything or for one site. Hide any element on a page, or
+  add your own filter lists.
 
-## Ship's systems
+### Privacy
 
-### ⚡️ Warp speed
-- **WebKit engine**: Apple's own engine, tuned for the Mac.
-- **Head Start** loads the page you're heading to (the search you're typing, or the suggestion
-  you've highlighted) so it's ready the moment you click.
-- **Favourites before you click**: rest on a site in the Favourites bar and its page is fetched
-  before you click it.
-- **Your sites, ready at launch**: your first Favourites and most-visited sites are fetched as
-  Ufolio opens, and their connections are kept warm while you browse.
-- **Ads vaporised before they load.** Ads and trackers are stopped before they download, so busy
-  pages land sooner and use less data.
-- **Tab Sleep, Light Sleep and Memory Saver**: tabs you're not using hand back the memory they
-  don't need (without reloading), then drift into hibernation, and Ufolio keeps itself under a
-  memory limit you set. That's how 250 open tabs stay light. Tabs wake at the spot where you left them.
-- **Performance modes**: Warp for the most speed, Cruise for every day and Glide for the longest
-  battery life. Ufolio glides by itself whenever your Mac is in Low Power Mode.
+- **Third-party cookies blocked**, with fingerprinting protection and Global Privacy Control.
+- **Private windows** that keep no history and no cookies.
+- **Clean Links** strips tracking tags such as `utm_source` and `fbclid`.
+- **Impostor alerts** spot look-alike addresses such as `paypa1.com`.
+- **Shred and Forget on Close** clear what sites have stored, one at a time or all together.
+- **Throwaway Email** gives you an address for sign-ups, gone when you quit.
 
-### 🛸 Tiny craft, big power
-- **Under 10 MB to download**: one app for both Apple Silicon and Intel Macs.
-- **About 60 MB of memory** for the app itself. Web pages run in WebKit's own processes, just like
-  in Safari, and a closed tab hands its memory straight back.
-- No stowaway copy of Chrome: Ufolio uses the WebKit already on your Mac.
-- It still docks **Chrome and Safari extensions** (macOS 15.4 or later).
+### The Vault
 
-### 🛡️ Force Field: ad & tracker shield
-- **Deflects ads and trackers** out of the box, with a live count of everything it zapped.
-- **YouTube, honestly**: Force Field blocks and skips YouTube's ads where it can, and your video
-  always starts. No browser can promise every YouTube ad: YouTube changes how ads arrive almost
-  every week, and every ad blocker struggles to keep up. Force Field's YouTube fixes reach you
-  within hours, without waiting for a new version of Ufolio.
-- **Hides cookie banners**, so you don't have to click "Reject all" a hundred times a day.
-- **Collapses empty ad craters**, so pages look clean instead of full of holes.
-- **Lower the shield for one site** with a single click, whenever you need to.
-- **Load your own filter lists**: EasyList, uBlock Origin and Adblock Plus lists, hosts files and
-  Safari content blockers.
-- **Jams annoyances**: "Sign in with Google" pop-ups, push-notification prompts and newsletter
-  pop-ups. Chat widgets too, if you like.
-- **Per-site shield settings**: Standard, Strict or Off, plus script and cookie blocking, for each site.
-- **Hide an Element**: point your ray gun at anything annoying on a page and it's gone for good.
-- **Filter lists recharge themselves** every week.
+- **Passwords, passkeys, two-factor codes, cards and notes**, locked behind a 4-digit code and a strong password.
+- **AutoFill** with Touch ID or your Mac's password.
+- **Password Health** shows which passwords are weak, reused or found in a known breach.
 
-### 👽 Cloaked by design
-- **Third-party cookies blocked**, **fingerprinting protection**, and **Global Privacy Control**
-  signalled to every site.
-- **Private windows** that leave no trace, and **Forget This Site** to wipe everything a site
-  stored in one go.
-- **Profiles**: separate cookies and sign-ins, so you can use two accounts on one site.
-- **Clean Links**: strips the tracking beacons (`utm_source`, `fbclid`, `gclid`…) that follow you
-  from site to site, and skips tracking redirects and AMP pages.
-- **HTTPS upgrade**: secure channels whenever a site supports them.
-- **Impostor alerts**: Ufolio spots look-alike addresses like `paypa1.com` and warns you before you
-  type anything.
-- **Camera and microphone on your terms**: a site that wants them asks first, and you can see
-  and stop them at any moment.
-- **Passwords & AutoFill** in Ufolio's own encrypted vault (AES-256, with its key readable only
-  by your Mac account): sign in once and it just fills, with no macOS password prompts. You can
-  choose to be asked first in Settings › Passwords.
-- Your history and bookmarks stay **on your home planet: your Mac**. Always.
+### Tabs and pages
 
-### 🌌 Out-of-this-world looks
-- **Frosted glass everywhere**, in Day and Night themes. With tabs along the top the page fills
-  the window edge to edge; down the side it sits as a rounded card.
-- **A calm toolbar**: Force Field and Sync share a glass capsule beside the address bar, with what
-  Force Field stopped on each page one click away. Downloads, your extensions, New Tab and More
-  sit alongside, each named when you point at it.
-- **A calm start page** on frosted glass: the Ufolio logo, a greeting and your sites.
-- **Tabs along the top or down the side**, in a frosted column you can resize.
-- **Smooth as butter**: new tabs and the Bookmarks & History sidebar glide in on a soft spring,
-  switches glide and drop-downs flow open, with **Reduce Motion** if you prefer everything instant.
-- A **System Settings-style control deck**, and a friendly **setup guide** on your first flight.
+- **Tabs along the top or down the side**, with pinned tabs as tiles and folders to group them.
+- **Orbits** keep Work, Personal and anything else in their own sets of tabs. **Profiles** keep their sign-ins
+  apart as well.
+- **Glance**: Option-click a link to peek at its page over the one you're on.
+- **Split View** puts two pages side by side (⌃⌘S).
+- **Reader, Translate and Save4Later** for reading without distractions, in your language, when it suits you.
+- **Picture in Picture** floats a playing video when you switch tabs.
+- **Chrome and Safari extensions** (macOS 15.4 or later).
+- **Sync** through your own iCloud Drive, sealed with your own pairing code.
 
-### 🪐 A joy to pilot
-- **Orbits**: keep Work, Personal and anything else in separate orbits, each with its own tabs.
-- **Split View**: two tabs side by side (⌃⌘S), with a link dragged from one side opening on the other.
-- **Sync**: bookmarks, history, open tabs and settings, the same on every Mac you use, through
-  your own iCloud Drive, encrypted with a pairing code only your Macs know. No account and no
-  Ufolio servers.
-- A **History center** with Recently Closed tabs.
-- **Compact Mode**: hide the tabs and toolbar so the page fills the window (More menu ›
-  Compact Mode).
-- **Picture in Picture** that pops a playing video out when you switch tabs, and back in when you
-  return.
-- **Downloads** in a tidy list, where a stopped download picks up where it left off.
-- **Smart address bar** with live suggestions from Google, DuckDuckGo, Bing, Brave Search or Ecosia.
-- **Bookmarks with folders**, a Bookmarks & History sidebar, and bookmark import and export that
-  works with every browser.
-- **A start page that gets out of the way**: a greeting with how many ads Ufolio has blocked,
-  then your favourites, suggestions and recently closed tabs.
-- **Recently closed tabs** one click away, and your session restored when you return.
-- **Easy abduction**: beam your bookmarks over from Chrome, Edge or Brave right from the setup
-  guide, your tabs and pinned sites from Arc (File menu), or any browser's bookmarks file.
-- **Updates itself** quietly, and shows you what's new before it installs. If an update ever
-  won't start, Ufolio offers to go back to the version before. Want new features first? Choose
-  the **Beta** channel in Settings › Software Update.
+### Design
+
+- **Frosted glass that follows your Mac**, in light and dark, with Liquid Glass on macOS 26.
+- **A calm start page**: your Favourites, the sites you visit most and recently closed tabs.
+- **Motion that stays out of the way**, and respects Reduce Motion.
 
 ---
 
-## Liftoff in 30 seconds
+## Install
 
 1. Download **UfolioBrowser-x.y.z.dmg** from the newest of [Ufolio's releases](https://github.com/Ufolio/Ufolio5/releases).
 2. Open it and drag **Ufolio Browser** onto **Applications**.
 3. The first time you open it, macOS says it can't verify the app, because it isn't signed with a
    paid Apple Developer ID. Click **Done**, then go to **System Settings › Privacy & Security**,
    scroll to **Security** and click **Open Anyway** next to Ufolio Browser. You only do this once.
-4. That's it. Enjoy a faster, lighter web. 🛸
 
-All settings live in **Ufolio Browser › Settings…** (⌘,).
+Moving in? The setup guide brings your bookmarks over from another browser, and **File › Import from Arc…**
+brings your tabs, pinned sites and folders.
+
+Ufolio then keeps itself up to date, and shows you what's new. Every update is signed and checked before it
+installs, and if one ever won't start, Ufolio offers to go back. Choose Stable or Beta in **Settings › Updates**.
 
 ---
 
-## The crew's promises
+## Our promises
 
-- **No probing.** Ufolio collects no analytics about you, at all.
-- **Your data stays on your Mac.** Bookmarks, history and passwords never go to our servers, because we don't have any.
-- **Open source.** Every line is right here for anyone to read, and it stays that way: Ufolio is GPL-3.0, so any version someone shares must be open too.
-- **Light forever.** New features have to earn their place on board.
+- **No analytics.** Ufolio collects nothing about you.
+- **No servers of ours.** Bookmarks, history and passwords never come to us, because there's nowhere for them to go.
+- **Open source.** Ufolio is GPL-3.0: every line is here to read, and any version someone shares must be open too.
 
 <details>
 <summary><b>The privacy fine print</b></summary>
 
-- Live search suggestions send what you type in the address bar to your chosen search engine,
-  like every browser does. You can turn them off in Settings › Search.
-- Sync goes through your own iCloud Drive, Mac to Mac. Ufolio never sees it, and each Mac's file
-  is encrypted (AES-256-GCM) with a key from a pairing code that stays on your Macs, so nobody else
-  who can see your iCloud Drive can read your bookmarks, history or tabs.
-- Force Field's rules and PushQuick (wording and feature switches) are downloaded from
-  this repository every few hours: plain downloads with no identifiers, each signed with the
-  project's key, so a changed copy is refused.
-- The blocked-ads counter uses WebKit's own reporting of blocked requests, the same one
-  Safari uses.
+- Live search suggestions send what you type in the address bar to your chosen search engine. You can turn them
+  off in Settings › Search, and private windows never send them.
+- Head Start visits pages before you open them, so those sites see the visit. You can turn it off in
+  Settings › Performance.
+- Sync goes through your own iCloud Drive, Mac to Mac. Each Mac's file is encrypted (AES-256-GCM) with a key from
+  a pairing code that stays on your Macs, so nobody else who can see your iCloud Drive can read your bookmarks,
+  history or tabs.
+- The Vault is encrypted on your Mac (ChaCha20-Poly1305 inside AES-256-GCM). Once you've set it up, it opens only
+  with your code and password, or your recovery key. Saved passwords from before you set it up are encrypted with a key
+  only your Mac account can read.
+- Breach checks send the first 5 characters of a password's hash to Have I Been Pwned, never the password or
+  enough to work it out.
+- Throwaway Email uses mail.tm's free service, so those inboxes are kept on its servers.
+- Force Field's rules and PushQuick (wording and feature switches) are downloaded from this repository every few
+  hours: plain downloads with no identifiers, each signed with the project's key, so a changed copy is refused.
+  Filter lists come from their own publishers.
 - Site icons come from each site directly, not through a third-party icon service.
-- Bookmarks and history are stored in `~/Library/Application Support/Hush Browser/`. The folder
-  keeps its legacy name so existing data stays in place after upgrading.
-- Passwords and cards are stored in Ufolio's own vault on your Mac, encrypted with AES-256. Its
-  key is a separate file only your Mac account can read, and FileVault protects both while your
-  Mac is locked or off. Passwords from older versions that are still in the Keychain move into
-  the vault the first time they're used.
-- Updates come only from this repository's releases, and every update is signed with the
-  project's own key. The app checks that signature (and the checksum) before installing anything,
-  so even a release published by someone else couldn't be installed.
+- Bookmarks and history are stored in `~/Library/Application Support/Hush Browser/`. The folder keeps its old name
+  so existing data stays in place after an update.
+- Updates come only from this repository's releases, signed with the project's own key. Ufolio checks that
+  signature before installing anything.
 
 </details>
 
@@ -229,7 +181,7 @@ rename can still update; it will be dropped once they've all moved to a version 
 GitHub Actions (`.github/workflows/release.yml`) builds the app, signs the update with the
 `HUSH_UPDATE_KEY` repository secret, and publishes a release with the DMG, the update zip and its
 signature. The release notes come from `CHANGELOG.md`. Installed copies check every few hours and
-install the update the next time they quit, or straight away from Settings › Software Update. If
+install the update the next time they quit, or straight away from Settings › Updates. If
 GitHub is too busy to start the build, run it again from **Actions › Release › Run workflow** on
 `main`.
 
@@ -305,5 +257,5 @@ different name and icon.
 ---
 
 <p align="center">
-  Made with 💚 on planet Mac. Enjoy a faster, lighter web. 🛸
+  Made on planet Mac. 🛸
 </p>
