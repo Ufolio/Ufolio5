@@ -341,25 +341,12 @@ extension BrowserWindowController {
         showToolbarMenu(menu, for: item)
     }
 
-    /// The downloads pop-up, under the toolbar's downloads button.
+    /// Downloads: its slide-out, or away again if it's out.
     @objc func showDownloads(_ sender: Any?) {
-        // Under its own button, or the ⋯ button's while there are no downloads to show one.
-        // Compact Mode with the toolbar tucked away: it comes out first, as for ⌘L (⌥⌘L did nothing at all).
-        if chromeHidden {
-            revealChrome()
-            DispatchQueue.main.async { [weak self] in if let self, !self.chromeHidden { self.showDownloads(nil) } }
-            return
-        }
-        let items = window?.toolbar?.items ?? []
-        let downloadsButton = items.first(where: { $0.itemIdentifier == .downloads }).flatMap { $0.isHidden ? nil : $0.view }
-        // The first of them that's on screen: in full screen the ⋯ button is in the toolbar's own window, and in a narrow
-        // window the downloads button can be away in the toolbar's » menu. Either way nothing came up.
-        let anchors: [NSView?] = [sender as? NSView, downloadsButton, items.first(where: { $0.itemIdentifier == .more }).flatMap(toolbarView(for:))]
-        guard let anchor = anchors.compactMap({ $0 }).first(where: { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor })
-        else { NSSound.beep(); return }
-        if downloadsPopover.closeIfOpen() { return }
-        if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList(data: websiteData)) }   // it follows the downloads by itself
-        downloadsPopover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        if downloadsCard.isOpen || downloadsCard.justClosedFromToolbar { downloadsCard.close(); return }
+        closeSlideOuts(except: downloadsCard)
+        downloadsCard.setContent(DownloadsPanel(data: websiteData), fillsHeight: true)   // it follows the downloads by itself
+        container.slideOut(downloadsCard)
     }
 
     /// Your extensions in a menu under the toolbar button; choosing one opens its pop-up.
@@ -531,85 +518,6 @@ extension BrowserWindowController {
     static func addressCapsule() -> AddressCapsule { AddressCapsule() }
 }
 
-/// A toolbar button's pop-up. A transient pop-up closes itself as the mouse goes down outside it,
-/// its own button included, and the button's click then opened it straight back up: a click on the
-/// button now closes it, as in Safari.
-@MainActor
-final class ToolbarPopover: NSPopover {
-    private var closedAt = Date.distantPast
-    private var watches: [NSObjectProtocol] = []
-    /// What the timing log calls it (its content's type).
-    var traceName = "pop-up"
-    private var showStarted: CFTimeInterval = 0
-    /// Timing log only: the screen's frames from the click until half a second after it's open
-    /// (when the content's own animations start), to count any that were late.
-    private var frameLink: CADisplayLink?
-    private var frames: [CFTimeInterval] = []
-
-    override init() {
-        super.init()
-        behavior = .transient
-        let center = NotificationCenter.default
-        watches = [
-            center.addObserver(forName: NSPopover.willShowNotification, object: self, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.willShow() }
-            },
-            center.addObserver(forName: NSPopover.didShowNotification, object: self, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.didShow() }
-            },
-            center.addObserver(forName: NSPopover.didCloseNotification, object: self, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.closedAt = Date()
-                    // Timing log: closed before it said it was open (no didShow), its frame counter ran on for good.
-                    self?.frameLink?.invalidate()
-                    self?.frameLink = nil
-                }
-            },
-        ]
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    deinit { watches.forEach(NotificationCenter.default.removeObserver) }
-
-    private func willShow() {
-        showStarted = CACurrentMediaTime()
-        if PopoverTrace.isOn, let view = contentViewController?.view {
-            frames = []
-            frameLink?.invalidate()
-            frameLink = view.displayLink(target: self, selector: #selector(frameDrawn(_:)))
-            frameLink?.add(to: .main, forMode: .common)
-        }
-    }
-
-    private func didShow() {
-        PopoverTrace.log("\(traceName): opening animation took \(PopoverTrace.ms(since: showStarted))")
-        guard frameLink != nil else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.reportFrames() }
-    }
-
-    @objc private func frameDrawn(_ link: CADisplayLink) { frames.append(link.timestamp) }
-
-    /// Frames more than 1.5 refreshes apart were dropped: that's a stutter you can see.
-    private func reportFrames() {
-        guard let link = frameLink else { return }
-        let refresh = link.duration > 0 ? link.duration : 1.0 / 60
-        link.invalidate()
-        frameLink = nil
-        let gaps = zip(frames.dropFirst(), frames).map { $0 - $1 }
-        let longest = (gaps.max() ?? 0) * 1000
-        let late = gaps.filter { $0 > refresh * 1.5 }.count
-        PopoverTrace.log(String(format: "%@: %d frames from opening to 0.5 s after, longest gap %.1f ms, %d late (refresh %.1f ms)",
-                                traceName, frames.count, longest, late, refresh * 1000))
-    }
-
-    /// True when this click is for closing: it's open, or it closed itself a moment ago on this same click.
-    func closeIfOpen() -> Bool {
-        if isShown { performClose(nil); return true }
-        return Date().timeIntervalSince(closedAt) < 0.3
-    }
-}
-
 /// Timings for Project Butter, only when asked for: UFOLIO_POPOVER_TRACE=1 on a test build
 /// (UFOLIO_TESTS=1 ./scripts/build-app.sh). Written to the system log as "Ufolio pop-up: …".
 enum PopoverTrace {
@@ -637,9 +545,7 @@ extension NSPopover {
     /// pop-up from nothing (every view, its layout, its first drawing) before it could appear.
     func setSwiftUI<Content: View>(_ view: Content) {
         let start = CACurrentMediaTime()
-        let toolbar = self as? ToolbarPopover
         let name = PopoverTrace.isOn ? PopoverTrace.name(of: Content.self) : ""
-        toolbar?.traceName = name
         install(view.brandTint())
         PopoverTrace.log("\(name): content made and measured in \(PopoverTrace.ms(since: start))")
     }

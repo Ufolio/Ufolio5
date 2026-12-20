@@ -193,6 +193,8 @@ final class DownloadItem: ObservableObject, Identifiable {
     enum State { case running, done, failed, stopped }
 
     let id = UUID()
+    /// When it was asked for: the list is by day.
+    let began = Date()
     let source: URL?
     @Published private(set) var name: String
     @Published private(set) var file: URL?
@@ -648,47 +650,109 @@ final class DownloadsButton: NSButton {
 
 // MARK: List
 
-/// The downloads pop-up: each file with its progress, speed and time left; double-click opens one.
-struct DownloadsList: View {
+/// The downloads slide-out, down the page's right as Force Field's is: what's coming in, with its progress and a Pause,
+/// then what has arrived, by day. A finished file opens with a double-click and can be dragged onto the page.
+struct DownloadsPanel: View {
     /// The window's website data: only its own downloads are listed.
     let data: WKWebsiteDataStore
     @ObservedObject var center = DownloadCenter.shared
-    private var shown: [DownloadItem] { center.items.filter { $0.belongs(to: data) } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Downloads").font(.headline)
-                Spacer()
-                if shown.contains(where: { $0.state != .running }) {
-                    Button("Clear") { withAnimation(Motion.contentSmooth) { center.clear(in: data) } }
-                        .buttonStyle(.link)
-                        .font(.callout)
-                }
-            }
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
-
-            if let coming = shown.first(where: { $0.state == .running }) {
-                BeamingHeader(name: coming.name, data: data)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            }
-
-            if shown.isEmpty {
-                Text("No downloads")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 64)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(shown) { DownloadRow(item: $0) }
-                    }
-                    .padding(.horizontal, 8).padding(.bottom, 8)
-                }
-                .frame(maxHeight: 360)
-                .fixedSize(horizontal: false, vertical: shown.count < 6)
+        let shown = center.items.filter { $0.belongs(to: data) }
+        let coming = shown.filter { $0.state == .running }, rest = shown.filter { $0.state != .running }
+        let today = rest.filter { Calendar.current.isDateInToday($0.began) }, earlier = rest.filter { !Calendar.current.isDateInToday($0.began) }
+        VStack(alignment: .leading, spacing: 12) {
+            header(coming, any: !shown.isEmpty)
+            ForEach(coming) { ComingCard(item: $0) }
+            if !today.isEmpty { section("Today", today, clears: true) }
+            if !earlier.isEmpty { section("Earlier", earlier, clears: today.isEmpty) }
+            Spacer(minLength: 0)
+            if rest.contains(where: { $0.state == .done }) {
+                Text("Drag a file onto the page to attach it.").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
         }
-        .frame(width: 340)
+        .padding(14)
+        .frame(width: SlideOut.width)
+    }
+
+    /// The title and how it's going, with Ufolio's saucer in the corner lowering the file as it comes.
+    private func header(_ coming: [DownloadItem], any: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Downloads").font(.system(size: 22, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
+            Text(summary(coming, any: any)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 6)
+        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+        .padding(.trailing, 112)
+        .background(alignment: .topTrailing) {
+            // The halo apart from the saucer: its blur was drawn again at every step of a download.
+            DownloadsHalo().equatable()
+        }
+        .overlay(alignment: .topTrailing) {
+            DownloadSaucerArt(progress: coming.isEmpty ? 0 : CGFloat(center.progress(in: data).progress ?? 0))
+                .frame(width: 94, height: 80)
+                .opacity(coming.isEmpty ? 0.75 : 1)
+                .offset(x: -4, y: 2)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func summary(_ coming: [DownloadItem], any: Bool) -> String {
+        guard !coming.isEmpty else { return any ? "All done" : "Files you download show here." }
+        let count = "\(coming.count) on \(coming.count == 1 ? "its" : "their") way"
+        // All together, and only when every one of them says how big it is.
+        let speed = coming.reduce(0) { $0 + $1.bytesPerSecond }
+        guard speed > 0, coming.allSatisfy({ $0.total > 0 }) else { return count }
+        let left = coming.reduce(0) { $0 + max(0, $1.total - $1.received) }
+        return count + ", " + DownloadRow.timeLeft(Double(left) / speed)
+    }
+
+    private func section(_ title: String, _ items: [DownloadItem], clears: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if clears {
+                    Button("Clear") { withAnimation(Motion.contentSmooth) { center.clear(in: data) } }
+                        .buttonStyle(.link).font(.callout)
+                        .help("Takes these off the list. The files stay where they are.")
+                }
+            }
+            .padding(.horizontal, 4)
+            LazyVStack(spacing: 2) { ForEach(items) { DownloadRow(item: $0) } }
+                .padding(.horizontal, -4)
+        }
+    }
+}
+
+private struct DownloadsHalo: View, Equatable {
+    var body: some View { CornerStamp { Color.clear.frame(width: 1, height: 1) } }
+}
+
+/// A file on its way: its name, how far it has got, and Pause.
+private struct ComingCard: View {
+    @ObservedObject var item: DownloadItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(item.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                .help(item.name)
+            // A download that never says how big it is has no "how far": the moving bar, rather than one stuck at nothing.
+            if let fraction = item.fraction { ProgressView(value: fraction) } else { ProgressView().progressViewStyle(.linear) }
+            HStack {
+                Text(DownloadRow.detail(of: item)).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                Spacer(minLength: 8)
+                Button("Pause") { item.cancel() }.buttonStyle(UfolioButtonStyle()).fixedSize()
+                    .accessibilityLabel("Pause \(item.name)")
+            }
+        }
+        .tint(.blue)
+        .padding(12)
+        .guardCard()
+        .contextMenu { Button("Stop and Remove from List") { DownloadCenter.shared.remove(item) } }
     }
 }
 
@@ -705,15 +769,8 @@ private struct DownloadRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(nsImage: icon ?? Self.genericIcon).resizable().frame(width: 32, height: 32)
-                .opacity(item.state == .running ? 0.6 : 1)
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                if item.state == .running {
-                    ProgressView(value: item.fraction ?? 0)
-                        .progressViewStyle(.linear)
-                        .tint(.blue)
-                        .controlSize(.small)
-                }
                 Text(detail).font(.system(size: 11)).foregroundStyle(item.state == .failed ? .red : .secondary)
                     .lineLimit(1).monospacedDigit()
             }
@@ -724,10 +781,11 @@ private struct DownloadRow: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)).animation(Motion.contentHover, value: hovering))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onAppear(perform: refresh)   // each time the pop-up opens, so a file moved since is noticed
+        .onAppear(perform: refresh)   // each time the panel opens, so a file moved since is noticed
         .onChange(of: item.state) { refresh() }
         .onChange(of: item.file) { refresh() }
         .onTapGesture(count: 2) { item.open() }
+        .modifier(DragsFile(file: item.state == .done && !fileGone ? item.file : nil))
         .contextMenu {
             if item.state == .done, !fileGone { Button("Open") { item.open() } }
             if item.file != nil, !fileGone { Button("Show in Finder") { item.reveal() } }
@@ -750,10 +808,9 @@ private struct DownloadRow: View {
 
     @ViewBuilder private var actions: some View {
         switch item.state {
-        case .running:
-            RowButton(symbol: "xmark.circle.fill", label: "Stop") { item.cancel() }
+        case .running: EmptyView()   // it has a card of its own
         case .failed, .stopped:
-            if item.canResume { RowButton(symbol: "arrow.clockwise.circle.fill", label: "Resume") { item.resume() } }
+            if item.canResume { RowButton(symbol: "arrow.clockwise.circle.fill", label: "Carry On") { item.resume() } }
         case .done:
             if !fileGone { RowButton(symbol: "magnifyingglass.circle.fill", label: "Show in Finder") { item.reveal() } }
         }
@@ -772,11 +829,13 @@ private struct DownloadRow: View {
         }
     }
 
-    private var detail: String {
+    private var detail: String { fileGone ? "Moved or deleted" : Self.detail(of: item) }
+
+    static func detail(of item: DownloadItem) -> String {
         let bytes = { (n: Int64) in ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
         switch item.state {
         // The size it came to (a site that never said how big it was showed "Zero KB").
-        case .done: return fileGone ? "Moved or deleted" : bytes(item.total > 0 ? item.total : item.received)
+        case .done: return bytes(item.total > 0 ? item.total : item.received)
         case .failed: return "Failed"
         case .stopped: return item.received > 0 ? "Stopped at \(bytes(item.received))" : "Stopped"
         case .running:
@@ -784,7 +843,7 @@ private struct DownloadRow: View {
             var text = "\(bytes(item.received)) of \(bytes(item.total))"
             if item.bytesPerSecond > 0 {
                 let left = Double(item.total - item.received) / item.bytesPerSecond
-                text += " · " + Self.timeLeft(left)
+                text += " · " + timeLeft(left)
             }
             return text
         }
@@ -798,11 +857,19 @@ private struct DownloadRow: View {
         return f
     }()
 
-    @MainActor static func timeLeft(_ seconds: Double) -> String {
+    static func timeLeft(_ seconds: Double) -> String {
         if seconds < 5 { return "almost done" }
         let f = timeLeftFormatter
         f.allowedUnits = seconds < 60 ? [.second] : seconds < 3600 ? [.minute] : [.hour, .minute]
         return (f.string(from: seconds.rounded()) ?? "") + " left"
+    }
+}
+
+/// A finished file can be dragged out of the list: onto a page to attach it, or to Finder.
+private struct DragsFile: ViewModifier {
+    let file: URL?
+    func body(content: Content) -> some View {
+        if let file { content.onDrag { NSItemProvider(contentsOf: file) ?? NSItemProvider() } } else { content }
     }
 }
 

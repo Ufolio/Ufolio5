@@ -88,27 +88,3 @@ struct DownloadSaucerArt: View, Animatable {
     }
 }
 
-/// The top of the downloads pop-up while files come in: the saucer, bigger, lowering the file as
-/// it downloads, and what it's bringing down.
-struct BeamingHeader: View {
-    @ObservedObject var center = DownloadCenter.shared
-    let name: String
-    /// The window's own downloads (its profile's, or its private window's), as the list beneath shows: it filled
-    /// with every profile's and every private window's downloads together.
-    let data: WKWebsiteDataStore
-
-    var body: some View {
-        VStack(spacing: 8) {
-            DownloadSaucerArt(progress: CGFloat(center.progress(in: data).progress ?? 0))
-                .frame(width: 80, height: 68)
-                // Still (Ufolio's art doesn't move): only the file comes down, as it downloads.
-                .animation(Motion.smooth, value: center.progress)
-            Text("Beaming down \(name)")
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1).truncationMode(.middle)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-    }
-}

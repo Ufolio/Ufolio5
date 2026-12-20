@@ -326,13 +326,23 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         container.layoutSubtreeIfNeeded()
         emailCard.open()
     }
+    /// Downloads' slide-out, from its toolbar button or ⌥⌘L (made the first time it's needed).
+    private var madeDownloadsCard: SlideCard?
+    var downloadsCard: SlideCard {
+        if let madeDownloadsCard { return madeDownloadsCard }
+        let card = SlideCard(width: SlideCard.width, label: "Downloads")
+        card.prefersAside = true
+        container.downloadsCard = card
+        madeDownloadsCard = card
+        return card
+    }
     /// Only one slide-out is out at a time: opening one puts the others away.
     func closeSlideOuts(except keep: NSView? = nil) {
         if let card = container.libraryCard, card !== keep, card.isOpen { card.close() }
         if let card = container.forceFieldCard, card !== keep, card.isOpen { card.close() }
         if let card = container.emailCard, card !== keep, card.isOpen { card.close() }
+        if let card = container.downloadsCard, card !== keep, card.isOpen { card.close() }
     }
-    lazy var downloadsPopover = ToolbarPopover()
     private var tabBarAccessory = NSTitlebarAccessoryViewController()
     private let favouritesAccessory = NSTitlebarAccessoryViewController()
     /// Edit › Find's bar, under the tabs (made the first time you find).
@@ -1220,6 +1230,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         container.forceFieldCard?.matchWindow()
         container.libraryCard?.matchWindow()
+        container.downloadsCard?.matchWindow()
     }
 
     /// Reload, at the end of the address field (Stop while a page loads), as Safari's.
@@ -2796,7 +2807,5 @@ extension BrowserWindowController {
     func prepareToolbarPanels() {
         guard window?.isVisible == true else { return }
         if madeForceFieldCard == nil { prepareForceField() }
-        // Downloads too: its first click used to build the whole list before the pop-up could open.
-        if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList(data: websiteData)) }
     }
 }

@@ -55,6 +55,17 @@ final class WebContainer: NSView {
             needsLayout = true
         }
     }
+    /// Downloads' card, down the right as Force Field's is.
+    var downloadsCard: SlideCard? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let downloadsCard {
+                addSubview(downloadsCard, positioned: .above, relativeTo: nil)
+                downloadsCard.onAsideMove = { [weak self] in self?.movePageEdge() }
+            }
+            needsLayout = true
+        }
+    }
     /// Throwaway Email's card, over the page's right edge as Force Field's is.
     var emailCard: SlideCard? {
         didSet {
@@ -179,11 +190,11 @@ final class WebContainer: NSView {
             libraryCard.frame = page
             libraryCard.pageRadius = isCard || split != nil ? cardRadius : 0
         }
-        if let forceFieldCard {
+        for card in [forceFieldCard, downloadsCard].compactMap({ $0 }) {
             var page = whole
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }
-            forceFieldCard.frame = page
-            forceFieldCard.pageRadius = isCard || split != nil ? cardRadius : 0
+            card.frame = page
+            card.pageRadius = isCard || split != nil ? cardRadius : 0
         }
         if let emailCard {
             var page = target
@@ -230,6 +241,7 @@ final class WebContainer: NSView {
         var cards: [any AsideCard] = []
         if let libraryCard { cards.append(libraryCard) }
         if let forceFieldCard { cards.append(forceFieldCard) }
+        if let downloadsCard { cards.append(downloadsCard) }
         return cards
     }
 

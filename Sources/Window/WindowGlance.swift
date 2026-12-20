@@ -36,6 +36,7 @@ extension BrowserWindowController {
             view.takesEsc = { [weak self] in
                 guard let container = self?.container else { return false }
                 return container.libraryCard?.isOpen != true && container.forceFieldCard?.isOpen != true && container.emailCard?.isOpen != true
+                    && container.downloadsCard?.isOpen != true
             }
             view.onOpen = { [weak self] in self?.openGlanceAsTab() }
             view.onSplit = { [weak self] in self?.openGlanceInSplit() }
