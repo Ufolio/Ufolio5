@@ -4,6 +4,10 @@ import SwiftUI
 /// A card that slides out over the page's right edge, as History and Bookmarks' does over its left (the same frosted
 /// card, the same glide): Force Field's, from the shield button. The page underneath never changes size. A click on
 /// the page, Esc, or the button again puts it away.
+///
+/// Force Field's `prefersAside`: where there's room, the page moves aside instead and the card sits beneath it, on the
+/// window's own frosting, uncovered as the page goes (WebContainer moves the page). The page can be used beside it, so
+/// only Esc and the button put it away.
 @MainActor
 final class SlideCard: NSView {
     /// Every slide-out's width, so they're all alike (SlideOut.width).
@@ -17,6 +21,18 @@ final class SlideCard: NSView {
     private(set) var isOpen = false
     /// The card went away (a click on the page, Esc, the button): for the toolbar button and anything waiting on it.
     var onClose: () -> Void = {}
+    var prefersAside = false
+    /// Beneath the page, which has moved over for it, rather than over the page. Set by WebContainer.
+    private(set) var isAside = false
+    /// Opened or put away while aside: the page moves (WebContainer).
+    var onAsideMove: () -> Void = {}
+
+    func setAside(_ aside: Bool) {
+        guard aside != isAside else { return }
+        isAside = aside
+        card.plain = aside
+        needsLayout = true
+    }
     private var clickMonitor: Any?
     private var keyMonitor: Any?
 
@@ -72,6 +88,7 @@ final class SlideCard: NSView {
 
     /// Where the card sits while it's out: down the page's right edge, the page's height.
     private var shownFrame: NSRect {
+        if isAside { return backingAlignedRect(NSRect(x: bounds.width - width, y: 0, width: width, height: bounds.height), options: .alignAllEdgesNearest) }
         let w = min(width, bounds.width - Self.inset * 2)
         return backingAlignedRect(NSRect(x: bounds.width - Self.inset - w, y: Self.inset, width: w,
                                          height: max(0, bounds.height - Self.inset * 2)), options: .alignAllEdgesNearest)
@@ -84,7 +101,7 @@ final class SlideCard: NSView {
         guard !sliding else { return }
         // Put away, it waits just past the right edge, so it always slides in from there (it sat at the bottom-left
         // corner until first opened, and the first slide came from the left).
-        card.frame = isOpen ? shownFrame : hiddenFrame
+        card.frame = isOpen || isAside ? shownFrame : hiddenFrame
     }
 
     /// Slides out over the page's right edge: quick off the mark, gliding gently into place.
@@ -94,6 +111,15 @@ final class SlideCard: NSView {
         isHidden = false
         setAccessibilityHidden(false)
         watchClicksAndKeys()
+        if isAside {   // it's already there; the page uncovers it
+            slides += 1
+            sliding = false
+            card.frame = shownFrame
+            card.alphaValue = 0
+            Motion.animate(0.24, guide: true) { [card] in card.animator().alphaValue = 1 }
+            onAsideMove()
+            return
+        }
         if Motion.guideStill {   // slides, as History and Bookmarks' does, unless Reduce Motion is on
             card.frame = shownFrame
             card.alphaValue = 0
@@ -131,7 +157,20 @@ final class SlideCard: NSView {
             // Every way to open it sets its content first (showForceField).
             self.host?.rootView = AnyView(EmptyView())
         }
-        if Motion.guideStill {
+        if isAside {
+            onAsideMove()
+            if Motion.guideStill { done() } else {
+                slides += 1
+                let slide = slides
+                NSAnimationContext.runAnimationGroup({ context in
+                    context.duration = 0.2
+                    card.animator().alphaValue = 0
+                }, completionHandler: { MainActor.assumeIsolated { [weak self] in
+                    guard self?.slides == slide else { return }
+                    done()
+                } })
+            }
+        } else if Motion.guideStill {
             done()
         } else {
             sliding = true
@@ -156,7 +195,7 @@ final class SlideCard: NSView {
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             let window = event.window, point = event.locationInWindow, type = event.type
             MainActor.assumeIsolated {
-                guard let self, self.isOpen, let window, window === self.window else { return }
+                guard let self, self.isOpen, !self.isAside, let window, window === self.window else { return }
                 // The toolbar too: a click there puts it away at once (it was left out). Its own button then sees
                 // `justClosedFromToolbar`, so the same click doesn't bring it straight back.
                 let inToolbar = point.y > window.contentLayoutRect.maxY

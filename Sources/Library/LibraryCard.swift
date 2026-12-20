@@ -211,6 +211,25 @@ final class CardBody: NSView {
     private var glass: NSView?
     private var host: NSView?
     var radius: CGFloat = 12 { didSet { needsLayout = true } }
+    /// No surface of its own: its contents straight on the window's frosting (Force Field, with the page moved aside).
+    var plain = false {
+        didSet {
+            guard plain != oldValue else { return }
+            placeHost()
+            glass?.isHidden = plain
+            clip.isHidden = plain
+            styleForAppearance()
+            needsLayout = true
+        }
+    }
+    private func placeHost() {
+        guard let host else { return }
+        if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
+            if plain { glass.contentView = nil; host.translatesAutoresizingMaskIntoConstraints = true; addSubview(host) } else { host.removeFromSuperview(); glass.contentView = host }
+        } else {
+            (plain ? self : clip).addSubview(host)
+        }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -246,8 +265,9 @@ final class CardBody: NSView {
     func setContent<V: View>(_ view: V) -> NSHostingView<V> {
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
-        if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView { glass.contentView = host } else { clip.addSubview(host) }
+        self.host?.removeFromSuperview()
         self.host = host
+        placeHost()
         needsLayout = true
         return host
     }
@@ -260,6 +280,7 @@ final class CardBody: NSView {
 
     override func layout() {
         super.layout()
+        if plain { host?.frame = bounds; layer?.shadowPath = nil; return }
         if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
             glass.frame = bounds
             glass.cornerRadius = radius

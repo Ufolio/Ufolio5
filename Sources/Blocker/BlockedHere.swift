@@ -21,13 +21,6 @@ final class PageBlockedDomains: ObservableObject {
     nonisolated static let limit = 100
 
     @Published private(set) var entries: [Entry] = []
-    /// The last few addresses stopped, newest first, for the pop-up's Just Now list.
-    struct Recent: Equatable, Identifiable {
-        let host: String
-        let ad: Bool
-        var id: String { host }
-    }
-    @Published private(set) var recent: [Recent] = []
     private var table: [String: Entry] = [:]
     private var pending: [(host: String, identifier: String)] = []
     private var flushScheduled = false
@@ -36,7 +29,6 @@ final class PageBlockedDomains: ObservableObject {
         pending.removeAll()
         table.removeAll()
         if !entries.isEmpty { entries = [] }
-        if !recent.isEmpty { recent = [] }
     }
 
     /// A request to `host` was blocked by the rule list `identifier`.
@@ -48,14 +40,9 @@ final class PageBlockedDomains: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self else { return }
             self.flushScheduled = false
-            var latest = self.recent
             for (host, identifier) in self.pending {
                 Self.add(host, by: identifier, to: &self.table)   // in place: the table was copied for every block
-                latest.removeAll { $0.host == host }
-                latest.insert(Recent(host: host, ad: BuiltInRules.category(of: identifier) == .ads), at: 0)
             }
-            if latest.count > 4 { latest.removeLast(latest.count - 4) }
-            if latest != self.recent { self.recent = latest }
             self.pending.removeAll()
             // Only when it changed (a full table leaves new sites out): the same list was published again.
             let entries = Self.sorted(self.table)
@@ -213,6 +200,8 @@ final class AllowRules: @unchecked Sendable {
     /// Copies WebKit wouldn't compile: not tried again on every page until Ufolio opens again.
     private var failed: Set<String> = []
     private var reconfigureScheduled = false
+    /// Copies still being made: a page loaded again now would get the lists as they were.
+    var isBusy: Bool { !compiling.isEmpty }
 
     private lazy var store: WKContentRuleListStore? = {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("UfolioAllowRules", isDirectory: true)
@@ -397,126 +386,74 @@ struct BlockedCompany: Identifiable, Equatable {
     }
 }
 
-/// "Blocked on this page": a disclosure like This Site's, listing each company stopped here with
-/// a switch to let it through on this site only.
-struct BlockedHereDisclosure: View {
+/// "Who was stopped": each company stopped on this page, with a button to let it in on this site only (or stop it again).
+struct StoppedCompanies: View {
     let host: String
     @ObservedObject var page: PageBlockedDomains
     var isPrivate = false
-    /// False with Force Field off or lowered here: nothing will be blocked, so it doesn't say "yet".
+    /// False with Force Field off or lowered here: only companies already let in are listed.
     var blocking = true
     let onChange: () -> Void
     @ObservedObject private var allowances = SiteAllowances.shared
-    @State private var open = false
+    @State private var all = false
 
+    private static let listed = 5
     private var site: String { Domains.site(host) }
-    private var rows: [BlockedCompany] { BlockedCompany.rows(page.entries, allowed: allowances.domains(for: host, privately: isPrivate)) }
-    private let rowHeight: CGFloat = 46
 
     var body: some View {
-        let rows = rows
-        let blocked = rows.filter { $0.count > 0 }.count
-        VStack(spacing: 8) {
-            Button { withAnimation(Motion.contentSmooth) { open.toggle() } } label: {
-                HStack(spacing: 10) {
-                    SymbolTile(symbol: "hand.raised.slash.fill", tint: .red)
-                    Text("Blocked on this page").font(.headline)
-                    Spacer()
-                    if blocked > 0 {
-                        Text(blocked == 1 ? "1 company" : "\(blocked.formatted()) companies")
-                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                            .contentTransition(.numericText())
-                    }
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 40)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .guardCard()
-            .accessibilityLabel(blocked == 0 ? "Blocked on this page" : "Blocked on this page, \(blocked) \(blocked == 1 ? "company" : "companies")")
-            .accessibilityHint(open ? "Hides what was blocked" : "Shows what was blocked, and lets you allow a company on this site")
-            if open { Group {
+        let rows = BlockedCompany.rows(page.entries, allowed: allowances.domains(for: host, privately: isPrivate))
+        // Companies let in stay in sight, however few times they were stopped: they're what you'd come back to change.
+        let first = rows.enumerated().filter { $0.offset < Self.listed || $0.element.allowed }.map(\.element)
+        if blocking || !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Who was stopped").font(.headline).padding(.horizontal, 4)
                 if rows.isEmpty {
-                    Text(blocking ? "Nothing blocked on this page yet." : "Force Field is off here, so nothing is blocked.")
-                        .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
-                } else {
-                    list(rows)
-                    Text("Allowing a company lets it load on \(site) only. The page loads again when you close this.")
-                        .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    Text("No one yet. Companies stopped on this page show up here.")
+                        .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
-                }
-            }.transition(.unfold) }
-        }
-    }
-
-    /// Up to five rows show at once; more scroll inside the card, so the pop-up never outgrows the screen.
-    private func list(_ rows: [BlockedCompany]) -> some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
-                    if i > 0 { Divider().padding(.leading, 48) }
-                    rowView(row)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array((all ? rows : first).enumerated()), id: \.element.id) { i, row in
+                            if i > 0 { Divider().padding(.leading, 12) }
+                            rowView(row)
+                        }
+                    }
+                    .guardCard()
+                    if rows.count > first.count {
+                        Button(all ? "Show Fewer" : "Show All \(rows.count.formatted())") { all.toggle() }
+                            .buttonStyle(.link).font(.callout).padding(.horizontal, 4)
+                    }
                 }
             }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        // The hairlines between rows too: without them the last row was cut off by a few points.
-        .frame(height: min(CGFloat(rows.count), 5.5) * rowHeight + CGFloat(max(0, min(rows.count, 6) - 1)))
-        .guardCard()
-        .transition(.unfold)
     }
 
+    // No company icons: fetching one would mean contacting the very tracker you just blocked.
     private func rowView(_ row: BlockedCompany) -> some View {
         let isAd = row.ads * 2 >= row.count && row.count > 0
         return HStack(spacing: 10) {
-            // A symbol, not the company's icon: fetching it would mean contacting the very tracker
-            // you just blocked.
-            HStack(spacing: 10) {
-                SymbolTile(symbol: isAd ? "megaphone.fill" : "eye.slash.fill", tint: isAd ? .orange : .indigo, size: 24)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.name).lineLimit(1).truncationMode(.middle)
-                    Text(detail(row)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.name).lineLimit(1).truncationMode(.middle)
+                Text(detail(row, isAd: isAd)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(accessibilityText(row, isAd: isAd))
+            .help(row.domains.joined(separator: ", "))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(row.name), \(detail(row, isAd: isAd))")
             Spacer(minLength: 6)
-            if row.count > 0 {
-                Text(row.count.formatted())
-                    .font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
-                    .contentTransition(.numericText())
-                    .accessibilityHidden(true)
-            }
-            Toggle("Allow", isOn: Binding(get: { row.allowed }, set: { allow in
-                SiteAllowances.shared.set(row.domains, allowed: allow, on: host, privately: isPrivate)
+            Button(row.allowed ? "Stop" : "Let In") {
+                SiteAllowances.shared.set(row.domains, allowed: !row.allowed, on: host, privately: isPrivate)
                 onChange()
-            }))
-            .toggleStyle(.switch)
-            .switchTint()
-            .controlSize(.small)
-            .labelsHidden()
-            .accessibilityLabel("Allow \(row.name) on \(site)")
-            .help(row.allowed ? "Block \(row.name) on \(site) again" : "Let \(row.name) load on \(site) if the page doesn’t work without it")
+            }
+            .buttonStyle(UfolioButtonStyle(size: .small))
+            .accessibilityLabel(row.allowed ? "Stop \(row.name) on \(site) again" : "Let in \(row.name) on \(site)")
+            .help(row.allowed ? "Stop \(row.name) on \(site) again" : "Let \(row.name) load on \(site) if the page doesn’t work without it")
         }
         .padding(.horizontal, 12)
-        .frame(height: rowHeight)
+        .frame(height: 44)
     }
 
-    private func detail(_ row: BlockedCompany) -> String {
-        let domains = row.domains.joined(separator: ", ")
-        let what = row.name == domains ? (row.ads * 2 >= row.count && row.count > 0 ? "Ads" : "Tracking") : domains
-        if row.allowed && row.viaFilterList { return "Allowed · your filter lists still block it" }
-        if row.allowed { return row.count > 0 ? "Allowed · \(what)" : "Allowed here" }
-        return what
-    }
-
-    private func accessibilityText(_ row: BlockedCompany, isAd: Bool) -> String {
-        var parts = [row.name, isAd ? "ads" : "tracking"]
-        if row.count > 0 { parts.append("\(row.count) blocked") }
-        if row.allowed { parts.append(row.viaFilterList ? "allowed, but your filter lists still block it" : "allowed on this site") }
-        return parts.joined(separator: ", ")
+    private func detail(_ row: BlockedCompany, isAd: Bool) -> String {
+        if row.allowed { return row.viaFilterList ? "Let in, but your filter lists stop it" : "Let in on this site" }
+        return "\(row.count.formatted()) \(isAd ? (row.count == 1 ? "ad" : "ads") : (row.count == 1 ? "tracker" : "trackers"))"
     }
 }

@@ -1,13 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// What the shield button shows: the site and its switch; this page's ads, trackers and companies, as they're
-/// blocked; a switcher for the latest stopped, the last 24 hours or the totals; this site's four main settings as
-/// round buttons; then the rest of this site's settings, and Lower for This Visit.
+/// What the shield button shows, for the site in front: how many things this page was stopped from loading; how hard
+/// Force Field works here (Off, Standard, Strict); where on the page adverts were taken out; which companies were
+/// stopped, each one click from being let in; and one button for a page that isn't working. The site's finer settings
+/// are under More. The totals are in Settings › Force Field.
 struct ForceFieldPanel: View {
     let host: String?
     var icon: NSImage? = nil
-    /// Not observed: the cards under it watch the counts themselves, so the whole panel isn't redrawn with every block.
+    /// Not observed: the parts that show the counts watch them themselves, so the whole panel isn't redrawn with every block.
     let page: PageBlockCount
     let onToggle: (Bool) -> Void
     /// Opened from a private window: what you change here lasts until Ufolio quits, never saved.
@@ -15,21 +16,15 @@ struct ForceFieldPanel: View {
     var onSiteChange: () -> Void = {}
     /// The gear: Settings › Force Field (opened by the window; Settings isn't part of the blocker).
     var onSettings: () -> Void = {}
-    /// Hide an Element and Shred, done by the window (they reach into its pages).
+    /// Hide an Element, Shred and Show on Page, done by the window (they reach into its pages).
     var tools = SiteTools()
     /// Lowering for this visit and reporting a broken site (see `visiting`).
     var visit = VisitControls()
     @State private var shieldsUp: Bool
     /// Lowered or raised here, ahead of the window's next look at the tab.
     @State private var loweredChoice: Bool?
-    @State private var showSite = false
-    /// What the switcher under the counts shows: this page's latest, the last 24 hours, or the totals.
-    enum Scope: Hashable { case page, today, allTime }
-    @State private var scope: Scope = .page
+    @State private var showMore = false
     @Environment(\.colorScheme) private var scheme
-    /// Not observed here: only the tiles and the day's chart show it (StatsObserver), and the whole panel was redrawn
-    /// with every block counted anywhere.
-    private var stats: BlockStats { BlockStats.shared }
     @ObservedObject private var siteShields = ShieldSettings.shared
 
     init(host: String?, icon: NSImage? = nil, page: PageBlockCount, isPrivate: Bool = false, onToggle: @escaping (Bool) -> Void,
@@ -61,164 +56,315 @@ struct ForceFieldPanel: View {
     private var lowered: Bool { loweredChoice ?? visit.lowered }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             header
-            if liveState == .on {
-                PageCounts(page: page, blocked: page.blocked)
-            } else {
-                LiveCard(state: liveState, fixing: fixing)
+            if let host {
+                VStack(alignment: .leading, spacing: 7) {
+                    LevelPicker(level: level) { choose($0, on: host) }
+                        .disabled(fixing)
+                    Text(levelDetail).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2)
+                }
+                if liveState == .on { ShowOnPageButton(page: page, show: tools.showOnPage) }
+                StoppedCompanies(host: host, page: page.blocked, isPrivate: isPrivate, blocking: liveState == .on, onChange: onSiteChange)
+                more(host)
             }
-            scopePicker
-            scopeContent
-            if let host, liveState == .on { QuickSwitches(host: host, isPrivate: isPrivate, onChange: onSiteChange) }
-            if let host { BlockedHereDisclosure(host: host, page: page.blocked, isPrivate: isPrivate, blocking: liveState == .on, onChange: onSiteChange) }
-            if host != nil { siteDisclosure }
-            if host != nil { footer }
-            // Who’s being stopped on this page, company by company, at the foot of the card.
-            if liveState == .on { RadarCard(page: page, blocked: page.blocked).padding(.top, 4) }
-            // Settings, in the card's bottom corner under everything else (the card fills its whole height).
             Spacer(minLength: 0)
-            HStack {
-                Spacer()
-                PanelIconButton(symbol: "gearshape.fill", help: "Force Field Settings", action: onSettings)
-            }
-            .padding(.horizontal, 2)
+            foot
         }
         .padding(14)
         .frame(width: SlideOut.width)
-        // Nothing in Force Field moves: numbers, sections and switches change in place.
+        // Nothing in Force Field moves: numbers, sections and levels change in place.
         .transaction { $0.animation = nil; $0.disablesAnimations = true }
-        .onAppear { stats.rollHours() }
     }
 
-    // MARK: The site and its switch
+    // MARK: The site, and what was stopped
 
-    /// The card's head: the site, how it's protected and its switch on the left; Ufolio's saucer stamped into the
-    /// frost on the right, over a soft halo of the address sheet's glow colours, its beam fading down the card.
+    /// The head: the site and this page's count on the left; Ufolio's saucer stamped into the frost on the right, over
+    /// a soft halo of the address sheet's glow colours.
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 9) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
                 Group {
-                    if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 18, height: 18) }
-                    else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 14)).foregroundStyle(.secondary) }
+                    if let icon { Image(nsImage: icon).resizable().interpolation(.high).frame(width: 16, height: 16) }
+                    else { Image(systemName: host == nil ? "safari" : "globe").font(.system(size: 13)).foregroundStyle(.secondary) }
                 }
-                .frame(width: 28, height: 28)
-                .modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: 8, style: .continuous), lit: true))
+                .frame(width: 18, height: 18)
                 Text(host.map(Domains.site) ?? "Start Page")
-                    .font(.system(size: 19, weight: .bold)).tracking(-0.3)
-                    .lineLimit(1).truncationMode(.middle)
+                    .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
             }
-            HStack(spacing: 9) {
-                if host != nil {
-                    Toggle("", isOn: $shieldsUp)
-                        .toggleStyle(.switch)
-                        .switchTint()
-                        .labelsHidden()
-                        .onChange(of: shieldsUp) { _, up in onToggle(up) }
-                        // Turned off for this site by Ufolio itself (PushQuick): the switch said "on" and nothing changed.
-                        .disabled(!Live.isOn("forceField", host: ContentBlocker.normalize(host ?? "")))
-                        .accessibilityLabel("Force Field on this site")
-                        .help(Live.isOn("forceField", host: ContentBlocker.normalize(host ?? "")) ? "Turn Force Field off if this site doesn’t work properly"
-                                                                  : "Force Field is off on this site while Ufolio fixes a problem with it")
+            if host != nil, liveState == .on {
+                StoppedCount(page: page)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(restingTitle).font(.system(size: 22, weight: .bold)).tracking(-0.4)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(restingDetail).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(caption).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(statusColor)
-                    .accessibilityLabel("\(host.map(Domains.site) ?? "Start Page"): \(status)")
+                .accessibilityElement(children: .combine)
             }
         }
         .padding(.horizontal, 4)
         .padding(.top, 6)
-        .padding(.bottom, 6)
-        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
-        .padding(.trailing, 120)   // the saucer's side
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .padding(.trailing, 112)   // the saucer's side
         .background(alignment: .topTrailing) { CornerSaucer(on: liveState == .on).equatable() }
     }
 
-    private var caption: String {
-        if everywhereOff { return "Force Field is off" }
-        if !shieldsUp { return "Off for this site" }
-        return lowered ? "Lowered for this visit" : "Force Field is on"
-    }
-
-    /// Dark enough to read on the light pop-up too (system green and orange are too pale for small text there).
-    private var statusColor: Color {
-        if everywhereOff || !shieldsUp { return .secondary }
-        if scheme == .dark { return lowered ? .orange : .green }
-        return lowered ? Color(red: 0.72, green: 0.38, blue: 0) : Color(red: 0.1, green: 0.52, blue: 0.22)
-    }
-
-    // MARK: The switcher
-
-    private var shownScope: Scope { scope == .page && liveState != .on ? .today : scope }
-
-    /// The readings' heading is the switch: "Just now ⌄" opens a menu of the three (a row of three buttons sat
-    /// squeezed between the cards).
-    private var scopePicker: some View {
-        Menu {
-            if liveState == .on { scopeItem(.page) }
-            scopeItem(.today)
-            scopeItem(.allTime)
-        } label: {
-            HStack(spacing: 5) {
-                Text(Self.title(of: shownScope)).font(.headline).foregroundStyle(.primary)
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        // Plain, so it reads as the heading it is (the borderless style tinted it the accent colour, arrow first).
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 4)
-        .padding(.top, 4)
-        .accessibilityLabel("Show")
-        .accessibilityValue(Self.title(of: shownScope))
-    }
-
-    private func scopeItem(_ choice: Scope) -> some View {
-        Button { scope = choice } label: {
-            if choice == shownScope { Label(Self.title(of: choice), systemImage: "checkmark") } else { Text(Self.title(of: choice)) }
-        }
-    }
-
-    private static func title(of scope: Scope) -> String {
-        switch scope {
-        case .page: "Just now"
-        case .today: "Last 24 hours"
-        case .allTime: "All time"
-        }
-    }
-
-    @ViewBuilder private var scopeContent: some View {
-        switch shownScope {
-        case .page: JustNowList(blocked: page.blocked)
-        case .today: StatsObserver { dayChart }
-        case .allTime: StatsObserver { tiles }
-        }
-    }
-
-    private var liveState: LiveCard.State {
-        if everywhereOff { return .offEverywhere }
+    private enum LiveState { case on, lowered, offHere, offEverywhere }
+    private var liveState: LiveState {
         if !shieldsUp { return .offHere }
+        if everywhereOff { return .offEverywhere }
         return lowered ? .lowered : .on
     }
 
-    private var status: String {
-        if everywhereOff { return "Blocking is off everywhere" }
-        if shieldsUp && lowered { return "Lowered until you leave" }
-        return shieldsUp ? "Protected" : "Off for this site"
+    private var restingTitle: String {
+        if host == nil { return "Force Field" }
+        switch liveState {
+        case .lowered: return "Lowered for this visit"
+        default: return "Force Field is off"
+        }
     }
 
-    // MARK: Readings
+    private var restingDetail: String {
+        if host == nil { return "Open a website to see what’s stopped on it." }
+        if fixing { return "Ufolio turned it off here while it fixes a problem with this site." }
+        switch liveState {
+        case .lowered: return "It comes back when you leave this site."
+        case .offEverywhere where !Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled):
+            return "Ad and tracker blocking are off in Settings."
+        default: return "Ads and trackers can load on this site."
+        }
+    }
 
-    /// "0 KB", not "Zero KB" (the formatter's word for nothing).
-    private static let bytes: ByteCountFormatter = {
-        let f = ByteCountFormatter()
-        f.countStyle = .file
-        f.allowsNonnumericFormatting = false
-        return f
-    }()
+    // MARK: How hard it works here
+
+    private var level: BlockingMode {
+        guard let host, shieldsUp, !everywhereOff else { return .off }
+        return siteShields.effective(for: host, privately: isPrivate).blocking
+    }
+
+    private var levelDetail: String {
+        switch level {
+        case .off: "Nothing is blocked on this site."
+        case .standard: "Blocks ads and trackers without breaking sites."
+        case .strict: "Also blocks social widgets and tracking pings."
+        }
+    }
+
+    /// Off is the site's own switch, as it always was; Standard and Strict are kept for the site, or forgotten when
+    /// they match Settings.
+    private func choose(_ new: BlockingMode, on host: String) {
+        guard new != level || lowered else { return }
+        if new == .off {
+            shieldsUp = false
+            onToggle(false)
+            return
+        }
+        let before = siteShields.effective(for: host, privately: isPrivate).blocking
+        siteShields.update(host, privately: isPrivate) { $0.blocking = new == ShieldSettings.defaults.blocking ? nil : new.rawValue }
+        // Each of these loads the page again itself, with the level just chosen.
+        if !shieldsUp {
+            shieldsUp = true
+            onToggle(true)
+            if lowered { setLowered(false) }
+        } else if lowered {
+            setLowered(false)
+        } else if new != before {
+            onSiteChange()
+        }
+    }
+
+    private func setLowered(_ lower: Bool) {
+        loweredChoice = lower
+        visit.setLowered(lower)
+    }
+
+    // MARK: More
+
+    private func more(_ host: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { showMore.toggle() } label: {
+                HStack(spacing: 8) {
+                    Text("More for this site").font(.headline)
+                    Spacer()
+                    if !siteShields.overrides(for: host, privately: isPrivate).isEmpty {
+                        Text("Custom").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(showMore ? 90 : 0))
+                }
+                .padding(.horizontal, 4)
+                .frame(height: 32)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(showMore ? "Hides this site’s other settings" : "Shows this site’s other settings")
+            if showMore {
+                if shieldsUp { SiteSwitches(host: host, isPrivate: isPrivate, onChange: onSiteChange) }
+                // With Force Field off here too: what you've hidden and what's kept can still be changed.
+                SiteKeeping(host: host, tools: tools, isPrivate: isPrivate, onChange: onSiteChange)
+            }
+        }
+    }
+
+    // MARK: The foot
+
+    private var foot: some View {
+        VStack(spacing: 8) {
+            if let host {
+                if liveState == .on || liveState == .lowered {
+                    Button { setLowered(!lowered) } label: {
+                        Label(lowered ? "Raise Force Field Again" : "Page Not Working?",
+                              systemImage: lowered ? "shield.lefthalf.filled" : "wrench.and.screwdriver")
+                    }
+                    .buttonStyle(UfolioButtonStyle(prominent: lowered, fills: true))
+                    .help(lowered ? "Turns Force Field back on and loads the page again"
+                                  : "Loads the page without Force Field, which comes back when you leave this site")
+                }
+                HStack(spacing: 8) {
+                    Button { tools.hideElement() } label: { Label("Hide Item…", systemImage: "eye.slash") }
+                        .buttonStyle(UfolioButtonStyle(fills: true))
+                        .help("Click anything on the page to hide it on this site")
+                    ShredButton(site: Domains.site(host), shred: tools.shred)
+                }
+            }
+            HStack(spacing: 8) {
+                // Not from a private window: the report opens in your default browser, which keeps the site in its History.
+                if host != nil, !isPrivate, let page = visit.pageURL {
+                    Button("Report a Broken Site") {
+                        if BrokenSiteReport.open(page) { BrokenSiteReport.announceOpened() } else { NSSound.beep() }
+                    }
+                    .buttonStyle(.link).font(.callout)
+                }
+                Spacer()
+                PanelIconButton(symbol: "gearshape.fill", help: "Force Field Settings", action: onSettings)
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    /// "3 Mar", or "3 Mar 2025" from an earlier year: without the year, a count kept since last March read as
+    /// one started this March.
+    static func since(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        calendar.isDate(date, equalTo: now, toGranularity: .year)
+            ? date.formatted(.dateTime.month(.abbreviated).day())
+            : date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+
+}
+
+/// This page's count, the one number at the head of the panel.
+private struct StoppedCount: View {
+    @ObservedObject var page: PageBlockCount
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(page.count.formatted())
+                .font(.system(size: 44, weight: .bold)).tracking(-1.2)
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(page.count == 0 ? "Nothing to stop yet" : "stopped on this page").font(.callout).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(page.count == 0 ? "Nothing to stop on this page yet" : "\(page.count) stopped on this page")
+    }
+}
+
+/// Off, Standard, Strict: one control, three equal parts, the chosen one raised.
+private struct LevelPicker: View {
+    let level: BlockingMode
+    let choose: (BlockingMode) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach([BlockingMode.off, .standard, .strict]) { option in
+                let on = option == level
+                Button { choose(option) } label: {
+                    HStack(spacing: 5) {
+                        if on, option != .off { Circle().fill(Color.green).frame(width: 6, height: 6) }
+                        Text(option.label).font(.system(size: 13, weight: on ? .semibold : .medium))
+                    }
+                    .foregroundStyle(on ? .primary : .secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 30)
+                    .background {
+                        if on {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(scheme == .dark ? Color.white.opacity(0.17) : .white)
+                                .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.12), radius: 1.5, y: 1)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.08)))
+        .opacity(enabled ? 1 : 0.5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Protection on this site")
+    }
+}
+
+/// Marks on the page where adverts were taken out, until pressed again or Force Field is put away.
+private struct ShowOnPageButton: View {
+    @ObservedObject var page: PageBlockCount
+    let show: (Bool) -> Void
+
+    var body: some View {
+        let showing = (page.shownOnPage ?? 0) > 0
+        VStack(alignment: .leading, spacing: 7) {
+            Button { show(!showing) } label: {
+                Label(showing ? "Stop Showing" : "Show on Page", systemImage: showing ? "eye.slash" : "eye")
+            }
+            .buttonStyle(UfolioButtonStyle(fills: true))
+            .help(showing ? "Takes the marks off the page" : "Marks where adverts were taken out of this page")
+            if let n = page.shownOnPage {
+                Text(n == 0 ? "No gaps to show: nothing was taken out of the page itself."
+                            : n == 1 ? "Marked in 1 place." : "Marked in \(n) places.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2)
+            }
+        }
+    }
+}
+
+/// Clears the site's cookies and data, then loads its pages again.
+private struct ShredButton: View {
+    let site: String
+    let shred: (@escaping () -> Void) -> Void
+    @State private var shredded = false
+    @State private var shredding = false
+
+    var body: some View {
+        Button {
+            shredding = true
+            shred { shredding = false; shredded = true }
+        } label: {
+            Label(shredded ? "Shredded" : "Shred Site", systemImage: shredded ? "checkmark" : "flame")
+        }
+        .buttonStyle(UfolioButtonStyle(destructive: !shredded, fills: true))
+        .disabled(shredding || shredded)
+        .help("Clears \(site)’s cookies and website data, signing you out, and loads its pages again")
+        .onAppear { shredded = false }   // each time the card opens
+    }
+}
+
+/// What Force Field has stopped: today, this week and all time, and the last 24 hours (Settings › Force Field).
+struct BlockTotals: View {
+    @ObservedObject private var stats = BlockStats.shared
+
+    var body: some View {
+        VStack(spacing: 10) {
+            tiles
+            dayChart
+        }
+        .onAppear { stats.rollHours() }
+    }
 
     /// The start of an hour as this Mac writes times: "21:00", or "9 pm".
     private static func hour(_ date: Date) -> String {
@@ -234,17 +380,8 @@ struct ForceFieldPanel: View {
                      sparkline: Array(stats.hourly.suffix(12)))
             StatTile(title: "This week", symbol: "calendar", tint: .blue, value: stats.week.formatted())
             StatTile(title: "All time", symbol: "shield.lefthalf.filled", tint: .green, value: stats.total.formatted(),
-                     detail: "since \(Self.since(stats.since))")
+                     detail: "since \(ForceFieldPanel.since(stats.since))")
         }
-        .transition(.opacity.combined(with: .move(edge: .top)))
-    }
-
-    /// "3 Mar", or "3 Mar 2025" from an earlier year: without the year, a count kept since last March read as
-    /// one started this March.
-    static func since(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        calendar.isDate(date, equalTo: now, toGranularity: .year)
-            ? date.formatted(.dateTime.month(.abbreviated).day())
-            : date.formatted(.dateTime.month(.abbreviated).day().year())
     }
 
     private var dayChart: some View {
@@ -282,76 +419,6 @@ struct ForceFieldPanel: View {
         .padding(12)
         .guardCard()
     }
-
-    // MARK: This site
-
-    private var siteDisclosure: some View {
-        VStack(spacing: 8) {
-            Button { withAnimation(Motion.contentSmooth) { showSite.toggle() } } label: {
-                HStack(spacing: 10) {
-                    SymbolTile(symbol: "slider.horizontal.3", tint: GuardPalette.violet)
-                    Text("This site").font(.headline)
-                    Spacer()
-                    if let host, !siteShields.overrides(for: host, privately: isPrivate).isEmpty {
-                        Text("Custom").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(showSite ? 90 : 0))
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 40)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .guardCard()
-            .accessibilityHint(showSite ? "Hides this site’s settings" : "Shows this site’s settings")
-            if showSite, let host { Group {
-                if shieldsUp {
-                    SiteSwitches(host: host, isPrivate: isPrivate, onChange: onSiteChange)
-                } else {
-                    Text(fixing ? "Ufolio has turned Force Field off on this site while it fixes a problem here."
-                                : "Turn Force Field back on to change this site’s settings.")
-                        .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
-                }
-                // With Force Field off here too: Show Hidden Items, Shred Site and Keep Data couldn't be reached.
-                SiteToolsRow(host: host, tools: tools, isPrivate: isPrivate, onChange: onSiteChange)
-            }.transition(.unfold) }
-        }
-    }
-
-    // MARK: Totals
-
-    private var footer: some View {
-        HStack(alignment: .center, spacing: 8) {
-            if host != nil, shieldsUp, !everywhereOff {
-                LowerForVisitButton(lowered: lowered) {
-                    let lower = !lowered
-                    loweredChoice = lower
-                    visit.setLowered(lower)
-                }
-                .transition(.opacity)
-            }
-            Spacer()
-            if host != nil {
-                PanelIconButton(symbol: "eye.slash", help: "Hide an Element…", action: tools.hideElement)
-            }
-            // Not from a private window: the report opens in your default browser, which keeps the site in its History.
-            if host != nil, !isPrivate, let page = visit.pageURL {
-                PanelIconButton(symbol: "exclamationmark.bubble", help: "Report a Broken Site") {
-                    if BrokenSiteReport.open(page) { BrokenSiteReport.announceOpened() } else { NSSound.beep() }
-                }
-            }
-        }
-        .padding(.horizontal, 2)
-    }
-
-}
-
-/// Redraws what it holds as the counts change; the panel around it doesn't watch them.
-private struct StatsObserver<Content: View>: View {
-    @ObservedObject private var stats = BlockStats.shared
-    @ViewBuilder let content: () -> Content
-    var body: some View { content() }
 }
 
 /// What every slide-out card shares, kept here (not with the cards in Window) so the tests, which build Core and
@@ -531,8 +598,10 @@ final class PageBlockCount: ObservableObject {
     private var flushScheduled = false
     /// Which companies, for Blocked on This Page (forgotten with the count).
     let blocked = PageBlockedDomains()
+    /// How many gaps are marked on the page (Show on Page); nil until asked. A new page has no marks.
+    @Published var shownOnPage: Int?
 
-    func reset() { pending = 0; pendingAds = 0; if count != 0 { count = 0 }; if ads != 0 { ads = 0 }; blocked.reset() }
+    func reset() { if shownOnPage != nil { shownOnPage = nil }; pending = 0; pendingAds = 0; if count != 0 { count = 0 }; if ads != 0 { ads = 0 }; blocked.reset() }
 
     /// Returns the running total, counting the one just noted.
     @discardableResult
@@ -564,19 +633,13 @@ struct SiteSwitches: View {
 
     private var now: Shields { store.effective(for: host, privately: isPrivate) }
     private var defaults: Shields { ShieldSettings.defaults }
-    private var site: String { Domains.site(host) }
-
     var body: some View {
         // Read once for the whole card: each switch worked out the site's settings and your defaults again.
         let now = self.now, defaults = self.defaults
         // JavaScript off everywhere (Settings): this site's switch said it was on, and changed nothing.
         let javaScriptEverywhere = Prefs.bool(Prefs.javaScript)
         VStack(alignment: .leading, spacing: 8) {
-            Text("On \(site)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 4)
             VStack(spacing: 0) {
-                row("shield.lefthalf.filled", .red, "Strict blocking", "Also social widgets and tracking pings",
-                    binding(\.blocking, now, on: .strict, off: defaults.blocking == .strict ? .standard : defaults.blocking) { $0 == .strict })
-                Divider().padding(.leading, 48)
                 row("curlybraces", .orange, "Block other companies’ scripts", nil, scriptsFromOthers(now))
                     .disabled(now.scripts == .blockAll)
                 Divider().padding(.leading, 48)
@@ -633,7 +696,6 @@ struct SiteSwitches: View {
         let raw = value == defaults[keyPath: path] ? nil : value.rawValue
         store.update(host, privately: isPrivate) { o in
             switch path {
-            case \Shields.blocking: o.blocking = raw
             case \Shields.scripts: o.scripts = raw
             case \Shields.fingerprinting: o.fingerprinting = raw
             case \Shields.cookies: o.cookies = raw
@@ -671,23 +733,21 @@ struct SiteTools {
     var hideElement: () -> Void = {}
     /// Clears the site's data, then calls back.
     var shred: (@escaping () -> Void) -> Void = { $0() }
+    /// Marks where adverts were taken out of the page, or takes the marks off; how many goes in `shownOnPage`.
+    var showOnPage: (Bool) -> Void = { _ in }
 }
 
-/// Under a site's switches: keep its data when shredding, hide things on it, shred it now.
-private struct SiteToolsRow: View {
+/// Under a site's switches: whether its data is kept when shredding, and what you've hidden on it.
+private struct SiteKeeping: View {
     let host: String
-    let tools: SiteTools
     /// A private window keeps no site's data to begin with, and a site kept from one was written down for good.
-    var isPrivate = false
+    let isPrivate: Bool
     let onChange: () -> Void
     @ObservedObject private var hidden: HiddenElements
     @State private var kept: Bool
-    @State private var shredded = false
-    @State private var shredding = false
 
-    init(host: String, tools: SiteTools, isPrivate: Bool = false, onChange: @escaping () -> Void) {
+    init(host: String, tools: SiteTools, isPrivate: Bool, onChange: @escaping () -> Void) {
         self.host = host
-        self.tools = tools
         self.isPrivate = isPrivate
         self.onChange = onChange
         hidden = tools.hidden
@@ -696,49 +756,26 @@ private struct SiteToolsRow: View {
 
     private var site: String { Domains.site(host) }
 
-    private var keepToggle: some View {
-        Toggle(isOn: Binding(get: { kept }, set: { kept = $0; KeptSites.set(site, kept: $0) })) {
-            HStack(spacing: 10) {
-                SymbolTile(symbol: "person.crop.circle.badge.checkmark", tint: .green, size: 24)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Keep data when shredding")
-                    Text("Shred Site Data and auto-shred leave you signed in here").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .toggleStyle(.switch)
-        .switchTint()
-        .controlSize(.small)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity)   // as wide as the card of switches above it
-        .guardCard()
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !isPrivate { keepToggle }
-            HStack(spacing: 8) {
-                Button { tools.hideElement() } label: {
-                    Label("Hide an Element…", systemImage: "eye.slash").frame(maxWidth: .infinity)
-                }
-                Button {
-                    shredding = true
-                    tools.shred {
-                        shredding = false
-                        shredded = true
+            if !isPrivate {
+                Toggle(isOn: Binding(get: { kept }, set: { kept = $0; KeptSites.set(site, kept: $0) })) {
+                    HStack(spacing: 10) {
+                        SymbolTile(symbol: "person.crop.circle.badge.checkmark", tint: .green, size: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Keep data when shredding")
+                            Text("Shred Site and auto-shred leave you signed in here").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                } label: {
-                    Label(shredded ? "Shredded" : "Shred Site", systemImage: shredded ? "checkmark" : "flame")
-                        .frame(maxWidth: .infinity)
-                        .contentTransition(.symbolEffect(.replace))
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .buttonStyle(UfolioButtonStyle(destructive: !shredded))
-                .disabled(shredding || shredded)
-                .help("Clears \(site)’s cookies and website data, signing you out, and loads its pages again")
+                .toggleStyle(.switch)
+                .switchTint()
+                .controlSize(.small)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .guardCard()
             }
-            .buttonStyle(UfolioButtonStyle())
             let count = hidden.selectors(for: site).count
             if count > 0 {
                 Button(count == 1 ? "Show 1 Hidden Item" : "Show \(count) Hidden Items") {
@@ -750,8 +787,6 @@ private struct SiteToolsRow: View {
                 .padding(.leading, 4)
             }
         }
-        // Each time the card opens: "Shredded" stayed (and Shred Site stayed off) on the same site's next visit.
-        // And whether it's kept, read again: changed in Settings meanwhile, this switch still showed the old answer.
-        .onAppear { shredded = false; kept = KeptSites.contains(site) }
+        .onAppear { kept = KeptSites.contains(site) }   // read again: it may have been changed in Settings meanwhile
     }
 }

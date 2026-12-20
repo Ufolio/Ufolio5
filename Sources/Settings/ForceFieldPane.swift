@@ -53,6 +53,7 @@ struct ForceFieldPane: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 4)
             } header: { PaneHeading("Protection level") }
+            Section("Stopped so far") { BlockTotals().padding(.vertical, 4) }
             Section("Built-in protection") {
                 SettingToggle(title: "Block ads", detail: "Stops ads before they load, so pages open faster.",
                               symbol: "megaphone.fill", color: .red, isOn: $ads)

@@ -45,7 +45,10 @@ final class WebContainer: NSView {
     var forceFieldCard: SlideCard? {
         didSet {
             oldValue?.removeFromSuperview()
-            if let forceFieldCard { addSubview(forceFieldCard, positioned: .above, relativeTo: nil) }
+            if let forceFieldCard {
+                addSubview(forceFieldCard, positioned: .above, relativeTo: nil)
+                forceFieldCard.onAsideMove = { [weak self] in self?.movePageEdge() }
+            }
             needsLayout = true
         }
     }
@@ -155,42 +158,40 @@ final class WebContainer: NSView {
         // Split View: the same margins, so its two cards float in the window like the one card.
         // On whole pixels, wherever the sidebar's edge falls: a page half a pixel off draws every
         // word soft (on a standard-resolution display).
-        let leftMargin = isCard && sidebarShown ? 0 : Self.margin
-        frameView.frame = backingAlignedRect(isCard || split != nil
-            ? NSRect(x: leftMargin, y: Self.margin,
-                     width: bounds.width - Self.margin - leftMargin,
-                     height: bounds.height - safeAreaInsets.top - Self.margin)
-            : bounds, options: .alignAllEdgesNearest)
-        // The cards above anything added since (a permission bar, say), Force Field's on top.
-        let cards: [NSView] = [libraryCard, forceFieldCard, emailCard].compactMap { $0 }
-        if !subviews.suffix(cards.count).elementsEqual(cards, by: ===) {
-            cards.forEach { addSubview($0, positioned: .above, relativeTo: nil) }
-        }
+        let whole = wholeFrame
+        if let card = forceFieldCard, card.isOpen { card.setAside(hasRoomAside(whole)) }
+        let target = pageFrame(in: whole)
+        if !pageMoving { frameView.frame = target }
+        orderCards()
         if let glance {
-            var page = frameView.frame
+            var page = target
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }   // the page runs under the toolbar
             glance.frame = page
             glance.pageRadius = isCard || split != nil ? cardRadius : 0
         }
         if let libraryCard {
-            var page = frameView.frame
+            var page = target
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }   // the page runs under the toolbar
             libraryCard.frame = page
             libraryCard.pageRadius = isCard || split != nil ? cardRadius : 0
         }
         if let forceFieldCard {
-            var page = frameView.frame
+            var page = whole
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }
             forceFieldCard.frame = page
             forceFieldCard.pageRadius = isCard || split != nil ? cardRadius : 0
         }
         if let emailCard {
-            var page = frameView.frame
+            var page = target
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }
             emailCard.frame = page
             emailCard.pageRadius = isCard || split != nil ? cardRadius : 0
         }
-        let area = frameView.bounds
+        if !pageMoving { layoutSides(in: frameView.bounds) }
+    }
+
+    /// The page, or Split View's two, in the page area.
+    private func layoutSides(in area: NSRect) {
         guard split != nil else {
             sides[0].frame = area
             return
@@ -204,6 +205,84 @@ final class WebContainer: NSView {
         sides[1].frame = frameView.backingAlignedRect(NSRect(x: rightX, y: 0, width: max(0, area.width - rightX), height: area.height),
                                                       options: .alignAllEdgesNearest)
         divider.ratio = splitRatio
+    }
+
+    // MARK: Moving aside for Force Field
+
+    /// The narrowest page worth leaving beside it; any less and Force Field slides over the page instead.
+    private static let narrowestBeside: CGFloat = 620
+
+    /// The page area with nothing beside it.
+    private var wholeFrame: NSRect {
+        let leftMargin = isCard && sidebarShown ? 0 : Self.margin
+        return backingAlignedRect(isCard || split != nil
+            ? NSRect(x: leftMargin, y: Self.margin,
+                     width: bounds.width - Self.margin - leftMargin,
+                     height: bounds.height - safeAreaInsets.top - Self.margin)
+            : bounds, options: .alignAllEdgesNearest)
+    }
+    private func hasRoomAside(_ whole: NSRect) -> Bool {
+        guard let card = forceFieldCard, card.prefersAside, isCard || split != nil else { return false }
+        return whole.width - SlideCard.width >= Self.narrowestBeside
+    }
+    private func pageFrame(in whole: NSRect) -> NSRect {
+        guard let card = forceFieldCard, card.isOpen, card.isAside else { return whole }
+        var page = whole
+        page.size.width -= SlideCard.width
+        return page
+    }
+
+    /// The cards above anything added since (a permission bar, say), Force Field's on top, or beneath the page while
+    /// the page has moved aside for it.
+    private func orderCards() {
+        if let card = forceFieldCard, card.isAside {
+            if let at = subviews.firstIndex(of: card), let page = subviews.firstIndex(of: frameView), at > page {
+                addSubview(card, positioned: .below, relativeTo: frameView)
+            }
+        }
+        let cards: [NSView] = [libraryCard, forceFieldCard.flatMap { $0.isAside ? nil : $0 }, emailCard].compactMap { $0 }
+        if !subviews.suffix(cards.count).elementsEqual(cards, by: ===) {
+            cards.forEach { addSubview($0, positioned: .above, relativeTo: nil) }
+        }
+    }
+
+    /// Force Field out, beside the page where there's room and over it where there isn't.
+    func openForceField() {
+        guard let card = forceFieldCard, !card.isOpen else { return }
+        card.setAside(hasRoomAside(wholeFrame))
+        needsLayout = true
+        layoutSubtreeIfNeeded()   // its frame is the page's before anything moves
+        card.open()
+    }
+
+    /// The page's edge is on its way: layout leaves the page alone until it arrives.
+    private var pageMoving = false
+    private var pageMoves = 0
+
+    /// The page's right edge glides to where it belongs. The page itself is laid out once, not for every step: at the
+    /// end as it narrows, and at the start (behind the edge) as it widens.
+    private func movePageEdge() {
+        let target = pageFrame(in: wholeFrame)
+        pageMoves += 1
+        let move = pageMoves
+        guard !Motion.guideStill, window != nil else {
+            pageMoving = false
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            return
+        }
+        if target.width > frameView.frame.width { layoutSides(in: NSRect(origin: .zero, size: target.size)) }
+        pageMoving = true
+        CATransaction.flush()
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.34
+            context.timingFunction = Motion.glide
+            frameView.animator().frame = target
+        }, completionHandler: { MainActor.assumeIsolated { [weak self] in
+            guard let self, self.pageMoves == move else { return }   // sent back the other way meanwhile
+            self.pageMoving = false
+            self.needsLayout = true
+        } })
     }
 
     /// The divider dragged to `x` (in this view): the sides follow live; the ratio is kept on letting go.

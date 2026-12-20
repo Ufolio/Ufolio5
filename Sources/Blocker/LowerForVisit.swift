@@ -45,22 +45,3 @@ extension ForceFieldPanel {
         return panel
     }
 }
-
-/// The frosted capsule under the site's name: "Lower for this visit", or "Raise again".
-struct LowerForVisitButton: View {
-    let lowered: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(lowered ? "Raise again" : "Lower for this visit",
-                  systemImage: lowered ? "shield.lefthalf.filled" : "shield.slash")
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .buttonStyle(UfolioButtonStyle(size: .regular))
-        .help(lowered ? "Turn Force Field back on for this page"
-                      : "Turn Force Field off in this tab until you go to another site")
-        .accessibilityHint(lowered ? "Turns Force Field back on and loads the page again"
-                                   : "Turns Force Field off in this tab until you leave this site, and loads the page again")
-    }
-}

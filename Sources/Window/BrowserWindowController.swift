@@ -87,6 +87,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Tabs whose site's Force Field switches changed while the card was out: each reloads when it goes (the tab in
     /// front did, whichever tab the change was made on).
     var shieldSiteChanged: Set<TabID> = []
+    /// The page beside Force Field's panel about to load again with what was changed (siteShieldsChanged).
+    var pendingSiteLoad: DispatchWorkItem?
     /// Hide an Element asked for while that page reloads with its new switches: the picker starts once it's in.
     var pickWhenLoaded: ObjectIdentifier?
     private var startPage: (model: StartPageModel, view: NSView)?
@@ -295,12 +297,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     var forceFieldCard: SlideCard {
         if let madeForceFieldCard { return madeForceFieldCard }
         let card = SlideCard(width: SlideCard.width, label: "Force Field")
-        // The site's switches take effect on the page once the card goes (one reload, not one per switch).
+        card.prefersAside = true
+        // The site's switches take effect on the page once the card goes (one reload, not one per switch), or with the
+        // page beside it, a moment after the last change (siteShieldsChanged).
         card.onClose = { [weak self] in
-            guard let self, !self.shieldSiteChanged.isEmpty else { return }
-            let changed = self.shieldSiteChanged
-            self.shieldSiteChanged = []
-            for id in changed { self.webView(for: id)?.reload() }
+            self?.loadChangedSites()
+            self?.clearPageMarks()
         }
         container.forceFieldCard = card
         madeForceFieldCard = card
@@ -2739,9 +2741,7 @@ extension BrowserWindowController {
         guard prepareForceField() else { return }
         closeSlideOuts(except: forceFieldCard)
         shieldSiteChanged = []
-        BlockStats.shared.rollHours()   // the 24 hours up to now (the card is made ahead, so its own update came once)
-        container.layoutSubtreeIfNeeded()   // its frame is the page's before it moves
-        forceFieldCard.open()
+        container.openForceField()
     }
 
     /// The Force Field card for the tab in front: its views are made once, then brought up to date for each click and
@@ -2761,7 +2761,7 @@ extension BrowserWindowController {
             // only, so the site's other pages stayed blocked. On again from any of its pages clears it.
             ContentBlocker.shared.setShields(up, for: up ? host : Domains.site(host), privately: self.isPrivate)
             self.webView(for: id)?.reload()
-        }, onSiteChange: { [weak self] in self?.shieldSiteChanged.insert(id) }, onSettings: { [weak self] in
+        }, onSiteChange: { [weak self] in self?.siteShieldsChanged(id) }, onSettings: { [weak self] in
             self?.forceFieldCard.close()
             SettingsWindow.show(.forceField)
         }, tools: SiteTools(hidden: hiddenElements, hideElement: { [weak self] in
@@ -2777,7 +2777,7 @@ extension BrowserWindowController {
             // by the stress test, 19 December 2026: 10 of 10 closed windows still in memory, 90 MB).
             guard let host else { done(); return }
             Shredder.shred(site: Domains.site(host)) { [weak self] in done(); ShredZap.play(in: self?.window) }
-        })).visiting(visit).id("\(id)|\(host ?? "")|\(shieldsDown)|\(visit.lowered)"), fillsHeight: true)   // each tab its own card
+        }, showOnPage: { [weak self] show in self?.markBlocked(show, in: id) })).visiting(visit).id("\(id)|\(host ?? "")|\(shieldsDown)|\(visit.lowered)"), fillsHeight: true)   // each tab its own card
         return true
     }
 
