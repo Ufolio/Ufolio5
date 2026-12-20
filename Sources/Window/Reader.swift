@@ -178,8 +178,8 @@ final class ReaderView: NSView, WKNavigationDelegate {
 
     // Links open in the tab (⌘-click: a new tab), leaving Reader; nothing else navigates.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        // To a footnote or back, within the article.
-        if action.navigationType == .linkActivated, let url = action.request.url, url.scheme == "about", url.fragment != nil {
+        // To a footnote or back, within the article. (WebKit asks about "about:blank%23note", which has no fragment.)
+        if action.navigationType == .linkActivated, action.request.url?.scheme == "about" {
             decisionHandler(.allow)
             return
         }
@@ -211,7 +211,7 @@ final class ReaderView: NSView, WKNavigationDelegate {
         @media (prefers-color-scheme:dark){html[data-theme=auto]{--bg:#1c1c1e;--fg:#e6e6e9;--muted:#a1a1a6;--link:#6cb4ff;--rule:rgba(255,255,255,.12);--code:rgba(255,255,255,.07);color-scheme:dark}}
         html[data-font=serif]{--ff:ui-serif,"New York",serif}
         html[data-font=sans]{--ff:-apple-system,system-ui,sans-serif}
-        html,body{background:var(--bg)}
+        html,body{background:var(--bg)} html{scroll-padding-top:84px}
         body{margin:0;color:var(--fg);font:var(--fs)/1.62 var(--ff);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;hanging-punctuation:first}
         article{max-width:34em;margin:0 auto;padding:84px 36px 140px}
         .site{font:600 12.5px/1.2 -apple-system,system-ui;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}

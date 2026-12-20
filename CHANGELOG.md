@@ -12,6 +12,7 @@
 - DOWNLOADS: "Ask where to save" asks for links that open a new tab too
 - SYNC: a setting you change while Sync is working no longer flips back
 - VOICEOVER: hears each address suggestion and menu item as you move through them, and tells The Vault's code boxes apart
+- READER: a footnote's link takes you to the note, and back, without leaving Reader
 - TIDIER: old drawing code Ufolio no longer used is gone, and pages run a little less of Ufolio's own script
 
 ## 5.0.0-beta.19
