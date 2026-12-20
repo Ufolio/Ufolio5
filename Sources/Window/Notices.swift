@@ -38,7 +38,9 @@ final class WindowNotices {
     /// closed while a notice slept left its two watchers behind for the rest of the session.
     nonisolated(unsafe) private var wakers: [NSObjectProtocol] = []
     deinit { wakers.forEach(NotificationCenter.default.removeObserver) }
-    private var lastTick = Date()
+    /// The Mac's running time, which stops while it sleeps: by the clock, a notice up as the lid closed had its whole time
+    /// taken by the hours asleep, and was gone before you could read it.
+    private var lastTick = ProcessInfo.processInfo.systemUptime
     private var hovering = false
     private var wasReadable = true
     private let model = Model()
@@ -106,7 +108,7 @@ final class WindowNotices {
 
     private func startCountdown(_ seconds: TimeInterval) {
         remaining = seconds
-        lastTick = Date()
+        lastTick = ProcessInfo.processInfo.systemUptime
         wasReadable = readable
         guard countdown == nil else { return }
         schedule(every: 0.25)
@@ -147,7 +149,7 @@ final class WindowNotices {
                 }
                 guard NSApp.isActive, self.container?.window?.isKeyWindow == true else { return }
                 self.wakers.forEach(NotificationCenter.default.removeObserver); self.wakers = []
-                self.lastTick = Date()
+                self.lastTick = ProcessInfo.processInfo.systemUptime
                 self.startCountdown(max(self.remaining, 3))   // a moment to find it before it goes
             }
         }
@@ -158,8 +160,8 @@ final class WindowNotices {
 
     private func tick() {
         guard passing != nil else { stopCountdown(); return }
-        let now = Date()
-        let elapsed = now.timeIntervalSince(lastTick)
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - lastTick
         lastTick = now
         let canRead = readable
         // Its window behind another, or Ufolio not in front: the timer sleeps until that changes (it used to tick four

@@ -98,10 +98,10 @@ enum ElementHider {
     /// classes and positions), and the box a line of text or link sits in: shared by the picker and the menu item.
     private static let selectorScript = """
 function steady(id) { return id && !/\\d{3,}|[:\\s]/.test(id) && id.length < 60; }
-function part(el) {
-  if (steady(el.id)) return '#' + CSS.escape(el.id);
-  var s = el.tagName.toLowerCase();
-  var classes = Array.from(el.classList).filter(function (c) { return c.length < 40 && !/\\d{3,}/.test(c); }).slice(0, 2);
+function part(el, plain) {
+  if (steady(el.id) && !(plain && /[{}<]/.test(el.id))) return '#' + CSS.escape(el.id);
+  var s = CSS.escape(el.tagName.toLowerCase());   // "o:p", from a page made in Word, isn't a selector as it is
+  var classes = plain ? [] : Array.from(el.classList).filter(function (c) { return c.length < 40 && !/\\d{3,}/.test(c); }).slice(0, 2);
   if (classes.length) s += '.' + classes.map(CSS.escape).join('.');
   var parent = el.parentElement;
   if (parent) {
@@ -110,15 +110,24 @@ function part(el) {
   }
   return s;
 }
-function selector(el) {
+// Five steps up, or more while other things on the page answer to it too: what you clicked in one card of a grid went
+// from every card.
+function path(el, plain) {
   var parts = [], node = el;
-  while (node && node.nodeType === 1 && node !== document.body && node !== document.documentElement && parts.length < 5) {
-    var p = part(node);
+  while (node && node.nodeType === 1 && node !== document.body && node !== document.documentElement && parts.length < 14) {
+    if (parts.length >= 5 && document.querySelectorAll(parts.join(' > ')).length < 2) break;
+    var p = part(node, plain);
     parts.unshift(p);
     if (p.charAt(0) === '#') break;
     node = node.parentElement;
   }
   return parts.join(' > ');
+}
+// Without its classes where they make it too long to be kept, or hold a character that can't be (HiddenElements.isSafe):
+// the click did nothing.
+function selector(el) {
+  var s = path(el, false);
+  return s.length < 480 && !/[{}<]/.test(s) ? s : path(el, true);
 }
 function usable(el) { return el && !(el.dataset && el.dataset.ufolioPicker) && el !== document.body && el !== document.documentElement; }
 // A line of text or a link is part of something: start from the whole box it sits in.
@@ -148,11 +157,23 @@ function boxOf(el) {
       hint.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:' + z + ';font:500 13px -apple-system,system-ui;-webkit-font-smoothing:antialiased;color:#fff;background:rgba(30,30,32,.86);-webkit-backdrop-filter:blur(20px);padding:9px 16px;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.25);pointer-events:none';
       hint.textContent = 'Click something to hide it · ↑ ↓ for more or less · Esc to stop';
       box.dataset.ufolioPicker = tip.dataset.ufolioPicker = hint.dataset.ufolioPicker = '1';
-      document.documentElement.append(box, tip, hint);
+      // Frames let the pointer through while picking: over an ad's frame the page heard nothing, so it couldn't be
+      // picked, and the click opened the ad.
+      var through = document.createElement('style');
+      through.textContent = 'iframe, object, embed { pointer-events: none !important }';
+      through.dataset.ufolioPicker = '1';
+      document.documentElement.append(box, tip, hint, through);
       var current = null;
       var stack = [];   // ↑ climbs to the parent, ↓ steps back down
       function target(e) {
         var el = document.elementFromPoint(e.clientX, e.clientY);
+        // The frame there, if it's in what was found (one under something else isn't what you see).
+        var frames = el ? el.querySelectorAll('iframe, object, embed') : [];
+        for (var i = frames.length - 1; i >= 0; i--) {
+          var r = frames[i].getBoundingClientRect();
+          if (e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom
+              && getComputedStyle(frames[i]).visibility !== 'hidden') { el = frames[i]; break; }
+        }
         return usable(el) ? boxOf(el) : null;
       }
       function show(el) {
@@ -171,7 +192,7 @@ function boxOf(el) {
         removeEventListener('mousemove', move, true); removeEventListener('click', click, true);
         removeEventListener('mousedown', swallow, true); removeEventListener('mouseup', swallow, true);
         removeEventListener('keydown', key, true);
-        box.remove(); tip.remove(); hint.remove();
+        box.remove(); tip.remove(); hint.remove(); through.remove();
         window.__ufolioPicking = false;
         delete window.__ufolioCancelPick;
         resolve(value);

@@ -32,7 +32,8 @@ final class Favicons {
 
     private static func key(_ url: URL?) -> String? {
         guard let host = url?.host?.lowercased(), ["http", "https"].contains(url?.scheme?.lowercased() ?? "") else { return nil }
-        return host
+        // With its port, if it has one: localhost:3000 and localhost:8080 are two sites, and shared whichever icon came first.
+        return url?.port.map { "\(host):\($0)" } ?? host
     }
 
     func icon(for url: URL?) -> NSImage? { Self.key(url).flatMap { cache.object(forKey: $0 as NSString) } }
@@ -147,7 +148,7 @@ final class Favicons {
     /// The picture drawn into `side` × `side` pixels, or nil if it isn't one.
     nonisolated static func shrink(_ data: Data, side: Int) -> CGImage? {
         guard let source = safeImage(data, side: side) else { return nil }
-        return draw(source, side: side)
+        return draw(source, side: side, whole: true)
     }
 
     /// The most pixels a site's picture may claim before it's decoded: a small file can claim
@@ -188,7 +189,8 @@ final class Favicons {
     }
 
     /// Draws a picture into `side` × `side` pixels. Safe off the main thread (its own context).
-    nonisolated static func draw(_ source: NSImage, side: Int) -> CGImage? {
+    /// `whole`: one that isn't square keeps its shape, in the middle (a wide icon was squashed into the square).
+    nonisolated static func draw(_ source: NSImage, side: Int, whole: Bool = false) -> CGImage? {
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                          bytesPerRow: 0, bitsPerPixel: 0),
@@ -196,7 +198,13 @@ final class Favicons {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         context.imageInterpolation = .high
-        source.draw(in: NSRect(x: 0, y: 0, width: side, height: side), from: .zero, operation: .copy, fraction: 1)
+        var place = NSRect(x: 0, y: 0, width: side, height: side)
+        let longest = max(source.size.width, source.size.height)
+        if whole, longest > 0 {
+            let w = place.width * source.size.width / longest, h = place.height * source.size.height / longest
+            place = NSRect(x: (place.width - w) / 2, y: (place.height - h) / 2, width: w, height: h)
+        }
+        source.draw(in: place, from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
         return rep.cgImage
     }

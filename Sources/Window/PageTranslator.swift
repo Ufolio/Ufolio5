@@ -34,42 +34,50 @@ enum PageTranslator {
     private static let collect = #"""
     return (function () {
       var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, CODE: 1, PRE: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1, SVG: 1, MATH: 1, KBD: 1, SAMP: 1, TEMPLATE: 1 };
-      var nodes = [], texts = [], total = 0;
+      var nodes = [], texts = [], originals = [], total = 0;
+      // Translated before (a site that moves on without loading a page keeps its menus): those words' own originals are
+      // kept, or Show Original put the translation back as the original.
+      var old = window.__ufolioTranslate, was = new Map();
+      if (old) old.nodes.forEach(function (n, i) { if (n.nodeValue === old.now[i]) was.set(n, old.originals[i]); });
       var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
         acceptNode: function (n) {
           var t = n.nodeValue;
           if (!t || t.trim().length < 2 || !/\p{L}/u.test(t)) return NodeFilter.FILTER_REJECT;
           for (var e = n.parentElement; e; e = e.parentElement) {
-            if (SKIP[e.tagName] || e.isContentEditable || e.getAttribute('translate') === 'no' || e.classList.contains('notranslate')) return NodeFilter.FILTER_REJECT;
+            if (SKIP[e.tagName.toUpperCase()] || e.isContentEditable || e.getAttribute('translate') === 'no' || e.classList.contains('notranslate')) return NodeFilter.FILTER_REJECT;
           }
           return NodeFilter.FILTER_ACCEPT;
         }
       });
       for (var n = walker.nextNode(); n && nodes.length < 3000 && total < 120000; n = walker.nextNode()) {
-        nodes.push(n); texts.push(n.nodeValue.trim()); total += n.nodeValue.length;
+        var t = was.has(n) ? was.get(n) : n.nodeValue;
+        nodes.push(n); originals.push(t); texts.push(t.trim()); total += t.length;
       }
-      window.__ufolioTranslate = { nodes: nodes, originals: nodes.map(function (x) { return x.nodeValue; }), title: document.title };
+      // `now`: what each text was last seen or set to. One the page has changed since is the page's own.
+      window.__ufolioTranslate = { nodes: nodes, originals: originals, now: nodes.map(function (x) { return x.nodeValue; }),
+                                   title: document.title, titleNow: document.title, any: false };
       return { texts: texts, lang: document.documentElement.lang || '' };
     })();
     """#
 
-    /// Puts translations in, keeping each text's own leading and trailing spaces.
+    /// Puts translations in, keeping each text's own leading and trailing spaces. A text the page has changed meanwhile (a
+    /// score, a clock, a count of new messages) is left: the old one's translation was put over it.
+    /// 1 once any has gone in; 0 for a page that has none (it was reloaded).
     private static let apply = #"""
     var s = window.__ufolioTranslate; if (!s) return 0;
-    var done = 0;
     for (var k in pairs) {
-      var n = s.nodes[+k]; if (!n || !n.isConnected) continue;
+      var n = s.nodes[+k]; if (!n || !n.isConnected || n.nodeValue !== s.now[+k]) continue;
       var o = s.originals[+k], lead = o.match(/^\s*/)[0], trail = o.match(/\s*$/)[0];
-      n.nodeValue = lead + pairs[k] + trail; done++;
+      n.nodeValue = lead + pairs[k] + trail; s.now[+k] = n.nodeValue; s.any = true;
     }
-    if (title) document.title = title;
-    return done;
+    if (title && document.title === s.titleNow) { document.title = title; s.titleNow = document.title; }
+    return s.any ? 1 : 0;
     """#
 
     private static let restore = #"""
     var s = window.__ufolioTranslate; if (!s) return 0;
-    s.nodes.forEach(function (n, i) { if (n.isConnected) n.nodeValue = s.originals[i]; });
-    document.title = s.title;
+    s.nodes.forEach(function (n, i) { if (n.isConnected && n.nodeValue === s.now[i]) { n.nodeValue = s.originals[i]; s.now[i] = n.nodeValue; } });
+    if (document.title === s.titleNow) { document.title = s.title; s.titleNow = document.title; }
     return 1;
     """#
 
@@ -134,7 +142,9 @@ enum PageTranslator {
                             page: WKWebView, window: NSWindow, notify: @escaping (Notice) -> Void) {
         let key = ObjectIdentifier(window)
         weak let weakPage = page
-        let started = page.url
+        // Without its #part: a click on the page's own contents list stopped the translation halfway, without a word.
+        let address = { (url: URL?) in url.map { String($0.absoluteString.prefix { $0 != "#" }) } }
+        let started = address(page.url)
         /// You went to another page (or closed the tab) partway: it doesn't then say the page was translated.
         final class Left { var yes = false }
         let left = Left()
@@ -143,7 +153,7 @@ enum PageTranslator {
             batch: { pairs, title in
                 // Gone to another page meanwhile: the rest isn't for it (it was marked translated, and offered Show Original),
                 // and the rest isn't translated at all (it ran on, a minute or more, and Translate said "Already translating").
-                guard let page = weakPage, page.url == started, !stopped.contains(pageID) else { left.yes = true; return false }
+                guard let page = weakPage, address(page.url) == started, !stopped.contains(pageID) else { left.yes = true; return false }
                 // Marked only once the page took it: reloaded meanwhile (the same address), the new page has nothing to
                 // put translations into, and was said to be translated.
                 page.callAsyncJavaScript(apply, arguments: ["pairs": pairs, "title": title ?? ""], in: nil, in: .defaultClient) { result in
@@ -158,7 +168,7 @@ enum PageTranslator {
                 if let error {
                     notify(.feature("translate", symbol: "translate", title: "Translation stopped",
                                     detail: (error as? LocalizedError)?.errorDescription ?? "macOS couldn’t translate this page."))
-                } else if !left.yes, weakPage?.url == started {
+                } else if !left.yes, let page = weakPage, address(page.url) == started {
                     notify(.feature("translate", symbol: "translate", title: "Translated into \(languageName(target))",
                                     detail: "From \(languageName(source)), on this Mac. View › Show Original Page puts it back."))
                 }

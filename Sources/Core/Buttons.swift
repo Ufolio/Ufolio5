@@ -115,6 +115,9 @@ final class UfolioButton: NSButton {
     override func drawFocusRingMask() { shape.fill() }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
+    // Gone from under the pointer, it never hears the pointer leave: the find bar's Done came back still lit.
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); hovering = false }
+    override func viewDidHide() { super.viewDidHide(); hovering = false }
 }
 
 private final class UfolioButtonCell: NSButtonCell {

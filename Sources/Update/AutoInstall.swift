@@ -59,8 +59,11 @@ final class AutoInstall {
             }
             return
         }
-        let first = UpdatePolicy.firstReady(stored: defaults.object(forKey: Self.firstReadyKey) as? Date, now: Date())
-        if defaults.object(forKey: Self.firstReadyKey) == nil {
+        // A start still to come (the Mac's clock was ahead then, and has been put right) starts again from now: the
+        // update waited until that day and seven more.
+        let stored = (defaults.object(forKey: Self.firstReadyKey) as? Date).flatMap { $0 <= Date() ? $0 : nil }
+        let first = UpdatePolicy.firstReady(stored: stored, now: Date())
+        if stored == nil {
             defaults.set(first, forKey: Self.firstReadyKey)
             defaults.set(Updater.shared.currentVersion, forKey: Self.firstReadyFromKey)
         }

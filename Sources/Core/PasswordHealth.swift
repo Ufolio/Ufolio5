@@ -109,7 +109,8 @@ enum PasswordHealth {
     static func score(_ reports: [Report], total: Int) -> Int {
         guard total > 0 else { return 100 }
         let bad = reports.filter { $0.issues.contains { $0 != .old } }.count
-        return Int((Double(total - bad) / Double(total) * 100).rounded())
+        let score = Int((Double(total - bad) / Double(total) * 100).rounded())
+        return bad > 0 ? min(score, 99) : score   // never a perfect 100 beside a breached password (1 in 250 rounded up to it)
     }
 
     static func changePasswordURL(for host: String) -> URL? {

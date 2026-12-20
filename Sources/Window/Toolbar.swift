@@ -344,10 +344,19 @@ extension BrowserWindowController {
     /// The downloads pop-up, under the toolbar's downloads button.
     @objc func showDownloads(_ sender: Any?) {
         // Under its own button, or the ⋯ button's while there are no downloads to show one.
+        // Compact Mode with the toolbar tucked away: it comes out first, as for ⌘L (⌥⌘L did nothing at all).
+        if chromeHidden {
+            revealChrome()
+            DispatchQueue.main.async { [weak self] in if let self, !self.chromeHidden { self.showDownloads(nil) } }
+            return
+        }
         let items = window?.toolbar?.items ?? []
         let downloadsButton = items.first(where: { $0.itemIdentifier == .downloads }).flatMap { $0.isHidden ? nil : $0.view }
-        guard let anchor = (sender as? NSView) ?? downloadsButton ?? items.first(where: { $0.itemIdentifier == .more }).flatMap({ window?.drawnView(of: $0) }),
-              anchor.window != nil, !anchor.isHiddenOrHasHiddenAncestor else { return }
+        // The first of them that's on screen: in full screen the ⋯ button is in the toolbar's own window, and in a narrow
+        // window the downloads button can be away in the toolbar's » menu. Either way nothing came up.
+        let anchors: [NSView?] = [sender as? NSView, downloadsButton, items.first(where: { $0.itemIdentifier == .more }).flatMap(toolbarView(for:))]
+        guard let anchor = anchors.compactMap({ $0 }).first(where: { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor })
+        else { NSSound.beep(); return }
         if downloadsPopover.closeIfOpen() { return }
         if downloadsPopover.contentViewController == nil { downloadsPopover.setSwiftUI(DownloadsList(data: websiteData)) }   // it follows the downloads by itself
         downloadsPopover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
@@ -394,7 +403,8 @@ extension BrowserWindowController {
 extension BrowserWindowController: NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         // Mid-composition (Japanese, Chinese): not searched, suggested or loaded ahead until the text is chosen.
-        if (obj.userInfo?["NSFieldEditor"] as? NSTextView)?.hasMarkedText() == true { return }
+        // The Favourites make way all the same: they stayed up under the words being composed.
+        if (obj.userInfo?["NSFieldEditor"] as? NSTextView)?.hasMarkedText() == true { madeDropdown?.hide(); return }
         suggestions.update(addressField.stringValue)
         // Typing takes the Favourites' place; emptying the field brings them back, as in Safari.
         if addressField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { showFavouritesDropdown() } else { madeDropdown?.hide() }

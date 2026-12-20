@@ -220,7 +220,8 @@ struct PasswordsPane: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in lock() }
         .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.screenIsLocked")).receive(on: RunLoop.main)) { _ in lock() }
         .sheet(item: $editing) { target in
-            LoginSheet(target: target, existing: logins, confirm: confirm) { reloadLogins() }
+            // Passwords shown are hidden again: one just changed stayed on show as the old one.
+            LoginSheet(target: target, existing: logins, confirm: confirm) { revealed = [:]; reloadLogins() }
         }
         .sheet(isPresented: $addingCard) {
             CardSheet { reloadCards() }
@@ -486,7 +487,8 @@ private struct LoginSheet: View {
         if case .edit(let login) = target { return login }
         return nil
     }
-    private var host: String? { PasswordVault.host(from: website) }
+    /// Its own site, left as it is, is always fine: one saved on a local name ("https://nas") couldn't be edited at all.
+    private var host: String? { website == original?.host ? website : PasswordVault.host(from: website) }
     private var account: String { username.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Another saved password this one would replace.
     private var replaces: SavedLogin? {
@@ -498,13 +500,14 @@ private struct LoginSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(original == nil ? "Add a Password" : "Edit Password").font(.headline)
             Form {
-                TextField("Website", text: $website, prompt: Text("example.com"))
-                TextField("Username", text: $username, prompt: Text("Optional"))
+                // Never "corrected" as typed, as in The Vault's editor (a password was saved as something you never typed).
+                TextField("Website", text: $website, prompt: Text("example.com")).autocorrectionDisabled()
+                TextField("Username", text: $username, prompt: Text("Optional")).autocorrectionDisabled()
                 LabeledContent("Password") {
                     HStack(spacing: 6) {
                         Group {
                             if showPassword {
-                                TextField("Password", text: $password).font(.body.monospaced())
+                                TextField("Password", text: $password).font(.body.monospaced()).autocorrectionDisabled()
                             } else {
                                 SecureField("Password", text: $password)
                             }
@@ -597,12 +600,14 @@ private struct CardSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var number = ""
     @State private var name = ""
-    @State private var month = Calendar.current.component(.month, from: Date())
-    @State private var year = Calendar.current.component(.year, from: Date()) + 2
+    // Cards are dated in the Gregorian calendar whatever the Mac's: on a Buddhist one, a new card expired in 2571.
+    private static let calendar = Calendar(identifier: .gregorian)
+    @State private var month = Self.calendar.component(.month, from: Date())
+    @State private var year = Self.calendar.component(.year, from: Date()) + 2
     @State private var error: String?
     @State private var saving = false
 
-    private var thisYear: Int { Calendar.current.component(.year, from: Date()) }
+    private var thisYear: Int { Self.calendar.component(.year, from: Date()) }
     private var digits: String { number.filter { $0.isASCII && $0.isNumber } }
 
     var body: some View {
@@ -624,7 +629,7 @@ private struct CardSheet: View {
                         if grouped != typed { number = grouped }
                         error = nil
                     }
-                TextField("Name on card", text: $name, prompt: Text("As it appears on the card"))
+                TextField("Name on card", text: $name, prompt: Text("As it appears on the card")).autocorrectionDisabled()
                 LabeledContent("Expires") {
                     HStack(spacing: 6) {
                         Picker("Month", selection: $month) {
@@ -667,7 +672,7 @@ private struct CardSheet: View {
             error = "That card number doesn’t look right."
             return
         }
-        let now = Calendar.current.dateComponents([.year, .month], from: Date())
+        let now = Self.calendar.dateComponents([.year, .month], from: Date())
         if year < now.year ?? 0 || (year == now.year && month < now.month ?? 0) {
             error = "That card has expired."   // it was saved, and offered at checkouts to be declined
             return

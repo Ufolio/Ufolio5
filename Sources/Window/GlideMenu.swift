@@ -186,7 +186,14 @@ final class GlideMenu: NSObject {
             if item.isSeparatorItem {
                 view = GlideSeparator(frame: NSRect(x: Self.inset, y: y, width: width, height: 11))
             } else if let custom = item.view {
-                let holder = NSView(frame: NSRect(x: Self.inset, y: y, width: width, height: custom.frame.height))
+                let frame = NSRect(x: Self.inset, y: y, width: width, height: custom.frame.height)
+                let holder: NSView
+                if custom is GlideAdjustable {   // one the keyboard can use is a row like the others
+                    let row = GlideRow(item: item, metrics: metrics, frame: frame)
+                    row.glide = self
+                    rows.append(row)
+                    holder = row
+                } else { holder = NSView(frame: frame) }
                 custom.removeFromSuperview()
                 custom.frame = holder.bounds
                 custom.autoresizingMask = [.width]
@@ -229,6 +236,7 @@ final class GlideMenu: NSObject {
 
     func activate(_ row: GlideRow) {
         guard row.isUsable else { return }
+        if let own = row.adjustable { own.glidePress(); say(row); return }   // the menu stays open, as when it's clicked
         if row.item.submenu != nil { openChild(of: row); child?.moveHighlight(1); return }
         let item = row.item
         closeAll()
@@ -242,10 +250,16 @@ final class GlideMenu: NSObject {
         let now = highlighted.flatMap { usable.firstIndex(of: $0) }
         let next = now.map { ($0 + step + usable.count) % usable.count } ?? (step > 0 ? 0 : usable.count - 1)
         highlighted = usable[next]
-        if NSWorkspace.shared.isVoiceOverEnabled {
-            NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                 userInfo: [.announcement: usable[next].item.title, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-        }
+        say(usable[next])
+    }
+
+    /// VoiceOver hears the row the keyboard is on.
+    private func say(_ row: GlideRow) {
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        let ticked = row.item.state == .on ? ", ticked" : "", opens = row.item.submenu != nil ? ", submenu" : ""
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: row.adjustable?.glideSpoken ?? row.item.title + ticked + opens,
+                                        .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     /// Arrow keys, Return, Esc, and typing the start of a name. Shortcuts with ⌘ close the menu
@@ -261,10 +275,10 @@ final class GlideMenu: NSObject {
         case 49 where !typed.isEmpty && Date().timeIntervalSince(typedAt) < 1:   // Space mid-name: part of it
             return handleTyping(" ")
         case 36, 76, 49: if let row = highlighted { activate(row) }   // Return, Enter, Space
-        case 124:                                      // →: into a submenu
+        case 123, 124:                                 // ← and →: a row's own steps, else out of or into a submenu
+            if let row = highlighted, let own = row.adjustable { own.glideStep(event.keyCode == 124 ? 1 : -1); say(row); break }
+            if event.keyCode == 123 { if let parent { parent.child = nil; close(); parent.panel.makeKey() }; break }
             if let row = highlighted, row.item.submenu != nil { openChild(of: row); child?.moveHighlight(1) }
-        case 123:                                      // ←: back out of a submenu
-            if let parent { parent.child = nil; close(); parent.panel.makeKey() }
         case 53: closeAll()                            // Esc
         default:
             guard let text = event.charactersIgnoringModifiers?.lowercased(), !text.isEmpty,
@@ -278,9 +292,19 @@ final class GlideMenu: NSObject {
     private func handleTyping(_ text: String) -> Bool {
         typed = Date().timeIntervalSince(typedAt) < 1 ? typed + text : text
         typedAt = Date()
-        if let match = rows.first(where: { $0.isUsable && $0.item.title.lowercased().hasPrefix(typed) }) { highlighted = match }
+        if let match = rows.first(where: { $0.isUsable && $0.item.title.lowercased().hasPrefix(typed) }) { highlighted = match; say(match) }
         return true
     }
+}
+
+/// A row with its own view that the keyboard can use too: ← and → step it, Return presses it. (The arrows passed over
+/// the ⋯ menu's Zoom.)
+@MainActor
+protocol GlideAdjustable: NSView {
+    func glideStep(_ by: Int)
+    func glidePress()
+    /// What VoiceOver says when the keyboard comes to it, or has changed it.
+    var glideSpoken: String { get }
 }
 
 /// The panel a gliding menu sits in: takes the keyboard without making Ufolio's window look
@@ -384,12 +408,15 @@ final class GlideRow: NSView {
     private let metrics: Metrics
     weak var glide: GlideMenu?
     var highlighted = false { didSet { if highlighted != oldValue { needsDisplay = true } } }
-    var isUsable: Bool { item.isEnabled }
+    /// The row's own view, where the keyboard can use it. (Its item has no action, so the menu has it disabled.)
+    var adjustable: GlideAdjustable? { item.view as? GlideAdjustable }
+    var isUsable: Bool { item.isEnabled || adjustable != nil }
 
     init(item: NSMenuItem, metrics: Metrics, frame: NSRect) {
         self.item = item
         self.metrics = metrics
         super.init(frame: frame)
+        guard item.view == nil else { setAccessibilityElement(false); return }   // its controls speak, and take the pointer, for themselves
         setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
         setAccessibilityLabel(item.title)
@@ -404,7 +431,7 @@ final class GlideRow: NSView {
     override func mouseMoved(with event: NSEvent) { if !highlighted { glide?.hover(self) } }
     override func mouseUp(with event: NSEvent) {
         // As NSMenu: let go somewhere else and nothing is chosen.
-        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        guard item.view == nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
         glide?.activate(self)
     }
     override func accessibilityPerformPress() -> Bool { glide?.activate(self); return true }
@@ -431,12 +458,20 @@ final class GlideRow: NSView {
         if mods.contains(.option) { text += "⌥" }
         if mods.contains(.shift) || item.keyEquivalent != item.keyEquivalent.lowercased() { text += "⇧" }
         if mods.contains(.command) { text += "⌘" }
-        return text + item.keyEquivalent.uppercased()
+        // The arrow keys are kept as characters no font can draw (Next and Previous Orbit).
+        let arrows = ["\u{F700}": "↑", "\u{F701}": "↓", "\u{F702}": "←", "\u{F703}": "→"]
+        return text + (arrows[item.keyEquivalent] ?? item.keyEquivalent.uppercased())
     }
 
     // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
+        if item.view != nil {   // a soft fill: its controls keep their own colours
+            guard highlighted else { return }
+            Design.fill(.selected).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: GlideMenu.rowRadius, yRadius: GlideMenu.rowRadius).fill()
+            return
+        }
         let lit = highlighted && isUsable
         if lit {
             NSColor.controlAccentColor.setFill()

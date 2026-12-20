@@ -28,6 +28,9 @@ final class ProfileSpace {
     /// Every profile's history, bookmarks and closed tabs, each written once (quitting wrote Personal's twice:
     /// on their own, then again here with the other profiles').
     static func saveAll() {
+        // One deleted a moment ago (`erase` comes 1.5 seconds after) goes now: quitting first, its history and
+        // bookmarks were written again and stayed on disk for good.
+        for id in deleting { eraseFiles(id) }
         for space in spaces.values {
             space.history.save(waiting: true)
             space.bookmarks.saveNow(waiting: true)
@@ -109,9 +112,13 @@ final class ProfileSpace {
         }
     }
 
-    /// A deleted profile: its files and its cookies and website data go (its windows are closed first).
-    static func erase(_ id: UUID) {
+    /// Profiles whose windows are closing before `erase`.
+    static var deleting: Set<UUID> = []
+
+    /// Its files, and what it kept in settings.
+    private static func eraseFiles(_ id: UUID) {
         guard id != Profiles.personalID else { return }
+        deleting.remove(id)
         spaces[id] = nil
         try? FileManager.default.removeItem(at: folder(id))
         // What it kept in settings: its empty bookmark folders' names, and the sites taken out of its start page's
@@ -119,6 +126,12 @@ final class ProfileSpace {
         UserDefaults.standard.removeObject(forKey: BookmarkStore.emptyFoldersDefaultsKey(folder(id).appendingPathComponent("bookmarks.json")))
         UserDefaults.standard.removeObject(forKey: "startPage.hiddenSuggestions.\(id.uuidString)")
         UserDefaults.standard.removeObject(forKey: "orbits.last.\(id.uuidString)")   // the Orbit its windows last showed (WindowOrbits)
+    }
+
+    /// A deleted profile: its files and its cookies and website data go (its windows are closed first).
+    static func erase(_ id: UUID) {
+        guard id != Profiles.personalID else { return }
+        eraseFiles(id)
         HeadStartPicks.forget(profile: id)   // the sites Head Start had learned from its History, kept in memory
         WKWebsiteDataStore.remove(forIdentifier: id) { error in
             if let error { NSLog("Ufolio: a deleted profile's website data couldn't be removed yet: \(error.localizedDescription)") }

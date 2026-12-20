@@ -434,7 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private static func shredAllButKept(then done: @escaping () -> Void) {
         let keep = Shredder.kept
-        Shredder.remove(where: { !keep.contains($0) }, then: done)
+        Shredder.remove(where: { !Shredder.isKept($0, keep) }, then: done)
     }
 
     /// At launch, before any window opens: what Shred on Quit didn't get to (as at quit, the
@@ -544,6 +544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // A sleeping tab stays asleep: merging used to load every one of them at once.
                 let id = front.openTab(url, select: false, after: after, asleep: other.webView(for: state.id) == nil)
                 front.takeHistory(other.history(of: state.id), for: id)   // Back and Forward come too (they were lost)
+                if other.mutedTabs.contains(state.id) { front.toggleMute(id) }   // still muted (it played aloud)
                 front.tabs.update(id) { $0.orbit = state.orbit; if !title.isEmpty { $0.title = title } }
                 after = id
             }
@@ -581,6 +582,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuFiller.shared.forgetWindows(of: id)   // after closing: each closed window was just listed
         LibraryWindow.forget(profile: id)   // its History & Bookmarks window stayed open, listing what was being deleted
         Profiles.remove(id)
+        ProfileSpace.deleting.insert(id)   // quitting before it's erased takes its files too
         PagePool.letGo()   // WebKit can't remove website data a kept page process is using
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ProfileSpace.erase(id) }
     }

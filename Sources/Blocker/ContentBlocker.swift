@@ -627,9 +627,15 @@ final class ContentBlocker: ObservableObject {
     func isShieldsDown(_ host: String, privately: Bool = false) -> Bool {
         let h = Self.normalize(host)
         if !Live.isOn("forceField", host: h) { return true }   // PushQuick site fix: Force Field off here
-        let covers = { (site: String) in h == site || h.hasSuffix("." + site) }
+        let covers = { (site: String) in Self.covers(site, h) }
         return shieldsDown.contains { covers($0) && !(privately && sessionShieldsUp.contains($0)) }
             || (privately && sessionShieldsDown.contains(where: covers))
+    }
+
+    /// Whether an entry of the list takes in `host`: the site itself or a subdomain. Not where everyone gets a subdomain:
+    /// switched off on www.tumblr.com, it was off on every blog there, and off on www.gov.uk, on every council's site.
+    private static func covers(_ site: String, _ host: String) -> Bool {
+        host == site || (host.hasSuffix("." + site) && Domains.site("x." + site) != "x." + site)
     }
 
     /// Entries of the saved list switched back ON from a Stealth window: Stealth only, until it ends. (Switching it on
@@ -660,15 +666,15 @@ final class ContentBlocker: ObservableObject {
         let wasDown = Set(controllers.allObjects.filter { c in (hostOf.object(forKey: c) as String?).map { isShieldsDown($0, privately: isPrivate(c)) } ?? false }
             .map(ObjectIdentifier.init))
         if up && privately {
-            sessionShieldsDown = sessionShieldsDown.filter { !(h == $0 || h.hasSuffix("." + $0)) }
-            sessionShieldsUp.formUnion(shieldsDown.filter { h == $0 || h.hasSuffix("." + $0) })   // off in the saved list: on here only
+            sessionShieldsDown = sessionShieldsDown.filter { !Self.covers($0, h) }
+            sessionShieldsUp.formUnion(shieldsDown.filter { Self.covers($0, h) })   // off in the saved list: on here only
         } else if up {
-            shieldsDown.removeAll { h == $0 || h.hasSuffix("." + $0) }
-            sessionShieldsDown = sessionShieldsDown.filter { !(h == $0 || h.hasSuffix("." + $0)) }
+            shieldsDown.removeAll { Self.covers($0, h) }
+            sessionShieldsDown = sessionShieldsDown.filter { !Self.covers($0, h) }
         } else if !isShieldsDown(h, privately: privately) {
             if privately {
                 // Off again in Stealth: undoing a Stealth-only switch-on is enough when the saved list has it off.
-                sessionShieldsUp = sessionShieldsUp.filter { !(h == $0 || h.hasSuffix("." + $0)) }
+                sessionShieldsUp = sessionShieldsUp.filter { !Self.covers($0, h) }
                 if !isShieldsDown(h, privately: true) { sessionShieldsDown.insert(h) }
             } else {
                 shieldsDown.append(h)
@@ -813,9 +819,10 @@ final class ContentBlocker: ObservableObject {
     func updateStaleLists() {
         guard Prefs.bool(Prefs.autoUpdateLists) else { return }
         // A HaGeZi level you no longer want isn't fetched again (it would only be removed).
+        // A date ahead of now (the Mac's clock put back) is due too: the list wasn't updated until the clock caught up.
+        func due(_ date: Date, _ source: URL?) -> Bool { !(0...Self.freshFor(source)).contains(Date().timeIntervalSince(date)) }
         let stale = lists.filter {
-            $0.enabled && $0.sourceURL != nil && Date().timeIntervalSince($0.updatedAt) > Self.freshFor($0.sourceURL)
-                && Date().timeIntervalSince($0.triedAt ?? .distantPast) > Self.freshFor($0.sourceURL)
+            $0.enabled && $0.sourceURL != nil && due($0.updatedAt, $0.sourceURL) && due($0.triedAt ?? .distantPast, $0.sourceURL)
                 && !(HaGeZi.isManaged($0) && !HaGeZi.isWanted($0.sourceURL))
         }
         for (i, list) in stale.prefix(10).enumerated() {
@@ -850,13 +857,19 @@ final class ContentBlocker: ObservableObject {
 
     private func importList(data: Data, name: String, source: URL?) async {
         await MainActor.run { self.isWorking = true; self.statusIsError = false; self.status = "Converting rules…" }
-        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+        // UTF-16 by its first two bytes (a hosts file saved as "Unicode" on Windows): read as Latin, every other letter
+        // was a zero, and its rules matched nothing.
+        let utf16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        guard let text = (utf16 ? String(data: data, encoding: .utf16) : nil)
+            ?? String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
             await report("That file isn’t a text filter list.", error: true)
             return
         }
         do {
             let output = try await Task.detached(priority: .userInitiated) {
-                try FilterConverter.convert(text)
+                // "!#if" blocks worked out in anyone's list, as in uBlock's own: read as comments, the rules for phones,
+                // and both sides of each "!#else", were all taken.
+                try FilterConverter.convert(text.contains("!#if") ? UBlockCore.preprocess(text).text : text)
             }.value
 
             // Re-adding the same list (same web address, or a file with the same name)
@@ -869,9 +882,10 @@ final class ContentBlocker: ObservableObject {
             }
             // An update that suddenly shrinks a big list by more than half is almost certainly a
             // wrong download (a hotel or café wifi login page, say), not the real list: keep the
-            // current one rather than silently losing most of its blocking.
+            // current one rather than silently losing most of its blocking. (Not a file you chose: it's the list you want,
+            // and it was turned away as a bad "download".)
             let sameAsRefused = existing?.refusedCount.map { abs(output.ruleCount - $0) <= max($0 / 10, 1) } ?? false
-            if let existing, existing.ruleCount > 1_000, output.ruleCount < existing.ruleCount / 2, !sameAsRefused {
+            if let existing, source != nil, existing.ruleCount > 1_000, output.ruleCount < existing.ruleCount / 2, !sameAsRefused {
                 await MainActor.run {
                     if let i = self.lists.firstIndex(where: { $0.id == existing.id }) {
                         self.lists[i].refusedCount = output.ruleCount
@@ -985,7 +999,9 @@ final class ContentBlocker: ObservableObject {
                 if let i = self.lists.firstIndex(where: { $0.id == finished.id }) {
                     // Keep the on/off switch as it is now (it may have changed while updating).
                     var updated = finished
-                    updated.enabled = self.lists[i].enabled
+                    // A file's list turned off for its old conversion (see prepare) is back on: imported again, as asked,
+                    // it stayed off.
+                    updated.enabled = self.lists[i].enabled || (source == nil && existing?.isOutdated == true)
                     self.lists[i] = updated
                 } else {
                     self.lists.append(finished)
@@ -1321,18 +1337,83 @@ enum UserScripts {
 
       // The page's main structure is never hidden, however empty it looks.
       var KEEP = /^(BODY|HTML|MAIN|ARTICLE|HEADER|NAV|FOOTER|FORM|UL|OL|TABLE)$/;
-      function hide(el) {
-        if (!el || KEEP.test(el.tagName) || el.dataset.hushCollapsed) return;
+      var was = new WeakMap(), spared = new WeakSet();
+      function collapse(el) {
+        was.set(el, [el.style.getPropertyValue('display'), el.style.getPropertyPriority('display')]);
         el.dataset.hushCollapsed = '1';
         el.style.setProperty('display', 'none', 'important');
+      }
+      function hide(el) {
+        if (!el || KEEP.test(el.tagName) || el.dataset.hushCollapsed || spared.has(el)) return;
+        collapse(el);
         closeUpAround(el);
+      }
+      // A box that was only empty because the page hadn't filled it yet shows again once it is (a part of the page that
+      // arrived late stayed hidden for good).
+      function reviveFilled() {
+        var all = document.querySelectorAll('[data-hush-collapsed]');
+        for (var i = 0; i < all.length; i++) {
+          var el = all[i], old = was.get(el);
+          // One named as an ad stays away however late the ad in it came, unless it's a form.
+          if (!old || !(hasFields(el) || (!isAdNamed(el) && (hasLateText(el) || hasBigPicture(el) || hasLiveFrame(el))))) continue;
+          spared.add(el);
+          delete el.dataset.hushCollapsed;
+          el.style.removeProperty('display');
+          if (old[0]) el.style.setProperty('display', old[0], old[1]);
+        }
+      }
+      function hasBigPicture(el) {
+        var all = el.querySelectorAll('img');
+        for (var i = 0; i < all.length; i++) if (all[i].naturalWidth > 100 && all[i].naturalHeight > 100 && isOwn(all[i], el)) return true;
+        return false;
+      }
+      // In the hidden box itself, not in an ad's box hidden inside it.
+      function isOwn(node, el) { return node.closest('[data-hush-collapsed]') === el; }
+      function hasLateText(el) {
+        if (!hasRealText(el)) return false;
+        var inner = el.querySelectorAll('[data-hush-collapsed]'), all = el.querySelectorAll('*');
+        if (!inner.length) return true;
+        for (var i = 0, n = Math.min(all.length, 400); i < n; i++) {
+          if (NOT_TEXT.test(all[i].nodeName) || !isOwn(all[i], el)) continue;
+          for (var t = all[i].firstChild; t; t = t.nextSibling) {
+            if (t.nodeType === 3 && t.nodeValue.trim().length > 2 && !LABEL.test(t.nodeValue.trim())) return true;
+          }
+        }
+        return false;
+      }
+      // Boxes to type in: a classified site's own form ("ad-title", "ad-description") is named like an ad.
+      var FIELDS = 'input:not([type="hidden"]), select, textarea';
+      function hasFields(el) { return el.matches(FIELDS) || !!el.querySelector(FIELDS); }
+      // A frame with something in it (a video, a map). Another site's page can't be looked into; a blocked frame is
+      // left with an empty document that can. One that loads when scrolled to hasn't had its chance.
+      function isLive(frame) {
+        if (isAdNamed(frame)) return false;
+        if (frame.tagName !== 'IFRAME' || frame.loading === 'lazy') return true;
+        try { var d = frame.contentDocument; return !d || !!(d.body && d.body.childElementCount); } catch (e) { return true; }
+      }
+      function hasLiveFrame(el) {
+        var all = el.querySelectorAll('iframe, object, embed');
+        for (var i = 0; i < all.length; i++) if (isLive(all[i]) && (!el.dataset.hushCollapsed || isOwn(all[i], el))) return true;
+        return false;
+      }
+      // What hasRealContent doesn't see, in a box that isn't an ad's own: fields, live frames, players and drawings (a
+      // search box, an embedded video or a logo beside an ad went with it).
+      function holdsMore(el) {
+        var all = el.querySelectorAll(FIELDS + ', iframe, object, embed, audio, svg');
+        for (var i = 0; i < all.length; i++) {
+          var m = all[i], r = m.getBoundingClientRect();
+          if (!r.width || !r.height || m.closest('[data-hush-collapsed]')) continue;
+          if (m.matches(FIELDS)) return true;
+          if (r.width * r.height > 1600 && (!/^(IFRAME|OBJECT|EMBED)$/.test(m.tagName) || isLive(m))) return true;
+        }
+        return false;
       }
       // The wrapper an ad sat in, left with only padding or a grey background: it goes too
       // (up to three levels), once nothing in it shows any more.
       function closeUpAround(el) {
         var node = el.parentElement;
         for (var depth = 0; depth < 3 && node && !KEEP.test(node.tagName); depth++, node = node.parentElement) {
-          if (node.dataset.hushCollapsed) return;
+          if (node.dataset.hushCollapsed || spared.has(node)) return;
           var kids = node.children, shown = false;
           for (var i = 0; i < kids.length; i++) {
             var k = kids[i];
@@ -1340,9 +1421,8 @@ enum UserScripts {
             var r = k.getBoundingClientRect();
             if (r.width > 0 && r.height > 0 && hasRealContent(k)) { shown = true; break; }
           }
-          if (shown || hasRealContent(node) || hasPicture(node)) return;
-          node.dataset.hushCollapsed = '1';
-          node.style.setProperty('display', 'none', 'important');
+          if (shown || hasRealContent(node) || hasPicture(node) || holdsMore(node)) return;
+          collapse(node);
         }
       }
       // A CSS background picture (a hero banner, say) is content, unless the box is named as an ad.
@@ -1369,13 +1449,13 @@ enum UserScripts {
         return text.length > 170 ? text.slice(0, 170) : text;
       }
       // "Real content": visible text that isn't just an ad label, or a loaded image/video.
-      function hasRealContent(el) {
+      function hasRealText(el) {
         var text = ownText(el);
-        if (text && !LABEL.test(text) && text.length > 0) {
-          if (text.length > 160) return true;
-          var stripped = text.replace(AD_CHROME, '').replace(/[\s·|•×✕-]+/g, '').trim();
-          if (stripped.length > 2) return true;
-        }
+        if (!text || LABEL.test(text)) return false;
+        return text.length > 160 || text.replace(AD_CHROME, '').replace(/[\s·|•×✕-]+/g, '').trim().length > 2;
+      }
+      function hasRealContent(el) {
+        if (hasRealText(el)) return true;
         var media = el.querySelectorAll('img, video, picture, canvas');
         for (var i = 0; i < media.length; i++) {
           var m = media[i], r = m.getBoundingClientRect();
@@ -1411,7 +1491,7 @@ enum UserScripts {
         var cs = getComputedStyle(el);
         var reserved = Math.max(parseFloat(cs.minHeight) || 0, /px$/.test(el.style.height) ? parseFloat(el.style.height) : 0);
         if (!reservesAdHeight(Math.round(reserved))) return false;
-        if (hasControls(el) || hasPicture(el)) return false;
+        if (hasControls(el) || hasPicture(el) || hasLiveFrame(el)) return false;
         return !hasRealContent(el);
       }
       // In slices of a few milliseconds of idle time, not one pass over every box: a page with
@@ -1468,6 +1548,7 @@ enum UserScripts {
       // In slices of idle time, as sweepDeadSlots: a long page's candidates were all looked at in one go.
       function sweep(deadline, then) {
         // 1. Containers named as ads that now hold nothing real (blocked or never filled).
+        reviveFilled();
         var candidates = document.querySelectorAll(CANDIDATES), i = 0;
         (function slice(d) {
           var until = Date.now() + 6;
@@ -1475,12 +1556,19 @@ enum UserScripts {
           for (; i < candidates.length && left(); i++) {
             var el = candidates[i];
             if (el.dataset.hushCollapsed || !isAdNamed(el)) continue;
-            if (!hasRealContent(el)) hide(el);
+            if (!hasRealContent(el) && !hasFields(el)) hide(el);
           }
           if (i < candidates.length) { idle(slice); return; }
           captions();
           if (then) then();
         })(deadline);
+      }
+      // A word set apart in a line of text ("click <b>Ads</b> to…"), not a caption: it vanished from the sentence.
+      function inSentence(el) {
+        for (var n = el.parentElement ? el.parentElement.firstChild : null; n; n = n.nextSibling) {
+          if (n.nodeType === 3 && !LABEL.test(n.nodeValue) && n.nodeValue.replace(/[\s·|•:–—-]+/g, '').length > 0) return true;
+        }
+        return false;
       }
       function captions() {
         // 2. Lone "Advertisement" captions, plus the empty wrapper around them. Walking every
@@ -1495,15 +1583,17 @@ enum UserScripts {
         labels.forEach(function (label) {
           if (!label || label.dataset.hushCollapsed) return;
           // A link or menu item that says "Advertising" (a footer's "Advertise with us") is the site's own, not a caption.
-          if (label.closest('a[href], button, nav, footer, [role="navigation"], [role="menu"]')) return;
+          // Nor are a heading, a table's or list's entry, or a field's label ("Advertising" in a privacy page's headings).
+          if (label.closest('a[href], button, nav, footer, [role="navigation"], [role="menu"], h1, h2, h3, h4, h5, h6, th, label, legend, option, dt, [role="heading"], [role="tab"]')
+              || /^(TD|LI)$/.test(label.tagName)) return;
           // Climb to the largest ancestor (max 4 levels) that still holds nothing but the label.
           var target = label, node = label;
           for (var depth = 0; depth < 4 && node.parentElement && node.parentElement !== document.body; depth++) {
             node = node.parentElement;
-            if (hasRealContent(node)) break;
+            if (hasRealContent(node) || holdsMore(node)) break;
             target = node;
           }
-          if (!hasRealContent(target)) hide(target);
+          if (!hasRealContent(target) && !inSentence(target)) hide(target);
         });
       }
 

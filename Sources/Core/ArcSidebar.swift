@@ -105,7 +105,8 @@ struct ArcSidebar: Equatable {
         // The Favourites row: its container follows a marker in topAppsContainerIDs.
         var favourites: [Page] = []
         let top = (container["topAppsContainerIDs"] as? [Any]) ?? []
-        if let id = top.compactMap({ $0 as? String }).first { favourites = everything(in: id) }
+        // Every one: each Arc profile has a row of its own, and only the first profile's was brought over.
+        for id in top.compactMap({ $0 as? String }) { favourites += everything(in: id) }
         return ArcSidebar(spaces: result, favourites: favourites)
     }
 
@@ -124,6 +125,8 @@ struct ArcImportSummary: Equatable {
     var favourites = 0
     /// Pinned tabs past an Orbit's 24, put in a bookmark folder named after the Space instead.
     var overflow = 0
+    /// Some of those are there because Ufolio has all the Orbits it holds, so their Space couldn't become one.
+    var noOrbit = false
 
     var isEmpty: Bool { orbits + pinned + folders + favourites + overflow == 0 }
 
@@ -132,13 +135,15 @@ struct ArcImportSummary: Equatable {
         func count(_ n: Int, _ one: String, _ many: String) -> String? { n == 0 ? nil : "\(n) \(n == 1 ? one : many)" }
         let parts = [count(orbits, "Orbit", "Orbits"), count(pinned, "pinned tab", "pinned tabs"),
                      count(folders, "folder", "folders"), count(favourites, "Favourite", "Favourites")].compactMap { $0 }
+        // Why they weren't pinned: with 12 Orbits already it isn't that one holds 24 tabs.
+        let why = noOrbit ? "as Ufolio holds \(OrbitStore.limit) Orbits" : "as an Orbit holds 24"
         // Only tabs past an Orbit's 24 brought over: they're new bookmarks, but this said there was nothing new.
         guard !parts.isEmpty else {
             return overflow == 0 ? "You have everything from Arc already."
-                : "\(overflow) pinned \(overflow == 1 ? "tab from Arc is" : "tabs from Arc are") in a bookmark folder, as an Orbit holds 24."
+                : "\(overflow) pinned \(overflow == 1 ? "tab from Arc is" : "tabs from Arc are") in a bookmark folder, \(why)."
         }
         let list = parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts.last!
-        let extra = overflow == 0 ? "" : " \(overflow) more pinned \(overflow == 1 ? "tab is" : "tabs are") in a bookmark folder, as an Orbit holds 24."
+        let extra = overflow == 0 ? "" : " \(overflow) more pinned \(overflow == 1 ? "tab is" : "tabs are") in a bookmark folder, \(why)."
         return "Brought over \(list) from Arc.\(extra)"
     }
 }
@@ -155,6 +160,8 @@ extension ArcSidebar {
         var folderNames = Set<String>()
         /// Which of `marks` are pinned tabs past an Orbit's 24.
         var overflowed = Set<Int>()
+        /// Those of them whose Space there was no Orbit left for.
+        var homeless = Set<Int>()
         for space in spaces {
             let before = orbits.orbits.count
             let name = OrbitStore.clean(space.title) ?? space.title   // as merge compares it
@@ -166,6 +173,7 @@ extension ArcSidebar {
             if let id = result.orbit { summary.pinned += (orbits.orbit(id)?.tiles.count ?? 0) - pinnedBefore }
             for page in result.overflow {
                 overflowed.insert(marks.count)
+                if result.orbit == nil { homeless.insert(marks.count) }
                 marks.append(ImportedBookmark(title: page.title, url: page.url, folder: space.title))
             }
             for folder in space.folders {
@@ -183,7 +191,7 @@ extension ArcSidebar {
         for (i, mark) in marks.enumerated() where seen.insert(BookmarkStore.key(mark.url)).inserted {
             // Counted only when they're new bookmarks: importing again found the same tabs past 24 (still not pinned),
             // and said they'd been put in a bookmark folder each time, where they already were.
-            if overflowed.contains(i) { summary.overflow += 1; continue }
+            if overflowed.contains(i) { summary.overflow += 1; if homeless.contains(i) { summary.noOrbit = true }; continue }
             if let folder = mark.folder, folder.contains(" › ") { folderNames.insert(folder) }
             if mark.folder == nil { summary.favourites += 1 }
         }

@@ -51,7 +51,11 @@ enum ForgetOnClose {
                 // with (see restoreLastSession): every open tab of a site to forget came back signed out.
                 let reopens = (Prefs.string(Prefs.opensWith) == "lastSession" || UserDefaults.standard.bool(forKey: Updater.restoreOnceKey))
                     && !Prefs.bool(Prefs.autoShredOnQuit)
-                let owed = ForgetPolicy.owedAtQuit(open: reopens ? [] : openSites(), waiting: Set(waiting.keys).union(clearing)) { shouldForget($0) && mayClear($0) }
+                // Tabs closed or opened in the last two seconds too (check() hasn't looked yet): a site closed just before
+                // quitting was never forgotten, and one you'd just gone back to came back with the session signed out.
+                let open = openSites()
+                let closed = Set(waiting.keys).union(lastOpen).subtracting(open).union(clearing)
+                let owed = ForgetPolicy.owedAtQuit(open: reopens ? [] : open, waiting: closed) { shouldForget($0) && mayClear($0) }
                 if owed.isEmpty { UserDefaults.standard.removeObject(forKey: quitKey) } else { UserDefaults.standard.set(owed, forKey: quitKey) }
             }
         }

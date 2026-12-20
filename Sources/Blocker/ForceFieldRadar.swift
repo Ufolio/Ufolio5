@@ -88,7 +88,7 @@ struct RadarCard: View {
 
     private func accessibilityText(_ all: [BlockedCompany], ads: Int, total: Int) -> String {
         let names = all.prefix(Self.listed).map { "\($0.name), \($0.count)" }.joined(separator: "; ")
-        let split = total > 0 ? ". \(ads) ads, \(total - ads) trackers" : ""
+        let split = total > 0 ? ". \(counted(ads, "ad")), \(counted(total - ads, "tracker"))" : ""
         return "\(page.count) blocked on this page" + split + (names.isEmpty ? "" : ". \(names)")
     }
 }

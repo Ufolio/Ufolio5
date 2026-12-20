@@ -14,9 +14,9 @@ struct PageCounts: View {
         let companies = Set(blocked.entries.map { TrackerCompanies.names[$0.domain] ?? $0.domain }).count
         // One strip, split by hairlines (three boxes side by side read as a kit of parts).
         HStack(spacing: 0) {
-            tile(page.ads, "Ads", .orange)
+            tile(page.ads, page.ads == 1 ? "Ad" : "Ads", .orange)
             Divider().frame(height: 30)
-            tile(max(0, page.count - page.ads), "Trackers", scheme == .dark ? Color(red: 0.39, green: 0.82, blue: 1) : .blue)
+            tile(max(0, page.count - page.ads), page.count - page.ads == 1 ? "Tracker" : "Trackers", scheme == .dark ? Color(red: 0.39, green: 0.82, blue: 1) : .blue)
             Divider().frame(height: 30)
             tile(companies, companies == 1 ? "Company" : "Companies", GuardPalette.violet)
         }

@@ -50,7 +50,13 @@ enum ReaderExtract {
         return id && places[id] ? '<a id="' + esc(id) + '"></a>' + s : s;
       }
       function part(n) {
-        if (n.nodeType === 3) { words += (n.nodeValue.match(/\S+/g) || []).length; return esc(n.nodeValue); }
+        if (n.nodeType === 3) {
+          // Chinese and Japanese have no spaces between words: each sentence counted as one, so a long article was a
+          // "1 min read". About two characters to a word there.
+          var cjk = (n.nodeValue.match(/[\u3040-\u30ff\u3400-\u9fff]/g) || []).length;
+          words += cjk / 2 + (n.nodeValue.replace(/[\u3040-\u30ff\u3400-\u9fff]/g, ' ').match(/\S+/g) || []).length;
+          return esc(n.nodeValue);
+        }
         if (n.nodeType !== 1 || n.matches(SKIP)) return '';
         var st = getComputedStyle(n);
         if (st.display === 'none' || st.visibility === 'hidden' || st.position === 'fixed') return '';
@@ -83,7 +89,8 @@ enum ReaderExtract {
       var byline = meta('meta[name="author"]') || meta('[rel=author]') || meta('[itemprop=author] [itemprop=name]') || meta('[itemprop=author]') || meta('.byline');
       return JSON.stringify({
         title: title, byline: byline.slice(0, 120), site: meta('meta[property="og:site_name"]') || location.hostname.replace(/^www\./, ''),
-        html: html, words: words, lang: document.documentElement.lang || ''
+        html: html, words: Math.round(words), lang: document.documentElement.lang || '',
+        rtl: getComputedStyle(best).direction === 'rtl'
       });
     })();
     """#
@@ -96,6 +103,8 @@ struct ReaderArticle: Decodable {
     let html: String
     let words: Int
     let lang: String
+    /// Read from right to left (Arabic, Hebrew): it was set out from the left.
+    let rtl: Bool
 }
 
 /// Your Reader choices, kept for every article.
@@ -127,11 +136,14 @@ final class ReaderView: NSView, WKNavigationDelegate {
     /// The article's page (Find searches it while Reader shows).
     let web: WKWebView
     private var styleWatch: Any?
+    private let article: ReaderArticle
+    private var setOutAgain = false
     var onOpenLink: (URL, _ newTab: Bool) -> Void = { _, _ in }
     var onClose: () -> Void = {}
 
     init(article: ReaderArticle, pageURL: URL) {
         self.pageURL = pageURL
+        self.article = article
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()   // pictures load without cookies, and leave nothing behind
         config.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -167,6 +179,14 @@ final class ReaderView: NSView, WKNavigationDelegate {
 
     override func cancelOperation(_ sender: Any?) { onClose() }
 
+    /// macOS ended its page process (short of memory, say): the article is set out again, once (it was left blank). Ended
+    /// again, it's the article's doing: Reader closes, back to the page.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard !setOutAgain else { onClose(); return }
+        setOutAgain = true
+        webView.loadHTMLString(Self.page(article, url: pageURL, style: .shared), baseURL: nil)
+    }
+
     /// Size, typeface and colours changed: set on the page as it is (it keeps your place).
     private func applyStyle() {
         let s = ReaderStyle.shared
@@ -186,7 +206,7 @@ final class ReaderView: NSView, WKNavigationDelegate {
         guard action.navigationType == .other, action.request.url?.scheme == "about" || action.request.url == nil else {
             decisionHandler(.cancel)
             if let url = action.request.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                onOpenLink(url, action.modifierFlags.contains(.command) || action.buttonNumber == 2)
+                onOpenLink(url, action.modifierFlags.contains(.command) || action.buttonNumber == 2 || action.buttonNumber == 4)   // 4: the middle button, as WebKit numbers them
             }
             return
         }
@@ -200,7 +220,7 @@ final class ReaderView: NSView, WKNavigationDelegate {
         let meta = [a.byline.isEmpty ? nil : escape(a.byline), "\(minutes) min read"].compactMap { $0 }.joined(separator: " · ")
         let lang = a.lang.range(of: "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$", options: .regularExpression) != nil ? a.lang : "en"
         return """
-        <!doctype html><html lang="\(lang)" data-theme="\(style.theme.rawValue)" data-font="\(style.serif ? "serif" : "sans")" style="--fs:\(style.size)px">
+        <!doctype html><html lang="\(lang)" dir="\(a.rtl ? "rtl" : "ltr")" data-theme="\(style.theme.rawValue)" data-font="\(style.serif ? "serif" : "sans")" style="--fs:\(style.size)px">
         <head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http:; style-src 'unsafe-inline'">
         <title>\(escape(a.title))</title>
@@ -222,11 +242,11 @@ final class ReaderView: NSView, WKNavigationDelegate {
         img{display:block;max-width:100%;height:auto;margin:1.6em auto;border-radius:10px}
         figure{margin:1.8em 0} figure img{margin:0 auto .6em} figcaption{font:13.5px/1.45 -apple-system,system-ui;color:var(--muted);text-align:center}
         a{color:var(--link);text-decoration:none} a:hover{text-decoration:underline}
-        blockquote{margin:1.5em 0;padding:.1em 0 .1em 1.1em;border-left:3px solid var(--rule);color:var(--muted);font-style:italic}
+        blockquote{margin:1.5em 0;padding-block:.1em;padding-inline:1.1em 0;border-inline-start:3px solid var(--rule);color:var(--muted);font-style:italic}
         pre{overflow:auto;font:13.5px/1.5 ui-monospace,"SF Mono",Menlo,monospace;background:var(--code);padding:14px 16px;border-radius:10px}
         code{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:.86em;background:var(--code);padding:.1em .3em;border-radius:4px} pre code{background:none;padding:0}
-        ul,ol{padding-left:1.4em} li{margin:.3em 0}
-        table{border-collapse:collapse;width:100%;font-size:.84em;margin:1.4em 0} td,th{border:1px solid var(--rule);padding:6px 9px;text-align:left}
+        ul,ol{padding-left:0;padding-inline-start:1.4em} li{margin:.3em 0}
+        table{border-collapse:collapse;width:100%;font-size:.84em;margin:1.4em 0} td,th{border:1px solid var(--rule);padding:6px 9px;text-align:start}
         hr{border:0;border-top:1px solid var(--rule);margin:2em 0}
         ::selection{background:rgba(48,209,88,.28)}
         </style></head>

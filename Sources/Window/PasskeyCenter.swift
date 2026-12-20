@@ -234,13 +234,17 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
                         if let webView, !request.turn.over { self?.saidNo(in: webView) }   // not the page giving up
                         reply(["error": "NotAllowedError"]); return
                     }
-                    var passkey = found[max(0, min(picker?.selectedTag() ?? 0, found.count - 1))]
+                    let passkey = found[max(0, min(picker?.selectedTag() ?? 0, found.count - 1))]
+                    // The Vault locked with the box still up (you stepped away): whoever pressed Sign In was signed in.
+                    guard !Vault.isLocked else { reply(["error": "NotAllowedError"]); return }
                     guard let assertion = try? PasskeyAuthenticator.assert(with: passkey, origin: request.origin, rpID: request.rpID,
                                                                           challenge: challenge, verified: verified) else {
                         reply(["error": "NotAllowedError"]); return
                     }
-                    passkey.lastUsed = Date()
-                    AutofillWork.run({ PasskeyAuthenticator.save(passkey) }) { _ in TheVault.shared.changed() }
+                    // Not from a private window: when you last signed in there stayed in The Vault after it closed.
+                    if webView?.configuration.websiteDataStore.isPersistent == true {
+                        AutofillWork.run({ PasskeyAuthenticator.markUsed(passkey.id) }) { _ in TheVault.shared.changed() }
+                    }
                     let b = PasskeyAuthenticator.base64url
                     reply(["id": b(assertion.credentialID), "clientDataJSON": b(assertion.clientDataJSON),
                            "authenticatorData": b(assertion.authenticatorData), "signature": b(assertion.signature),

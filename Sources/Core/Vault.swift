@@ -287,8 +287,16 @@ enum Vault {
         var sealedKey: Data
     }
 
-    /// This Mac has a Secure Enclave (Apple silicon, or a T2 chip), so Touch ID unlock can be offered.
-    static var touchIDPossible: Bool { SecureEnclave.isAvailable }
+    /// This Mac has a Secure Enclave (Apple silicon, or a T2 chip) and a Touch ID sensor, so Touch ID unlock can be offered.
+    /// The Enclave alone isn't enough: a Mac mini or Studio has one and no sensor, so it was offered Touch ID, which
+    /// could never be turned on, and never its Mac password instead.
+    static var touchIDPossible: Bool { SecureEnclave.isAvailable && (touchIDIsOn || hasTouchIDSensor) }
+    /// Asked of the Mac once: the gear menu asks on every redraw. (The sort of sensor is known only after asking.)
+    private static let hasTouchIDSensor: Bool = {
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return context.biometryType == .touchID
+    }()
     /// Looked for once, then remembered until it's turned on or off here (or erased): the door, its menu and Settings
     /// asked on every redraw, each a file check on the main thread.
     static var touchIDIsOn: Bool {
@@ -374,11 +382,18 @@ enum Vault {
     static func changeCodes(pin: String, password: String, newPIN: String, newPassword: String) -> Bool {
         guard VaultCrypto.isValidPIN(newPIN), VaultCrypto.passwordNeeds(newPassword).isEmpty else { return false }
         guard let saved = readLock(), let key = VaultCrypto.open(saved, pin: pin, password: password),
-              let relocked = try? VaultCrypto.relock(saved, key: key, pin: newPIN, password: newPassword),
-              let data = try? JSONEncoder().encode(relocked) else { return false }
+              let relocked = try? VaultCrypto.relock(saved, key: key, pin: newPIN, password: newPassword) else { return false }
         // The key isn't put back: it's open already, and if it locked (the Mac slept) while the codes were worked out,
         // putting it back opened it again behind a locked door, and AutoFill filled passwords without asking.
         lock.lock(); defer { lock.unlock() }
+        // Onto the lock as it is now, only the codes' part of it: a recovery key made while these were worked out was
+        // put back to the old one, and the new one you'd just written down never opened anything.
+        guard var latest = readLock(), latest.created == saved.created else { return false }
+        latest.rounds = relocked.rounds
+        latest.salt = relocked.salt
+        latest.byCodes = relocked.byCodes
+        latest.changed = relocked.changed
+        guard let data = try? JSONEncoder().encode(latest) else { return false }
         return writeDurably(data, to: lockFile)
     }
 

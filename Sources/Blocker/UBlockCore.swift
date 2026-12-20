@@ -210,7 +210,18 @@ enum UBlockCore {
         var quote: Character?
         var escaped = false
         var atStart = true
-        for c in body {
+        let characters = Array(body)
+        // A quote only counts as one if it's closed right before the next comma or the end, as in uBlock: in
+        // `"isPro":false, "isPro":true` the quotes are part of what's looked for, and were taken off.
+        func closes(_ quote: Character, from start: Int) -> Bool {
+            var i = start + 1
+            while i < characters.count, characters[i] != quote { i += characters[i] == "\\" ? 2 : 1 }
+            guard i < characters.count else { return false }
+            i += 1
+            while i < characters.count, characters[i] == " " || characters[i] == "\t" { i += 1 }
+            return i == characters.count || characters[i] == ","
+        }
+        for (i, c) in characters.enumerated() {
             if escaped {
                 escaped = false
                 if let q = quote, c == q { current.append(c) }        // \' inside '…': a quote
@@ -225,7 +236,7 @@ enum UBlockCore {
                 continue
             }
             if atStart, c == " " || c == "\t" { continue }
-            if atStart, c == "'" || c == "\"" || c == "`" { quote = c; atStart = false; continue }
+            if atStart, c == "'" || c == "\"" || c == "`", closes(c, from: i) { quote = c; atStart = false; continue }
             if c == "," {
                 out.append(current.trimmingCharacters(in: .whitespaces))
                 current = ""; atStart = true
@@ -283,6 +294,8 @@ enum UBlockCore {
                         if negated { site.removeFirst() }
                         // Regex, path and "in a frame of" forms: not supported here.
                         if site.contains("/") || site.contains(">>") || site.isEmpty { continue }
+                        // As WebKit names it: written "пример.рф" in a list, an international site never got its scriptlets.
+                        site = FilterConverter.asciiHost(site)
                         if negated { negative.insert(site) } else { positive.append(site) }
                     }
                     for site in positive {

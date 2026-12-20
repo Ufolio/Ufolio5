@@ -61,6 +61,8 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
 
     let controller = WKWebExtensionController()
     @Published private(set) var contexts: [String: WKWebExtensionContext] = [:]
+    /// Why an extension that's switched on isn't running, for Settings (it was only in the log).
+    @Published private(set) var problems: [String: String] = [:]
     private var announced: Set<ObjectIdentifier> = []
     /// Extensions part-way through loading (a second load of the same one used to fail).
     private var loading: Set<String> = []
@@ -145,6 +147,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
             guard ExtensionStore.shared.installed.contains(where: { $0.id == record.id && $0.enabled }) else { return }
             try controller.load(context)
             contexts[record.id] = context
+            if problems[record.id] != nil { problems[record.id] = nil }
             for window in windows {
                 window.rebuildForExtensions()
                 if announced.contains(ObjectIdentifier(window)) {
@@ -156,11 +159,13 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
             }
         } catch {
             NSLog("Ufolio: couldn't load extension \(record.name): \(error)")
+            problems[record.id] = error.localizedDescription
         }
     }
 
     func unload(_ id: String) {
         unapproved[id] = nil
+        if problems[id] != nil { problems[id] = nil }
         if loading.contains(id) { staleLoads.insert(id) }
         guard let context = contexts.removeValue(forKey: id) else { return }
         try? controller.unload(context)
@@ -280,7 +285,9 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
                                 completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void) {
         let url = configuration.url.flatMap { Self.allowedToOpen($0) ? $0 : nil }
         // No window open: one opens with it (the extension was told nothing, and no tab came).
-        guard let window = front else {
+        // The window it asked for, while it's still open: a tab for another window opened in the front one.
+        let asked = configuration.window as? BrowserWindowController
+        guard let window = windows.first(where: { $0 === asked }) ?? front else {
             let made = AppDelegate.shared?.openWindow([url])
             completionHandler(made.flatMap { made in made.tabs.selectedID.map(made.extensionTab) }, nil)
             return
@@ -293,6 +300,12 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     func webExtensionController(_ controller: WKWebExtensionController, openNewWindowUsing configuration: WKWebExtension.WindowConfiguration,
                                 for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping ((any WKWebExtensionWindow)?, (any Error)?) -> Void) {
+        // A private window asked for ("open in incognito"): extensions don't run in those, and it opened as an ordinary
+        // one, with its pages kept in History.
+        guard !configuration.shouldBePrivate else {
+            completionHandler(nil, ExtensionError("Extensions can’t open private windows in Ufolio."))
+            return
+        }
         let urls = configuration.tabURLs.filter(Self.allowedToOpen).prefix(20)
         let window = AppDelegate.shared?.openWindow(urls.isEmpty ? [nil] : Array(urls))
         completionHandler(window, nil)
@@ -407,6 +420,11 @@ extension ExtensionTab: WKWebExtensionTab {
     func title(for context: WKWebExtensionContext) -> String? { state?.title }
     func url(for context: WKWebExtensionContext) -> URL? { state?.url }
     func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !(window?.webView(for: id)?.isLoading ?? false) }
+    /// Pinned, playing and muted as they are: every tab was told as none of them, so one that closes all but pinned
+    /// tabs closed those too.
+    func isPinned(for context: WKWebExtensionContext) -> Bool { state?.pinnedPage != nil }
+    func isPlayingAudio(for context: WKWebExtensionContext) -> Bool { state?.audio == .playing }
+    func isMuted(for context: WKWebExtensionContext) -> Bool { state?.audio == .muted }
     func isSelected(for context: WKWebExtensionContext) -> Bool { window?.tabs.selectedID == id }
     func activate(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
         window?.select(id)

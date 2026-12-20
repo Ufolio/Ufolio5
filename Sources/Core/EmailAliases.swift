@@ -240,7 +240,8 @@ enum EmailAliases {
     private static let searchedLength = 200_000
 
     // Made once: they were compiled again for every email opened.
-    private static let codePattern = try! NSRegularExpression(pattern: "(?<![\\d£$€.,:/-])\\d{4,8}(?![\\d,:/-]|\\.\\d|%)")
+    // After a letter or two and a dash ("G-482913", as Google sends them) or a word's colon ("Code:482913") too.
+    private static let codePattern = try! NSRegularExpression(pattern: "(?:(?<![\\d£$€.,:/-])|(?<=\\b[A-Z]{1,2}-)|(?<=[A-Za-z]:))\\d{4,8}(?![\\d,:/-]|\\.\\d|%)")
     private static let codeKeywords = try! NSRegularExpression(pattern: "code|verif|confirm|one.?time|otp|pin", options: .caseInsensitive)
 
     private static func signIn(_ alias: EmailAlias) async throws -> String {

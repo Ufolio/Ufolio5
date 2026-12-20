@@ -40,6 +40,9 @@ enum SuggestionRow {
 /// one at rest: typing redraws the rows, and whichever landed under the pointer lit up.
 final class SuggestionTable: NSTableView {
     var onHover: (Int) -> Void = { _ in }
+    /// The mouse goes down on the list.
+    var onPress: () -> Void = {}
+    override func mouseDown(with event: NSEvent) { onPress(); super.mouseDown(with: event) }
     private var pointerArea: NSTrackingArea?
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

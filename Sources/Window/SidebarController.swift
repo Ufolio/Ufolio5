@@ -454,10 +454,12 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     }
 
     /// The rows a folder can be let go of above: another folder, or the line under the last.
+    /// (Over the other tabs, the line: it was shown going in between two of them, and went above them all.)
     private func folderSlot(near row: Int) -> Int {
-        rows.indices.dropFirst(max(0, min(row, rows.count))).first {
-            switch rows[$0] { case .folder, .line: true; case .tab(_, let folder): folder == nil }
-        } ?? rows.count
+        let end = rows.firstIndex { if case .line = $0 { true } else { false } } ?? rows.count
+        return rows.indices.dropFirst(max(0, min(row, rows.count))).first {
+            switch rows[$0] { case .folder, .line: true; case .tab: false }
+        } ?? end
     }
 
     func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
@@ -768,15 +770,16 @@ final class TabRow: NSTableCellView {
         self.title.stringValue = title
         toolTip = title
     }
-    /// The symbol the speaker shows now.
-    private var speakerSymbol = ""
+    /// The symbol the speaker shows now, and what it's called.
+    private var speakerSymbol = "", speakerLabel = ""
     private func showSpeaker(symbol: String, label: String, tint: NSColor, hidden: Bool, changesOver: Bool = false) {
         if hidden, self.speaker == nil { return }
         let wasShown = self.speaker?.isHidden == false
         let speaker = self.speaker ?? makeButton(symbol, label: label, size: 10, weight: .medium, action: #selector(muteTab), in: speakerSlot)
         self.speaker = speaker
         if speaker.isHidden != hidden { speaker.isHidden = hidden }
-        if speakerSymbol != symbol {
+        // The name too: a camera that had the microphone join it kept its symbol, and went on saying only "Using your camera".
+        if speakerSymbol != symbol || speakerLabel != label {
             // Muted or unmuted as you look at it: one speaker fades into the other.
             if changesOver, wasShown, !hidden, speakerSymbol.hasPrefix("speaker."), !Motion.contentStill, let layer = speaker.layer {
                 let fade = CATransition()
@@ -785,6 +788,7 @@ final class TabRow: NSTableCellView {
                 layer.add(fade, forKey: "changeOver")
             }
             speakerSymbol = symbol
+            speakerLabel = label
             speaker.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
             speaker.toolTip = label
         }

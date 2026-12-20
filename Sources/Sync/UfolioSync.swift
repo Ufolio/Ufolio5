@@ -95,6 +95,8 @@ final class UfolioSync: ObservableObject {
     /// decoded at launch, before the first window). No round touches `mine` before then.
     private var mineLoaded = false
     private var mineLoad: Task<Void, Never>?
+    /// bookmarks.json was damaged when Sync started, so the list here began empty (see `restoreLostBookmarks`).
+    private var bookmarksLost = false
     /// When history first changed here since the last merge: history alone waits 5 minutes.
     private var historyChangedAt: Date?
     private var mineFile: URL { AppPaths.support.appendingPathComponent("sync-state.json") }
@@ -133,6 +135,7 @@ final class UfolioSync: ObservableObject {
     /// At launch: carries on if sync is on.
     func start() {
         guard isOn else { status = .off; return }
+        bookmarksLost = !BookmarkStore.shared.isUsable && BookmarkStore.shared.canTakeFromSync
         watch()
         Task { await loadMine() }   // read ahead of the first round, away from the main thread
         syncSoon(after: 2)
@@ -151,7 +154,10 @@ final class UfolioSync: ObservableObject {
                 // turnOff(removeThisMac:) may have started afresh meanwhile: that wins.
                 if !self.mineLoaded {
                     switch saved {
-                    case .found(let file): self.mine = file.repairingDates(); self.mineLoaded = true
+                    case .found(let file):
+                        self.mine = file.repairingDates()
+                        self.mineLoaded = true
+                        self.restoreLostBookmarks()
                     case .none, .damaged: self.mine = SyncFile(); self.mineLoaded = true   // a damaged file is kept aside
                     // There but couldn't be opened: never started afresh over it (every change this Mac hadn't sent
                     // yet would lose to the other Macs' older copies). Tried again next round.
@@ -163,6 +169,18 @@ final class UfolioSync: ObservableObject {
             mineLoad = task
         }
         await task.value
+    }
+
+    /// The bookmarks file was damaged: what this Mac last synced goes back in, with any added since. Adding one before
+    /// the first round made the list count as yours again, with every bookmark but that one taken as deleted, and Sync
+    /// deleted them from all your Macs.
+    private func restoreLostBookmarks() {
+        guard bookmarksLost else { return }
+        bookmarksLost = false
+        let store = BookmarkStore.shared
+        guard syncs(.bookmarks), store.canTakeFromSync, let records = mine.bookmarks else { return }
+        let added = store.items.filter { mark in records[BookmarkStore.key(mark.url)].map { $0.deleted == true } ?? true }
+        store.replaceFromSync(SyncEngine.bookmarks(from: mine, current: store.items) + added)
     }
 
     func turnOn() async {
@@ -218,6 +236,10 @@ final class UfolioSync: ObservableObject {
         // Off the main thread: the pairing file is in iCloud Drive, which can take a while to open.
         guard await Task.detached(operation: { SyncLock.pair(with: typed, in: folder) }).value else { return false }
         unreadable = [:]   // a new key may open them
+        // This Mac's file is written again under the new key: unchanged, it stayed sealed with the old one, and your other
+        // Macs couldn't open it.
+        lastWritten = nil
+        localChanged = true
         // A round already under way found no key yet: it stops, rather than saying "needs code" again as it finished
         // (the pairing field came back just after Pair had worked).
         generation += 1
@@ -361,7 +383,8 @@ final class UfolioSync: ObservableObject {
         }
         do {
             let me = deviceID
-            let known = others.mapValues(\.date).merging(unreadable) { kept, _ in kept }
+            // One read before and unreadable since is known by its newer date, or it was read and unsealed every round.
+            let known = others.mapValues(\.date).merging(unreadable) { _, failed in failed }
             // iCloud Drive is only touched off the main thread: the folder, the pairing file, then
             // the other Macs' files. (SyncLock's wait before a first pairing is only kept here, and
             // rounds never overlap, so it's never read and written at once.)
@@ -427,12 +450,19 @@ final class UfolioSync: ObservableObject {
             }.value
             guard round == generation, isOn else { return }
             mine = merged.file
-            let marksPut = applyHere(history: merged.history, ifStill: here.history?.version, bookmarksStill: here.bookmarks, settingsStill: settingsBefore)
+            let put = applyHere(history: merged.history, ifStill: here.history?.version, bookmarksStill: here.bookmarks, settingsStill: settingsBefore)
+            // Settings not put in place (switched off as this round ran): the other Macs' values aren't here, so
+            // this Mac's old ones would count as changes to them once settings sync again.
+            if !put.settings { mine.settings = merged.ownMarks.settings }
+            let sent = here.history?.removals ?? [:]
             here = take()   // what was just put in place counts as this Mac's own now
-            // Bookmarks not put in place (you changed them meanwhile): the other Macs' new ones
-            // aren't here, so keeping them in this Mac's records would mark them deleted. The
-            // next round merges and puts them in place again.
-            if !marksPut {
+            // Removals the merge has seen aren't taken again: a page another Mac visited since came back in it, and
+            // was removed a second time, there too, if history couldn't be put in place this round.
+            if let removals = here.history?.removals { here.history?.removals = removals.filter { sent[$0.key] != $0.value } }
+            // Bookmarks not put in place (you changed them meanwhile, their file can't be opened, or they were switched
+            // off): the other Macs' new ones aren't here, so keeping them in this Mac's records would mark them
+            // deleted. The next round merges and puts them in place again.
+            if !put.bookmarks {
                 mine.bookmarks = merged.ownMarks.bookmarks
                 mine.bookmarkOrder = merged.ownMarks.bookmarkOrder
                 mine.bookmarkOrderModified = merged.ownMarks.bookmarkOrderModified
@@ -447,7 +477,7 @@ final class UfolioSync: ObservableObject {
             }.value
             guard round == generation, isOn else { return }
             mine = collected
-            try await writeMine(to: folder, key: key)
+            try await writeMine(to: folder, key: key, round: round)
             HistoryStore.shared.forgetSent(removals: taken.removals, restorations: taken.restorations)
             guard round == generation, isOn else { return }
             finishRound()
@@ -523,7 +553,7 @@ final class UfolioSync: ObservableObject {
         return (changed, present, failed)
     }
 
-    private func writeMine(to folder: URL, key: SymmetricKey) async throws {
+    private func writeMine(to folder: URL, key: SymmetricKey, round: Int) async throws {
         mine.device = deviceID
         mine.name = deviceName
         mine.laptop = Self.isLaptop
@@ -559,6 +589,9 @@ final class UfolioSync: ObservableObject {
             try? SyncEngine.encoder.encode(kept).write(to: state, options: .atomic)
             return (comparable, true)
         }.value
+        // Started over, paired or turned off meanwhile: what was written is sealed with the old key, and noted as
+        // written, it was never replaced under the new one.
+        guard round == generation else { return }
         lastWritten = result.comparable
         if result.wrote { mine.updated = now }
     }
@@ -582,7 +615,9 @@ final class UfolioSync: ObservableObject {
     /// Takes what's here to collect. Settings are few, so they're collected at once, on the main thread.
     private func takeHere() -> Here {
         if syncs(.settings) {
-            let chosen = mine.settings == nil
+            // Copied out only when a setting has never been sent (the first round, or one new in this version).
+            let unsent = SyncEngine.settings.contains { mine.settings?[$0] == nil && UserDefaults.standard.object(forKey: $0) != nil }
+            let chosen = unsent
                 ? Set(UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?.keys.map { $0 } ?? []) : []
             SyncEngine.collectSettings(.standard, chosen: chosen, into: &mine, now: Date())
         }
@@ -608,20 +643,22 @@ final class UfolioSync: ObservableObject {
 
     /// Puts what Sync worked out in place. History and bookmarks are replaced only if they haven't
     /// changed while Sync was working (a page you visited or a bookmark you added meanwhile is
-    /// never lost: the next round has it). False if bookmarks were left as they are for that reason.
-    @discardableResult
+    /// never lost: the next round has it). Says whether bookmarks and settings were put in place.
     private func applyHere(history wanted: [String: HistoryEntry]?, ifStill before: Int?,
-                           bookmarksStill marksBefore: [Bookmark]? = nil, settingsStill settingsBefore: [String]? = nil) -> Bool {
+                           bookmarksStill marksBefore: [Bookmark]? = nil, settingsStill settingsBefore: [String]? = nil) -> (bookmarks: Bool, settings: Bool) {
         applying = true
         defer { DispatchQueue.main.async { self.applying = false } }
-        var marksPut = true
+        var marksPut = false, settingsPut = false
         if syncs(.bookmarks), mine.bookmarks != nil, BookmarkStore.shared.canTakeFromSync {
-            if let marksBefore, BookmarkStore.shared.items != marksBefore {
+            let store = BookmarkStore.shared
+            // None taken though they're usable: bookmarks were switched on as this round ran, and the records, from when
+            // they were last synced, would replace every bookmark made since.
+            if marksBefore.map({ store.items != $0 }) ?? store.isUsable {
                 localChanged = true   // changed meanwhile: next round
-                marksPut = false
             } else {
-                let wanted = SyncEngine.bookmarks(from: mine, current: BookmarkStore.shared.items)
-                if wanted != BookmarkStore.shared.items { BookmarkStore.shared.replaceFromSync(wanted) }
+                let wanted = SyncEngine.bookmarks(from: mine, current: store.items)
+                if wanted != store.items { store.replaceFromSync(wanted) }
+                marksPut = true
             }
         }
         if syncs(.history), let wanted, HistoryStore.shared.isLoaded {
@@ -631,20 +668,20 @@ final class UfolioSync: ObservableObject {
             if let before, store.changeCount != before { localChanged = true }   // changed meanwhile: next round
             else { store.replaceFromSync(wanted) }
         }
-        if syncs(.settings) {
+        // Not when they were switched on as this round ran (none taken): the records are from when they last synced.
+        if syncs(.settings), let settingsBefore {
+            settingsPut = true
             var changes = SyncEngine.settingsToApply(from: mine, defaults: .standard)
             // One you changed while Sync was working stays as you set it (it flipped back): the next round sends it.
-            if let settingsBefore {
-                for (key, (before, now)) in zip(SyncEngine.settings, zip(settingsBefore, settingsNow())) where before != now {
-                    changes[key] = nil
-                    localChanged = true
-                }
+            for (key, (before, now)) in zip(SyncEngine.settings, zip(settingsBefore, settingsNow())) where before != now {
+                changes[key] = nil
+                localChanged = true
             }
             for (key, value) in changes { UserDefaults.standard.set(value, forKey: key) }
             if changes[Prefs.historyRetention] != nil { HistoryStore.shared.prune() }
             settingsSeen = settingsNow()   // put in place by Sync: not a change to send back
         }
-        return marksPut
+        return (marksPut, settingsPut)
     }
 
     /// What's open in this Mac's windows, for your other Macs to show.

@@ -659,9 +659,14 @@ final class Updater: ObservableObject {
         started() {
           sleep 3
           # Compared as plain text: pgrep -f read the path as a pattern, so ( ) + [ in it broke this.
-          for i in $(seq 1 17); do running || return 1; sleep 1; done
+          for i in $(seq 1 17); do running || { quit && return 0; return 1; }; sleep 1; done
           return 0
         }
+        # You quit it yourself in those seconds: Ufolio sets its count of failed starts to none as it quits properly. It
+        # was opened again, and quit again, you were asked to go back. (Set to one first: closed before it counted
+        # anything, the version before it had left none.)
+        quit() { sleep 1; [ "$(defaults read "$BUNDLEID" launch.failures 2>/dev/null)" = "0" ]; }
+        defaults write "$BUNDLEID" launch.failures -int 1
         open "$TARGET"
         started && exit 0
         echo "Ufolio $NEWVERSION closed as it opened; trying once more"

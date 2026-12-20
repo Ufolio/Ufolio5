@@ -68,6 +68,7 @@ final class TheVault {
         guard !busy else { return }
         busy = true
         problem = nil
+        let before = locks
         Task.detached(priority: .userInitiated) {
             let result: Result<String, Error> = Result { try Vault.setUp(pin: pin, password: password) }
             await MainActor.run {
@@ -75,6 +76,14 @@ final class TheVault {
                 switch result {
                 case .success(let recovery):
                     self.shownRecoveryKey = recovery
+                    // The Mac slept or its screen locked meanwhile: locked, as unlocking is (the key shows once you're in).
+                    if self.locks != before {
+                        Vault.lockNow()
+                        self.state = .locked
+                        self.revision += 1
+                        done(recovery)
+                        return
+                    }
                     self.state = .open
                     self.unlockedAt = Date()
                     self.revision += 1
@@ -139,10 +148,14 @@ final class TheVault {
         }
         busy = true
         problem = nil
+        let before = locks
         Task.detached(priority: .userInitiated) {
             let ok = Vault.recover(recoveryKey: recoveryKey, pin: pin, password: password)
             await MainActor.run {
                 self.busy = false
+                // Asleep or the screen locked while it was worked out: it stays locked, as unlock does. (The new codes are
+                // saved, so it's done.)
+                if ok, self.locks != before { Vault.lockNow(); done(true); return }
                 if ok { self.opened() } else {
                     self.wrong()
                     if self.secondsToWait == nil { self.problem = "That recovery key isn’t right. Check it and try again." }

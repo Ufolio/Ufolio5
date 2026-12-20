@@ -54,7 +54,10 @@ enum AbductionMilestones {
 /// World UFO Day, 2 July: the start page's saucer takes a flight across the sky.
 enum UFODay {
     static func isToday(_ date: Date = Date(), calendar: Calendar = .current) -> Bool {
-        let c = calendar.dateComponents([.month, .day], from: date)
+        // By July as everyone means it: on a Mac set to the Hebrew, Islamic or Persian calendar it was some other day.
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let c = gregorian.dateComponents([.month, .day], from: date)
         return c.month == 7 && c.day == 2
     }
 }

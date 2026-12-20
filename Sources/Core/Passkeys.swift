@@ -200,6 +200,15 @@ enum PasskeyAuthenticator {
         }
     }
 
+    /// Notes that a passkey was just used. Only one still kept: saved whole, one deleted while its sign-in box was up
+    /// came back.
+    @discardableResult
+    static func markUsed(_ id: UUID) -> Bool {
+        Vault.update { contents in
+            if let i = contents.passkeys?.firstIndex(where: { $0.id == id }) { contents.passkeys?[i].lastUsed = Date() }
+        }
+    }
+
     @discardableResult
     static func delete(_ id: UUID) -> Bool {
         Vault.update { $0.passkeys?.removeAll { $0.id == id } }

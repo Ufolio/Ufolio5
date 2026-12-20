@@ -54,7 +54,9 @@ enum SetupGuide {
         window = made
         // The guide alone on the screen: Ufolio's other windows (browser windows, Settings, the Library) wait out
         // of sight until it's done. Frosting them behind it showed an empty window around the guide.
-        NSApp.windows.filter { $0 !== made && $0.isVisible && $0.styleMask.contains(.titled) && $0.parent == nil }.forEach(hide)
+        // The one in front last, so they come back stacked as they were (another window came back on top, with the keyboard).
+        NSApp.windows.filter { $0 !== made && $0.isVisible && $0.styleMask.contains(.titled) && $0.parent == nil }
+            .sorted { $0.orderedIndex > $1.orderedIndex }.forEach(hide)
         made.center()
         made.makeKeyAndOrderFront(nil)
         // A window brought forward (or a new one) while the guide is open waits too, and the guide stays the

@@ -60,7 +60,9 @@ enum Lookalike {
         sites.remove("")
         let popular = Set(wellKnown)
         let known = sites.map { site in
-            let skeleton = skeleton(site)
+            // As its letters read ("müller.de"), not as its address is written ("xn--mller-kva.de"): copies of a site of
+            // yours with an accent or another script in its name were never warned about.
+            let skeleton = skeleton(Punycode.decodeHost(site))
             return Known(site: site, skeleton: skeleton, label: label(of: skeleton), ending: ending(of: site), popular: popular.contains(site))
         }
         return (known, sites)
@@ -133,7 +135,10 @@ enum Lookalike {
         var labels = decodedHost.hasSuffix("." + decodedSite)
             ? decodedHost.dropLast(decodedSite.count + 1).split(separator: ".").map(String.init) : []
         let siteName = String(decodedSite.split(separator: ".").first ?? "")
-        if siteName.contains("-") { labels.append(siteName) }
+        // A company's OneDrive is always its name and "-my" (microsoft-my.sharepoint.com): the name alone, as on any free
+        // host, and the people who work there were warned off their own files.
+        let isOneDrive = decodedSite.hasSuffix("-my.sharepoint.com") && siteName.filter({ $0 == "-" }).count == 1
+        if siteName.contains("-"), !isOneDrive { labels.append(siteName) }
         let words = Set(labels.flatMap { $0.split(separator: "-").map { skeleton(String($0)) } }.filter { $0.count >= 5 })
         guard !words.isEmpty else { return nil }
         for real in known where real.popular && real.label.count >= 5 && words.contains(real.label) {

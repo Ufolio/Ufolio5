@@ -122,6 +122,11 @@ private let relative: RelativeDateTimeFormatter = {
     f.unitsStyle = .full
     return f
 }()
+/// "5 minutes ago"; under a minute, "just now": a check just finished was "last checked in 0 seconds".
+private func ago(_ date: Date) -> String {
+    let now = Date()
+    return abs(now.timeIntervalSince(date)) < 60 ? "just now" : relative.localizedString(for: date, relativeTo: now)
+}
 
 // MARK: - Password Health
 
@@ -177,7 +182,7 @@ private struct VaultHealthView: View {
     private var subtitle: String {
         if checking { return "Checking your passwords against known breaches…" }
         if offline { return "Couldn’t reach the breach list; showing the last results." }
-        if let lastChecked { return "Breaches last checked \(relative.localizedString(for: lastChecked, relativeTo: Date()))." }
+        if let lastChecked { return "Breaches last checked \(ago(lastChecked))." }
         return "Weak, reused and breached passwords, and how to fix them."
     }
 
@@ -506,8 +511,8 @@ private struct VaultPasskeysView: View {
                                 HStack(spacing: 10) {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(key.rpID).font(.system(size: 13, weight: .medium))
-                                        Text([key.userName, key.lastUsed.map { "used " + relative.localizedString(for: $0, relativeTo: Date()) }
-                                              ?? "made " + relative.localizedString(for: key.created, relativeTo: Date())]
+                                        Text([key.userName, key.lastUsed.map { "used " + ago($0) }
+                                              ?? "made " + ago(key.created)]
                                             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                                             .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5))
                                     }
@@ -590,7 +595,7 @@ private struct VaultDocumentsView: View {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(doc.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
                                             Text(ByteCountFormatter.string(fromByteCount: Int64(doc.size), countStyle: .file) + " · added "
-                                                 + relative.localizedString(for: doc.added, relativeTo: Date()))
+                                                 + ago(doc.added))
                                                 .font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5))
                                         }
                                         Spacer()
@@ -759,7 +764,12 @@ struct VaultImportSheet: View {
                 Text(imported ? "Imported" : "Import Passwords").font(.system(size: 16, weight: .bold))
             }
             if imported, let file {
-                Text("Everything’s in The Vault. The export you imported from still holds every password unencrypted. Move it to the Bin?")
+                // Only said when it's so: passwords left behind (no website, notes, a newer password with no date) went to
+                // the Bin with the one file that had them.
+                let left = (plan?.skipped ?? 0) + (plan?.leftOut ?? 0)
+                Text(left == 0
+                     ? "Everything’s in The Vault. The export you imported from still holds every password unencrypted. Move it to the Bin?"
+                     : "Your passwords are in The Vault, but \(left == 1 ? "1 entry has" : "\(left) entries have") something that’s still only in the export. Check it before moving it to the Bin: it holds every password unencrypted.")
                     .font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
@@ -778,7 +788,11 @@ struct VaultImportSheet: View {
                     if !plan.conflicts.isEmpty {
                         Text("\(plan.conflicts.count) differ from what’s saved: the newer password of each is kept.").font(.system(size: 12)).foregroundStyle(.secondary)
                     }
-                    if plan.skipped > 0 { Text("\(plan.skipped) skipped (app sign-ins or empty rows).").font(.system(size: 12)).foregroundStyle(.secondary) }
+                    if plan.skipped > 0 { Text("\(plan.skipped) skipped (app sign-ins, or no website or password).").font(.system(size: 12)).foregroundStyle(.secondary) }
+                    if plan.leftOut > 0 {
+                        Text("\(plan.leftOut) with something that stays only in the file: notes, extra details, a code Ufolio can’t read, or a different password with no date.")
+                            .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 // A save that failed said nothing here, so Import seemed to do nothing.
                 if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(VaultLight.wrong.color).fixedSize(horizontal: false, vertical: true) }

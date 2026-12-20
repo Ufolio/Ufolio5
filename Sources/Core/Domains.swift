@@ -8,6 +8,10 @@ enum Domains {
         "co.in", "co.za", "com.br", "com.mx", "com.ar", "com.tr", "com.cn", "com.hk", "com.sg", "com.tw",
         "co.kr", "co.id", "com.my", "com.ph", "co.il", "com.ua", "com.pl", "co.at", "com.es", "com.co",
         "com.vn", "co.th", "com.pk", "com.ng", "ac.jp", "org.in",
+        // Sold as if they were a country's own endings. Missing, every shop on uk.com was one "site": a one-time code kept
+        // for one was offered on the others, and forgetting one signed you out of them all.
+        "uk.com", "gb.com", "us.com", "eu.com", "de.com", "co.com", "br.com", "cn.com", "jpn.com", "sa.com", "za.com",
+        "ru.com", "gb.net", "uk.net", "se.net", "in.net", "eu.org",
     ]).union(sharedHosts)
     /// Hosts where everyone gets a subdomain: each one is its own site (Lookalike uses this list too).
     static let sharedHosts: Set<String> = [
@@ -22,6 +26,8 @@ enum Domains {
         "googleusercontent.com", "azurestaticapps.net", "amplifyapp.com", "deno.dev", "railway.app", "up.railway.app",
         // Switching Force Field off on one Read the Docs project switched it off on all of them.
         "readthedocs.io", "notion.site", "itch.io", "gitbook.io",
+        "trycloudflare.com", "duckdns.org", "bitbucket.io", "codeberg.page", "hf.space", "streamlit.app", "lovable.app",
+        "canva.site", "mystrikingly.com", "bubbleapps.io",
     ]
     /// Shared hosts three (or four) labels long ("x.s3.amazonaws.com", "x.blogspot.co.uk", "x.web.core.windows.net").
     static let threePartSuffixes: Set<String> = [

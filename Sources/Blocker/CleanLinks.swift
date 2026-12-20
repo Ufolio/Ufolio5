@@ -88,8 +88,14 @@ enum CleanLinks {
                 // turned its own %26 and %3D into real separators (?q=a%26b opened ?q=a&b).
                 let query = components.percentEncodedQuery
                 target = query?.lowercased().hasPrefix("http%3a") == true ? query?.removingPercentEncoding : query
+                // Its "#section" too, read as href.li's own: the page opened at the top.
+                if let section = components.percentEncodedFragment, let whole = target, !whole.contains("#") { target = whole + "#" + section }
             } else {
                 target = rule.params.lazy.compactMap { name in components.queryItems?.first { $0.name == name }?.value }.first
+            }
+            // Disqus puts a signature after the address ("https://example.com/page:oI3vQ…"): the page wasn't found.
+            if rule.host == "disq.us", let signature = target?.range(of: #":[A-Za-z0-9_-]{10,}$"#, options: .regularExpression) {
+                target?.removeSubrange(signature)
             }
             if let target, let real = validTarget(target, from: host) { return real }
         }

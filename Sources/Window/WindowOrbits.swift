@@ -263,6 +263,7 @@ extension BrowserWindowController {
             $0.isSuspended = true; $0.lastSelected = .distantPast
         }
         refreshTabUI(id)
+        ForgetOnClose.noteChange()   // its page is closed, though the tab stays (the site it was on was never forgotten)
     }
 
     /// Back to Pinned Page: the pinned tab returns to its home page.
@@ -372,14 +373,16 @@ enum ArcImporter {
         return Message(title: summary.isEmpty ? "Nothing new from Arc" : "Imported from Arc", detail: summary.message)
     }
 
-    /// Undo puts the bookmarks and Orbits back as they were; Redo brings the import back.
+    /// Undo takes out what came from Arc, and nothing you've added, pinned or deleted since (the whole lists were put
+    /// back as they were, and those changes were lost); Redo brings the import back.
     private static func register(space: ProfileSpace, bookmarks: BookmarkStore.Snapshot, orbits: [Orbit], undo: UndoManager?) {
         // Weakly: the undo manager kept itself alive through its own Undo action.
+        let marksAfter = space.bookmarks.snapshot, orbitsAfter = space.orbits.snapshot
         undo?.registerUndo(withTarget: space) { [weak undo] space in
             MainActor.assumeIsolated {
                 let nowMarks = space.bookmarks.snapshot, nowOrbits = space.orbits.snapshot
-                space.bookmarks.restore(bookmarks)
-                space.orbits.restore(orbits)
+                space.bookmarks.restore(UndoMerge.bookmarks(before: bookmarks, after: marksAfter, now: nowMarks))
+                space.orbits.restore(UndoMerge.orbits(before: orbits, after: orbitsAfter, now: nowOrbits))
                 register(space: space, bookmarks: nowMarks, orbits: nowOrbits, undo: undo)
             }
         }

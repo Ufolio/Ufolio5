@@ -26,8 +26,12 @@ struct ThrowawayEmailPanel: View {
     @State private var problem: String?
     /// Which read of the list is newest: an older one finishing last put back an address just burnt.
     @State private var loads = 0
-    private var relative: RelativeDateTimeFormatter { Self.relative }
     private static let relative = RelativeDateTimeFormatter()
+    /// "5 minutes ago"; under a minute (or ahead, by mail.tm's clock) "just now": a new address was made "in 0 seconds".
+    private static func ago(_ date: Date) -> String {
+        let now = Date()
+        return now.timeIntervalSince(date) < 60 ? "just now" : relative.localizedString(for: date, relativeTo: now)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -83,7 +87,7 @@ struct ThrowawayEmailPanel: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(alias.address).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
-                                    Text((alias.host.isEmpty ? "Made by you" : "For \(alias.host)") + " · " + relative.localizedString(for: alias.created, relativeTo: Date()))
+                                    Text((alias.host.isEmpty ? "Made by you" : "For \(alias.host)") + " · " + Self.ago(alias.created))
                                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
@@ -132,7 +136,7 @@ struct ThrowawayEmailPanel: View {
                                 HStack {
                                     Text(Self.plain(m.fromName.isEmpty ? m.from : m.fromName)).font(.callout.weight(m.seen ? .regular : .semibold)).lineLimit(1)
                                     Spacer()
-                                    Text(relative.localizedString(for: m.received, relativeTo: Date())).font(.caption2).foregroundStyle(.tertiary)
+                                    Text(Self.ago(m.received)).font(.caption2).foregroundStyle(.tertiary)
                                 }
                                 Text(Self.plain(m.subject)).font(.callout).lineLimit(1)
                                 Text(Self.plain(m.intro)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -226,7 +230,8 @@ struct ThrowawayEmailPanel: View {
                 let list = try await Task.detached { try await EmailAliases.messages(for: alias) }.value
                 if shown?.id == alias.id { messages = list; if opened == nil { problem = nil } }
             } catch {
-                if !quietly { problem = AutofillCenter.aliasProblem(error) }
+                // Only over the inbox it's about: you may have gone back, or on to another.
+                if !quietly, shown?.id == alias.id { problem = AutofillCenter.aliasProblem(error) }
             }
         }
     }
@@ -242,7 +247,8 @@ struct ThrowawayEmailPanel: View {
                 let body = try await Task.detached { try await EmailAliases.body(of: m, in: alias) }.value
                 if opened?.id == m.id { opening = false; text = body; found = (EmailAliases.confirmationCode(in: body), EmailAliases.confirmLink(in: body)) }
             } catch {
-                if opened?.id == m.id { opened = nil }
+                guard opened?.id == m.id else { return }   // gone back, or on to another email, since
+                opened = nil
                 problem = AutofillCenter.aliasProblem(error)
             }
         }

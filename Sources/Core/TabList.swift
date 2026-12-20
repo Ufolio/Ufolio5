@@ -185,7 +185,11 @@ final class TabList {
         // Nor one woken in the background (by an extension): its page is open, and went on playing with no tab.
         tabs.removeAll { gone($0) && $0.lastSelected == .distantPast && $0.isSuspended && $0.id != selectedID && split?.contains($0.id) != true }
         if let split, index(of: split.left) == nil || index(of: split.right) == nil { self.split = nil }
-        for i in tabs.indices where gone(tabs[i]) { tabs[i].pinnedPage = nil }
+        for i in tabs.indices where gone(tabs[i]) {
+            tabs[i].pinnedPage = nil
+            // Only ever opened behind: counted as seen now, or Automatically close tabs took it at once.
+            if tabs[i].lastSelected == .distantPast { tabs[i].lastSelected = now }
+        }
         // Pin This Page Instead, in another window (or on another Mac): a tab not opened here shows and opens the new page.
         let byID = Dictionary(orbit.pinned.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for i in tabs.indices where tabs[i].orbit == orbit.id && tabs[i].isSuspended && tabs[i].lastSelected == .distantPast {

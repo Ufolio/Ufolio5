@@ -22,6 +22,22 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     private var findSelected = false
     /// What the count shown was counted for.
     private var counted: (text: String, page: ObjectIdentifier, url: URL?)?
+    /// The page searched going somewhere else: the count was the last page's, and stayed up over the new one.
+    private var pageWatch: NSKeyValueObservation?
+    /// Counts each time what was found is let go of: an answer still on its way from the page before is dropped (it put
+    /// that page's count back in the bar).
+    private var round = 0
+    /// The words last looked for.
+    private var searched = ""
+
+    /// What the bar says it found, which VoiceOver says too (the keyboard stays in the field, so it never came to it).
+    private func tell(_ text: String) {
+        guard count.stringValue != text else { return }
+        count.stringValue = text
+        guard NSWorkspace.shared.isVoiceOverEnabled, window?.isKeyWindow == true else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 36))
@@ -76,13 +92,23 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         config.backwards = backwards
         config.caseSensitive = false
         config.wraps = true
+        pageWatch = webView.observe(\.url) { [weak self] page, _ in
+            MainActor.assumeIsolated { if let self, let counted = self.counted, page.url != counted.url { self.forgetCount() } }
+        }
+        // Other words than last time: looked for from the match it stands on, not after it. Typing "apple" found the first
+        // "a", then "ap" after that, and went past the first apple on the page.
+        if findSelected, searched != text {
+            webView.evaluateJavaScript("(function(){var s=window.getSelection&&window.getSelection();if(s&&s.rangeCount)s.collapseToStart()})()", in: nil, in: .defaultClient) { _ in }
+        }
+        searched = text
+        let this = round
         webView.find(text, configuration: config) { [weak self] result in
             MainActor.assumeIsolated {
-                guard let self, self.field.stringValue == text else { return }
+                guard let self, self.round == this, self.field.stringValue == text else { return }
                 self.webKitFound = (text, result.matchFound)
                 if result.matchFound { self.findSelected = true }
-                if !result.matchFound { self.count.stringValue = "Not found" }
-                else if self.count.stringValue == "Not found" { self.count.stringValue = "Found" }
+                if !result.matchFound { self.tell("Not found") }
+                else if self.count.stringValue == "Not found" { self.tell("Found") }
             }
         }
         countMatches(text, in: webView)
@@ -95,20 +121,21 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         if let counted, counted.text == text, counted.page == ObjectIdentifier(webView), counted.url == webView.url,
            !count.stringValue.isEmpty { return }
         countWork?.cancel()
+        let this = round
         let work = DispatchWorkItem { [weak self, weak webView] in
             let script = "(function(q){var t=(document.body&&document.body.innerText||'').toLowerCase();var n=0,i=0;q=q.toLowerCase();while((i=t.indexOf(q,i))!==-1){n++;i+=q.length;if(n>9999)break}return n})(q)"
             // In Ufolio's own script world: in the page's, a page could patch its string functions
             // and read every word you look for.
             webView?.callAsyncJavaScript("return " + script, arguments: ["q": text], in: nil, in: .defaultClient) { result in
                 MainActor.assumeIsolated {
-                    guard let self, self.field.stringValue == text, let n = try? result.get() as? Int else { return }
+                    guard let self, self.round == this, self.field.stringValue == text, let n = try? result.get() as? Int else { return }
                     if let webView { self.counted = (text, ObjectIdentifier(webView), webView.url) }
                     // Only a count that agrees with WebKit's search is shown: otherwise just whether it found it.
                     let webKit = self.webKitFound.flatMap { $0.text == text ? $0.found : nil }
-                    if webKit == false { self.count.stringValue = "Not found"; return }
-                    if n == 0 { self.count.stringValue = webKit == true ? "Found" : "Not found"; return }
+                    if webKit == false { self.tell("Not found"); return }
+                    if n == 0 { self.tell(webKit == true ? "Found" : "Not found"); return }
                     // The count stops at 10,000: it said exactly "10,000 matches" for a page with far more.
-                    self.count.stringValue = n == 1 ? "1 match" : n > 9999 ? "Over 9,999 matches" : "\(n.formatted()) matches"
+                    self.tell(n == 1 ? "1 match" : n > 9999 ? "Over 9,999 matches" : "\(n.formatted()) matches")
                 }
             }
         }
@@ -135,10 +162,7 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     @objc private func search() { find() }
     @objc private func arrowClicked() { find(backwards: arrows.selectedSegment == 0) }
     @objc func close() {
-        countWork?.cancel()
-        count.stringValue = ""
-        webKitFound = nil
-        counted = nil
+        forgetCount()
         // Only the match Find selected goes, from the page Find searched (Reader's, when it's up): closing it cleared
         // whatever you'd selected yourself, and with Reader up the hidden page's instead of the highlight you saw.
         if findSelected {
@@ -150,11 +174,17 @@ final class FindBar: NSView, NSSearchFieldDelegate {
 
     /// Another tab came to the front: what was found was that tab's (its selection stays there).
     func forgetFound() {
+        forgetCount()
+        findSelected = false
+    }
+
+    private func forgetCount() {
+        round += 1
+        pageWatch = nil
         countWork?.cancel()
         count.stringValue = ""
         webKitFound = nil
         counted = nil
-        findSelected = false
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {

@@ -186,9 +186,16 @@ enum SyncEngine {
 
     // MARK: This Mac → records
 
+    /// When a change made now counts from: always after the one it replaces. A change from a Mac whose clock runs
+    /// ahead was "newer" than whatever you did about it here, so a bookmark deleted (or a setting changed) came back
+    /// at the same round, for as long as the other clock was ahead.
+    static func after(_ previous: Date?, now: Date) -> Date {
+        guard let previous, previous >= now else { return now }
+        return previous.addingTimeInterval(0.001)
+    }
+
     static func collectBookmarks(_ local: [Bookmark], into mine: inout SyncFile, now: Date, joining: Bool) {
         let first = mine.bookmarks == nil
-        let when = first ? SyncFile.beginning : now
         var records = mine.bookmarks ?? [:]
         var local = local
         // Joining Macs already syncing: untouched starter bookmarks don't come along.
@@ -200,19 +207,24 @@ enum SyncEngine {
         for bookmark in local {
             let key = BookmarkStore.key(bookmark.url)
             guard here.insert(key).inserted else { continue }   // the same page twice counts once
-            if let r = records[key], r.deleted != true, r.title == bookmark.title, r.folder == bookmark.folder { continue }
-            records[key] = .init(title: bookmark.title, url: bookmark.url, folder: bookmark.folder, modified: when, deleted: nil)
+            // The address too: with a "www." or last slash put right it has the same key, so it was never sent, and the
+            // next round put the old address back.
+            if let r = records[key], r.deleted != true, r.title == bookmark.title, r.folder == bookmark.folder, r.url == bookmark.url { continue }
+            records[key] = .init(title: bookmark.title, url: bookmark.url, folder: bookmark.folder,
+                                 modified: first ? SyncFile.beginning : after(records[key]?.modified, now: now), deleted: nil)
         }
         for (key, r) in records where r.deleted != true && !here.contains(key) {
             records[key]?.deleted = true
-            records[key]?.modified = now
+            records[key]?.modified = after(r.modified, now: now)
         }
         mine.bookmarks = records.filter { $0.value.deleted != true || now.timeIntervalSince($0.value.modified) < SyncFile.keepDeletions }
         var listed = Set<String>()
         let order = local.map { BookmarkStore.key($0.url) }.filter { listed.insert($0).inserted }
-        if order != mine.bookmarkOrder {
+        // Looking past pages in the kept order that aren't here: another Mac's bookmark of a file on its disk never comes
+        // across, so the two orders never matched and both Macs sent a "new" one, whole file and all, every round for good.
+        if mine.bookmarkOrder == nil || order != mine.bookmarkOrder?.filter(listed.contains) {
             mine.bookmarkOrder = order
-            mine.bookmarkOrderModified = first ? SyncFile.beginning : now
+            mine.bookmarkOrderModified = first ? SyncFile.beginning : after(mine.bookmarkOrderModified, now: now)
         }
     }
 
@@ -231,7 +243,9 @@ enum SyncEngine {
             records[id] = .init(url: entry.url, title: entry.title, visits: entry.visits, last: last, deleted: nil, restored: back)
         }
         for (id, when) in removals where local[id] == nil {
-            if let r = records[id], r.deleted == nil { records[id]?.deleted = max(when, r.last) }
+            // After its last visit, not at the same moment: a tie is kept by a Mac that still has the page, so one
+            // visited on a Mac with a fast clock was never removed there.
+            if let r = records[id], r.deleted == nil { records[id]?.deleted = after(r.changed, now: when) }
         }
         let cutoff = HistoryRetention.current.maxAge.map { now.addingTimeInterval(-$0) } ?? .distantPast
         records = records.filter { $0.value.deleted.map { now.timeIntervalSince($0) < SyncFile.keepDeletions } ?? ($0.value.last >= cutoff) }
@@ -243,13 +257,15 @@ enum SyncEngine {
     }
 
     static func collectSettings(_ defaults: UserDefaults, chosen: Set<String>, into mine: inout SyncFile, now: Date) {
-        let first = mine.settings == nil
         var records = mine.settings ?? [:]
         for key in settings {
             guard let value = SyncFile.Setting.encode(defaults.object(forKey: key)) else { continue }
             if records[key]?.value == value { continue }
-            // The first time, a setting you chose counts as old, one never touched as older still.
-            records[key] = .init(value: value, modified: first ? (chosen.contains(key) ? SyncFile.beginning : SyncFile.untouched) : now)
+            // The first time, a setting you chose counts as old, one never touched as older still. So does one this
+            // Mac has never sent (new in this version): sent as changed now, the last Mac to update put every
+            // other Mac's choice back to the default.
+            let known = records[key].map { after($0.modified, now: now) }
+            records[key] = .init(value: value, modified: known ?? (chosen.contains(key) ? SyncFile.beginning : SyncFile.untouched))
         }
         mine.settings = records
     }

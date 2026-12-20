@@ -184,10 +184,17 @@ struct VaultInterior: View {
                     Divider()
                     if Vault.touchIDPossible {
                         Toggle("Unlock with Touch ID", isOn: Binding(get: { _ = vault.revision; return Vault.touchIDIsOn },
-                                                                     set: { on in Task { _ = await vault.setTouchID(on) } }))
-                    } else {
+                                                                     set: { on in Task {
+                                                                         // It said nothing, and the tick just didn't come.
+                                                                         if await !vault.setTouchID(on) { model.problem = "Touch ID couldn’t be turned on. Check a fingerprint is set up in System Settings › Touch ID & Password." }
+                                                                     } }))
+                    }
+                    // Also while it's on, so it can always be turned off.
+                    if !Vault.touchIDPossible || Vault.isRememberedOnThisMac {
                         Toggle("Use Mac Password Instead of Code", isOn: Binding(get: { _ = vault.revision; return Vault.isRememberedOnThisMac },
-                                                                                 set: { on in Task { _ = await vault.setRemembered(on) } }))
+                                                                                 set: { on in Task {
+                                                                                     if await !vault.setRemembered(on) { model.problem = "The Vault’s key couldn’t be kept in your login keychain, so your code is still needed." }
+                                                                                 } }))
                     }
                     Divider()
                     Button("Change Code and Password…") { changingCodes = true }

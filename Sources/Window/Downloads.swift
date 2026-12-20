@@ -227,6 +227,10 @@ final class DownloadItem: ObservableObject, Identifiable {
     }
     private weak var center: DownloadCenter?
     private var resumeData: Data?
+    /// Stopping or starting again, until WebKit has answered: no Resume meanwhile. Stop and Resume share a place in the
+    /// row, so a double-click on either pressed Resume before what it carries on from was there: the part-file went to
+    /// the Bin and the download started again from nothing.
+    @Published private var changing = false
     private var watch: NSKeyValueObservation?
     /// The Mac's running time at the last speed reading: by the clock, set back mid-download, no speed (or time left)
     /// was worked out again until it caught up, and set forward, one huge gap sank it to nearly nothing.
@@ -252,7 +256,7 @@ final class DownloadItem: ObservableObject, Identifiable {
     var fraction: Double? { total > 0 ? min(1, Double(received) / Double(total)) : nil }
     /// A file a page made itself (blob:, data:) can't be fetched again, so only web addresses restart.
     var canResume: Bool {
-        guard state == .failed || state == .stopped, webView != nil else { return false }
+        guard state == .failed || state == .stopped, !changing, webView != nil else { return false }
         return resumeData != nil || ["http", "https"].contains(source?.scheme?.lowercased() ?? "")
     }
 
@@ -350,12 +354,14 @@ final class DownloadItem: ObservableObject, Identifiable {
     func cancel() {
         guard state == .running, let download else { return }
         state = .stopped
+        changing = true
         // Let go of once it has stopped: kept, a private window's website data stayed in memory until Ufolio quit.
         let key = ObjectIdentifier(download)
         download.cancel { [weak self, weak center] data in
             // Nothing to carry on from: what the failure had saved stays (set to nil, Resume started again from nothing).
             Task { @MainActor in
                 if let data { self?.resumeData = data }
+                self?.changing = false
                 center?.forget(key)
             }
         }
@@ -366,8 +372,11 @@ final class DownloadItem: ObservableObject, Identifiable {
     func resume() {
         guard canResume, let webView, let center else { return }
         resumedByYou = true
+        changing = true
         let adopt: @MainActor (WKDownload) -> Void = { [weak self] download in
-            guard let self else { return }
+            self?.changing = false
+            // Removed from the list meanwhile: it carried on out of sight, with no way to stop it.
+            guard let self, center.items.contains(where: { $0 === self }) else { download.cancel { _ in }; return }
             self.download = download
             download.delegate = center
             center.reattach(download, to: self)
@@ -735,7 +744,8 @@ private struct DownloadRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.name), \(detail)")
-        .accessibilityAction(named: "Open") { item.open() }
+        // Only once there's a file to open: it was offered (and did nothing) on one still coming, failed or moved.
+        .accessibilityActions { if item.state == .done, !fileGone { Button("Open") { item.open() } } }
     }
 
     @ViewBuilder private var actions: some View {

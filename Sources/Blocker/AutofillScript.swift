@@ -79,6 +79,8 @@ enum AutofillScript {
         if (!(el instanceof HTMLInputElement)) return null;
         var t = (el.type || 'text').toLowerCase(), a = ac(el), w = words(el);
         if (t === 'password') {
+          // The box for the password you have now, on a change-password form: your saved one, not a new one.
+          if (/\bcurrent-password\b/.test(a)) return 'login';
           // Sign-up and change-password forms: offer a strong new password instead.
           var pwCount = scopeOf(el).querySelectorAll('input[type=password]').length;
           if (a === 'new-password' || pwCount >= 2 || /new|create|confirm|repeat|sign.?up|register/.test(w)) return 'newpassword';
@@ -102,6 +104,19 @@ enum AutofillScript {
       // field, only visible empty ones); the password waits for you (see `held` below). Forms that
       // appear a moment later (web apps, two-step sign-ins) are noticed for the first fifteen seconds.
       var asked = [];
+      // The first step's box: a username, or an email box with sign-in words (not a newsletter's).
+      function isNameStep(el) { return /\b(username|webauthn)\b/.test(ac(el)) || (el.type === 'email' && /user|login|sign|account|identifier/.test(words(el))); }
+      // The username already in a password's form ('' if none), and whether it's the one a password is for.
+      function nameIn(pw) {
+        var box = Array.prototype.filter.call(scopeOf(pw).querySelectorAll('input'), function (el) {
+          return el !== pw && isTextInput(el) && el.value && kindOf(el) === 'login';
+        })[0];
+        return box ? box.value.trim().slice(0, 256) : '';
+      }
+      function sameName(a, b) {
+        function bare(s) { return String(s || '').toLowerCase().replace(/[\s()-]/g, ''); }   // a phone number the site spaced out
+        return !a || bare(a) === bare(b);
+      }
       function lookForSignIn() {
         // The cheap tests first: onScreen works out styles up the whole tree and what's on top, for every box on the page.
         var pw = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), function (el) {
@@ -111,13 +126,13 @@ enum AutofillScript {
         if (!pw) {
           // The first step of a two-step sign-in: just a username or email box.
           user = Array.prototype.filter.call(document.querySelectorAll('input'), function (el) {
-            return isTextInput(el) && !el.value && (/\b(username|webauthn)\b/.test(ac(el)) || (el.type === 'email' && /user|login|sign|account|identifier/.test(words(el)))) && onScreen(el);
+            return isTextInput(el) && !el.value && isNameStep(el) && onScreen(el);
           })[0];
         }
         var target = pw || user;
         if (!target || asked.indexOf(target) !== -1) return;
         asked.push(target);
-        post({ type: 'signInForm', step: pw ? 'password' : 'username' });
+        post({ type: 'signInForm', step: pw ? 'password' : 'username', username: pw ? nameIn(pw) : '' });
       }
       var started = 0;
       // Only for a site you have a saved login for: Ufolio says so (see autoFillCheck). Busy
@@ -188,6 +203,9 @@ enum AutofillScript {
         var hinted = form.querySelector('input[autocomplete~="username"], input[name="identifier"], input[name="username"], input[type="email"]');
         var user = users.length ? users[users.length - 1].value : (hinted && hinted !== pw ? hinted.value || '' : '');
         var key = user + '\u0000' + pw.value;
+        // Sent now, so not again as the page goes: with an email and a username box, that one picked the other, and a
+        // second login was offered for the same sign-up.
+        if (typed.pw === pw.value) typed.pw = '';
         if (key === lastSent) return;
         lastSent = key;
         post({ type: 'submit', username: user.slice(0, 256), password: pw.value.slice(0, 512) });
@@ -196,6 +214,8 @@ enum AutofillScript {
       document.addEventListener('click', function (e) {
         if (!e.isTrusted) return;   // a script's own button.click() isn't you sending the form
         var b = e.target && e.target.closest && e.target.closest('button, input[type=submit], [role=button]');
+        // The eye that shows or hides what's typed isn't sending it (hiding it offered to save a half-typed password).
+        if (b && /(show|hide|reveal|toggle|view).{0,12}pass|^\s*(show|hide)\s*$/im.test([b.getAttribute('aria-label'), b.getAttribute('title'), b.getAttribute('id'), (b.textContent || '').slice(0, 40)].join('\n'))) return;
         if (b) { var f = b.form || b.closest('form') || document; setTimeout(function () { capture(f); }, 0); }
       }, true);
       document.addEventListener('keydown', function (e) {
@@ -208,11 +228,13 @@ enum AutofillScript {
       // A card or your address and details, typed into a form you send: offered to The Vault (once
       // each; never what Ufolio itself filled in, never from boxes you can't see).
       var sentDetails = '';
+      // A list, or a box that holds typed text: not a file to choose, a tick box, a round button or a date.
+      function takesText(el) { return el instanceof HTMLSelectElement || /^(text|email|tel|search|url|number|month|password)$/.test(el.type); }
       function filledByUfolio(el) { return el.__ufolioFilled !== undefined && el.__ufolioFilled === el.value; }
       function captureDetails(scope) {
         // Filled boxes only, and no more than 60, before the costlier can-you-see-it check.
         var list = Array.prototype.filter.call(scope.querySelectorAll('input, select'), function (el) {
-          return el.value && !el.disabled && el.type !== 'hidden' && el.type !== 'password' && !filledByUfolio(el);
+          return el.value && !el.disabled && takesText(el) && el.type !== 'password' && !filledByUfolio(el);
         }).slice(0, 60).filter(function (el) { return el instanceof HTMLSelectElement ? visible(el) : onScreen(el); });
         var card = {}, details = {}, count = 0;
         list.forEach(function (el) {
@@ -311,6 +333,7 @@ enum AutofillScript {
         held = null;
         // Checked again now: a box made invisible and slid under your click afterwards isn't filled.
         if (!h || !document.contains(h.el) || h.el.value || h.el.disabled || h.el.readOnly || !onScreen(h.el)) return;
+        if (!sameName(nameIn(h.el), h.username)) return;   // you've typed another username: not this one's password
         put(h.el, h.password, true);
         if (target === h.el) lastOffered = h.el;   // just filled: no suggestions over it
       }
@@ -429,8 +452,12 @@ enum AutofillScript {
           return mails.length > 0;
         }
         if (kind === 'login') {
-          var pw = list.filter(function (el) { return el.type === 'password'; })[0];
-          var user = list.filter(function (el) { return el.type !== 'password' && kindOf(el) === 'login'; })[0];
+          // The box you're in first: with no <form> round them, the first on the page was a sign-up's password or a
+          // newsletter's email box.
+          var mine = list.indexOf(active) !== -1 && kindOf(active) === 'login' ? active : null;
+          var pw = mine && mine.type === 'password' ? mine : list.filter(function (el) { return el.type === 'password' && kindOf(el) === 'login'; })[0] ||
+            list.filter(function (el) { return el.type === 'password'; })[0];
+          var user = mine && mine.type !== 'password' ? mine : list.filter(function (el) { return el.type !== 'password' && kindOf(el) === 'login'; })[0];
           if (data.auto) {
             // Filled by itself as the page loads: only boxes you can see that are still empty.
             pw = Array.prototype.filter.call(document.querySelectorAll('input[type=password]'), function (el) {
@@ -438,7 +465,7 @@ enum AutofillScript {
             })[0] || null;
             user = Array.prototype.filter.call(document.querySelectorAll('input'), function (el) {
               return isTextInput(el) && !el.disabled && !el.readOnly && !el.value &&
-                (pw ? (kindOf(el) === 'login' && (!pw.form || el.form === pw.form)) : (/\b(username|webauthn)\b/.test(ac(el)) || el.type === 'email')) &&
+                (pw ? (kindOf(el) === 'login' && (!pw.form || el.form === pw.form)) : isNameStep(el)) &&
                 onScreen(el);
             })[0] || null;
             // Without taking the keys from a box you're typing in elsewhere (a sign-in box that appeared a few seconds
@@ -446,7 +473,7 @@ enum AutofillScript {
             var typing = active && active !== user && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
             if (user && data.username) put(user, data.username, typing);
             // The password waits for you to click or type in this form (see `held`).
-            if (pw && data.password) held = { el: pw, user: user, password: data.password, scope: heldScope(pw, user) };
+            if (pw && data.password && sameName(nameIn(pw), data.username)) held = { el: pw, user: user, username: data.username, password: data.password, scope: heldScope(pw, user) };
             return !!(pw || user);
           }
           if (user) put(user, data.username);
@@ -456,6 +483,8 @@ enum AutofillScript {
         var filled = 0;
         list.forEach(function (el) {
           var values = null;
+          // A file box ("proof_of_address") can't be given text: it stopped the rest of the form being filled.
+          if (!takesText(el) || (kind !== 'card' && el.type === 'password')) return;
           if (kind === 'card') {
             var a = ac(el), w = words(el), part = expiryPart(a, w);
             if (a === 'cc-number' || /card.?num|cc.?num|cardnumber|ccnumber/.test(w)) values = data.number;
@@ -466,7 +495,8 @@ enum AutofillScript {
             else if (part === 'year') values = el.maxLength === 2 ? [data.year2] : [data.year, data.year2];
           } else {
             var key = contactKey(el);
-            if (key) values = key === 'country-name' ? [data['country-name'], data['country']] : data[key];
+            // An address from The Vault has only the country's name: lists marked "country" were left unfilled.
+            if (key) values = key === 'country-name' ? [data['country-name'], data['country']] : key === 'country' ? [data['country'], data['country-name']] : data[key];
           }
           if (values && (el instanceof HTMLSelectElement || !el.value) && put(el, values)) filled++;
         });

@@ -30,7 +30,9 @@ enum BookmarkImport {
             if whole.hasPrefix("<H3") {
                 let isBar = group(1).uppercased().contains("PERSONAL_TOOLBAR_FOLDER")
                 let name = decode(group(2)).trimmingCharacters(in: .whitespacesAndNewlines)
-                pendingFolder = .some(isBar || BookmarkStore.isFavouritesFolder(name) ? nil : name)
+                // A folder with no name (Chrome and Firefox allow one): its bookmarks go in the folder it's in, rather than
+                // in one listed as a blank row.
+                pendingFolder = .some(isBar || BookmarkStore.isFavouritesFolder(name) ? nil : name.isEmpty ? (folders.last ?? nil) : name)
             } else if whole == "<DL>" {
                 let folder: String? = if let pending = pendingFolder { pending } else { folders.last ?? nil }
                 folders.append(folder)
@@ -61,8 +63,10 @@ enum BookmarkImport {
             } else {
                 for child in (node["children"] as? [[String: Any]]) ?? [] {
                     // A folder named Favorites (Edge's bar, or yours) is Ufolio's Favourites.
-                    let name = (child["name"] as? String).flatMap { BookmarkStore.isFavouritesFolder($0) ? nil : $0 }
-                    walk(child, folder: child["type"] as? String == "folder" ? name : folder)
+                    // One with no name: its bookmarks go in the folder it's in (it was listed as a blank row).
+                    let name = ((child["name"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let inside = name.isEmpty ? folder : BookmarkStore.isFavouritesFolder(name) ? nil : name
+                    walk(child, folder: child["type"] as? String == "folder" ? inside : folder)
                 }
             }
         }

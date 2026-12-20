@@ -120,6 +120,9 @@ final class BookmarkStore: ObservableObject {
     }
 
     func move(_ ids: Set<UUID>, toFolder folder: String?) {
+        // Nothing of ours (a bookmark dragged from another profile's window, or gone by Sync since): an empty folder it
+        // was dropped on was taken for filled, and vanished.
+        guard items.contains(where: { ids.contains($0.id) }) else { return }
         let was = Set(items.filter { ids.contains($0.id) }.compactMap(\.folder))
         var list = items   // put back once (see update)
         for i in list.indices where ids.contains(list[i].id) { list[i].folder = folder }
@@ -240,7 +243,7 @@ final class BookmarkStore: ObservableObject {
     func importing(_ marks: [ImportedBookmark]) -> Int {
         var known = Set(items.map { Self.key($0.url) })
         let new = marks.filter { known.insert(Self.key($0.url)).inserted }
-        items += new.map { Bookmark(title: $0.title, url: $0.url, folder: $0.folder) }
+        items += new.map { Bookmark(title: HistoryStore.keptTitle($0.title), url: $0.url, folder: $0.folder) }
         // Folders with bookmarks in them now aren't empty: kept as empty, one emptied by Sync later stayed.
         let filled = Set(new.compactMap(\.folder))
         if emptyFolders.contains(where: filled.contains) { emptyFolders.removeAll(where: filled.contains) }

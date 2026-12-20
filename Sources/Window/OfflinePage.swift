@@ -111,8 +111,10 @@ enum OfflinePage {
         if (c.lift === 0) {
           if (c.pause > 0) c.pause -= dt;
           else { c.x += c.dir * c.speed * dt; c.step += dt * c.speed * .4; if (Math.random() < dt * .25) c.pause = 1 + Math.random() * 2; }
-          if (c.x < 18 || c.x > W - 18) c.dir *= -1;
           if (Math.random() < dt * .15) c.dir *= -1;
+          // Back towards the middle. Turned round each frame while past the edge, one left outside as the window was made
+          // smaller (or pausing there) shook on the spot, out of the beam's reach.
+          if (c.x < 18) c.dir = 1; else if (c.x > W - 18) c.dir = -1;
         }
         if (c.lift >= 1) { c.gone = true; score += c.gold ? 5 : 1; best = Math.max(best, score); spawnIn = 0.8; }
       }

@@ -287,6 +287,11 @@ final class ExtensionStore: ObservableObject {
             // A newer copy replaces the running one; one switched off stays off.
             ExtensionManager.shared.unload(record.id)
             if record.enabled { await ExtensionManager.shared.load(record) }
+            // Added, but it couldn't be started: said so, not "Added" for one that never appears.
+            if let problem = ExtensionManager.shared.problems[record.id] {
+                report("“\(name)” was added, but it couldn’t be started: \(problem)", error: true)
+                return
+            }
             report("Added “\(name)” from \(info.appName).", error: false)
         } catch {
             report("Ufolio couldn’t load this Safari extension: \(error.localizedDescription)", error: true)
@@ -420,6 +425,11 @@ final class ExtensionStore: ObservableObject {
             if let previous { installed[previous] = record } else { installed.append(record) }
             save()
             if record.enabled { await ExtensionManager.shared.load(record) }
+            // Added, but it couldn't be started: said so, not "Added" for one that never appears.
+            if let problem = ExtensionManager.shared.problems[record.id] {
+                report("“\(name)” was added, but it couldn’t be started: \(problem)", error: true)
+                return
+            }
             report("Added “\(name)”.", error: false)
         } catch {
             report("Ufolio couldn’t load this extension: \(error.localizedDescription)", error: true)

@@ -179,7 +179,10 @@ extension BrowserWindowController {
                 // A page downloaded from the web can read only itself: given its folder (usually Downloads), it could
                 // read every other file there and send them anywhere. One made on this Mac keeps its folder, for its
                 // pictures and styles.
-                if let page = self.webView(for: id) { self.userLoad(page, url) }
+                if let page = self.webView(for: id) {
+                    self.userLoad(page, url)
+                    self.window?.makeFirstResponder(page)   // as go(to:): a new tab's address field kept the keyboard, and stayed empty
+                }
             }
         }
     }
@@ -247,6 +250,7 @@ extension BrowserWindowController {
             // With its Back and Forward, as Safari moves a tab (it arrived with no history).
             // A sleeping tab's too (it kept its history while its page was closed, and lost it here).
             if let moved = fresh.tabs.selectedID { fresh.takeHistory(history(of: id), for: moved) }
+            if mutedTabs.contains(id), let moved = fresh.tabs.selectedID { fresh.toggleMute(moved) }   // still muted (it started playing aloud)
             if let moved = fresh.tabs.selectedID, fresh.orbitStore.orbit(orbit) != nil, orbit != fresh.currentOrbit {
                 fresh.tabs.update(moved) { $0.orbit = orbit }
                 fresh.switchOrbit(to: orbit, force: true)
@@ -314,7 +318,7 @@ extension BrowserWindowController {
 
     /// Develop (Settings › Advanced › Show features for web developers): Web Inspector (⌥⌘I).
     @objc func showWebInspector(_ sender: Any?) {
-        guard Prefs.bool(Prefs.developerFeatures), let webView = selectedWebView else { NSSound.beep(); return }
+        guard Prefs.bool(Prefs.developerFeatures), let webView = frontWebView else { NSSound.beep(); return }
         let get = NSSelectorFromString("_inspector")
         guard webView.responds(to: get), let inspector = webView.perform(get)?.takeUnretainedValue() as? NSObject,
               inspector.responds(to: NSSelectorFromString("show")) else { NSSound.beep(); return }
@@ -335,7 +339,8 @@ extension BrowserWindowController {
         }
         let selected = kept.firstIndex { $0.id == tabs.selectedID } ?? 0
         let seen = kept.map { (lastSelected: $0.lastSelected, scrollY: $0.isSuspended ? $0.scrollY : 0) }
-        return SavedSession.window(profile: space.id, tabs: pages, selected: selected, frame: window.frameDescriptor, seen: seen)
+        let frame = window.styleMask.contains(.fullScreen) ? frameBeforeFullScreen ?? window.frameDescriptor : window.frameDescriptor
+        return SavedSession.window(profile: space.id, tabs: pages, selected: selected, frame: frame, seen: seen)
     }
 
     /// Puts back a window from last session: every tab asleep (no page loaded, so launch stays
@@ -408,7 +413,7 @@ extension BrowserWindowController {
         case #selector(selectTabByNumber(_:)): return Prefs.bool(Prefs.commandNumberTabs) && !visibleTabs.isEmpty
         // Off with nowhere to go, as Safari's: with one tab, Next and Previous Tab looked available; with none closed,
         // Reopen Last Closed Tab only beeped.
-        case #selector(nextTab(_:)), #selector(previousTab(_:)): return visibleTabs.count > 1
+        case #selector(nextTab(_:)), #selector(previousTab(_:)): return reachableTabs.count > 1   // (not those in closed folders)
         case #selector(reopenClosedTab(_:)): return !recentlyClosedTabs.isEmpty
         case #selector(openFavouriteByNumber(_:)):
             return Prefs.bool(Prefs.commandOptionNumberFavourites) && space.bookmarks.favourites.indices.contains(item.tag - 1)

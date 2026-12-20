@@ -85,7 +85,10 @@ enum Profiles {
     static func add(name: String, symbol: String, color: Profile.Tint, defaults: UserDefaults = .standard) -> Profile {
         var list = all(defaults: defaults)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let profile = Profile(id: UUID(), name: trimmed.isEmpty ? "Profile \(list.count + 1)" : String(trimmed.prefix(40)),
+        // The next number not taken: with an earlier one deleted, the count gave two profiles the same name.
+        var number = list.count + 1
+        while list.contains(where: { $0.name == "Profile \(number)" }) { number += 1 }
+        let profile = Profile(id: UUID(), name: trimmed.isEmpty ? "Profile \(number)" : String(trimmed.prefix(40)),
                               symbol: symbol, color: color)
         list.append(profile)
         save(list, defaults)

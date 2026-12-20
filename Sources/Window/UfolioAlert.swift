@@ -95,9 +95,36 @@ final class UfolioAlert: NSObject {
             center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.takeKeyboard() } }
             },
+            // Its window is back from the Dock, or Ufolio from being hidden: a box that waited for that comes up.
+            center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { Self.showNext(over: window) }
+            },
+            center.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { Self.showNext(over: window) }
+            },
         ]
-        if Self.showing.contains(where: { $0.parent === window }) { Self.waiting.append(self); return }
-        present(over: window)
+        if Self.showing.contains(where: { $0.parent === window }) || Self.isAway(window) { Self.waiting.append(self); return }
+        present(over: window, takingKeyboard: Self.mayTakeKeyboard(for: window))
+    }
+
+    /// In the Dock, or hidden with Ufolio: a box shown then came up on its own over whatever you were doing, its window
+    /// nowhere to be seen.
+    private static func isAway(_ window: NSWindow) -> Bool { window.isMiniaturized || NSApp.isHidden }
+
+    /// Whether you're in this window (or a panel or pop-up of it). A page in a window behind, or while you're in another
+    /// app, put up a box that took your typing: the next Return said OK to a question you hadn't seen.
+    private static func mayTakeKeyboard(for window: NSWindow) -> Bool {
+        guard NSApp.isActive else { return false }   // it takes the keyboard as its window comes forward
+        var front = NSApp.keyWindow
+        while let here = front, here !== window { front = here.sheetParent ?? here.parent }
+        return front === window || NSApp.mainWindow == nil || NSApp.mainWindow === window
+    }
+
+    /// The next box waiting for `window`, if none is up over it.
+    private static func showNext(over window: NSWindow) {
+        guard !isAway(window), !showing.contains(where: { $0.parent === window }),
+              let next = waiting.firstIndex(where: { $0.parent === window }) else { return }
+        waiting.remove(at: next).present(over: window, takingKeyboard: mayTakeKeyboard(for: window))
     }
 
     /// A box of its own (over the window in front, if there is one), waiting here for the answer.

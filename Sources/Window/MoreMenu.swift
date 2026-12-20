@@ -55,7 +55,7 @@ extension BrowserWindowController {
         _ = add("New Private Window", "eyeglasses", #selector(AppDelegate.newPrivateWindow(_:)), app, key: "n", modifiers: [.command, .shift])
         menu.addItem(.separator())
 
-        let zoom = NSMenuItem()
+        let zoom = NSMenuItem(title: "Zoom", action: nil, keyEquivalent: "")
         zoom.view = ZoomRow(controller: self)
         menu.addItem(zoom)
         menu.addItem(.separator())
@@ -101,8 +101,10 @@ extension BrowserWindowController {
 /// Zoom inside the ⋯ menu: − and + step the page's zoom (remembered for the site) and the
 /// percentage between them sets it back to normal. The menu stays open while you click.
 @MainActor
-private final class ZoomRow: NSView {
+private final class ZoomRow: NSView, GlideAdjustable {
     private weak var controller: BrowserWindowController?
+    private let out = ZoomRow.button("minus", "Zoom Out", #selector(ZoomRow.zoomOut))
+    private let into = ZoomRow.button("plus", "Zoom In", #selector(ZoomRow.zoomIn))
     private let percent = NSButton(title: "100%", target: nil, action: nil)
 
     init(controller: BrowserWindowController) {
@@ -112,8 +114,6 @@ private final class ZoomRow: NSView {
         label.font = .menuFont(ofSize: 0)
         let icon = NSImageView(image: NSImage(systemSymbolName: "plus.magnifyingglass", accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .labelColor
-        let out = Self.button("minus", "Zoom Out", #selector(zoomOut))
-        let into = Self.button("plus", "Zoom In", #selector(zoomIn))
         out.target = self; into.target = self
         percent.target = self
         percent.action = #selector(actualSize)
@@ -148,6 +148,14 @@ private final class ZoomRow: NSView {
     @objc private func zoomOut() { controller?.zoomOut(nil); update() }
     @objc private func zoomIn() { controller?.zoomIn(nil); update() }
     @objc private func actualSize() { controller?.actualSize(nil); update() }
+
+    // From the keyboard: ← and → zoom out and in, Return sets it back to normal.
+    func glideStep(_ by: Int) {
+        guard (by > 0 ? into : out).isEnabled else { NSSound.beep(); return }
+        if by > 0 { zoomIn() } else { zoomOut() }
+    }
+    func glidePress() { if percent.isEnabled { actualSize() } else { NSSound.beep() } }
+    var glideSpoken: String { "Zoom, \(percent.title)" }
 
     private func update() {
         // In Reader the buttons change its text size (as ⌘+ does), so the figure is Reader's: it stood still at

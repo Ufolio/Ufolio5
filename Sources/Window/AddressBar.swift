@@ -46,6 +46,9 @@ final class AddressField: NSTextField {
     /// caret. Passed on, that first click dropped a caret where it landed, undoing the selection,
     /// which then had to be made again: the field flickered three times as you clicked in.
     override func mouseDown(with event: NSEvent) {
+        // Control-click is a right-click on the Mac: the field's menu (it only selected the address, and Paste and Go
+        // couldn't be reached that way).
+        if event.modifierFlags.contains(.control) { clickedIn = true; super.mouseDown(with: event); return }
         defer {
             clickedIn = true
             if let editor = currentEditor(), editor.string.isEmpty || editor.string == fullAddress { onClickIn() }
@@ -125,6 +128,14 @@ final class AddressField: NSTextField {
         // Only when it reads differently: the window sets the address again on every change of the page's title (a chat
         // site's unread count, every few seconds), and each set redrew the field and told VoiceOver it had changed.
         if stringValue != name { stringValue = name }
+    }
+
+    /// Wider or narrower: whether the whole address fits is asked again. Worked out only as the address was set, a window
+    /// made narrower (or a field not yet laid out) cut it at its end, and the real site was out of sight.
+    override func setFrameSize(_ newSize: NSSize) {
+        let wider = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        if wider, !isEditing, hovering || Prefs.bool(Prefs.showFullAddress) { showResting() }
     }
 
     /// The host of a web address whose start, up to the end of its host, is wider than `width`.
@@ -252,6 +263,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         table.action = #selector(clicked)
         table.refusesFirstResponder = true
         table.onHover = { [weak self] row in self?.hover(row) }
+        // The list stands still from the press on: results landing before you let go moved the rows, and the click
+        // opened whatever had taken that place.
+        table.onPress = { [weak self] in self?.fetch?.cancel() }
         table.setAccessibilityLabel("Suggestions")
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -289,7 +303,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let q = raw.trimmingCharacters(in: .whitespaces)
         fetch?.cancel()
         preloadWork?.cancel()   // a row rested on before you typed again
-        guard !q.isEmpty else { hide(); onPreload(nil); return }
+        // Nor for a whole document pasted in by mistake: it was sent to the search engine, and drawing it in the list
+        // held everything up.
+        guard !q.isEmpty, q.utf8.count <= 2000 else { hide(); onPreload(nil); return }
         query = q
         let looksLikeAddress = AddressInput.isAddress(q)
         var local = [Suggestion(kind: .search, text: q)]
@@ -402,8 +418,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     // MARK: Open tabs and bookmarks
 
     /// The window this field is in.
+    /// Found by its suggestions, not the field's window: in full screen the toolbar sits in a window of its own, so there
+    /// was no owner (no open tabs suggested, and Personal's bookmarks in another profile's window).
     private var owner: BrowserWindowController? {
-        AppDelegate.shared?.allWindows.first { $0.window != nil && $0.window === field?.window }
+        AppDelegate.shared?.allWindows.first { $0.window != nil && $0.suggestions === self }
     }
 
     /// Open tabs, bookmarks and the history found, merged and ranked (see LocalSuggestions).
@@ -859,6 +877,18 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         // The earlier page's load, cancelled when a reused view moved on, isn't this one failing.
         guard webView === view, !isStale(navigation) else { return }
         discard()
+    }
+    /// A site that asks for a name and password: only the tab itself can ask you. Loaded ahead it was turned away, and
+    /// opening it showed the site's "unauthorised" page with no sign-in. (One you've signed in to has its answer ready.)
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let asks = [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM]
+            .contains(challenge.protectionSpace.authenticationMethod)
+        guard asks, challenge.proposedCredential == nil || challenge.previousFailureCount > 0 else {
+            return completionHandler(.performDefaultHandling, nil)
+        }
+        completionHandler(.cancelAuthenticationChallenge, nil)
+        if webView === view { discard() }
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { discard() }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

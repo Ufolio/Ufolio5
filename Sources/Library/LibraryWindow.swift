@@ -81,11 +81,13 @@ enum LibraryWindow {
     }
 
     /// Opens a page in the front browser window (a new one if there's none).
-    static func open(_ url: URL, newTab: Bool) {
+    /// `given`: the profile of the library it's opened from. A right-click doesn't bring a window to the front, so from a
+    /// Work library behind another window, Open in New Tab went to a Personal window, with Personal's cookies.
+    static func open(_ url: URL, newTab: Bool, in given: UUID? = nil) {
         // None, or only private ones: a window opens with the page itself. A new window first, then the page,
         // left the homepage (when new windows open with it) in a tab of its own beside it.
         // In a window of the library's profile, so a Work bookmark opens with Work's cookies.
-        let profile = keyProfile
+        let profile = given ?? keyProfile
         guard let browser = AppDelegate.shared?.frontNormalWindow(in: profile) else {
             AppDelegate.shared?.openWindow([url], profile: profile).window?.makeKeyAndOrderFront(nil)
             return
@@ -98,9 +100,9 @@ enum LibraryWindow {
     /// Several pages at once (Open in New Tabs, Open All), each in a new tab in their order: the first is shown and
     /// the rest wait behind it, asleep past your most recent tabs, as the Favourites bar's do. Each was brought to the
     /// front in turn, so a folder of a hundred loaded a hundred pages together.
-    static func open(all urls: [URL]) {
-        guard urls.count > 1, let app = AppDelegate.shared else { if let url = urls.first { open(url, newTab: true) }; return }
-        let profile = keyProfile
+    static func open(all urls: [URL], in given: UUID? = nil) {
+        guard urls.count > 1, let app = AppDelegate.shared else { if let url = urls.first { open(url, newTab: true, in: given) }; return }
+        let profile = given ?? keyProfile
         var after: TabID?
         let browser: BrowserWindowController
         if let front = app.frontNormalWindow(in: profile) {
@@ -261,6 +263,14 @@ final class LibraryModel: ObservableObject {
         historyStore.entriesChanged.sink { [weak self] _ in
             MainActor.assumeIsolated { if self?.place == .history { self?.refreshSoon(0.5) } }
         }.store(in: &watch)
+        // Left open past midnight (or on a trip to another time zone), yesterday's pages stayed under "Today" until the
+        // next page was visited.
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { if self?.place == .history { self?.refreshSoon() } }
+            }.store(in: &watch)
     }
 
     private func refreshSoon(_ delay: Double = 0.15) {
@@ -389,7 +399,7 @@ final class LibraryModel: ObservableObject {
     }
 
     private func registerBookmarks(_ state: BookmarkStore.Snapshot, name: String, undo: UndoManager?) {
-        let after = Set(bookmarkStore.snapshot.items.map(\.id))
+        let after = Set(bookmarkStore.items.map(\.id)), foldersAfter = bookmarkStore.emptyFolders
         let shown = place   // the folder you were in, before a rename or delete moved you
         undo?.registerUndo(withTarget: self) { model in
             let current = model.bookmarkStore.snapshot
@@ -397,7 +407,14 @@ final class LibraryModel: ObservableObject {
             // list back as it was, and they went.
             let before = Set(state.items.map(\.id))
             let since = current.items.filter { !after.contains($0.id) && !before.contains($0.id) }
-            model.bookmarkStore.restore(BookmarkStore.Snapshot(items: state.items + since, emptyFolders: state.emptyFolders))
+            // And those deleted since (with the star, or on another Mac) stay deleted: Undo of an older change here
+            // brought them back, on every Mac.
+            let now = Set(current.items.map(\.id))
+            let items = state.items.filter { now.contains($0.id) || !after.contains($0.id) } + since
+            // Folders made since (Bookmarks › Add Bookmark Folder) are kept too.
+            let filled = Set(items.compactMap(\.folder))
+            let made = current.emptyFolders.filter { !foldersAfter.contains($0) && !state.emptyFolders.contains($0) && !filled.contains($0) }
+            model.bookmarkStore.restore(BookmarkStore.Snapshot(items: items, emptyFolders: state.emptyFolders + made))
             model.registerBookmarks(current, name: name, undo: undo)   // Redo
             // Back in the folder you were in, once it's back (undoing a rename left you on Favourites).
             if case .folder(let folder) = shown, model.bookmarkStore.folders.contains(folder) { model.place = shown }
@@ -807,14 +824,14 @@ private struct BookmarkList: View {
             canImportArc = FileManager.default.isReadableFile(atPath: ArcSidebar.file.path)
         }
         .sheet(item: $editing) { mark in EditBookmark(bookmark: mark, model: model) }
-        .sheet(item: $preview) { url in PagePreview(url: url) }
+        .sheet(item: $preview) { url in PagePreview(url: url, profile: model.space.id) }
         .sheet(isPresented: $tidying) { TidyUp(model: model) }
         .ask(about: $message) { Ask(title: $0) }
     }
 
     private var moreMenu: some View {
         Menu {
-            Button("Open All in New Tabs") { LibraryWindow.open(all: model.bookmarks.map(\.url)) }
+            Button("Open All in New Tabs") { LibraryWindow.open(all: model.bookmarks.map(\.url), in: model.space.id) }
                 .disabled(model.bookmarks.isEmpty)
             Divider()
             ForEach(importSources, id: \.browser) { source in
@@ -858,7 +875,7 @@ private struct BookmarkList: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 14)], spacing: 14) {
                 ForEach(model.bookmarks) { mark in
                     BookmarkCard(mark: mark, icons: icons) {
-                        LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: NSEvent.modifierFlags.contains(.command)))
+                        LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: NSEvent.modifierFlags.contains(.command)), in: model.space.id)
                     }
                     .draggable(mark.id.uuidString)
                     .contextMenu { menu(for: [mark.id]) }
@@ -909,8 +926,8 @@ private struct BookmarkList: View {
     /// One where Settings says, or several in new tabs.
     private func open(_ ids: Set<UUID>) {
         let list = marks(ids)
-        if list.count > 1 { LibraryWindow.open(all: list.map(\.url)) }
-        else if let mark = list.first { LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: false)) }
+        if list.count > 1 { LibraryWindow.open(all: list.map(\.url), in: model.space.id) }
+        else if let mark = list.first { LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: false), in: model.space.id) }
     }
 
     /// Only what's listed: a bookmark selected and then hidden by a search was moved unseen.
@@ -926,7 +943,7 @@ private struct BookmarkList: View {
     @ViewBuilder private func menu(for ids: Set<UUID>) -> some View {
         if !ids.isEmpty {
             Button("Open") { open(ids) }
-            Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { LibraryWindow.open(all: marks(ids).map(\.url)) }
+            Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { LibraryWindow.open(all: marks(ids).map(\.url), in: model.space.id) }
             if ids.count == 1, let mark = marks(ids).first { Button("Quick Look") { preview = mark.url } }
             Divider()
             if ids.count == 1, let mark = marks(ids).first { Button("Edit…") { editing = mark } }
@@ -1032,6 +1049,8 @@ private struct TidyUp: View {
     @State private var checked = 0
     @State private var checking = false
     @State private var checker: Task<Void, Never>?
+    /// No internet, so nothing could be told: it said "No dead links" without having reached one page.
+    @State private var offline = false
     /// Worked out as bookmarks change, not on every tick of the check: it went through them all each time.
     @State private var duplicates: Set<UUID> = []
     @Environment(\.dismiss) private var dismiss
@@ -1083,7 +1102,7 @@ private struct TidyUp: View {
 
     private var deadTitle: String {
         if checking { return "Checking \(checked) of \(model.bookmarkStore.items.count)…" }
-        guard let dead else { return "Dead links" }
+        guard let dead else { return offline ? "Couldn’t check: you’re offline" : "Dead links" }
         return dead.isEmpty ? "No dead links" : count(dead.count, "dead link", "dead links")
     }
 
@@ -1101,12 +1120,14 @@ private struct TidyUp: View {
 
     private func check() {
         checking = true
+        offline = false
         checked = 0
         let marks = model.bookmarkStore.items
         checker = Task {
             let found = await LinkChecker.dead(marks) { checked = $0 }
             guard !Task.isCancelled else { return }
             dead = found
+            offline = found == nil
             checking = false
         }
     }
@@ -1114,11 +1135,12 @@ private struct TidyUp: View {
 
 /// Visits each bookmark's page (a few at a time, without cookies) to find those that are gone.
 private enum LinkChecker {
-    static func dead(_ marks: [Bookmark], progress: @escaping @MainActor (Int) -> Void) async -> [Bookmark] {
+    /// nil: this Mac is offline, so there's no telling.
+    static func dead(_ marks: [Bookmark], progress: @escaping @MainActor (Int) -> Void) async -> [Bookmark]? {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
-        var pending = marks[...], found: [Bookmark] = [], done = 0
-        await withTaskGroup(of: (Bookmark, Bool).self) { group in
+        var pending = marks[...], found: [Bookmark] = [], done = 0, offline = false
+        await withTaskGroup(of: (Bookmark, Bool?).self) { group in
             for _ in 0..<min(6, pending.count) {
                 let mark = pending.removeFirst()
                 group.addTask { (mark, await isDead(mark.url, session)) }
@@ -1129,15 +1151,17 @@ private enum LinkChecker {
                 if Task.isCancelled { group.cancelAll(); break }
                 done += 1
                 await progress(done)
+                guard let gone else { offline = true; group.cancelAll(); break }
                 if gone { found.append(mark) }
                 if let next = pending.popFirst() { group.addTask { (next, await isDead(next.url, session)) } }
             }
         }
+        if offline { return nil }
         let gone = Set(found.map(\.id))   // looked up, not searched for each bookmark: thousands of each took a while
         return marks.filter { gone.contains($0.id) }   // in the bookmarks' own order
     }
 
-    private static func isDead(_ url: URL, _ session: URLSession) async -> Bool {
+    private static func isDead(_ url: URL, _ session: URLSession) async -> Bool? {
         guard LinkHealth.canCheck(url) else { return false }   // your own network's: can't tell from here
         do {
             var request = URLRequest(url: url, timeoutInterval: 12)
@@ -1151,6 +1175,7 @@ private enum LinkChecker {
             }
             return LinkHealth.isDead(status: status, errorCode: nil)
         } catch {
+            if (error as NSError).code == NSURLErrorNotConnectedToInternet { return nil }
             return LinkHealth.isDead(status: nil, errorCode: (error as NSError).code)
         }
     }
@@ -1185,7 +1210,7 @@ private struct HistoryList: View {
             } else {
                 List(selection: $model.historySelection) {
                     if model.searchIsEmpty && model.span == .all {
-                        Section { GlanceCards(glance: model.glance) }
+                        Section { GlanceCards(glance: model.glance, profile: model.space.id) }
                             .listRowSeparator(.hidden)
                             .selectionDisabled()
                     }
@@ -1251,7 +1276,7 @@ private struct HistoryList: View {
                 }
             }
         }
-        .sheet(item: $preview) { url in PagePreview(url: url) }
+        .sheet(item: $preview) { url in PagePreview(url: url, profile: model.space.id) }
         .ask($model.clearingHistory) {
             // Sync is Personal's: another profile's History never leaves this Mac, so it isn't cleared anywhere else.
             Ask(title: "Clear History",
@@ -1297,7 +1322,7 @@ private struct HistoryList: View {
         }
         .padding(.vertical, 3)
         .contextMenu {
-            Button("Open \(group.site)") { if let url = URL(string: "https://\(group.site)") { LibraryWindow.open(url, newTab: true) } }
+            Button("Open \(group.site)") { if let url = URL(string: "https://\(group.site)") { LibraryWindow.open(url, newTab: true, in: model.space.id) } }
             Divider()
             Button("Forget This Site", role: .destructive) { model.forgetSite(group.site, undo: undo) }
         }
@@ -1305,7 +1330,7 @@ private struct HistoryList: View {
 
     @ViewBuilder private func menu(for ids: Set<String>) -> some View {
         Button("Open") { open(ids) }
-        Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { LibraryWindow.open(all: urls(ids)) }
+        Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { LibraryWindow.open(all: urls(ids), in: model.space.id) }
         if ids.count == 1, let url = urls(ids).first { Button("Quick Look") { preview = url } }
         Divider()
         Button("Add to Favourites") {
@@ -1333,7 +1358,7 @@ private struct HistoryList: View {
     /// One in place of the page you're on, or several in new tabs.
     private func open(_ ids: Set<String>) {
         let list = urls(ids)
-        if list.count > 1 { LibraryWindow.open(all: list) } else if let url = list.first { LibraryWindow.open(url, newTab: false) }
+        if list.count > 1 { LibraryWindow.open(all: list, in: model.space.id) } else if let url = list.first { LibraryWindow.open(url, newTab: false, in: model.space.id) }
     }
 
     private func delete(_ ids: Set<String>) {
@@ -1351,6 +1376,7 @@ private struct HistoryList: View {
 /// away. Each card names its own time span. The same quiet card as a bookmark's.
 private struct GlanceCards: View {
     let glance: LibraryModel.Glance
+    let profile: UUID
     @State private var icons = 0
 
     var body: some View {
@@ -1365,13 +1391,15 @@ private struct GlanceCards: View {
                 // As many icons as fit the card's width, busiest first.
                 ViewThatFits(in: .horizontal) {
                     ForEach([5, 4, 3, 2], id: \.self) { n in
-                        HStack(spacing: 8) { ForEach(glance.topSites.prefix(n)) { TopSite(page: $0, icons: icons) } }
+                        HStack(spacing: 8) { ForEach(glance.topSites.prefix(n)) { TopSite(page: $0, profile: profile, icons: icons) } }
                     }
                 }
                 .task(id: glance.topSites.map(\.url)) {
                     for page in glance.topSites { TileIcons.shared.load(page.url) { icons += 1 } }
                 }
             }
+            // Personal's only: the Privacy Report counts nothing in other profiles, whose card said "0 trackers stopped".
+            if profile == Profiles.personalID {
             Button { SettingsWindow.show(.forceField) } label: {
                 GlanceCard(symbol: SettingsPane.forceField.symbol, color: .purple, title: "Force Field",
                            value: glance.trackers.formatted(),
@@ -1382,6 +1410,7 @@ private struct GlanceCards: View {
             .buttonStyle(.press)
             .pointerStyle(.link)
             .help("Force Field settings")
+            }
         }
         .padding(.vertical, 6)
     }
@@ -1390,13 +1419,14 @@ private struct GlanceCards: View {
 /// One of your busiest sites: its icon, lifted when you point at it, opening it in a new tab.
 private struct TopSite: View {
     let page: HistoryEntry
+    let profile: UUID
     let icons: Int
     @State private var hovering = false
 
     var body: some View {
         let _ = icons   // redraws as icons arrive
         let site = Domains.site(page.url.host ?? "")
-        Button { LibraryWindow.open(page.url, newTab: true) } label: {
+        Button { LibraryWindow.open(page.url, newTab: true, in: profile) } label: {
             SiteArtwork(url: page.url, title: page.title)
                 .frame(width: 30, height: 30)
                 .clipShape(RoundedRectangle(cornerRadius: 30 * 0.235, style: .continuous))   // as every site's picture
@@ -1498,7 +1528,7 @@ private struct RecentlyClosedList: View {
                     .disabled(shown.isEmpty)
             }
         }
-        .sheet(item: $preview) { url in PagePreview(url: url) }
+        .sheet(item: $preview) { url in PagePreview(url: url, profile: model.space.id) }
     }
 
     /// Only those listed: a tab selected and then hidden by a search was removed unseen, with no Undo.
@@ -1567,6 +1597,8 @@ extension URL: @retroactive Identifiable { public var id: String { absoluteStrin
 /// cookies or website data, so nothing you're signed into notices, and nothing stays behind.
 private struct PagePreview: View {
     let url: URL
+    /// The library's, for Open in New Tab.
+    let profile: UUID
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -1575,7 +1607,7 @@ private struct PagePreview: View {
                 SiteIcon(url: url)
                 Text(PageRow.shortAddress(url)).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 Spacer(minLength: 12)
-                Button("Open in New Tab") { LibraryWindow.open(url, newTab: true); dismiss() }
+                Button("Open in New Tab") { LibraryWindow.open(url, newTab: true, in: profile); dismiss() }
                 Button("Done") { dismiss() }.buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 14)

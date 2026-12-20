@@ -51,7 +51,9 @@ struct Orbit: Codable, Equatable, Identifiable {
     /// An emoji is drawn as text; anything else is a symbol's name.
     var iconIsEmoji: Bool { Orbit.isEmoji(icon) }
     static func isEmoji(_ s: String) -> Bool {
-        s.count == 1 && s.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.properties.isEmoji && $0.value > 0xFF }
+        // (The last two: 1️⃣ and the like, a plain character made an emoji by what follows it, were turned away.)
+        s.count == 1 && s.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.properties.isEmoji && $0.value > 0xFF
+            || $0.value == 0x20E3 || $0.value == 0xFE0F }
     }
 
     static let symbols = ["house.fill", "briefcase.fill", "graduationcap.fill", "book.fill", "hammer.fill",

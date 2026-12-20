@@ -222,9 +222,11 @@ struct SidebarLibraryView: View {
     @ViewBuilder private var history: some View {
         // Spaces alone aren't a search (the list ignores them): an empty History said "No Results".
         if model.days.isEmpty && !model.sortingHistory { Text(model.searchIsEmpty ? "No History" : "No Results").foregroundStyle(.secondary) }
-        ForEach(model.days.prefix(14)) { day in
+        // A search shows all it found: pages older than the latest 14 days with a match were left out without a word.
+        let searching = !model.searchIsEmpty
+        ForEach(searching ? model.days[...] : model.days.prefix(14)) { day in
             Section(day.title) {
-                ForEach(day.entries.prefix(300)) { row($0.title, $0.url) }
+                ForEach(searching ? day.entries[...] : day.entries.prefix(300)) { row($0.title, $0.url) }
             }
         }
     }

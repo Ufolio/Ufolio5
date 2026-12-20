@@ -12,8 +12,14 @@ final class MenuFiller: NSObject, NSMenuDelegate {
         super.init()
         // All History cleared: the windows you closed (and the last session's) went on offering every page they had,
         // and reopening them put the pages back in History.
-        NotificationCenter.default.addObserver(forName: HistoryStore.clearedAll, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.closedWindows.removeAll(); self?.lastSession = nil }
+        // Only that profile's: clearing Work's history took away Personal's closed windows as well.
+        NotificationCenter.default.addObserver(forName: HistoryStore.clearedAll, object: nil, queue: .main) { [weak self] note in
+            let cleared = note.object as? HistoryStore
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for profile in Set((self.closedWindows + (self.lastSession?.windows ?? [])).map(\.profile))
+                    where ProfileSpace.space(for: profile).history === cleared { self.forgetWindows(of: profile) }
+            }
         }
     }
 
@@ -56,7 +62,10 @@ final class MenuFiller: NSObject, NSMenuDelegate {
         let pressed = event.modifierFlags.intersection(relevant)
         // The key itself, without Shift's change to it (⇧] types "}"), and the Delete key as the menus write it: History
         // answers its own shortcuts, and Shred Site Data's ⇧⌘⌫ was never found there, so it did nothing.
-        var key = (event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers ?? "").lowercased()
+        // With ⌘ down, as the Mac's own menus have it: a Russian, Greek or Hebrew keyboard types Latin letters then, and
+        // by the letter printed on the key none of History's shortcuts worked there.
+        let typed = event.characters(byApplyingModifiers: .command).flatMap { $0.isEmpty ? nil : $0 } ?? event.characters(byApplyingModifiers: [])
+        var key = (typed ?? event.charactersIgnoringModifiers ?? "").lowercased()
         if key == "\u{7f}" { key = "\u{8}" }
         for item in menu.items where item.isEnabled || item.action != nil {
             if let sub = item.submenu, sub.delegate == nil, let found = Self.item(in: sub, matching: event) { return found }
@@ -304,12 +313,17 @@ extension BrowserWindowController {
     /// History › Recently Closed: that tab back, as ⇧⌘T brings back the last.
     @objc func reopenClosedFromMenu(_ sender: NSMenuItem) {
         guard let tab = sender.representedObject as? RecentlyClosed.Tab else { return }
+        comeForward()
         forgetClosed(tab)
         reopen(tab)
     }
 
+    /// Picked from the menu bar with Settings or the Library in front: the page opened out of sight behind them.
+    func comeForward() { if window?.isKeyWindow == false { window?.makeKeyAndOrderFront(nil) } }
+
     @objc func openFromMenu(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
+        comeForward()
         if NSEvent.modifierFlags.contains(.command) { openTab(url, select: true) } else { go(to: url.absoluteString) }
     }
 

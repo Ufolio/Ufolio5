@@ -129,10 +129,13 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
         let done = false;
         const finish = (f) => { if (!done) { done = true; f(); } };
         const timeout = options && Number.isFinite(options.timeout) ? Math.max(0, options.timeout) : null;
-        if (timeout !== null) setTimeout(() => finish(() => fail && fail(failure(3))), timeout);
         post({ op: "get", high: !!(options && options.enableHighAccuracy) }).then(
           (r) => finish(() => r && r.error ? (fail && fail(failure(r.error))) : ok(position(r))),
           () => finish(() => fail && fail(failure(2))));
+        // The page's time limit leaves out your deciding, as the standard says: counted from the ask, a page giving it 5
+        // seconds had given up before you'd read the bar, and Allow did nothing.
+        if (timeout !== null) post({ op: "state" }).then(
+          (state) => { if (state !== "prompt" && !done) setTimeout(() => finish(() => fail && fail(failure(3))), timeout); }, () => {});
       };
       const watches = new Map();
       let nextWatch = 1;

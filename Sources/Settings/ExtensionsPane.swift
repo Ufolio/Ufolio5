@@ -37,6 +37,9 @@ struct ExtensionsPane: View {
                                 let about = [ext.version.isEmpty ? nil : "Version \(ext.version)", ext.isSafari ? "Safari extension" : nil]
                                     .compactMap { $0 }.joined(separator: " · ")
                                 if !about.isEmpty { Text(about).font(.callout).foregroundStyle(.secondary) }
+                                if #available(macOS 15.4, *), ext.enabled, ExtensionManager.isCreated {
+                                    ExtensionProblem(id: ext.id, manager: .shared)
+                                }
                             }
                         }
                     }
@@ -219,11 +222,34 @@ private struct ExtensionIcon: View {
     let ext: InstalledExtension
     var body: some View {
         // Only once extensions have started: asking `shared` here started WebKit's extension system just to draw a tile.
-        if #available(macOS 15.4, *), ExtensionManager.isCreated, let image = ExtensionManager.shared.contexts[ext.id]?.webExtension.icon(for: CGSize(width: 52, height: 52)) {
+        if #available(macOS 15.4, *), ExtensionManager.isCreated { RunningExtensionIcon(ext: ext, manager: .shared) } else { Self.tile(ext) }
+    }
+    static func tile(_ ext: InstalledExtension) -> some View {
+        IconTile(symbol: ext.isSafari ? "safari.fill" : "puzzlepiece.extension.fill", color: ext.isSafari ? .blue : .orange, size: 26)
+    }
+}
+
+/// Follows the extensions running: one switched on starts a moment later, and kept its plain tile until the pane next redrew.
+@available(macOS 15.4, *)
+private struct RunningExtensionIcon: View {
+    let ext: InstalledExtension
+    @ObservedObject var manager: ExtensionManager
+    var body: some View {
+        if let image = manager.contexts[ext.id]?.webExtension.icon(for: CGSize(width: 52, height: 52)) {
             Image(nsImage: image).resizable().interpolation(.high).frame(width: 26, height: 26).accessibilityHidden(true)
         } else {
-            IconTile(symbol: ext.isSafari ? "safari.fill" : "puzzlepiece.extension.fill", color: ext.isSafari ? .blue : .orange, size: 26)
+            ExtensionIcon.tile(ext)
         }
+    }
+}
+
+/// Why one that's switched on isn't running (a Safari extension whose app has gone, say): its switch said on, and nothing more.
+@available(macOS 15.4, *)
+private struct ExtensionProblem: View {
+    let id: String
+    @ObservedObject var manager: ExtensionManager
+    var body: some View {
+        if let problem = manager.problems[id] { Text("Couldn’t start: \(problem)").font(.callout).foregroundStyle(.red) }
     }
 }
 

@@ -76,6 +76,9 @@ enum ResetUfolio {
             return
         }
         NSLog("Ufolio: resetting to how it was first opened")
+        // Sync stops first. A round still working wrote its records back after they'd gone: turned on again, Sync took
+        // every bookmark in them as deleted here, and deleted it from your other Macs.
+        if items.contains(.settings) { UfolioSync.shared.turnOff(removeThisMac: false) }
         AppDelegate.shared?.allWindows.forEach { $0.headStart.discard() }
         let once = Once()
         let finish: @MainActor @Sendable () -> Void = { if !once.done { once.done = true; finishReset(items) } }

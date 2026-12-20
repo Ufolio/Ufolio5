@@ -177,6 +177,8 @@ enum SyncLock {
         // The code is kept here first: stopped between the two, the pairing was in iCloud with no
         // code left on any Mac to join it.
         save(code, to: codeFile)
+        // Not kept (a full disk, say): no pairing either, or no Mac would have the code to it.
+        guard (try? String(contentsOf: codeFile, encoding: .utf8)).flatMap({ normalized($0) }) == normalized(code) else { return .waiting }
         guard (try? data.write(to: url, options: .atomic)) != nil else { return .waiting }
         try? data.write(to: lastGood, options: .atomic)
         return .ready(key)

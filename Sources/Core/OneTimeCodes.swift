@@ -113,7 +113,9 @@ enum OneTimeCodes {
 
     /// Base32 as sites write secrets: case, spaces, dashes and padding don't matter.
     static func base32Decode(_ text: String) -> Data? {
-        let cleaned = text.uppercased().filter { !" -=\t\n".contains($0) }
+        // Any kind of space: copied from a page, the groups often have non-breaking ones between them, and a good secret
+        // was turned down.
+        let cleaned = text.uppercased().filter { !$0.isWhitespace && $0 != "-" && $0 != "=" }
         guard !cleaned.isEmpty else { return nil }
         var bits = 0, value = 0
         var out = Data()

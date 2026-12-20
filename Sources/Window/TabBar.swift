@@ -126,6 +126,9 @@ final class TabBar: NSView {
         if foldersChanged { setFolders(folders, folderOf) }
         var ids = tabs.map(\.id)
         let idSet = Set(ids)
+        // Pinned while it's dragged (⌃⌘P): pinned tabs keep their place, so the drag's over. Its end was then ignored,
+        // and the tab stayed stuck where it was let go.
+        if let dragged = dragging?.id, pinned.contains(dragged) { dragging = nil }
         // Mid-drag, the tab being dragged keeps the place you've dragged it to: anything else changing the tabs then
         // (a background tab closing itself, a page opening one) put it back, and the drop moved nothing.
         if let dragged = dragging?.id, idSet.contains(dragged), let local = order.firstIndex(of: dragged) {
@@ -705,6 +708,7 @@ final class TabButton: NSView {
         layer?.addSublayer(dot)
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
+        setAccessibilityValue(false)   // told only as it changed, a tab never yet in front had no state for VoiceOver to read
         updateColours()
         updateMark()
     }

@@ -38,6 +38,6 @@ extension BrowserWindowController {
     func visitControls() -> VisitControls {
         let lowered = tabs.selectedID.map(loweredVisits.isLowered) ?? false
         return VisitControls(lowered: lowered, setLowered: { [weak self] lower in self?.setLoweredForVisit(lower) },
-                             pageURL: selectedWebView?.url)
+                             pageURL: selectedWebView.flatMap(committedURL))   // the page on screen, not one still on its way
     }
 }

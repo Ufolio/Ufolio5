@@ -93,6 +93,7 @@ extension BrowserWindowController {
     /// Bookmarks › Favourites: a favourite picked from the menu (⌘ for a new tab).
     @objc func openBookmarkFromMenu(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
+        comeForward()
         openBookmark(url, inNewTab: NSEvent.modifierFlags.contains(.command), selectNewTab: true)
     }
 
@@ -100,6 +101,7 @@ extension BrowserWindowController {
     @objc func openFavouriteByNumber(_ sender: NSMenuItem) {
         let marks = space.bookmarks.favourites
         guard Prefs.bool(Prefs.commandOptionNumberFavourites), marks.indices.contains(sender.tag - 1) else { NSSound.beep(); return }
+        comeForward()
         openBookmark(marks[sender.tag - 1].url, inNewTab: false, selectNewTab: true)
     }
 
@@ -107,6 +109,7 @@ extension BrowserWindowController {
     /// is in Picture in Picture. Returns true when it asked; the answer closes it.
     func askBeforeClosing(_ id: TabID) -> Bool {
         guard let window else { return false }
+        if askingToClose.contains(id) { return true }
         let pinned = tab(id)?.pinnedPage != nil && !isPrivate
         let floating = webView(for: id).map(WebKitExtras.isPictureInPictureActive) ?? false
         let alert = UfolioAlert()
@@ -125,8 +128,10 @@ extension BrowserWindowController {
         alert.subtitle = tab(id).map { StartPageModel.named($0.title, or: $0.url?.host ?? "") }.flatMap { $0.isEmpty ? nil : $0 }
         alert.addButton(withTitle: "Close Tab")
         alert.addButton(withTitle: "Cancel")
+        askingToClose.insert(id)
         alert.beginSheetModal(for: window) { [weak self] answer in
             MainActor.assumeIsolated {
+                self?.askingToClose.remove(id)
                 // "Don't ask again" turns the setting off, whichever button was clicked.
                 if alert.showsSuppressionButton, alert.suppressionButton?.state == .on {
                     UserDefaults.standard.set(false, forKey: Prefs.confirmClosePinned)
@@ -142,14 +147,15 @@ extension BrowserWindowController {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard Prefs.bool(Prefs.confirmClosePictureInPicture),
               container.webViews.values.contains(where: WebKitExtras.isPictureInPictureActive) else { return true }
+        guard askingToClose.insert(nil).inserted else { return false }
         let alert = UfolioAlert()
         alert.symbol = "pip"
         alert.messageText = "Close window playing Picture in Picture?"
         alert.informativeText = "Its video stops playing, and its tabs close."
         alert.addButton(withTitle: "Close Window")
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: sender) { [weak sender] answer in
-            MainActor.assumeIsolated { if answer == .alertFirstButtonReturn { sender?.close() } }
+        alert.beginSheetModal(for: sender) { [weak self, weak sender] answer in
+            MainActor.assumeIsolated { self?.askingToClose.remove(nil); if answer == .alertFirstButtonReturn { sender?.close() } }
         }
         return false
     }

@@ -266,7 +266,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         case "signInCheck":
             autoFillCheck(host: host, in: webView)
         case "signInForm":
-            autoFill(step: body["step"] as? String ?? "password", host: host, in: webView)
+            autoFill(step: body["step"] as? String ?? "password", username: String((body["username"] as? String ?? "").prefix(256)), host: host, in: webView)
         case "submit":
             // Stealth windows promise not to remember what you type, so they don't offer to save,
             // except a strong password Ufolio made for you there (or it would be lost for good).
@@ -317,9 +317,14 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         }
     }
 
-    private func autoFill(step: String, host: String, in webView: WKWebView) {
+    /// `username`: what the sign-in form already has in it. That login's password or none: with two accounts on a site,
+    /// the latest one's was filled in under the other's name.
+    private func autoFill(step: String, username: String, host: String, in webView: WKWebView) {
         guard Prefs.bool(Prefs.autofillPasswords), Self.fillsByItself else { return }
-        AutofillWork.run({ Vault.read().logins.filter { $0.host == host }.max { $0.modified < $1.modified } }) { [weak self, weak webView] login in
+        AutofillWork.run({ () -> Vault.Login? in
+            let logins = Vault.read().logins.filter { $0.host == host }
+            return username.isEmpty ? logins.max { $0.modified < $1.modified } : logins.first { $0.account.caseInsensitiveCompare(username) == .orderedSame }
+        }) { [weak self, weak webView] login in
             guard let login, let self, let webView else { return }
             var data: [String: String] = ["auto": "1", "username": login.account]
             if step == "password" { data["password"] = login.password }
@@ -679,13 +684,26 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
         if existing == nil { alert.addButton(withTitle: "Never for This Website") }
         if let icon = Favicons.shared.icon(for: webView.url) { alert.icon = icon }
-        alert.beginSheetModal(for: window) { response in
+        alert.beginSheetModal(for: window) { [weak self, weak webView] response in
             MainActor.assumeIsolated {
                 switch response {
                 case .alertFirstButtonReturn:
                     let save = {
-                        AutofillWork.run({ PasswordVault.save(host: host, account: username, password: password) }) { saved in
-                            if saved { TheVault.shared.changed() } else { NSLog("Ufolio: a password for \(host) couldn't be saved") }
+                        AutofillWork.run({ () -> Bool in
+                            var account = username
+                            // Offered while The Vault was locked, with no username: looked up now, as offerToSave does when
+                            // it's open (the same password was saved again as a second login with no name, which then filled).
+                            if existing == nil, username.isEmpty {
+                                let logins = Vault.read().logins.filter { $0.host == host }
+                                if logins.contains(where: { $0.password == password }) { return true }
+                                if logins.count == 1 { account = logins[0].account }
+                            }
+                            return PasswordVault.save(host: host, account: account, password: password)
+                        }) { saved in
+                            if saved { TheVault.shared.changed(); return }
+                            NSLog("Ufolio: a password for \(host) couldn't be saved")
+                            self?.lastSaveOffer = nil   // signing in again offers it again
+                            self?.couldNotSave("password", in: webView)
                         }
                     }
                     if Vault.isSetUp { TheVault.shared.whenOpen(save) } else { save() }
@@ -702,6 +720,17 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
 // MARK: - Keeping cards and details
 
 extension AutofillCenter {
+    /// Something you chose to save that wasn't: said (it was only logged, and a strong password just made was lost).
+    private func couldNotSave(_ what: String, in webView: WKWebView?) {
+        guard let window = webView?.window else { return }
+        let alert = UfolioAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Couldn’t Save the \(what.capitalized)"
+        alert.informativeText = Vault.isSetUp ? "Your \(what) wasn’t saved. Check The Vault is still unlocked, then try again." : "Your \(what) wasn’t saved. Try again."
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window, completionHandler: nil)
+    }
+
     /// A card as the page sent it, made whole: digits passing the check, a month and a year.
     static func card(from raw: [String: Any]) -> SavedCard? {
         let digits = (raw["number"] as? String ?? "").filter { $0.isASCII && $0.isNumber }
@@ -734,11 +763,11 @@ extension AutofillCenter {
             self.askToKeep(title: "Save this card in The Vault?",
                            text: "\(card.label), expiring \(card.expiry). The Vault can fill it in for you at checkouts.\(Vault.isLocked ? " You’ll unlock The Vault to save it." : "")",
                            symbol: "creditcard.fill", in: webView) {
-                TheVault.shared.whenOpen {
+                TheVault.shared.whenOpen { [weak webView] in
                     AutofillWork.run({ () -> Bool in
                         if Vault.read().cards.contains(where: { $0.digits == card.digits && $0.expMonth == card.expMonth && $0.expYear == card.expYear }) { return true }
                         return CardVault.save(card)
-                    }) { ok in if ok { TheVault.shared.changed() } }
+                    }) { ok in if ok { TheVault.shared.changed() } else { self.couldNotSave("card", in: webView) } }
                 }
             }
         }
@@ -752,8 +781,11 @@ extension AutofillCenter {
     func offerToKeep(details: [String: String], in webView: WKWebView) {
         var item = VaultItem(kind: .identity)
         for i in item.fields.indices { if let key = item.fields[i].key, let value = details[key] { item.fields[i].value = value } }
-        if item.value(for: "name") == nil, let given = details["given-name"] {
-            let full = [given, details["family-name"]].compactMap { $0 }.joined(separator: " ")
+        // A box for the country marked "country" rather than "country-name": it was left out of what's kept.
+        if item.value(for: "country-name") == nil, let country = details["country"],
+           let i = item.fields.firstIndex(where: { $0.key == "country-name" }) { item.fields[i].value = country }
+        if item.value(for: "name") == nil, details["given-name"] != nil || details["family-name"] != nil {
+            let full = [details["given-name"], details["family-name"]].compactMap { $0 }.joined(separator: " ")
             if let i = item.fields.firstIndex(where: { $0.key == "name" }) { item.fields[i].value = full }
         }
         if item.value(for: "address-line1") == nil, let street = details["street-address"],
@@ -773,8 +805,8 @@ extension AutofillCenter {
             self.askToKeep(title: "Save these details in The Vault?",
                            text: "\(item.title)\(summary.isEmpty ? "" : ", " + summary). The Vault can fill them into forms for you.\(Vault.isLocked ? " You’ll unlock The Vault to save them." : "")",
                            symbol: "person.text.rectangle.fill", in: webView) {
-                TheVault.shared.whenOpen {
-                    AutofillWork.run({ same(VaultItems.identities()) ? true : VaultItems.save(item) }) { ok in if ok { TheVault.shared.changed() } }
+                TheVault.shared.whenOpen { [weak webView] in
+                    AutofillWork.run({ same(VaultItems.identities()) ? true : VaultItems.save(item) }) { ok in if ok { TheVault.shared.changed() } else { self.couldNotSave("details", in: webView) } }
                 }
             }
         }

@@ -308,7 +308,8 @@ private struct LoginEditor: View {
     }
 
     private func save() {
-        guard let host = PasswordVault.host(from: website) else { problem = "Enter a website, like example.com."; return }
+        // Its own site, left as it is, is always fine: one saved on a local name ("https://nas") couldn't be edited at all.
+        guard let host = website == original?.host ? website : PasswordVault.host(from: website) else { problem = "Enter a website, like example.com."; return }
         saving = true
         let account = username.trimmingCharacters(in: .whitespacesAndNewlines), password = password, original = original
         let key = host + "\u{0}" + account, agreed = agreed == key
@@ -335,8 +336,10 @@ private struct CardEditor: View {
     let done: (String?) -> Void
     @State private var name = ""
     @State private var number = ""
-    @State private var month = Calendar.current.component(.month, from: Date())
-    @State private var year = Calendar.current.component(.year, from: Date()) + 2
+    // Cards are dated in the Gregorian calendar whatever the Mac's: on a Buddhist one, a new card expired in 2571.
+    private static let calendar = Calendar(identifier: .gregorian)
+    @State private var month = Self.calendar.component(.month, from: Date())
+    @State private var year = Self.calendar.component(.year, from: Date()) + 2
     @State private var saving = false
     @State private var problem: String?
 
@@ -357,7 +360,7 @@ private struct CardEditor: View {
                 }
                 Picker("Expiry Year", selection: $year) {
                     if undated { Text("None").tag(0) }
-                    let now = Calendar.current.component(.year, from: Date())
+                    let now = Self.calendar.component(.year, from: Date())
                     ForEach(Array(Set((now - 1)...(now + 20)).union(year > 0 ? [year] : [])).sorted(), id: \.self) { y in Text(String(y)).tag(y) }
                 }
             }
@@ -379,7 +382,7 @@ private struct CardEditor: View {
         // An expiry in the past, as Settings › Passwords refuses it (it was saved, and offered at checkouts to be
         // declined). An old card kept as it was can still have its name corrected.
         guard (month == 0) == (year == 0) else { problem = "Choose both an expiry month and year, or neither."; return }
-        let now = Calendar.current.dateComponents([.year, .month], from: Date())
+        let now = Self.calendar.dateComponents([.year, .month], from: Date())
         let dateChanged = original.map { $0.expMonth != month || $0.expYear != year } ?? true
         if dateChanged, month > 0, year < now.year ?? 0 || (year == now.year && month < now.month ?? 0) {
             problem = "That card has expired."
@@ -503,7 +506,8 @@ struct ChangeCodesSheet: View {
             PasswordChecklist(password: newPassword).frame(maxWidth: .infinity, alignment: .leading)
             if let problem = problem ?? mismatch { Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color) }
             HStack {
-                Button("Cancel", action: done).buttonStyle(UfolioButtonStyle(size: .large, dark: true)).keyboardShortcut(.cancelAction)
+                // Not once it's changing them: it went on regardless, and the codes you thought you'd kept no longer worked.
+                Button("Cancel", action: done).buttonStyle(UfolioButtonStyle(size: .large, dark: true)).keyboardShortcut(.cancelAction).disabled(busy)
                 Button(busy ? "Changing…" : "Change", action: go).buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true)).disabled(!ready)
             }
         }

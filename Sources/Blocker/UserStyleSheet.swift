@@ -36,7 +36,8 @@ enum UserStyleSheet {
         injectionTime: .atDocumentStart, forMainFrameOnly: false)
 
     private static func makeStyleSheet(_ path: String) -> WKUserScript? {
-        guard let css = try? String(contentsOfFile: path, encoding: .utf8),
+        // Not every editor saves as UTF-8: one accented letter in a comment, and the whole sheet was silently not used.
+        guard let css = (try? String(contentsOfFile: path, encoding: .utf8)) ?? (try? String(contentsOfFile: path, encoding: .isoLatin1)),
               let json = try? JSONSerialization.data(withJSONObject: [css]),
               let literal = String(data: json, encoding: .utf8) else { return nil }
         let source = "(()=>{const r=document.head||document.documentElement;if(!r)return;const s=document.createElement('style');s.textContent=\(literal)[0];r.appendChild(s)})()"

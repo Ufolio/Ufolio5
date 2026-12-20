@@ -11,6 +11,12 @@ enum Shredder {
 
     static var kept: Set<String> { KeptSites.all() }
 
+    /// A site you keep, or one WebKit keeps a kept site's data under: every sharepoint.com or substack.com address is
+    /// one record to it, so shredding all signed you out of the "contoso.sharepoint.com" you'd kept.
+    static func isKept(_ site: String, _ keep: Set<String>) -> Bool {
+        keep.contains(site) || keep.contains { $0.hasSuffix("." + site) }
+    }
+
     // MARK: Shredding
 
     /// One site's data, then its open pages load again, signed out.
@@ -36,7 +42,7 @@ enum Shredder {
         letGoOfPagesLoadedAhead()
         let keep = kept
         if closeTabs { AppDelegate.shared?.allWindows.forEach { $0.closeAllTabsForShred() } }
-        remove(where: { !keep.contains($0) }, then: done)
+        remove(where: { !isKept($0, keep) }, then: done)
     }
 
     private static func letGoOfPagesLoadedAhead() {
@@ -67,9 +73,22 @@ enum Shredder {
             group.enter()
             store.fetchDataRecords(ofTypes: types) { records in
                 let picked = records.filter { matches(Domains.site($0.displayName)) }
-                guard !picked.isEmpty else { group.leave(); return }
+                // Then any cookies left: WebKit has one record for all of substack.com, so shredding or forgetting
+                // one address there matched nothing and left you signed in.
+                let cookies: @MainActor () -> Void = {
+                    store.httpCookieStore.getAllCookies { all in
+                        let left = all.filter { matches(Domains.site($0.domain.hasPrefix(".") ? String($0.domain.dropFirst()) : $0.domain)) }
+                        if !left.isEmpty { found = true }
+                        for cookie in left {
+                            group.enter()
+                            store.httpCookieStore.delete(cookie) { group.leave() }
+                        }
+                        group.leave()
+                    }
+                }
+                guard !picked.isEmpty else { cookies(); return }
                 found = true
-                store.removeData(ofTypes: types, for: picked) { group.leave() }
+                store.removeData(ofTypes: types, for: picked) { cookies() }
             }
         }
         group.notify(queue: .main) { done(found) }

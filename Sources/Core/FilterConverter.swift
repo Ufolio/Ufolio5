@@ -127,8 +127,13 @@ enum FilterConverter {
                     title = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)
                 }
                 if line.lowercased() == "! email tracking" { inEmailSection = true }
+                // AdGuard's "[$path=/x]example.com##.ad" is a rule, not a header: counted, as the rest WebKit can't do.
+                if line.hasPrefix("[$") { skipped += 1 }
                 continue
             }
+            // "## Video", "#### Ads ####": a heading in a hosts file, as no list writes a selector. Read as element
+            // hiding, "## Video" hid every <video> on every site.
+            if line.hasPrefix("####") || line == "##" || line.hasPrefix("## ") || line.hasPrefix("##\t") { continue }
             // Not the rules for every site WebKit can't run ("#?#div:has(…)", "#$#…", "#@?#…"): taken for comments, they
             // were left out without being counted, and the list's summary said more of it was used than was.
             if line.hasPrefix("#"), !["##", "#@", "#?#", "#$#", "#%#", "#+js"].contains(where: line.hasPrefix) { continue }
@@ -170,7 +175,7 @@ enum FilterConverter {
                 let selector = String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
                 let domains = String(line[..<range.lowerBound])
                 guard !selector.isEmpty, isSupportedSelector(selector) else { skipped += 1; continue }
-                if domains.isEmpty {
+                if domains.isEmpty || domains == "*" {   // "*##.ad": uBlock's way of writing everywhere
                     genericSelectors.append(selector)
                 } else if parseDomains(domains, separator: ",") != nil {
                     scopedSelectors[domains.lowercased(), default: []].append(selector)
@@ -401,15 +406,19 @@ enum FilterConverter {
     ]
 
     private static func hostsEntry(_ line: String) -> HostsLine {
+        let addresses = ["0.0.0.0", "127.0.0.1", "::", "::1", "0"]
+        // An address, then a name: a hosts line whatever its comment holds ("0.0.0.0 ads.example ## ads" was read as
+        // element hiding, and the site wasn't blocked).
+        let isHosts = line.split(maxSplits: 1, whereSeparator: { $0 == " " || $0 == "\t" }).first.map { $0.count < line.count && addresses.contains(String($0)) } ?? false
         // Adblock element-hiding rules use "#" too ("example.com##.ad"). Those must never be read
         // as hosts lines, or the whole site gets blocked (the 0.3.1 bug).
-        if ["##", "#@#", "#?#", "#$#", "#%#"].contains(where: line.contains) { return .notHosts }
+        if !isHosts, ["##", "#@#", "#?#", "#$#", "#%#"].contains(where: line.contains) { return .notHosts }
         // In hosts files a comment is a "#" at the start or after whitespace.
         var withoutComment = Substring(line)
         if let r = line.range(of: " #") ?? line.range(of: "\t#") { withoutComment = line[..<r.lowerBound] }
         if withoutComment.contains("#") { return .notHosts }
         let parts = withoutComment.split(whereSeparator: { $0 == " " || $0 == "\t" })
-        if parts.count >= 2, ["0.0.0.0", "127.0.0.1", "::", "::1", "0"].contains(String(parts[0])) {
+        if parts.count >= 2, addresses.contains(String(parts[0])) {
             // Every name on the line ("0.0.0.0 ads.example.com tracker.example.com"): only the first was blocked.
             // A name written in full with its final dot ("ads.example.com."), as some hosts files do, is the same
             // site: it failed the domain check, and the line was dropped without being counted as skipped.
@@ -525,8 +534,8 @@ enum FilterConverter {
             default:
                 if let type = resourceTypes[option] {
                     types.insert(type)
-                } else if option.hasPrefix("domain=") {
-                    guard let scope = parseDomains(String(option.dropFirst(7)), separator: "|") else { return nil }
+                } else if option.hasPrefix("domain=") || option.hasPrefix("from=") {   // "from=": uBlock's newer name for it
+                    guard let scope = parseDomains(String(option.drop { $0 != "=" }.dropFirst()), separator: "|") else { return nil }
                     if !scope.include.isEmpty { trigger["if-domain"] = scope.include } else { trigger["unless-domain"] = scope.exclude }
                     hasDomainScope = true
                 } else if !harmlessOptions.contains(option) {
@@ -673,16 +682,23 @@ enum FilterConverter {
     private static func parseDomains(_ text: String, separator: Character) -> (include: [String], exclude: [String])? {
         var include: [String] = []
         var exclude: [String] = []
+        var leftOut = false
         for part in text.split(separator: separator) {
             var domain = part.lowercased().trimmingCharacters(in: .whitespaces)
             let negated = domain.hasPrefix("~")
             if negated { domain.removeFirst() }
             domain = asciiHost(domain)
-            // Entries like "example.*" (any TLD) have no WebKit equivalent.
-            guard isValidDomain(domain) else { return nil }
+            // Entries like "example.*" (any TLD) have no WebKit equivalent. The sites named beside one still get the
+            // rule ("google.*,news.example##.ad" was dropped whole); a site it's *not* for can't be left out, though.
+            guard isValidDomain(domain) else {
+                if negated { return nil }
+                leftOut = true
+                continue
+            }
             if negated { exclude.append("*" + domain) } else { include.append("*" + domain) }
         }
-        if include.isEmpty && exclude.isEmpty { return nil }
+        // None of its sites left: never "everywhere else".
+        if include.isEmpty && (exclude.isEmpty || leftOut) { return nil }
         // "a.com,~b.a.com": WebKit takes if-domain or unless-domain, never both, and dropping
         // either half would hide or block on pages the rule leaves alone. Skipped and counted.
         if !include.isEmpty && !exclude.isEmpty { return nil }
@@ -696,7 +712,9 @@ enum FilterConverter {
     ]
 
     private static func isSupportedSelector(_ selector: String) -> Bool {
-        if selector.hasPrefix("^") || selector.hasPrefix("+js") { return false }
+        // "{": Adblock Plus's ".ad {remove: true;}". WebKit drops a whole rule, the 49 selectors beside it included, for
+        // one it can't read.
+        if selector.hasPrefix("^") || selector.hasPrefix("+js") || selector.contains("{") { return false }
         let lower = selector.lowercased()
         return !unsupportedSelectorMarkers.contains(where: lower.contains)
     }

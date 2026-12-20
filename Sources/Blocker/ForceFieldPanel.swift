@@ -751,6 +751,7 @@ private struct SiteToolsRow: View {
             }
         }
         // Each time the card opens: "Shredded" stayed (and Shred Site stayed off) on the same site's next visit.
-        .onAppear { shredded = false }
+        // And whether it's kept, read again: changed in Settings meanwhile, this switch still showed the old answer.
+        .onAppear { shredded = false; kept = KeptSites.contains(site) }
     }
 }

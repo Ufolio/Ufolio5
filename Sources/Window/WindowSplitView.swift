@@ -92,6 +92,8 @@ extension BrowserWindowController {
 
     /// A side no longer on screen pauses its sound and video, as a tab you leave does (Settings).
     func wentOutOfSight(_ id: TabID) {
+        // The page floating over it too, whatever Settings say (as `select`): it's in no list, so nothing shows where its sound is.
+        if let g = tabs.glance, g.over == id { webView(for: g.tab)?.pauseAllMediaPlayback(completionHandler: nil) }
         guard let page = webView(for: id), Prefs.bool(Prefs.pauseBackgroundMedia) || PerformanceMode.current.pausesBackgroundMedia else { return }
         page.pauseAllMediaPlayback(completionHandler: nil)
     }

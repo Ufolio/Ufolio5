@@ -49,6 +49,9 @@ enum VaultImport {
         var conflicts: [(saved: Vault.Login, imported: Vault.Login)] = []
         /// Rows with no site or password (app logins from Android, empty rows): counted, not brought in.
         var skipped = 0
+        /// Passwords and cards with something the file alone still has: notes, a two-factor code that can't be read, or a
+        /// different password with no date to say which is newer. Said before the export goes to the Bin.
+        var leftOut = 0
 
         var isEmpty: Bool { logins.isEmpty && cards.isEmpty && items.isEmpty && codes.isEmpty && conflicts.isEmpty }
         var summary: String {
@@ -102,6 +105,7 @@ enum VaultImport {
             if let earlier = newest[key] {
                 plan.alreadySaved += 1
                 if login.modified > earlier.modified { newest[key] = login }
+                else if login.modified == earlier.modified, login.password != earlier.password { plan.leftOut += 1 }
             } else {
                 order.append(key)
                 newest[key] = login
@@ -121,6 +125,7 @@ enum VaultImport {
                     plan.conflicts.append((saved, login))
                 } else {
                     plan.alreadySaved += 1
+                    if saved.password != login.password, login.modified == .distantPast { plan.leftOut += 1 }
                 }
             } else {
                 plan.logins.append(login)
@@ -181,7 +186,8 @@ enum VaultImport {
     private static let passwordNames = ["password", "login_password", "pass"]
     private static let titleNames = ["title", "name"]
     private static let noteNames = ["notes", "note", "extra", "comments"]
-    private static let totpNames = ["otpauth", "login_totp", "totp", "one-time password", "otp"]
+    private static let emailNames = ["email", "email address"]
+    private static let totpNames = ["otpauth", "login_totp", "totp", "one-time password", "otp", "otpurl", "otpsecret"]
     private static let typeNames = ["type"]
     private static let changedNames = ["timepasswordchanged", "modified", "last modified", "lastmodified", "password changed"]
 
@@ -190,7 +196,7 @@ enum VaultImport {
         guard let header = rows.first?.map({ $0.trimmingCharacters(in: .whitespaces).lowercased() }) else { throw Problem.noPasswords }
         func column(_ names: [String]) -> Int? { names.lazy.compactMap { header.firstIndex(of: $0) }.first }
         guard let pw = column(passwordNames) else { throw Problem.noPasswords }
-        let url = column(urlNames), user = column(userNames), title = column(titleNames)
+        let url = column(urlNames), user = column(userNames), email = column(emailNames), title = column(titleNames)
         let note = column(noteNames), totp = column(totpNames), type = column(typeNames), changed = column(changedNames)
 
         let source: Source
@@ -215,13 +221,16 @@ enum VaultImport {
             // Exactly as exported: a space at either end is part of the password.
             let password = pw < row.count ? row[pw] : ""
             guard !cell(pw).isEmpty, let host = host(from: cell(url).isEmpty ? cell(title) : cell(url)) else { plan.skipped += 1; continue }
-            let account = cell(user)
+            // Proton Pass has a column for each, usually only the email filled in: the login came in with no username.
+            let account = cell(user).isEmpty ? cell(email) : cell(user)
             let modified = date(cell(changed)) ?? .distantPast
             plan.logins.append(Vault.Login(host: host, account: account, password: password, modified: modified))
             let secret = cell(totp)
-            if !secret.isEmpty, let code = try? OneTimeCodes.parse(secret, host: host, account: account) {
-                plan.codes.append(code)
+            var left = !cell(note).isEmpty
+            if !secret.isEmpty {
+                if let code = try? OneTimeCodes.parse(secret, host: host, account: account) { plan.codes.append(code) } else { left = true }
             }
+            if left { plan.leftOut += 1 }
         }
         return plan
     }
@@ -279,11 +288,18 @@ enum VaultImport {
                       let host = ((login["uris"] as? [[String: Any]])?.compactMap { $0["uri"] as? String }.compactMap(host(from:)).first ?? host(from: name))
                 else { plan.skipped += 1; continue }
                 let account = login["username"] as? String ?? ""
-                let modified = (login["passwordRevisionDate"] as? String ?? entry["revisionDate"] as? String).flatMap { date($0) } ?? .distantPast
+                // Never changed, the password is as old as the login, not its last edit: one merely renamed yesterday
+                // replaced the newer password in The Vault with its old one.
+                let modified = (login["passwordRevisionDate"] as? String ?? entry["creationDate"] as? String ?? entry["revisionDate"] as? String)
+                    .flatMap { date($0) } ?? .distantPast
                 plan.logins.append(Vault.Login(host: host, account: account, password: password, modified: modified))
-                if let totp = login["totp"] as? String, !totp.isEmpty, let code = try? OneTimeCodes.parse(totp, host: host, account: account) {
-                    plan.codes.append(code)
+                let sites = Set((login["uris"] as? [[String: Any]] ?? []).compactMap { $0["uri"] as? String }.compactMap(Self.host(from:)))
+                var left = !notes.isEmpty || sites.count > 1 || (entry["fields"] as? [Any])?.isEmpty == false
+                    || (login["fido2Credentials"] as? [Any])?.isEmpty == false
+                if let totp = login["totp"] as? String, !totp.isEmpty {
+                    if let code = try? OneTimeCodes.parse(totp, host: host, account: account) { plan.codes.append(code) } else { left = true }
                 }
+                if left { plan.leftOut += 1 }
             case 2:
                 var item = VaultItem(kind: .note, title: name.isEmpty ? "Imported Note" : name)
                 item.notes = notes
@@ -295,6 +311,7 @@ enum VaultImport {
                 var month = Int(card["expMonth"] as? String ?? "") ?? 0
                 var year = Int(card["expYear"] as? String ?? "") ?? 0
                 if (1...99).contains(year) { year += 2000 }
+                if !notes.isEmpty { plan.leftOut += 1 }
                 if !(1...12).contains(month) || year < 2000 { month = 0; year = 0 }
                 plan.cards.append(SavedCard(name: card["cardholderName"] as? String ?? "", number: number, expMonth: month, expYear: year))
             case 4:
@@ -309,6 +326,11 @@ enum VaultImport {
                     "country-name": id["country"] as? String,
                 ]
                 for i in item.fields.indices { if let key = item.fields[i].key, let v = values[key] ?? nil { item.fields[i].value = v } }
+                // The rest of what Bitwarden keeps there too: passport and licence numbers were dropped without a word.
+                for (key, label, secret) in [("address3", "Address Line 3", false), ("username", "Username", false), ("ssn", "Social Security Number", true),
+                                             ("passportNumber", "Passport Number", true), ("licenseNumber", "Licence Number", true)] {
+                    if let v = id[key] as? String, !v.isEmpty { item.fields.append(VaultItem.Field(label: label, value: v, secret: secret)) }
+                }
                 item.notes = notes
                 plan.items.append(item)
             default:

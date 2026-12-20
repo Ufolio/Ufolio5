@@ -70,6 +70,13 @@ extension BrowserWindowController {
         }
         if allow { permissionGrants.record(tab: id.raw, requester) }
         for handler in permissionQueue.resolve(tab: id.raw) { handler(allow ? .grant : .deny) }
+        // Remembered: what else that covers isn't asked again (camera and microphone, then the microphone alone).
+        while remember, let (next, asked) = permissionQueue.current(tab: id.raw) {
+            let verdict = permissionStore.decide(asked, for: next).checked(kinds: asked, macDenied: PermissionBarHost.macDenied(asked))
+            guard verdict == .allow || verdict == .deny else { break }
+            if verdict == .allow { permissionGrants.record(tab: id.raw, next) }
+            for handler in permissionQueue.resolve(tab: id.raw) { handler(verdict == .allow ? .grant : .deny) }
+        }
         showPermissionBar(for: id)
         updateCapture(id)
     }
