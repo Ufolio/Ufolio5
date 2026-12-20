@@ -193,7 +193,7 @@ func registerSyncStartOverTests() {
         let f = folder(), codeFile = f.appendingPathComponent("code")
         try? Data("x".utf8).write(to: f.appendingPathComponent(".A.json.icloud"))
         let t0 = Date()
-        for later in [0, SyncLock.firstPairingWait + 1, 86_400 * 30] {
+        for later: TimeInterval in [0, SyncLock.firstPairingWait + 1, 86_400 * 30] {
             if case .waitingForMacs = SyncLock.state(in: f, codeFile: codeFile, now: t0.addingTimeInterval(later)) {} else { expect(false, "waits for their pairing") }
         }
         expect(!FileManager.default.fileExists(atPath: f.appendingPathComponent("pairing.json").path), "no pairing of its own")
