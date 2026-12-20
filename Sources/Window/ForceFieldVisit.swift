@@ -4,7 +4,8 @@ import WebKit
 /// that tab goes to another site (VisitLowering keeps which tabs, ContentBlocker their rules).
 extension BrowserWindowController {
     /// The Force Field pop-up's Lower for This Visit / Raise Again, for the tab in front.
-    func setLoweredForVisit(_ lower: Bool) {
+    /// `reload`: false when something else loads the page again straight after (Force Field switched off on the site).
+    func setLoweredForVisit(_ lower: Bool, reload: Bool = true) {
         guard let id = tabs.selectedID, let webView = selectedWebView else { return }
         if lower {
             guard let host = webView.url?.host else { return }
@@ -13,6 +14,7 @@ extension BrowserWindowController {
             loweredVisits.raise(id)
         }
         ContentBlocker.shared.setLowered(lower, for: webView.configuration.userContentController)
+        guard reload else { return }
         webView.reload()
         if madeForceFieldCard?.isOpen == true { prepareForceField() }   // its "Lowered for this visit" is this tab's
     }
@@ -38,6 +40,7 @@ extension BrowserWindowController {
     func visitControls() -> VisitControls {
         let lowered = tabs.selectedID.map(loweredVisits.isLowered) ?? false
         return VisitControls(lowered: lowered, setLowered: { [weak self] lower in self?.setLoweredForVisit(lower) },
+                             dropLowered: { [weak self] in self?.setLoweredForVisit(false, reload: false) },
                              pageURL: selectedWebView.flatMap(committedURL))   // the page on screen, not one still on its way
     }
 }

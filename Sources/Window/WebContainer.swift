@@ -259,7 +259,8 @@ final class WebContainer: NSView {
     }
     private func hasRoomAside(_ whole: NSRect, for card: any AsideCard) -> Bool {
         guard card.prefersAside, isCard || split != nil else { return false }
-        return whole.width - SlideCard.width >= Self.narrowestBeside
+        // Split View's two pages share what's left: each needs room of its own.
+        return whole.width - SlideCard.width >= Self.narrowestBeside * (split != nil ? 2 : 1)
     }
     private func pageFrame(in whole: NSRect) -> NSRect {
         guard let card = asideCards.first(where: { $0.isOpen && $0.isAside }) else { return whole }

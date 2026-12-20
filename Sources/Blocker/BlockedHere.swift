@@ -401,7 +401,9 @@ struct StoppedCompanies: View {
     private var site: String { Domains.site(host) }
 
     var body: some View {
-        let rows = BlockedCompany.rows(page.entries, allowed: allowances.domains(for: host, privately: isPrivate))
+        let found = BlockedCompany.rows(page.entries, allowed: allowances.domains(for: host, privately: isPrivate))
+        // With nothing being stopped, only those let in (the page before a reload still had the rest listed).
+        let rows = blocking ? found : found.filter(\.allowed)
         // Companies let in stay in sight, however few times they were stopped: they're what you'd come back to change.
         let first = rows.enumerated().filter { $0.offset < Self.listed || $0.element.allowed }.map(\.element)
         if blocking || !rows.isEmpty {
@@ -454,6 +456,10 @@ struct StoppedCompanies: View {
 
     private func detail(_ row: BlockedCompany, isAd: Bool) -> String {
         if row.allowed { return row.viaFilterList ? "Let in, but your filter lists stop it" : "Let in on this site" }
-        return "\(row.count.formatted()) \(isAd ? (row.count == 1 ? "ad" : "ads") : (row.count == 1 ? "tracker" : "trackers"))"
+        // Ads and trackers counted apart: a company's whole count was called "ads" when half of it was.
+        let ads = row.ads, trackers = row.count - row.ads
+        let parts = [ads > 0 ? "\(ads.formatted()) \(ads == 1 ? "ad" : "ads")" : nil,
+                     trackers > 0 ? "\(trackers.formatted()) \(trackers == 1 ? "tracker" : "trackers")" : nil].compactMap { $0 }
+        return parts.isEmpty ? "Stopped" : parts.joined(separator: ", ")
     }
 }

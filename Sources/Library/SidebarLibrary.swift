@@ -160,7 +160,8 @@ struct SidebarLibraryView: View {
             let unread = later.items.filter { !$0.read }.count
             return later.items.isEmpty ? "Pages and photos kept for later" : unread == 0 ? "All read" : "\(unread.formatted()) unread"
         case .history:
-            return model.days.isEmpty && model.searchIsEmpty && !model.sortingHistory ? "Nothing visited yet" : "Grouped by what you were doing"
+            return model.days.isEmpty && model.searchIsEmpty && !model.sortingHistory ? "Nothing visited yet"
+                : model.searchIsEmpty ? "Grouped by what you were doing" : "Most recent first"
         }
     }
 

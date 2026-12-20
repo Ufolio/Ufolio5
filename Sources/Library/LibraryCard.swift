@@ -206,6 +206,9 @@ final class LibraryCard: NSView, AsideCard {
                 guard let self, self.isOpen, isEsc, window === self.window else { return false }
                 // Typing in the address field (or any field outside the card): Esc is the field's, to put its text back.
                 if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor, !editor.isDescendant(of: self) { return false }
+                // Beside the page, the page can be used as it is: Esc there is the page's (a photo's lightbox, a site's
+                // own box), not the card's.
+                if self.isAside, let focus = window?.firstResponder as? NSView, !focus.isDescendant(of: self) { return false }
                 // Esc in the search field clears what's typed first (the field's own job).
                 if !self.model.search.isEmpty, self.card.hasFocus { return false }
                 self.close()

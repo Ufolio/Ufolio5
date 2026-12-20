@@ -60,7 +60,7 @@ struct ForceFieldPanel: View {
             header
             if let host {
                 VStack(alignment: .leading, spacing: 7) {
-                    LevelPicker(level: level) { choose($0, on: host) }
+                    LevelPicker(level: level, lowered: lowered) { choose($0, on: host) }
                         .disabled(fixing)
                     Text(levelDetail).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 2)
@@ -146,7 +146,8 @@ struct ForceFieldPanel: View {
     }
 
     private var levelDetail: String {
-        switch level {
+        if lowered, level != .off { return "Lowered for this visit. \(level.label) comes back when you leave this site." }
+        return switch level {
         // Standard is what Settings says to block, which is nothing here: picked, it went straight back to Off without a word.
         case .off where shieldsUp && everywhereOff && !Prefs.bool(Prefs.adBlockEnabled) && !Prefs.bool(Prefs.trackerBlockEnabled):
             "Standard needs ad or tracker blocking turned on in Settings."
@@ -161,6 +162,8 @@ struct ForceFieldPanel: View {
     private func choose(_ new: BlockingMode, on host: String) {
         guard new != level || lowered else { return }
         if new == .off {
+            // Off for good drops the lowered visit too: left in place, picking a level later loaded the page twice.
+            if lowered { loweredChoice = false; visit.dropLowered() }
             shieldsUp = false
             onToggle(false)
             return
@@ -227,7 +230,7 @@ struct ForceFieldPanel: View {
                                   : "Loads the page without Force Field, which comes back when you leave this site")
                 }
                 HStack(spacing: 8) {
-                    Button { tools.hideElement() } label: { Label("Hide Item…", systemImage: "eye.slash") }
+                    Button { tools.hideElement() } label: { Label("Hide an Element…", systemImage: "eye.slash") }
                         .buttonStyle(UfolioButtonStyle(fills: true))
                         .help("Click anything on the page to hide it on this site")
                     ShredButton(site: Domains.site(host), shred: tools.shred)
@@ -276,10 +279,13 @@ private struct StoppedCount: View {
 /// Off, Standard, Strict: one control, three equal parts, the chosen one raised.
 private struct LevelPicker: View {
     let level: BlockingMode
+    /// Lowered for this visit: the level stays picked, but without its light, as nothing is being stopped.
+    var lowered = false
     let choose: (BlockingMode) -> Void
 
     var body: some View {
-        ChoiceBar(label: "Protection on this site", options: ChoiceBar.levels, chosen: level.rawValue) {
+        ChoiceBar(label: lowered ? "Protection on this site, lowered for this visit" : "Protection on this site",
+                  options: lowered ? ChoiceBar.levels.map { .init(id: $0.id, title: $0.title) } : ChoiceBar.levels, chosen: level.rawValue) {
             if let level = BlockingMode(rawValue: $0) { choose(level) }
         }
     }
@@ -316,7 +322,7 @@ struct ChoiceBar: View {
                     .frame(height: 30)
                     .background {
                         if on {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: Design.Radius.item - 3, style: .continuous)   // inside the bar's, 3 in
                                 .fill(scheme == .dark ? Color.white.opacity(0.17) : .white)
                                 .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.12), radius: 1.5, y: 1)
                         }
@@ -328,7 +334,7 @@ struct ChoiceBar: View {
             }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous).fill(Color.primary.opacity(0.08)))
         .opacity(enabled ? 1 : 0.5)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
@@ -422,7 +428,7 @@ struct BlockTotals: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Spacer()
-                Text("\(total.formatted()) blocked").font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
+                Text("\(total.formatted()) stopped").font(.subheadline.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
             }
             HStack(alignment: .bottom, spacing: 3) {
                 ForEach(hours.indices, id: \.self) { i in
@@ -431,13 +437,13 @@ struct BlockTotals: View {
                               : hours[i] > 0 ? AnyShapeStyle(Color.green.opacity(0.45)) : AnyShapeStyle(Color.primary.opacity(0.12)))
                         .frame(height: max(3, 54 * CGFloat(hours[i]) / CGFloat(peak)))
                         .frame(maxWidth: .infinity)
-                        .help("\(hours[i]) blocked")
+                        .help("\(hours[i]) stopped")
                 }
             }
             .frame(height: 54, alignment: .bottom)
             .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 0.5) }   // the baseline
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(total) blocked in the last 24 hours")
+            .accessibilityLabel("\(total) stopped in the last 24 hours")
             HStack {
                 // "Yesterday, 21:00" or "Yesterday, 9 pm", as the Mac tells the time (a bare "21" read as a date).
                 Text(Calendar.current.isDateInToday(start) ? Self.hour(start) : "Yesterday, \(Self.hour(start))")

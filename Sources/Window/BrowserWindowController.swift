@@ -1391,6 +1391,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if item.action == #selector(toggleSidebarLibrary(_:)) {   // Show or Hide, as Safari's
             item.title = container.libraryCard?.isOpen == true ? "Hide Bookmarks" : "Show Bookmarks"
         }
+        if item.action == #selector(showDownloads(_:)) {   // a slide-out now, put away as it's brought out
+            item.title = container.downloadsCard?.isOpen == true ? "Hide Downloads" : "Show Downloads"
+        }
         let onWebPage = selectedWebView?.url?.scheme.map { $0 == "http" || $0 == "https" } ?? false
         if item.action == #selector(toggleReader(_:)) {
             let open = tabs.selectedID.map { readers[$0] != nil } ?? false
