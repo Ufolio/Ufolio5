@@ -166,7 +166,7 @@ final class WebContainer: NSView {
         let target = pageFrame(in: whole)
         if !pageMoving { frameView.frame = target }
         orderCards()
-        tellRoomOnRight(whole.maxX - target.maxX)
+        tellRoomBeside(left: target.minX - whole.minX, right: whole.maxX - target.maxX)
         if let glance {
             var page = target
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }   // the page runs under the toolbar
@@ -213,14 +213,16 @@ final class WebContainer: NSView {
 
     // MARK: Moving aside for Force Field, and History and Bookmarks
 
-    /// How much of the right is Force Field's panel, when that changes: notices keep clear of it. (Just after, not in the
-    /// middle of this layout: it moves a constraint.)
-    var onRoomOnRight: (CGFloat) -> Void = { _ in }
+    /// How much of each side is a panel's, when that changes: notices keep to the page. (Just after, not in the middle of
+    /// this layout: it moves a constraint.)
+    var onRoomBeside: (_ left: CGFloat, _ right: CGFloat) -> Void = { _, _ in }
+    private(set) var roomOnLeft: CGFloat = 0
     private(set) var roomOnRight: CGFloat = 0
-    private func tellRoomOnRight(_ room: CGFloat) {
-        guard room != roomOnRight else { return }
-        roomOnRight = room
-        DispatchQueue.main.async { [weak self] in if let self { self.onRoomOnRight(self.roomOnRight) } }
+    private func tellRoomBeside(left: CGFloat, right: CGFloat) {
+        guard left != roomOnLeft || right != roomOnRight else { return }
+        roomOnLeft = left
+        roomOnRight = right
+        DispatchQueue.main.async { [weak self] in if let self { self.onRoomBeside(self.roomOnLeft, self.roomOnRight) } }
     }
 
     /// The cards the page moves aside for, where there's room (one is out at a time).

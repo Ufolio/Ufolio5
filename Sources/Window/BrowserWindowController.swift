@@ -1344,8 +1344,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Every notice this window shows: the update, Head Start, milestones.
     private(set) lazy var notices: WindowNotices = {
         let notices = WindowNotices(in: container)
+        notices.roomOnLeft = container.roomOnLeft
         notices.roomOnRight = container.roomOnRight
-        container.onRoomOnRight = { [weak notices] in notices?.roomOnRight = $0 }
+        container.onRoomBeside = { [weak notices] left, right in
+            notices?.roomOnLeft = left
+            notices?.roomOnRight = right
+        }
         return notices
     }()
     private var updateWatch: AnyCancellable?

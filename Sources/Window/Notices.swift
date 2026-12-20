@@ -3,8 +3,7 @@ import SwiftUI
 
 // MARK: Delivering them
 
-/// A window's notices, all delivered the same way: one card in the bottom-right corner, clear of
-/// the window's edges. A passing notice stays as long as it takes to read, counting only the
+/// A window's notices, all delivered the same way: one slim bar at the foot of the page, in its middle. A passing notice stays as long as it takes to read, counting only the
 /// time you could be reading it: the count stops while the pointer is on it, while the window
 /// isn't the one in front, and while you're away from the Mac, and you always get a few seconds
 /// more when you come back. A standing one (an update) stays until it's dismissed or acted on, and passing ones show over it.
@@ -29,8 +28,17 @@ final class WindowNotices {
 
     private weak var container: NSView?
     /// Room taken on the right by Force Field's panel: notices stay over the page, not over its buttons.
-    var roomOnRight: CGFloat = 0 { didSet { if roomOnRight != oldValue { rightEdge?.constant = -Design.Space.l - roomOnRight } } }
-    private var rightEdge: NSLayoutConstraint?
+    var roomOnRight: CGFloat = 0 { didSet { if roomOnRight != oldValue { centre() } } }
+    /// And on the left, by History and Bookmarks.
+    var roomOnLeft: CGFloat = 0 { didSet { if roomOnLeft != oldValue { centre() } } }
+    private var middle: NSLayoutConstraint?
+    private var widest: NSLayoutConstraint?
+    private func centre() {
+        middle?.constant = (roomOnLeft - roomOnRight) / 2
+        widest?.constant = -(roomOnLeft + roomOnRight + Design.Space.l * 2)
+    }
+    /// The bar's widest; it's only as wide as its words and buttons.
+    private static let width: CGFloat = 580
     private var host: NoticeHost<AnyView>?
     /// The card is gliding away: it no longer takes clicks, and a new notice brings it straight back.
     private var leaving = false
@@ -217,11 +225,11 @@ final class WindowNotices {
 
     // MARK: Motion
 
-    /// How far the card travels: from beyond the window's edge into its corner, as macOS's own
-    /// notifications do.
-    private var travel: CGFloat { 360 + Design.Space.l + Design.Space.s }
+    /// How far the bar travels: from just below the window's foot up to its place (down, in the layer's own direction).
+    private var travel: CGFloat { (host?.frame.height ?? 60) + Design.Space.l + Design.Space.s }
+    private var below: CGFloat { container?.isFlipped == true ? travel : -travel }
 
-    /// The card springs in from the edge and settles with a hint of give, like a notification on
+    /// The bar springs up from the window's foot and settles with a hint of give, like a notification on
     /// iPhone. Core Animation runs it, not SwiftUI, so a page busy loading can't make it stutter.
     private func arrive() {
         guard let host, let layer = host.layer else { return }
@@ -229,11 +237,11 @@ final class WindowNotices {
         container?.layoutSubtreeIfNeeded()   // laid out first, so its first frame is already the card
         layer.removeAllAnimations()
         guard !Motion.reduced else { return }   // Ufolio is still: the card is simply there
-        let slide = CASpringAnimation(keyPath: "transform.translation.x")
+        let slide = CASpringAnimation(keyPath: "transform.translation.y")
         slide.mass = 1
         slide.stiffness = 240
         slide.damping = 24
-        slide.fromValue = travel
+        slide.fromValue = below
         slide.toValue = 0
         slide.isAdditive = true
         slide.duration = slide.settlingDuration
@@ -249,17 +257,17 @@ final class WindowNotices {
         CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.finishLeaving() } }
         layer.removeAllAnimations()
         if !Motion.reduced {
-            let slide = CABasicAnimation(keyPath: "transform.translation.x")
+            let slide = CABasicAnimation(keyPath: "transform.translation.y")
             slide.fromValue = 0
-            slide.toValue = travel
+            slide.toValue = below
             slide.isAdditive = true
-            slide.duration = 0.34
+            slide.duration = 0.26
             slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.85, 0.4)
             slide.fillMode = .forwards
             slide.isRemovedOnCompletion = false
             layer.add(slide, forKey: "noticeSlide")
             let fade = Self.fade(from: 1, to: 0, duration: 0.22)
-            fade.beginTime = CACurrentMediaTime() + 0.12
+            fade.beginTime = CACurrentMediaTime() + 0.06
             layer.add(fade, forKey: "noticeFade")
         }
         CATransaction.commit()
@@ -309,15 +317,16 @@ final class WindowNotices {
         view.isShowing = { [weak self] in self?.model.shown != nil && self?.leaving == false }
         view.wantsLayer = true
         view.translatesAutoresizingMaskIntoConstraints = false
-        view.clipsToBounds = false   // the card glides in from beyond its own bounds
+        view.clipsToBounds = false   // the bar glides in from beyond its own bounds
         container.addSubview(view)
-        let rightEdge = view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Design.Space.l - roomOnRight)
-        self.rightEdge = rightEdge
-        NSLayoutConstraint.activate([
-            rightEdge,
-            view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Design.Space.l),
-            view.widthAnchor.constraint(equalToConstant: 360 + Design.Space.s),   // the close button overhangs
-        ])
+        let middle = view.centerXAnchor.constraint(equalTo: container.centerXAnchor)
+        let widest = view.widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor)
+        let usual = view.widthAnchor.constraint(equalToConstant: Self.width)
+        usual.priority = .defaultHigh
+        self.middle = middle
+        self.widest = widest
+        centre()
+        NSLayoutConstraint.activate([middle, widest, usual, view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Design.Space.xl)])
         host = view
     }
 }
@@ -343,7 +352,7 @@ private struct WindowNoticesView: View {
     let onClose: (WindowNotices.Model.Entry) -> Void
     let onHover: (Bool) -> Void
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
+        ZStack(alignment: .bottom) {
             if let entry = model.shown {
                 NoticeCard(notice: entry.notice, buttons: entry.buttons, bump: model.bump,
                            onButton: { onButton(entry.notice, $0) }, onClose: { onClose(entry) })
@@ -353,8 +362,7 @@ private struct WindowNoticesView: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { onCardFrame($0) }
             }
         }
-        .padding(.top, Design.Space.s)   // room for the close button, which overhangs the card's corner
-        .frame(maxWidth: .infinity, alignment: .bottomTrailing)
+        .frame(maxWidth: .infinity, alignment: .bottom)
         .coordinateSpace(.named(Self.space))
         // Arriving and leaving are WindowNotices' (Core Animation), so here nothing animates them.
     }
@@ -364,10 +372,9 @@ private struct WindowNoticesView: View {
 
 // MARK: How they look
 
-/// The one notice card, close to macOS's own notifications: flat frosted glass floating over the
-/// page (never Liquid Glass, as the rest of Ufolio), the icon, a short title and line, its buttons,
-/// and a close button in the corner that appears under the pointer. It lifts a touch under the
-/// pointer, and bumps when news arrives while it's showing.
+/// The one notice: a slim bar of frosted glass floating over the foot of the page, with a small picture, what happened
+/// in a line or two, the button you're likeliest to want (any others are under ⋯) and a ×. It bumps when news arrives
+/// while it's showing.
 private struct NoticeCard: View {
     let notice: Notice
     let buttons: [NoticeButton]
@@ -376,101 +383,89 @@ private struct NoticeCard: View {
     let onClose: () -> Void
 
     @State private var hovering = false
-    @State private var hoveringClose = false
-    /// Rounder than a panel, like macOS's own alerts and notifications.
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
+    private var first: Int? { buttons.firstIndex(where: \.prominent) ?? buttons.indices.first }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            content
-                .id(notice.id)   // another notice's words cross-fade in the same card
-                .transition(.opacity)
-        }
-            // Roomier above and below than at the sides, so the words and the button aren't squeezed against the edge.
-            .padding(.horizontal, Design.Space.l)
-            .padding(.vertical, Design.Space.xl)
-            .frame(width: 360, alignment: .leading)
+        content
+            .id(notice.id)   // another notice's words cross-fade in the same bar
+            .transition(.opacity)
+            .padding(.leading, Design.Space.m)
+            .padding(.trailing, Design.Space.s)
+            .padding(.vertical, Design.Space.s)
             .modifier(NoticeGlass(shape: shape, hovering: hovering))
-            .scaleEffect(hovering && !Motion.reduced ? 1.012 : 1, anchor: .bottomTrailing)
             .animation(Motion.hover, value: hovering)
             .animation(Motion.smooth, value: notice.id)
             // A bump: up by a hair, then back with a little give. Still with Reduce Motion.
             .keyframeAnimator(initialValue: 1.0, trigger: bump) { view, scale in
-                view.scaleEffect(scale, anchor: .bottomTrailing)
+                view.scaleEffect(scale, anchor: .bottom)
             } keyframes: { _ in
                 if Motion.reduced {
                     LinearKeyframe(1.0, duration: 0.01)
                 } else {
-                    SpringKeyframe(1.035, duration: 0.11, spring: .snappy)
+                    SpringKeyframe(1.03, duration: 0.11, spring: .snappy)
                     SpringKeyframe(1.0, duration: 0.42, spring: Spring(response: 0.36, dampingRatio: 0.55))
                 }
             }
-            .overlay(alignment: .topLeading) { closeButton }
             .onHover { hovering = $0 }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("\(notice.title). \(notice.detail)")
-            // Its close button shows only on hover, so VoiceOver couldn't reach it.
             .accessibilityAction(named: "Dismiss") { onClose() }
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: Design.Space.xl) {
-            HStack(alignment: .top, spacing: Design.Space.m) {
-                NoticeArt(kind: notice.kind)
-                VStack(alignment: .leading, spacing: Design.Space.xs) {
-                    Text(notice.title)
-                        .font(.headline)
-                        .lineLimit(2)
-                    Text(notice.detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineSpacing(2)
-                        .lineLimit(3)
+        HStack(spacing: Design.Space.m) {
+            NoticeArt(kind: notice.kind)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(notice.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                if !notice.detail.isEmpty {
+                    Text(notice.detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
             }
-            // Side by side and the same width, as in a macOS alert.
-            if !buttons.isEmpty {
-                HStack(spacing: Design.Space.s) {
-                    ForEach(buttons.indices, id: \.self) { i in
-                        Button(buttons[i].title) { onButton(buttons[i]) }
-                            .buttonStyle(UfolioButtonStyle(prominent: buttons[i].prominent, fills: true, size: .large))
-                            .help(buttons[i].help ?? "")
-                    }
+            .help(notice.detail)
+            .layoutPriority(-1)   // the buttons keep their words; the line gives way
+            if let first {
+                Button(buttons[first].title) { onButton(buttons[first]) }
+                    .buttonStyle(UfolioButtonStyle(prominent: buttons[first].prominent, size: .large))
+                    .fixedSize()
+                    .help(buttons[first].help ?? "")
+                    .padding(.leading, Design.Space.s)
+            }
+            HStack(spacing: 2) {
+                if buttons.count > 1 {
+                    Menu {
+                        ForEach(buttons.indices.filter { $0 != first }, id: \.self) { i in
+                            Button(buttons[i].title) { onButton(buttons[i]) }
+                        }
+                    } label: { glyph("ellipsis") }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                        .help("More")
+                        .accessibilityLabel("More")
                 }
+                Button(action: onClose) { glyph("xmark") }
+                    .buttonStyle(.pop)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss")
             }
         }
     }
 
-    /// macOS's own close button: in the top corner, there when the pointer is over the card.
-    private var closeButton: some View {
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(hoveringClose ? .primary : .secondary)
-                    .frame(width: 18, height: 18)
-                    .modifier(CloseGlass())
-                    .padding(5)   // easier to hit than it looks: 28 points
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.pop)
-            .onHover { hoveringClose = $0 }
-            .offset(x: -11, y: -11)
-            .opacity(hovering ? 1 : 0)
-            .animation(Motion.hover, value: hovering)
-            .help("Dismiss")
-            .accessibilityLabel("Dismiss")
+    private func glyph(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
     }
 }
-
 
 /// Each notice's little illustration, in a tile like the app icon's: the saucer beaming up the site
 /// Head Start preloaded, a little green man celebrating a milestone, the logo with a tick for an
 /// update. The saucer and the alien bob gently once as it arrives (still with Reduce Motion).
 private struct NoticeArt: View {
     let kind: Notice.Kind
-    private let side: CGFloat = 48
+    private let side: CGFloat = 34
     @State private var arrived = false
 
     var body: some View {
@@ -479,7 +474,7 @@ private struct NoticeArt: View {
             case .update:
                 UfolioLogoTile(size: side)
                     .overlay(alignment: .bottomTrailing) {
-                        badge(Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)), color: .green)
+                        badge(Image(systemName: "checkmark").font(.system(size: 7, weight: .heavy)), color: .green)
                     }
             case .headStart(let url):
                 SpaceTile(side: side) {
@@ -533,10 +528,10 @@ private struct NoticeArt: View {
     private func badge(_ symbol: some View, color: Color) -> some View {
         symbol
             .foregroundStyle(.white)
-            .frame(width: 18, height: 18)
+            .frame(width: 14, height: 14)
             .background(Circle().fill(color))
             .overlay(Circle().strokeBorder(.background, lineWidth: 1.5))
-            .offset(x: 5, y: 5)
+            .offset(x: 4, y: 4)
     }
 }
 
@@ -583,19 +578,6 @@ private struct NoticeGlass: ViewModifier {
                 .background(.regularMaterial, in: shape)
                 .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5))
                 .overlay(shape.inset(by: -0.5).strokeBorder(Color.black.opacity(0.10), lineWidth: 0.5))
-        }
-    }
-}
-
-/// The close button's little circle, glass to match its card.
-private struct CloseGlass: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: Circle())
-        } else {
-            content
-                .background(Circle().fill(.regularMaterial))
-                .overlay(Circle().strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
         }
     }
 }
