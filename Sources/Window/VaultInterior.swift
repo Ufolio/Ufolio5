@@ -148,10 +148,15 @@ struct VaultInterior: View {
         AutofillWork.run({ VaultLately.note(id) }) { _ in }
     }
 
-    private func copy(_ entry: VaultEntry) {
+    /// `done` hears whether it was copied: Today said "Copied" when the password couldn't be read.
+    private func copy(_ entry: VaultEntry, done: @escaping @MainActor (Bool) -> Void = { _ in }) {
         switch entry {
-        case .login(let login): AutofillWork.run({ PasswordVault.password(for: login) }) { if let p = $0 { VaultClipboard.copy(p) } }
-        case .card(let card): VaultClipboard.copy(card.digits)
+        case .login(let login):
+            AutofillWork.run({ PasswordVault.password(for: login) }) { p in
+                if let p { VaultClipboard.copy(p) } else { NSSound.beep() }
+                done(p != nil)
+            }
+        case .card(let card): VaultClipboard.copy(card.digits); done(true)
         case .item: return
         }
         used(entry)
@@ -621,7 +626,7 @@ private struct SidebarRow: View {
             .padding(.leading, inset ? 37 : 10)
             .padding(.trailing, 10)
             .frame(height: inset ? 26 : 30)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(picked ? 0.13 : hovering ? 0.05 : 0)))
+            .background(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous).fill(Color.white.opacity(picked ? 0.13 : hovering ? 0.05 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

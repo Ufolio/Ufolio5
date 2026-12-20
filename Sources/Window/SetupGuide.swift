@@ -226,9 +226,9 @@ private struct SetupGuideView: View {
     // MARK: 2. Beam it up
 
     private var bookmarks: some View {
-        GuidePage(title: beam.isDone ? [("All ", false), ("aboard", true)] : [("Beam up your ", false), ("bookmarks", true)],
+        GuidePage(title: beam.allAboard ? [("All ", false), ("aboard", true)] : [("Beam up your ", false), ("bookmarks", true)],
                   detail: beam.summary) {
-            BeamPicture(icons: beam.icons, beaming: beam.isBeaming, done: beam.isDone)
+            BeamPicture(icons: beam.icons, beaming: beam.isBeaming, done: beam.allAboard)
         } content: {
             VStack(spacing: Design.Space.s) {
                 if beam.canBeam || (beam.isBeaming && !beam.isDone) {
@@ -297,9 +297,9 @@ private struct SetupGuideView: View {
             GuideSaucer(lit: true, tilt: -10, ticked: true)
         } content: {
             VStack(spacing: Design.Space.s) {
-                if beam.isBeaming || beam.isDone || (beam.problem != nil) {
-                    GuideRow(symbol: "star.fill", title: "Bookmarks", detail: beam.problem ?? (beam.isBeaming ? "On their way…" : beam.summary)) {
-                        if beam.isBeaming { ProgressView().controlSize(.small).accessibilityLabel("Importing") }
+                if beam.isBusy || beam.isDone || (beam.problem != nil) {
+                    GuideRow(symbol: "star.fill", title: "Bookmarks", detail: beam.problem ?? (beam.isBusy ? "On their way…" : beam.summary)) {
+                        if beam.isBusy { ProgressView().controlSize(.small).accessibilityLabel("Importing") }
                         else if beam.isDone { tick }
                     }
                 }
@@ -365,7 +365,7 @@ private struct SetupGuideView: View {
                     .buttonStyle(UfolioButtonStyle(prominent: !passing, fills: true, size: .large, dark: true))
                     .keyboardShortcut(passing ? nil : .defaultAction)
                     // Not while bookmarks are on their way: they'd land after the guide had gone, unseen.
-                    .disabled(beam.isBeaming)
+                    .disabled(beam.isBusy)
                 }
             }
             .frame(width: 150)
@@ -398,16 +398,21 @@ private final class BookmarkBeam: ObservableObject {
     /// Those browsers' own icons.
     @Published private(set) var icons: [NSImage] = []
     /// Asked to bring them before they'd been found ("Set It Up for Me", pressed at once).
-    private var wanted = false
+    @Published private var wanted = false
     /// Those found have been brought over.
     @Published private var beamed = false
 
     var isDone: Bool { added != nil }
+    /// Under way, or asked for and waiting until they've been found: "Start Browsing" waits for them either way, or
+    /// they'd land unseen after the guide had gone.
+    var isBusy: Bool { isBeaming || wanted }
+    /// In, with none found still to bring (a file chosen first doesn't count as everything).
+    var allAboard: Bool { isDone && !canBeam }
     /// Still some to bring: a file chosen first doesn't take the place of those found.
     var canBeam: Bool { !beamed && sources?.isEmpty == false }
 
     var summary: String {
-        if let added {
+        if let added, !canBeam {
             return added == 0 ? "You have them all already." : added == 1 ? "1 bookmark is in Ufolio now." : "\(added.formatted()) bookmarks are in Ufolio now."
         }
         guard let sources else { return "Looking for your other browsers…" }
@@ -415,6 +420,7 @@ private final class BookmarkBeam: ObservableObject {
             return "Export them to a file from your other browser (in Safari: File › Export › Bookmarks), then choose it here."
         }
         let count = Set(sources.flatMap { $0.marks.map(\.url) }).count
+        if let added, added > 0 { return "\(added.formatted()) from your file are in. \(count.formatted()) more found in \(sources.map(\.browser).formatted(.list(type: .and)))." }
         return "\(count.formatted()) found in \(sources.map(\.browser).formatted(.list(type: .and))). Any you have already are left out."
     }
 

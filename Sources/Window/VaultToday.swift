@@ -6,7 +6,7 @@ struct VaultTodayView: View {
     let show: (VaultEntry) -> Void
     /// Password Health.
     let fix: () -> Void
-    let copy: (VaultEntry) -> Void
+    let copy: (VaultEntry, @escaping @MainActor (Bool) -> Void) -> Void
     let search: () -> Void
     /// The one just copied, for a moment.
     @State private var copied: VaultEntry.ID?
@@ -91,7 +91,7 @@ struct VaultTodayView: View {
             if case .item = entry {
                 Button("Open") { show(entry) }
             } else {
-                Button(copied == entry.id ? "Copied" : "Copy") { copy(entry); copied = entry.id }
+                Button(copied == entry.id ? "Copied" : "Copy") { copy(entry) { if $0 { copied = entry.id } } }
                     .help({ if case .card = entry { "Copy the card number" } else { "Copy the password" } }())
             }
         }
@@ -111,7 +111,7 @@ struct VaultTodayView: View {
             button().buttonStyle(UfolioButtonStyle(size: .large, dark: true)).fixedSize()
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.white.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.white.opacity(0.06)))
+        .background(RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous).fill(Color.white.opacity(0.045)))
+        .overlay(RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous).strokeBorder(Color.white.opacity(0.06)))
     }
 }

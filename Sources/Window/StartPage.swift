@@ -164,21 +164,26 @@ struct StartPageView: View {
     @AppStorage("startPage.stopped") private var showsStopped = true
     /// The page has risen in: kept here, so it doesn't rise again as the arrangement changes.
     @State private var arrived = false
+    /// The shown arrangement's width, so the foot lines up with the cards above it.
+    @State private var footWidth: CGFloat?
 
     /// The whole page on one screen, never a scroll: the fullest arrangement that fits the window, letting go of the
-    /// least needed first (Suggestions, a second row of Favourites, then Carry On), centred in the window.
+    /// least needed first (a second row of Favourites beside Suggestions, then Suggestions, then Carry On), centred in the window.
     var body: some View {
         GeometryReader { geo in
             let width = min(860, max(0, geo.size.width - 96))
             ViewThatFits(in: .vertical) {
                 page(width, favouriteRows: 2, suggestions: true, carryOn: true, spacing: Self.roomy)
+                page(width, favouriteRows: 1, suggestions: true, carryOn: true, spacing: Self.roomy)
+                page(width, favouriteRows: 1, suggestions: true, carryOn: true)
                 page(width, favouriteRows: 2, suggestions: false, carryOn: true, spacing: Self.roomy)
                 page(width, favouriteRows: 1, suggestions: false, carryOn: true, spacing: Self.roomy)
                 page(width, favouriteRows: 1, suggestions: false, carryOn: true)
                 page(width, favouriteRows: 1, suggestions: false, carryOn: false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
-            .overlay(alignment: .bottom) { foot.frame(width: min(width, 860)).padding(.bottom, 18).riseIn(3, arrived) }
+            .overlay(alignment: .bottom) { foot.frame(width: footWidth ?? min(width, 620)).padding(.bottom, 18).riseIn(3, arrived) }
+            .onPreferenceChange(StartColumn.self) { footWidth = $0 }
         }
         .onAppear { arrived = true }
         // Black with the saucer embossed in it; on World UFO Day, the saucer's night.
@@ -241,6 +246,7 @@ struct StartPageView: View {
             }
         }
         .frame(width: column, alignment: .leading)
+        .preference(key: StartColumn.self, value: column)
         .padding(.top, 24)
         .padding(.bottom, 56)   // the line at the foot
     }
@@ -307,6 +313,7 @@ struct StartPageView: View {
 /// Field's settings, where the rest of the figures are.
 private struct StoppedToday: View {
     @ObservedObject private var stats = BlockStats.shared
+    @AppStorage(Prefs.blockingMode) private var mode = BlockingMode.strict.rawValue
 
     var body: some View {
         Button { SettingsWindow.show(.forceField) } label: {
@@ -319,6 +326,7 @@ private struct StoppedToday: View {
     }
     private var words: String {
         let n = stats.today
+        if BlockingMode(rawValue: mode) == .off { return "Force Field is off" }
         return n == 0 ? "Force Field is ready" : n == 1 ? "1 ad or tracker stopped today" : "\(n.formatted()) ads and trackers stopped today"
     }
 }
@@ -370,7 +378,7 @@ private struct CarryOnSection: View {
                         .contextMenu {
                             Button("Open Last Page Only") { model.onOpen(trip.entries[0].url, false) }
                             Divider()
-                            Button("Don’t Show “\(trip.name)”") { withAnimation(Motion.contentSmooth) { model.hide(trip) } }
+                            Button(trip.isTopic ? "Don’t Show Trips About “\(trip.subject.capitalized)”" : "Don’t Show “\(trip.name)”") { withAnimation(Motion.contentSmooth) { model.hide(trip) } }
                         }
                     }
                     ForEach(tabs) { tab in
@@ -419,7 +427,7 @@ private struct CarryOnCard: View {
             HStack(spacing: 11) {
                 Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) ?? Favicons.placeholder)
                     .resizable().interpolation(.high).frame(width: 18, height: 18)
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -715,4 +723,10 @@ private struct UFODaySky: View {
         withAnimation(nil) { flown = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 9.1) { flying = false }
     }
+}
+
+/// The width of the start page's arrangement on show.
+private struct StartColumn: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
 }

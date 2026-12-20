@@ -266,6 +266,9 @@ final class DownloadItem: ObservableObject, Identifiable {
     /// Can be stopped and carried on with later.
     var canPause: Bool { ["http", "https"].contains(source?.scheme?.lowercased() ?? "") }
     var isPaused: Bool { state == .stopped && canPause && webView != nil }
+    /// Stopped with what has arrived kept, to carry on from. A server that can't pick up where it left off keeps
+    /// nothing: Carry On starts again from the beginning, so it isn't called paused at what had arrived.
+    var keepsWhatArrived: Bool { changing || resumeData != nil }
 
     private func watch(_ download: WKDownload) {
         // Bytes arrive with every network chunk, thousands of times a second on a fast link: the
@@ -714,7 +717,7 @@ struct DownloadsPanel: View {
             let said = [paused > 0 ? "\(paused) paused" : nil, unfinished > 0 ? "\(unfinished) didn’t finish" : nil].compactMap { $0 }
             return said.isEmpty ? "All done" : said.joined(separator: ", ")
         }
-        let count = "\(coming.count) on \(coming.count == 1 ? "its" : "their") way"
+        let count = "\(coming.count) on \(coming.count == 1 ? "its" : "their") way" + (paused > 0 ? ", \(paused) paused" : "")
         // All together, and only when every one of them says how big it is.
         let speed = coming.reduce(0) { $0 + $1.bytesPerSecond }
         guard speed > 0, coming.allSatisfy({ $0.total > 0 }) else { return count }
@@ -728,9 +731,10 @@ struct DownloadsPanel: View {
                 Text(title).font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if clears {
-                    Button("Clear") { withAnimation(Motion.contentSmooth) { center.clear(in: data, keepingPaused: true) } }
+                    // Clears the whole list, Earlier too: so it says so.
+                    Button("Clear List") { withAnimation(Motion.contentSmooth) { center.clear(in: data, keepingPaused: true) } }
                         .buttonStyle(.link).font(.callout)
-                        .help("Takes these off the list. The files stay where they are.")
+                        .help("Takes everything that isn’t paused off the list. Finished files stay where they are; what arrived of unfinished ones goes to the Bin.")
                 }
             }
             .padding(.horizontal, 4)
@@ -757,7 +761,7 @@ private struct ComingCard: View {
             HStack {
                 Text(DownloadRow.detail(of: item)).font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                 Spacer(minLength: 8)
-                let action = item.state != .running ? "Carry On" : item.canPause ? "Pause" : "Stop"
+                let action = item.state != .running ? (item.keepsWhatArrived ? "Carry On" : "Start Again") : item.canPause ? "Pause" : "Stop"
                 Button(action) { if item.state == .running { item.cancel() } else { item.resume() } }
                     .buttonStyle(UfolioButtonStyle()).fixedSize()
                     .disabled(item.state != .running && !item.canResume)   // a moment, while what has arrived is put by
@@ -853,7 +857,7 @@ private struct DownloadRow: View {
         case .done: return bytes(item.total > 0 ? item.total : item.received)
         case .failed: return "Failed"
         case .stopped:
-            let word = item.isPaused ? "Paused" : "Stopped"
+            let word = item.isPaused && item.keepsWhatArrived ? "Paused" : "Stopped"
             return item.received > 0 ? "\(word) at \(bytes(item.received))" : word
         case .running:
             guard item.total > 0 else { return item.received > 0 ? bytes(item.received) : "Starting…" }

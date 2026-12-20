@@ -82,11 +82,16 @@ enum VaultLately {
     static func adding(_ print: String, to list: [String]) -> [String] { Array(([print] + list.filter { $0 != print }).prefix(keep)) }
 
     /// Off the main thread, as everything that reads The Vault.
+    /// One at a time: two used at once both read the list, and the second's write lost the first.
     static func note(_ id: String) {
         guard let lock = Vault.derivedKey(for: "used lately") else { return }
-        let d = UserDefaults.standard
-        d.set(adding(BreachCheck.fingerprint(id, key: lock), to: d.stringArray(forKey: key) ?? []), forKey: key)
+        let print = BreachCheck.fingerprint(id, key: lock)
+        writing.withLock {
+            let d = UserDefaults.standard
+            d.set(adding(print, to: d.stringArray(forKey: key) ?? []), forKey: key)
+        }
     }
+    private static let writing = NSLock()
     /// Those of `ids` used lately, latest first.
     static func recent(among ids: [String]) -> [String] {
         let kept = UserDefaults.standard.stringArray(forKey: key) ?? []
