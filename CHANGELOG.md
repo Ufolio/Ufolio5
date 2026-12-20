@@ -1,6 +1,6 @@
 # Changelog
 
-## Next beta
+## 5.0.0-beta.21
 
 - SLIDE-OUTS: Force Field, Downloads, History and Bookmarks slide out beside the page, and the page moves aside for them, so nothing is covered. In a small window they slide over it instead
 - FORCE FIELD: three levels, who was stopped on this page, Show on Page to see where, and Page Not Working? when a site needs a little more let through
@@ -10,6 +10,7 @@
 - THE VAULT: opens on Today, which shows what needs you: trials about to charge, the last days to return something, and passwords worth changing. Everything else is in four places, and a search looks through all of them
 - SETUP GUIDE: four screens rather than eight. One button sets everything up, or choose for yourself: beam up your bookmarks from every browser Ufolio finds at once, and watch a small window change as you pick your tabs, Force Field and search engine
 - NOTICES: one slim bar at the foot of the page, which waits while the pointer is on it
+- FIXES: a final sweep before the first stable release. Esc reaches the page beside a slide-out, Split View keeps room for both pages, Force Field shows clearly when it's lowered or off, Downloads says when a download can only start again, and The Vault says Copied only once it has
 
 ## 5.0.0-beta.20
 
