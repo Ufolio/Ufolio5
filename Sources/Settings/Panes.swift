@@ -561,7 +561,7 @@ struct PerformancePane: View {
                 // Glide turns Head Start off: the switches show that rather than your own choice.
                 SettingToggle(title: "Head Start",
                               detail: gliding ? "Glide turns Head Start off to save battery."
-                                  : "Ufolio starts loading the suggestion you’ve arrowed to, or the search you’ve paused on, so it’s ready when you press Return. The site sees the visit.",
+                                  : "Ufolio starts loading the suggestion you’ve arrowed to, or the search you’ve paused on, so it’s ready when you press Return. On sites that allow it, resting on a link to another of their pages fetches that page early too. The site sees the visit.",
                               symbol: "bolt.fill", color: .orange, isOn: gliding ? .constant(false) : $headStart)
                     .disabled(gliding)
                 SettingToggle(title: "Head Start notices",

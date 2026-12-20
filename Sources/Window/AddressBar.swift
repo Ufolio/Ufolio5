@@ -744,6 +744,7 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         let attachment = (response.response as? HTTPURLResponse)?
             .value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
         if response.isForMainFrame, !response.canShowMIMEType || attachment { discard(); decisionHandler(.cancel); return }
+        if response.isForMainFrame { LinkWarmupHandler.shared.pageAnswered(response.response, in: webView) }   // its links, once a tab takes it
         decisionHandler(.allow)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

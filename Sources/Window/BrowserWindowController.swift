@@ -2154,7 +2154,10 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // The page stays: its own site's Force Field rules go back on (they were switched for the
         // link's site as the link was followed).
         if download, response.isForMainFrame { restoreShields(webView) }
-        guard download else { return decisionHandler(.allow) }
+        guard download else {
+            if response.isForMainFrame { LinkWarmupHandler.shared.pageAnswered(response.response, in: webView) }
+            return decisionHandler(.allow)
+        }
         // A frame inside the page (an ad, say) downloading by itself, with no click or key from you just before: refused.
         // Hidden frames were a way to drop files into Downloads unasked.
         if !response.isForMainFrame, ((window as? BrowserWindow)?.sinceInput ?? .infinity) > 5 {

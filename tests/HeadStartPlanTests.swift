@@ -16,4 +16,20 @@ func registerHeadStartPlanTests() {
         expect(list.count == 10, "capped at ten")
         expect(list.prefix(2).map(\.host!) == ["a.com", "b.com"], "a.com once, plain HTTP skipped")
     }
+    test("links are fetched early only on sites whose pages may be kept") {
+        for (cache, vary) in [("max-age=300, must-revalidate", nil), ("public, max-age=29, s-maxage=30", "Accept-Encoding, Cookie"), ("private, max-age=10", nil)] as [(String, String?)] {
+            expect(LinkAhead.isReusable(cacheControl: cache, vary: vary), "kept: \(cache)")
+        }
+        for (cache, vary) in [(nil, nil), ("private; max-age=0", nil), ("no-cache, max-age=60", nil), ("max-age=60, no-store", nil), ("s-maxage=900", nil),
+                              ("stale-while-revalidate=60", nil), ("max-age=5", nil), ("max-age=300, public", "Accept"), ("max-age=300", "*")] as [(String?, String?)] {
+            expect(!LinkAhead.isReusable(cacheControl: cache, vary: vary), "asked for twice: \(cache ?? "nothing said") \(vary ?? "")")
+        }
+    }
+    test("links that do something, or lead to a file, are never fetched early") {
+        for page in ["https://a.com/news/story-1", "https://a.com/", "https://a.com/story.html?page=2"] { expect(LinkAhead.mayFetch(u(page)), page) }
+        for other in ["http://a.com/news", "https://a.com/log-out", "https://a.com/shop?add-to-cart=12", "https://a.com/basket", "https://a.com/item?vote=up",
+                      "https://a.com/app.dmg", "https://a.com/paper.pdf", "https://a.com/account/delete", "https://me@a.com/news"] {
+            expect(!LinkAhead.mayFetch(u(other)), other)
+        }
+    }
 }
