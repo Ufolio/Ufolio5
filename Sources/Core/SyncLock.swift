@@ -177,6 +177,12 @@ enum SyncLock {
             if now.timeIntervalSince(since) < (vanished ? pairingGoneWait : firstPairingWait) { return .waiting }
         }
         emptySince[folder.path] = nil
+        // Its own pairing just as it was. One made afresh from the same code has a new salt, so a new key: no Mac could
+        // open the files already there until each was written again.
+        if let saved, let old = try? Data(contentsOf: lastGood), let before = try? JSONDecoder().decode(Pairing.self, from: old),
+           let key = opens(before, with: saved) {
+            return (try? old.write(to: url, options: .atomic)) != nil ? .ready(key) : .waiting
+        }
         // No pairing yet: this Mac starts it (keeping its code if it had one).
         let code = saved ?? newCode()
         let salt = randomBytes(16)

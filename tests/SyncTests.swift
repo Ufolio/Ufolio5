@@ -208,7 +208,7 @@ func registerSyncStartOverTests() {
     test("A paired Mac whose pairing vanishes waits for the new one, rather than undoing Set Up New Sync") {
         let f = folder(), codeFile = f.appendingPathComponent("code")
         try? Data(SyncLock.newCode().utf8).write(to: codeFile)
-        guard case .ready = SyncLock.state(in: f, codeFile: codeFile) else { expect(false, "paired"); return }
+        guard case .ready(let key) = SyncLock.state(in: f, codeFile: codeFile) else { expect(false, "paired"); return }
         let pairing = f.appendingPathComponent("pairing.json")
         try? FileManager.default.removeItem(at: pairing)   // another Mac's Set Up New Sync cleared the folder
         let t0 = Date()
@@ -216,7 +216,7 @@ func registerSyncStartOverTests() {
         if case .waiting = SyncLock.state(in: f, codeFile: codeFile, now: t0.addingTimeInterval(120)) {} else { expect(false, "still waits") }
         expect(!FileManager.default.fileExists(atPath: pairing.path), "doesn't put the old pairing back")
         let later = SyncLock.state(in: f, codeFile: codeFile, now: t0.addingTimeInterval(SyncLock.pairingGoneWait + 1))
-        if case .ready = later {} else { expect(false, "puts its own back if no new one comes") }
+        if case .ready(let same) = later { expect(same == key, "with the same key, so the files already there still open") } else { expect(false, "puts its own back if no new one comes") }
         // The Mac that started over doesn't wait for its own old pairing.
         let g = folder(), gCode = g.appendingPathComponent("code")
         try? Data(SyncLock.newCode().utf8).write(to: gCode)

@@ -15,6 +15,8 @@ func registerForceFieldExtrasTests() {
         expect(ForgetPolicy.mayClear("google.com", kept: [], chosenForSite: false), "nothing kept: sign-in sites are cleared like any other")
         expect(ForgetPolicy.mayClear("news.example.org", kept: kept, chosenForSite: false), "any other site is cleared")
         expect(!ForgetPolicy.mayClear("", kept: [], chosenForSite: false), "no site, nothing to clear")
+        expect(!ForgetPolicy.mayClear("substack.com", kept: ["name.substack.com"], chosenForSite: false), "nor the host a kept address is on")
+        expect(ForgetPolicy.mayClear("other.substack.com", kept: ["name.substack.com"], chosenForSite: false), "another address there is cleared")
     }
     test("sign-in sites are known by site, as Domains names them") {
         for host in ["accounts.google.com", "appleid.apple.com", "login.microsoftonline.com", "login.live.com",

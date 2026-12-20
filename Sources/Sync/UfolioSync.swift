@@ -408,6 +408,7 @@ final class UfolioSync: ObservableObject {
             switch found.lock {
             case .ready: break
             case .needsCode:
+                waits = 0
                 // Written only when changed: a round runs every 45 seconds while Ufolio waits for the code, and each
                 // write redrew Settings › Sync, pairing field and all.
                 if macsInCloud != found.macs { macsInCloud = found.macs }
@@ -420,6 +421,8 @@ final class UfolioSync: ObservableObject {
                 if waits >= 5 {
                     status = .failed(forMacs ? "Waiting for your other Macs. Open Ufolio on one that already syncs."
                                              : "Waiting for iCloud Drive to bring Sync’s files to this Mac.")
+                } else if status == .needsCode {
+                    status = .syncing   // the pairing it asked a code for has gone: no code typed now could match
                 }
                 syncSoon(after: min(5 * pow(2, Double(waits - 1)), 300))
                 return

@@ -20,6 +20,11 @@ func registerBugHuntTests() {
         let marks = UndoMerge.bookmarks(before: .init(items: [old], emptyFolders: ["Empty"]), after: .init(items: [old, came], emptyFolders: ["Empty"]),
                                         now: .init(items: [old, came, mine], emptyFolders: ["Empty", "New"]))
         expect(marks.items.map(\.title) == ["Old", "Mine"] && marks.emptyFolders == ["Empty", "New"], "bookmarks and folders added since stay")
+        // A deletion undone, with another bookmark renamed and moved meanwhile.
+        var edited = old; edited.title = "Renamed"; edited.folder = "Work"
+        let back = UndoMerge.bookmarks(before: .init(items: [old, mine], emptyFolders: []), after: .init(items: [old], emptyFolders: []),
+                                       now: .init(items: [edited], emptyFolders: []))
+        expect(back.items == [edited, mine], "what you've changed since stays changed")
 
         let store = OrbitStore(file: nil)
         let before = store.snapshot
@@ -97,8 +102,17 @@ func registerBugHuntTests() {
         expect(plan.logins.first?.account == "me@a.example", "the email")
         expect(plan.leftOut == 1, "its note")
     }
+    test("vault import: KeePass usernames, and Bitwarden's custom fields") {
+        let csv = "\"Account\",\"Login Name\",\"Password\",\"Web Site\",\"Comments\"\n\"My Bank\",\"dan\",\"secret\",\"https://bank.example\",\"\"\n"
+        expect(try VaultImport.plan(data: Data(csv.utf8), existing: Vault.Contents()).logins.first?.account == "dan", "the login name, not the title")
+        let json = #"{"encrypted":false,"items":[{"type":2,"name":"Safe","fields":[{"name":"Combination","value":"12-34","type":1}]},{"type":3,"name":"Visa","card":{"number":"4111111111111111","code":"123"}}]}"#
+        let plan = try VaultImport.plan(data: Data(json.utf8), existing: Vault.Contents())
+        expect(plan.items.first?.fields.first?.value == "12-34" && plan.items.first?.fields.first?.secret == true, "a hidden field comes too")
+        expect(plan.leftOut == 1, "the card's security code stays in the file")
+    }
     test("codes: non-breaking spaces, and codes written G-482913") {
-        expect(OneTimeCodes.base32Decode("JBSW\u{a0}Y3DP") == OneTimeCodes.base32Decode("JBSWY3DP"), "any space")
+        let secret = OneTimeCodes.base32Decode("JBSWY3DPEHPK3PXP")   // one under 80 bits is turned down whatever its spaces
+        expect(secret != nil && OneTimeCodes.base32Decode("JBSW\u{a0}Y3DP\u{a0}EHPK\u{a0}3PXP") == secret, "any space")
         expect(EmailAliases.confirmationCode(in: "G-482913 is your verification code") == "482913", "Google's")
         expect(EmailAliases.confirmationCode(in: "Your code:482913") == "482913", "after a colon")
     }
@@ -113,7 +127,7 @@ func registerBugHuntTests() {
         expect(!hosts.json.lowercased().contains("css-display-none"), "a heading hides nothing")
         expect(hosts.json.contains("ads") && hosts.json.contains("more"), "both hosts")
         let rules = try FilterConverter.convert("[Adblock Plus 2.0]\ngoogle.*,news.example##.advert\n##.gone {remove: true;}\n||a.example^$script,from=b.example")
-        expect(rules.json.contains("news.example") && rules.json.contains(".advert"), "the site named beside google.*")
+        expect(rules.json.contains(#"news\\.example"#) && rules.json.contains(".advert"), "the site named beside google.*")
         expect(!rules.json.contains("{remove") && rules.skipped >= 1, "left out, and counted")
         expect(rules.json.contains("b.example"), "from= is domain=")
     }

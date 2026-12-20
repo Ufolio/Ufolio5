@@ -399,22 +399,13 @@ final class LibraryModel: ObservableObject {
     }
 
     private func registerBookmarks(_ state: BookmarkStore.Snapshot, name: String, undo: UndoManager?) {
-        let after = Set(bookmarkStore.items.map(\.id)), foldersAfter = bookmarkStore.emptyFolders
+        let after = bookmarkStore.snapshot
         let shown = place   // the folder you were in, before a rename or delete moved you
         undo?.registerUndo(withTarget: self) { model in
             let current = model.bookmarkStore.snapshot
-            // Bookmarks added since (⌘D in a browser window, or from your other Macs) are kept: Undo put the whole
-            // list back as it was, and they went.
-            let before = Set(state.items.map(\.id))
-            let since = current.items.filter { !after.contains($0.id) && !before.contains($0.id) }
-            // And those deleted since (with the star, or on another Mac) stay deleted: Undo of an older change here
-            // brought them back, on every Mac.
-            let now = Set(current.items.map(\.id))
-            let items = state.items.filter { now.contains($0.id) || !after.contains($0.id) } + since
-            // Folders made since (Bookmarks › Add Bookmark Folder) are kept too.
-            let filled = Set(items.compactMap(\.folder))
-            let made = current.emptyFolders.filter { !foldersAfter.contains($0) && !state.emptyFolders.contains($0) && !filled.contains($0) }
-            model.bookmarkStore.restore(BookmarkStore.Snapshot(items: items, emptyFolders: state.emptyFolders + made))
+            // Only what the change did is taken back: bookmarks and folders added, deleted, renamed or moved since (in a
+            // browser window, or on your other Macs) stay as they are now. Those renamed or moved went back with the rest.
+            model.bookmarkStore.restore(UndoMerge.bookmarks(before: state, after: after, now: current))
             model.registerBookmarks(current, name: name, undo: undo)   // Redo
             // Back in the folder you were in, once it's back (undoing a rename left you on Favourites).
             if case .folder(let folder) = shown, model.bookmarkStore.folders.contains(folder) { model.place = shown }

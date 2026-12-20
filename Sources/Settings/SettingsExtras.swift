@@ -30,6 +30,9 @@ struct HistorySettingsSection: View {
     @AppStorage(Prefs.historyRetention) private var stored = HistoryRetention.year.rawValue
     /// A shorter time picked, until you've said yes: it deletes pages straight away.
     @State private var shorter: HistoryRetention?
+    /// Bumped when the question is answered: the menu is drawn again, showing the time in use (cancelled, it was left
+    /// reading the shorter one).
+    @State private var redraw = 0
 
     private var current: HistoryRetention { HistoryRetention(rawValue: stored) ?? .year }
     private var selection: Binding<HistoryRetention> {
@@ -43,6 +46,8 @@ struct HistorySettingsSection: View {
             Picker("Remove history items", selection: selection) {
                 ForEach(HistoryRetention.allCases) { Text($0.label).tag($0) }
             }
+            .id(redraw)
+            .onChange(of: shorter) { _, asking in if asking == nil { redraw += 1 } }
             .accessibilityHint("How long Ufolio remembers the pages you’ve visited. Manually keeps them until you clear them.")
             // On the row, not the Section: a Section's modifiers go on each of its rows, and it would ask twice.
             .ask(about: $shorter) { picked in
