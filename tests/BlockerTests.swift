@@ -51,6 +51,17 @@ func registerBlockerTests() {
         let small = try FilterConverter.convert("||a.example^\n/b/*$domain=c.example")
         expect(small.leanJSON == nil, "no second copy for one rule")
     }
+    test("wildcard rules that start with a site's address are tied to it, and block the same") {
+        func matches(_ rule: String, _ address: String) -> Bool {
+            FilterConverter.urlFilter(rule, allowMatchAll: false).map { address.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil } ?? false
+        }
+        expect(matches(".click/*?s=", "https://ab.cd.click/x/y?s=1") && matches(".click/*?s=", "http://ad.click/?s=1"), "any .click site")
+        expect(matches("://a.*/click/", "https://a.ads.example/x/click/1") && !matches("://a.*/click/", "https://b.example/click/1"), "://a.")
+        expect(FilterConverter.urlFilter(".click/*?s=", allowMatchAll: false)?.hasPrefix("^") == true, "tied to the start")
+        for loose in [".php?*&sid=", "/vast/*.php", ".go/*?id=", ".click/ad.js", ".js/*/ad"] {
+            expect(FilterConverter.urlFilter(loose, allowMatchAll: false)?.hasPrefix("^") == false, "left as it was: \(loose)")
+        }
+    }
     test("rules whose options WebKit can't do aren't kept as part of the address") {
         let out = try FilterConverter.convert("""
         ||video.example/watch?$xhr,1p,replace=/"ads"/"no_ads"/

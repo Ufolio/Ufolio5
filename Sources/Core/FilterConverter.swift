@@ -578,6 +578,12 @@ enum FilterConverter {
                 if let ascii = Punycode.encodeHost(host) { body = body[..<start] + Substring(ascii) + body[end...] }
             }
         }
+        // "://a.*/click/" and ".click/*?s=" name the site's address without saying so. With a "*" further on, WebKit
+        // looked for them all the way through every address (a fifth of a microsecond each, on every request); told
+        // where they start, it gives up at the end of the site's name.
+        if out.isEmpty, let star = body.firstIndex(of: "*"), body.index(after: star) < body.endIndex {
+            if body.hasPrefix("://") { out = "^[^:]+" } else if startsWithSiteEnding(body) { out = "^[^:]+://+[^/]+" }
+        }
         var anchoredEnd = false
         if body.hasSuffix("|") {
             anchoredEnd = true
@@ -611,6 +617,16 @@ enum FilterConverter {
         if anchoredEnd { out += "$" }
         if out == ".*" || out.isEmpty { return allowMatchAll ? ".*" : nil }
         return out
+    }
+
+    /// ".click/…" or ".sendpul.example/…": the end of a site's name, then its path. Not ".php/…" or ".js/…", a file's.
+    private static func startsWithSiteEnding(_ body: Substring) -> Bool {
+        guard body.hasPrefix("."), let slash = body.firstIndex(of: "/") else { return false }
+        let labels = body[body.index(after: body.startIndex)..<slash].split(separator: ".", omittingEmptySubsequences: false)
+        guard let last = labels.last, last.count >= 2, last.allSatisfy({ $0.isASCII && $0.isLetter }),
+              labels.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") } }) else { return false }
+        return !["php", "js", "html", "htm", "asp", "aspx", "jsp", "cgi", "css", "gif", "jpg", "png", "svg", "xml", "json", "ashx", "do",
+                 "go", "min", "mp4", "m3u8", "action", "axd", "cfm", "pl", "dll", "exe", "swf", "bundle", "ts"].contains(last.lowercased())
     }
 
     /// A network rule as "$badfilter" names it: its address and its options in any order, badfilter aside.
