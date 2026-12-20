@@ -546,8 +546,8 @@ private struct GuideSaucer<Extra: View>: View {
                     .offset(x: 58, y: -50)
             }
         }
+        // Not drawn into one picture: that cut the halo's glow off square at the frame's edges.
         .frame(width: 200, height: Self.side)
-        .drawingGroup()
         .accessibilityHidden(true)
     }
 }
