@@ -353,7 +353,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.windows.first { $0.window === note.object as? NSWindow }?.appLeft() }
         }
         center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.windows.filter { $0.window?.isMiniaturized == false }.forEach { $0.appReturned() } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.windows.filter { $0.window?.isMiniaturized == false }.forEach { $0.appReturned() }
+                if !self.windows.isEmpty { SpareWindow.prepareWhenIdle() }   // let go while Ufolio was away
+            }
         }
         center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated { self?.windows.first { $0.window === note.object as? NSWindow }?.appReturned() }
@@ -482,7 +486,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let limit = MemoryLimit.bytes(chosenGB: Prefs.double(Prefs.memoryLimitGB), installed: ProcessInfo.processInfo.physicalMemory,
                                       share: PerformanceMode.current.memoryShare)
         let total = UInt64(max(0, MemoryUsage.now().bytes))
-        guard total > limit else { return }
+        guard total > limit else {
+            if MemoryLimit.isNear(total: total, limit: limit), Prefs.bool(Prefs.freeMemoryAutomatically) {
+                windows.forEach { $0.lightSleepIdleTabs(after: MemoryLimit.earlyLightSleep) }
+            }
+            return
+        }
         windows.forEach { $0.headStart.discard() }   // a page loaded ahead is the first thing to go
         var owner: [TabID: BrowserWindowController] = [:]
         var entries: [(id: TabID, pid: pid_t, idle: TimeInterval)] = []

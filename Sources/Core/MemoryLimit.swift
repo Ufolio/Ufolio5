@@ -13,6 +13,12 @@ enum MemoryLimit {
         return max(gigabyte, installed / max(1, share))
     }
 
+    /// From here up to the limit, background tabs give back what they can rebuild (Light Sleep) ahead of its time, so
+    /// fewer have to sleep outright and load again when you go back to them.
+    static func isNear(total: UInt64, limit: UInt64) -> Bool { Double(total) >= Double(limit) * 0.8 }
+    /// How long a tab is left alone before it's asked early: not one you're going back and forth to.
+    static let earlyLightSleep: TimeInterval = 300
+
     /// The tabs to put to sleep, in order, from those allowed to sleep.
     static func toSleep<ID>(_ tabs: [(id: ID, bytes: UInt64, idle: TimeInterval)], total: UInt64, limit: UInt64) -> [ID] {
         var over = Int64(total) - Int64(limit)

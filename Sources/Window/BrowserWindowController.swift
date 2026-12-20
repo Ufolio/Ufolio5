@@ -1890,7 +1890,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// Light Sleep (see LightSleep), checked each minute with tab sleeping.
-    private func lightSleepIdleTabs(skipping sleepingNow: Set<TabID> = []) {
+    /// `after`: sooner than the Performance mode's time, when memory is short.
+    func lightSleepIdleTabs(skipping sleepingNow: Set<TabID> = [], after: TimeInterval = PerformanceMode.current.lightSleepAfter) {
         guard Prefs.bool(Prefs.freeMemoryAutomatically) else { return }
         let now = Date()
         let candidates: [LightSleep.Tab<TabID>] = tabs.tabs.compactMap { tab in
@@ -1903,7 +1904,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // the busy ones there count too: pausing it would pause what you're using over there.
         let elsewhere = (AppDelegate.shared?.allWindows ?? []).filter { $0 !== self }
         let alsoBusy = elsewhere.reduce(into: Set<Int32>()) { $0.formUnion($1.busyProcessIDs()) }
-        for id in LightSleep.due(candidates, after: PerformanceMode.current.lightSleepAfter, alsoBusy: alsoBusy)
+        for id in LightSleep.due(candidates, after: min(after, PerformanceMode.current.lightSleepAfter), alsoBusy: alsoBusy)
             where !sleepingNow.contains(id) {   // still counted above, so a busy one still guards its process
             guard let webView = container.webView(for: id) else { continue }
             lightSlept[id] = now
@@ -2013,6 +2014,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         headStart.discard()   // a page loaded ahead is the first thing to go
         guard Prefs.bool(Prefs.freeMemoryAutomatically) else { return }
         let rule = TabSleepPolicy.underPressure(critical: critical)
+        // The few left awake give back what they can rebuild (they gave nothing until half an hour had gone by).
+        let sleepingNow = Set(tabs.suspendCandidates(now: Date(), keepRecent: rule.keepRecent, idleAfter: rule.idleAfter).filter { !declinedSleep($0) })
+        lightSleepIdleTabs(skipping: sleepingNow, after: critical ? 0 : 60)
         sleepTabs(keepRecent: rule.keepRecent, idleAfter: rule.idleAfter)
     }
 

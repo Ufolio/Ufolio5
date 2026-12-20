@@ -15,7 +15,7 @@ import WebKit
 /// - **The page cache.** Over 1 GB, it's cleared while Ufolio is in the background (it was only cleared on quitting),
 ///   never while you're using it. Sign-ins, cookies, passwords, AutoFill and web apps' offline copies are never touched.
 /// - **Memory in the background.** After 10 minutes in the background, WebKit's in-memory copies of pictures and files
-///   are let go (pages reload them from disk).
+///   are let go (pages reload them from disk), with the window and pages made ready ahead.
 /// - **Memory.** Memory Saver keeps Ufolio under its limit (every 30 seconds, in AppDelegate); the optimiser shows how
 ///   close it is.
 ///
@@ -281,6 +281,11 @@ final class AutoOptimiser: ObservableObject {
         var stores: [WKWebsiteDataStore] = [.default()]
         for window in windows where !stores.contains(where: { $0 === window.websiteData }) { stores.append(window.websiteData) }
         for store in stores { store.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: .distantPast) {} }
+        // What was made ready for your next move goes too: the next window, pages loaded ahead, processes kept for sites
+        // you've left. Made again once you're back.
+        SpareWindow.letGo()
+        PagePool.letGo()
+        for window in windows { window.headStart.discard() }
         // WebKit gives the memory back over the next few seconds.
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
             let freed = max(0, before - MemoryUsage.now().bytes)

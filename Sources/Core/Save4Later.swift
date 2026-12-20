@@ -123,7 +123,11 @@ final class Save4Later: ObservableObject {
 @MainActor
 enum Save4LaterPhotos {
     static let folder = AppPaths.support.appendingPathComponent("Save4Later Photos", isDirectory: true)
-    private static let cache = NSCache<NSUUID, NSImage>()
+    private static let cache: NSCache<NSUUID, NSImage> = {
+        let cache = NSCache<NSUUID, NSImage>()
+        cache.countLimit = 100   // up to 230 KB each drawn: a long list kept every one it had shown
+        return cache
+    }()
     /// Photos with no small copy yet (still on their way, or never made): asked again only once one is saved, not on
     /// every redraw, each a file read on the main thread.
     private static var missing = Set<UUID>()

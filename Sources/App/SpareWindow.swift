@@ -22,7 +22,9 @@ enum SpareWindow {
         guard isOn, ready == nil, waiting == nil else { return }
         let timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
             MainActor.assumeIsolated {
-                guard NSApp.isActive, NSApp.modalWindow == nil, sinceInput > 1 else { return }
+                // Behind another app: stopped until you're back (it looked every second for as long as you were away).
+                guard NSApp.isActive else { waiting?.invalidate(); waiting = nil; return }
+                guard NSApp.modalWindow == nil, sinceInput > 1 else { return }
                 waiting?.invalidate()
                 waiting = nil
                 let made = BrowserWindowController(spare: ())
@@ -34,7 +36,7 @@ enum SpareWindow {
         waiting = timer
     }
 
-    /// Short of memory: not kept (the next window opened makes another).
+    /// Short of memory, or Ufolio left alone in the background: not kept (the next window opened makes another).
     static func letGo() {
         waiting?.invalidate()
         waiting = nil

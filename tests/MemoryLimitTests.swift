@@ -14,6 +14,7 @@ func registerMemoryLimitTests() {
         ]
         expect(MemoryLimit.toSleep(tabs, total: 5 * gb, limit: 4 * gb) == ["B", "C"], "B then C frees the 1 GB over")
         expect(MemoryLimit.toSleep(tabs, total: 3 * gb, limit: 4 * gb).isEmpty, "under the limit: nothing sleeps")
+        expect(!MemoryLimit.isNear(total: 3 * gb, limit: 4 * gb) && MemoryLimit.isNear(total: 4 * gb - gb / 2, limit: 4 * gb), "near the limit from four fifths of it")
     }
     test("Light Sleep frees background tabs idle half an hour, once, never one sharing a busy page's process") {
         let tabs: [LightSleep.Tab<String>] = [
