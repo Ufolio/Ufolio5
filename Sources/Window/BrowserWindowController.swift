@@ -412,7 +412,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         ExtensionEvents.windowOpened(self)
         // After its tabs: an empty one puts you in the address field, which isn't you clicking in (Favourites stay put).
         addressField.onFocusChange = { [weak self] editing in self?.addressFocusChanged(editing) }
-        if !isPrivate { PageBench.startIfAsked(in: self) }   // testing only
+        if !isPrivate { PageBench.startIfAsked(in: self); LinkBench.startIfAsked(in: self) }   // testing only
     }
 
     /// The window itself, with no tabs and nobody told (see `begin`).
