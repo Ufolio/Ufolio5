@@ -205,6 +205,8 @@ final class LibraryModel: ObservableObject {
         /// The same pages by site, grouped with the sort (off the main thread), not each time
         /// the list redraws.
         var sites: [HistoryGroup]
+        /// And by what you were doing (the slide-out's list; see `groupsTrips`).
+        var trips: [HistoryTrip] = []
     }
 
     /// History's Clear sheet (also opened by History › Clear History…).
@@ -241,6 +243,8 @@ final class LibraryModel: ObservableObject {
     /// Whether the window showing this is open. Shut, every page you visited re-filtered and re-sorted
     /// all of History, and asked for the Privacy Report, for a window nobody could see.
     var isShowing: () -> Bool = { true }
+    /// The slide-out lists History by what you were doing; the window has its own lists, and no use for this.
+    var groupsTrips = false
 
     /// The profile's stores this library shows.
     let bookmarkStore: BookmarkStore
@@ -325,7 +329,7 @@ final class LibraryModel: ObservableObject {
             let entries = historyStore.entries, since = span.start ?? .distantPast, ticket = generation, cap = HistoryStore.maxEntries
             // The glance shows only with no search: every key typed in the search went through all of History for it
             // again, and asked for the Privacy Report on the main thread.
-            let wantsGlance = q.isEmpty
+            let wantsGlance = q.isEmpty, trips = groupsTrips && q.isEmpty
             let trackers = wantsGlance && historyStore === HistoryStore.shared ? PrivacyLog.shared.report().trackers : 0
             Task { [weak self] in
                 let sorted = await Task.detached(priority: .userInitiated) {
@@ -334,7 +338,7 @@ final class LibraryModel: ObservableObject {
                         glance = Self.glance(of: entries.values)
                         glance?.trackers = trackers
                     }
-                    let days = Self.days(of: entries, since: since, query: q, cap: cap)
+                    let days = Self.days(of: entries, since: since, query: q, cap: cap, trips: trips)
                     return (days: days, glance: glance, ids: Set(days.days.lazy.flatMap { $0.entries.map(\.id) }))
                 }.value
                 guard let self, self.generation == ticket else { return }
@@ -355,7 +359,7 @@ final class LibraryModel: ObservableObject {
     /// History since a date matching a search, newest first, grouped by day (at most `cap` pages, as
     /// many as History keeps: at 5,000 the rest of a full History was missing, and the count with it),
     /// and how many pages matched in all.
-    nonisolated private static func days(of entries: [String: HistoryEntry], since: Date, query q: String, cap: Int) -> (days: [Day], total: Int) {
+    nonisolated private static func days(of entries: [String: HistoryEntry], since: Date, query q: String, cap: Int, trips: Bool) -> (days: [Day], total: Int) {
         let list = entries.values.filter { $0.lastVisit >= since && matches($0.title, $0.url, q) }.sorted { $0.lastVisit > $1.lastVisit }
         let calendar = Calendar.current
         var grouped: [(Date, [HistoryEntry])] = []
@@ -363,8 +367,14 @@ final class LibraryModel: ObservableObject {
             let day = calendar.startOfDay(for: entry.lastVisit)
             if grouped.last?.0 == day { grouped[grouped.count - 1].1.append(entry) } else { grouped.append((day, [entry])) }
         }
-        return (grouped.map { Day(title: dayTitle($0.0), entries: $0.1, sites: HistoryGroup.bySite($0.1)) }, list.count)
+        return (grouped.enumerated().map { i, day in
+            Day(title: dayTitle(day.0), entries: day.1, sites: HistoryGroup.bySite(day.1),
+                trips: trips && i < listedDays ? HistoryTrip.trips(in: day.1.prefix(listedPages)) : [])
+        }, list.count)
     }
+
+    /// How much of History the slide-out lists: the latest days you browsed on, and pages in each.
+    nonisolated static let listedDays = 14, listedPages = 300
 
     nonisolated private static func glance(of entries: some Sequence<HistoryEntry>) -> Glance {
         let week = Date(timeIntervalSinceNow: -7 * 86_400)

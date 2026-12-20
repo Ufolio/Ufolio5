@@ -1655,6 +1655,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                     guard let self else { return }
                     if newTab { self.openTab(url, select: Prefs.bool(Prefs.newTabsActive)) } else { self.go(to: url.absoluteString) }
                 }
+                model.onOpenAll = { [weak self] in self?.openTogether($0) }
                 // Resting on a tile loads it ahead, as on the Favourites bar (leaving it keeps the start page's own pick).
                 model.onRest = { [weak self] url in
                     guard let self else { return }
@@ -1675,6 +1676,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             container.setOverlay(reader(for: tabs.selectedID, at: selectedWebView?.url))
         }
         updateOtherStartPage()
+    }
+
+    /// Several pages at once (a trip from History): the first here, the rest in tabs behind it, in order.
+    private func openTogether(_ urls: [URL]) {
+        guard let first = urls.first else { return }
+        for url in urls.dropFirst() { openTab(url, select: false) }
+        go(to: first.absoluteString)
     }
 
     /// The side of Split View you're not in: a start page too if its tab hasn't been anywhere yet.
@@ -1702,6 +1710,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if newTab { self.openTab(url, select: Prefs.bool(Prefs.newTabsActive)); return }
             self.select(other)
             self.go(to: url.absoluteString)
+        }
+        page.model.onOpenAll = { [weak self] urls in
+            guard let self else { return }
+            self.select(other)
+            self.openTogether(urls)
         }
         if container.overlay(forTab: other) !== page.view { page.model.reload() }
         page.model.isShown = true

@@ -12,6 +12,8 @@ struct SidebarLibraryView: View {
     /// Save4Later takes links and photos dragged in (never in a private window).
     var canSave = true
     @FocusState private var searchFocused: Bool
+    /// The trips showing their pages.
+    @State private var opened: Set<String> = []
     @State private var dropTargeted = false
     @ObservedObject private var later = Save4Later.shared
     /// Bookmarks, Save4Later or History (kept, so Bookmarks › Show Save4Later can open the card there).
@@ -156,8 +158,7 @@ struct SidebarLibraryView: View {
             let unread = later.items.filter { !$0.read }.count
             return later.items.isEmpty ? "Pages and photos kept for later" : unread == 0 ? "All read" : "\(unread.formatted()) unread"
         case .history:
-            // The card shows the latest 14 days you browsed on, which can reach back further than two weeks.
-            return model.days.isEmpty && model.searchIsEmpty && !model.sortingHistory ? "Nothing visited yet" : "Most recent first"
+            return model.days.isEmpty && model.searchIsEmpty && !model.sortingHistory ? "Nothing visited yet" : "Grouped by what you were doing"
         }
     }
 
@@ -222,17 +223,98 @@ struct SidebarLibraryView: View {
     @ViewBuilder private var history: some View {
         // Spaces alone aren't a search (the list ignores them): an empty History said "No Results".
         if model.days.isEmpty && !model.sortingHistory { Text(model.searchIsEmpty ? "No History" : "No Results").foregroundStyle(.secondary) }
-        // A search shows all it found: pages older than the latest 14 days with a match were left out without a word.
-        let searching = !model.searchIsEmpty
-        ForEach(searching ? model.days[...] : model.days.prefix(14)) { day in
-            Section(day.title) {
-                ForEach(searching ? day.entries[...] : day.entries.prefix(300)) { row($0.title, $0.url) }
+        // A search shows every page it found: those older than the latest 14 days were left out without a word.
+        if !model.searchIsEmpty {
+            ForEach(model.days) { day in Section(day.title) { ForEach(day.entries) { row($0.title, $0.url) } } }
+        } else {
+            ForEach(Self.sections(model.days.prefix(LibraryModel.listedDays))) { part in
+                Section(part.title) { ForEach(part.trips) { trip($0) } }
             }
         }
     }
 
+    private struct Part: Identifiable {
+        let title: String
+        var trips: [HistoryTrip]
+        var id: String { title }
+    }
+    /// Each day, with today in its parts: "This Evening", "This Afternoon", "This Morning".
+    private static func sections(_ days: ArraySlice<LibraryModel.Day>) -> [Part] {
+        var out: [Part] = []
+        for day in days {
+            guard let first = day.entries.first, Calendar.current.isDateInToday(first.lastVisit) else {
+                out.append(Part(title: day.title, trips: day.trips))
+                continue
+            }
+            for trip in day.trips {
+                let hour = Calendar.current.component(.hour, from: trip.latest)
+                let title = hour < 12 ? "This Morning" : hour < 18 ? "This Afternoon" : "This Evening"
+                if out.last?.title == title { out[out.count - 1].trips.append(trip) } else { out.append(Part(title: title, trips: [trip])) }
+            }
+        }
+        return out
+    }
+
+    /// What you were doing, opening to show its pages. A page by itself is just the page.
+    @ViewBuilder private func trip(_ trip: HistoryTrip) -> some View {
+        if trip.entries.count == 1 {
+            row(trip.entries[0].title, trip.entries[0].url)
+        } else {
+            let isOpen = opened.contains(trip.id)
+            TripRow(trip: trip, isOpen: isOpen) {
+                withAnimation(Motion.contentSmooth) { if isOpen { opened.remove(trip.id) } else { opened.insert(trip.id) } }
+            }
+            .contextMenu { Button(Self.openAllTitle(trip)) { openAll(trip) } }
+            if isOpen {
+                ForEach(trip.entries) { row($0.title, $0.url).padding(.leading, 26) }
+                Button(Self.openAllTitle(trip)) { openAll(trip) }
+                    .buttonStyle(.link).font(.callout).padding(.leading, 26)
+            }
+        }
+    }
+
+    private static func openAllTitle(_ trip: HistoryTrip) -> String {
+        trip.entries.count > HistoryTrip.mostOpened ? "Open the Latest \(HistoryTrip.mostOpened) in Tabs" : "Open All \(trip.entries.count) in Tabs"
+    }
+    private func openAll(_ trip: HistoryTrip) { trip.openable.forEach { open($0, true) } }
+
     private func row(_ title: String, _ url: URL) -> some View {
         SidebarLibraryRow(title: title, url: url, open: open)
+    }
+}
+
+/// A trip: its site's icon, its name, how many pages and how long, and whether it's open.
+private struct TripRow: View {
+    let trip: HistoryTrip
+    let isOpen: Bool
+    let toggle: () -> Void
+    @State private var arrived = 0
+
+    var body: some View {
+        let url = trip.entries[0].url
+        Button(action: toggle) {
+            HStack(spacing: 10) {
+                Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) { arrived += 1 } ?? Favicons.placeholder)
+                    .resizable().interpolation(.high).frame(width: 16, height: 16)
+                    .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.07)))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(trip.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text(trip.summary).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(trip.name), \(trip.summary)")
+        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
     }
 }
 

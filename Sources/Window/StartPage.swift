@@ -2,8 +2,8 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// What a new tab shows, as Safari's start page: Extensions, Favourites (your bookmarks), the
-/// Privacy Report, Recently Closed and Suggestions, all on one screen. Drawn by the app, not a web
+/// What a new tab shows: your Favourites, what you were in the middle of, and a line on what Force Field has stopped,
+/// all on one screen (Edit This Page chooses, and adds Suggestions). Drawn by the app, not a web
 /// page, so it's there at once and costs next to nothing; one per window, filled again each time it's shown.
 @MainActor
 final class StartPageModel: ObservableObject {
@@ -17,7 +17,8 @@ final class StartPageModel: ObservableObject {
 
     @Published private(set) var favourites: [Site] = []
     @Published private(set) var frequent: [Site] = []
-    @Published private(set) var report = PrivacyLog.Report()
+    /// What you were in the middle of, from the last few days' History.
+    @Published private(set) var trips: [HistoryTrip] = []
     /// Bumped as icons arrive, so tiles redraw. An object of its own, watched by the tiles alone: as one of the
     /// model's own, each icon arriving redrew the whole page (every arrangement it tries to fit), and the Favourites
     /// drop-down under the address field with it.
@@ -25,6 +26,8 @@ final class StartPageModel: ObservableObject {
     let icons = IconTick()
 
     var onOpen: (URL, _ newTab: Bool) -> Void = { _, _ in }
+    /// Several pages at once: the first here, the rest in tabs behind it.
+    var onOpenAll: ([URL]) -> Void = { _ in }
     /// The pointer rests on a tile (nil: it left): Head Start loads that page ahead, as it does for the
     /// Favourites bar. Tiles never did, so a page opened from them was hardly ever ready.
     var onRest: (URL?) -> Void = { _ in }
@@ -36,16 +39,16 @@ final class StartPageModel: ObservableObject {
     /// The window's profile: its Favourites and history fill the page.
     let space: ProfileSpace
 
-    /// Whether anything shows the Privacy Report (the Favourites sheet doesn't: it was worked out on every open).
-    let showsReport: Bool
+    /// Whether it shows what you were in the middle of (the Favourites sheet doesn't).
+    let carriesOn: Bool
     /// Whether Suggestions come from your history: not under a Private window's address field, where your
     /// most visited sites were shown, as its start page says it keeps no history.
     let suggests: Bool
 
-    init(space: ProfileSpace? = nil, showsReport: Bool = true, suggests: Bool = true) {
+    init(space: ProfileSpace? = nil, carriesOn: Bool = true, suggests: Bool = true) {
         let space = space ?? .personal
         self.space = space
-        self.showsReport = showsReport
+        self.carriesOn = carriesOn
         self.suggests = suggests
         historyWatch = space.history.entriesChanged
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
@@ -69,35 +72,34 @@ final class StartPageModel: ObservableObject {
         let sites = marks.prefix(24).map { Site(id: $0.id.uuidString, title: Self.named($0.title, or: TileIcons.host($0.url)), url: $0.url, bookmark: $0) }
         // Only when they changed: the same list set again redrew the tiles, and the address drop-down placed itself again.
         if sites != favourites { favourites = sites }
-        // The Privacy Report is Personal's: other profiles' start pages showed its numbers as their own.
-        // Set only when it changed, as the Favourites are: the same numbers set again redrew the whole page (each
-        // Favourite added or history change).
-        if showsReport {
-            let fresh = space.profile.isPersonal ? PrivacyLog.shared.report() : PrivacyLog.Report()
-            if fresh != report { report = fresh }
-        }
         for site in favourites { TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() } }
         // Suggestions are learnt from you: the sites you've visited most over the last 30 days.
         // (None while History is still loading at launch, rather than from a half-read list.)
         // Scoring all of history takes a moment, so it's done off the main thread and the last
         // suggestions stay on screen until the new ones are ready.
         // (Any scoring still on its way is dropped too: it put its suggestions back over the empty list.)
-        guard suggests, space.history.isLoaded else { suggesting?.cancel(); if !frequent.isEmpty { frequent = [] }; return }
+        guard suggests, space.history.isLoaded else { suggesting?.cancel()
+            if !frequent.isEmpty { frequent = [] }
+            if !trips.isEmpty { trips = [] }
+            return
+        }
         let entries = Array(space.history.entries.values)
         // Sites are grouped as a whole (accounts.google.com is Google), so a favourite's other
         // addresses don't come back as more tiles for it, and one site gets one tile.
+        let hiddenNow = hiddenTrips, carriesOn = carriesOn
         let taken = Set(favourites.map { Domains.site(TileIcons.host($0.url)) }).union(hiddenSites)
         suggesting?.cancel()
         suggesting = Task { [weak self] in
-            let found = await Task.detached(priority: .userInitiated) {
-                HistoryEntry.mostVisitedSites(entries, limit: 6, site: { Domains.site(TileIcons.host($0)) }, excluding: taken)
+            let (found, going) = await Task.detached(priority: .userInitiated) {
+                (HistoryEntry.mostVisitedSites(entries, limit: 6, site: { Domains.site(TileIcons.host($0)) }, excluding: taken)
                     .map { page, last in
                         let host = TileIcons.host(page.url)
                         return Site(id: Domains.site(host), title: Self.named(page.title, or: host), url: page.url, lastVisit: last)
-                    }
+                    }, carriesOn ? HistoryTrip.unfinished(in: entries, limit: 3, hidden: hiddenNow) : [])
             }.value
             guard let self, !Task.isCancelled else { return }
             if frequent != found { frequent = found }
+            if trips != going { trips = going }
             for site in found { TileIcons.shared.load(site.url) { [weak self] in self?.bumpIcons() } }
         }
     }
@@ -132,7 +134,20 @@ final class StartPageModel: ObservableObject {
     }
     /// All History cleared: the sites taken out of Suggestions go too (the list named where you'd been after the
     /// history itself was gone).
-    static func forgetHidden(_ space: ProfileSpace) { UserDefaults.standard.removeObject(forKey: hiddenKey(space)) }
+    static func forgetHidden(_ space: ProfileSpace) {
+        UserDefaults.standard.removeObject(forKey: hiddenKey(space))
+        UserDefaults.standard.removeObject(forKey: hiddenKey(space) + ".trips")
+    }
+    /// Not shown under Carry On again; its pages stay in History.
+    func hide(_ trip: HistoryTrip) {
+        hiddenTrips.insert(trip.name.lowercased())
+        trips.removeAll { $0.id == trip.id }
+        reload()
+    }
+    private var hiddenTrips: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: hiddenKey + ".trips") ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: hiddenKey + ".trips") }
+    }
     private var hiddenSites: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: hiddenKey) ?? []) }
         set { UserDefaults.standard.set(newValue.sorted(), forKey: hiddenKey) }
@@ -142,28 +157,28 @@ final class StartPageModel: ObservableObject {
 struct StartPageView: View {
     @ObservedObject var model: StartPageModel
     @ObservedObject var closed: RecentlyClosed
-    @ObservedObject private var extensions = ExtensionStore.shared
-    /// The Extensions card was put away with its ×.
-    @AppStorage("startPage.extensionsHidden") private var extensionsHidden = false
+    /// What's on the page, chosen with Edit This Page.
+    @AppStorage("startPage.favourites") private var showsFavourites = true
+    @AppStorage("startPage.carryOn") private var showsCarryOn = true
+    @AppStorage("startPage.suggestions") private var showsSuggestions = false
+    @AppStorage("startPage.stopped") private var showsStopped = true
     /// The page has risen in: kept here, so it doesn't rise again as the arrangement changes.
     @State private var arrived = false
 
-    /// The whole page on one screen, never a scroll: the fullest arrangement that fits the
-    /// window, letting go of the least needed first (a second row of Favourites, then
-    /// Suggestions, Recently Closed, the Extensions card, the Privacy Report), centred in the window.
+    /// The whole page on one screen, never a scroll: the fullest arrangement that fits the window, letting go of the
+    /// least needed first (Suggestions, a second row of Favourites, then Carry On), centred in the window.
     var body: some View {
         GeometryReader { geo in
-            let width = min(940, max(0, geo.size.width - 96))
+            let width = min(860, max(0, geo.size.width - 96))
             ViewThatFits(in: .vertical) {
-                page(width, favouriteRows: 2, suggestions: true, recent: true, promo: true, privacy: true, spacing: Self.roomy)
-                page(width, favouriteRows: 2, suggestions: true, recent: true, promo: true, privacy: true)
-                page(width, favouriteRows: 1, suggestions: true, recent: true, promo: true, privacy: true)
-                page(width, favouriteRows: 1, suggestions: false, recent: true, promo: true, privacy: true)
-                page(width, favouriteRows: 1, suggestions: false, recent: false, promo: true, privacy: true)
-                page(width, favouriteRows: 1, suggestions: false, recent: false, promo: false, privacy: true)
-                page(width, favouriteRows: 1, suggestions: false, recent: false, promo: false, privacy: false)
+                page(width, favouriteRows: 2, suggestions: true, carryOn: true, spacing: Self.roomy)
+                page(width, favouriteRows: 2, suggestions: false, carryOn: true, spacing: Self.roomy)
+                page(width, favouriteRows: 1, suggestions: false, carryOn: true, spacing: Self.roomy)
+                page(width, favouriteRows: 1, suggestions: false, carryOn: true)
+                page(width, favouriteRows: 1, suggestions: false, carryOn: false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .overlay(alignment: .bottom) { foot.frame(width: min(width, 860)).padding(.bottom, 18).riseIn(3, arrived) }
         }
         .onAppear { arrived = true }
         // Black with the saucer embossed in it; on World UFO Day, the saucer's night.
@@ -182,56 +197,77 @@ struct StartPageView: View {
     /// A column is as wide as the icon, so the first and last line up with the headings and cards; names spread into the gaps.
     private static let tile: CGFloat = SiteTile.icon, tileGap: CGFloat = 38
     /// Between sections: more where the window has the height, never at the cost of a section.
-    private static let roomy: CGFloat = 30, snug: CGFloat = 20
+    private static let roomy: CGFloat = 38, snug: CGFloat = 22
     /// Suggestions: as many cards as fit across, one row.
     private static let card: CGFloat = 158, cardGap: CGFloat = 16
 
-    /// Shown until you've added an extension or put it away.
-    /// Personal only: extensions don't run in other profiles' windows.
-    private var showsExtensions: Bool { !extensionsHidden && extensions.installed.isEmpty && model.space.isPersonal }
-
-    private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, recent: Bool, promo: Bool, privacy: Bool, spacing: CGFloat = snug) -> some View {
+    private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, carryOn: Bool, spacing: CGFloat = snug) -> some View {
         let tiles = max(1, Int((width + Self.tileGap) / (Self.tile + Self.tileGap)))
         let cards = max(1, Int((width + Self.cardGap) / (Self.card + Self.cardGap)))
         // The page is as wide as what it shows, centred in the window (as Safari's), so the
         // header, the headings and the tiles all line up, however few Favourites there are.
         let across = min(tiles, max(1, model.favourites.count))
-        let shownCards = suggestions ? min(cards, model.frequent.count) : 0
-        let column = min(width, max(Self.span(across, Self.tile, Self.tileGap), Self.span(shownCards, Self.card, Self.cardGap), 620))
+        // With no Favourites yet, Suggestions fill the page whether chosen or not.
+        let suggests = suggestions && (showsSuggestions || (showsFavourites && model.favourites.isEmpty))
+        let shownCards = suggests ? min(cards, model.frequent.count) : 0
+        let column = min(width, max(showsFavourites ? Self.span(across, Self.tile, Self.tileGap) : 0, Self.span(shownCards, Self.card, Self.cardGap), 620))
         return VStack(alignment: .leading, spacing: spacing) {
             header.riseIn(0, arrived)
-            if promo, showsExtensions {
-                ExtensionsCard(model: model) { withAnimation(Motion.contentSmooth) { extensionsHidden = true } }
-                    .riseIn(1, arrived)
-            }
-            if recent, !closed.tabs.isEmpty {
-                RecentlyClosedSection(tabs: Array(closed.tabs.prefix(3)), closed: closed, model: model).riseIn(1, arrived)
-            }
-            StartSection(title: "Favourites") {
-                if model.favourites.isEmpty {
-                    Text("Pages you add to Favourites show here.").foregroundStyle(.secondary)
-                } else {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.tileGap, alignment: .top), count: across),
-                              alignment: .leading, spacing: 16) {
-                        ForEach(model.favourites.prefix(across * favouriteRows)) { site in SiteTile(site: site, model: model) }
+            if showsFavourites {
+                StartSection(title: "Favourites") {
+                    if model.favourites.isEmpty {
+                        Text("Pages you add to Favourites show here.").foregroundStyle(.secondary)
+                    } else {
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.tile), spacing: Self.tileGap, alignment: .top), count: across),
+                                  alignment: .leading, spacing: 16) {
+                            ForEach(model.favourites.prefix(across * favouriteRows)) { site in SiteTile(site: site, model: model) }
+                        }
                     }
                 }
+                .riseIn(1, arrived)
             }
-            .riseIn(2, arrived)
-            if privacy, model.report.sitesVisited > 0 {
-                PrivacyReportSection(report: model.report).riseIn(3, arrived)
+            if carryOn, showsCarryOn, !model.trips.isEmpty || !closed.tabs.isEmpty {
+                CarryOnSection(model: model, closed: closed).riseIn(2, arrived)
             }
-            if suggestions, !model.frequent.isEmpty {
+            if suggests, !model.frequent.isEmpty {
                 StartSection(title: "Suggestions") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.cardGap), count: max(1, shownCards)), alignment: .leading) {
                         ForEach(model.frequent.prefix(shownCards)) { site in SuggestionCard(site: site, model: model) }
                     }
                 }
-                .riseIn(4, arrived)
+                .riseIn(3, arrived)
             }
         }
         .frame(width: column, alignment: .leading)
-        .padding(.vertical, 24)
+        .padding(.top, 24)
+        .padding(.bottom, 56)   // the line at the foot
+    }
+
+    /// The foot of the page: what Force Field has stopped today, and what the page shows.
+    private var foot: some View {
+        HStack {
+            if showsStopped { StoppedToday() }
+            Spacer()
+            Menu {
+                Toggle("Favourites", isOn: $showsFavourites)
+                Toggle("Carry On", isOn: $showsCarryOn)
+                Toggle("Suggestions", isOn: $showsSuggestions)
+                Toggle("Stopped Today", isOn: $showsStopped)
+                // Personal only: extensions don't run in other profiles' windows.
+                if model.space.isPersonal {
+                    Divider()
+                    Button("Browse Extensions…") { model.onOpen(URL(string: "https://chromewebstore.google.com/category/extensions")!, false) }
+                }
+            } label: {
+                Label("Edit This Page", systemImage: "slider.horizontal.3").contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.press)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .font(.system(size: 12.5, weight: .medium))
+        .foregroundStyle(.secondary)
     }
 
     /// The width of `count` items side by side.
@@ -243,23 +279,16 @@ struct StartPageView: View {
     /// 2 July (or UFOLIO_UFO_DAY=1 when testing).
     private var ufoDay: Bool { UFODay.isToday() || TestHooks.value("UFOLIO_UFO_DAY") == "1" }
 
-    /// The logo, the wordmark, then the greeting with how many ads Ufolio has blocked so far.
+    /// The logo and a greeting.
     private var header: some View {
-        VStack(spacing: 6) {
-            UfolioLogoTile(size: 56).padding(.bottom, 4)
-            AlienTitle(size: 46)
-            HStack(spacing: 8) {
-                // Looked at again each minute: a start page left open said "Good evening" all the next morning.
-                TimelineView(.everyMinute) { context in Text(greeting(at: context.date)) }
-                Text("·").foregroundStyle(.tertiary)
-                BlockedSoFar()
-            }
-            .font(.system(size: 15))
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
+        VStack(spacing: 12) {
+            UfolioLogoTile(size: 56)
+            // Looked at again each minute: a start page left open said "Good evening" all the next morning.
+            TimelineView(.everyMinute) { context in Text(greeting(at: context.date)) }
+                .font(.system(size: 32, weight: .bold)).tracking(-0.8)
+                .accessibilityAddTraits(.isHeader)
         }
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
     }
 
     private func greeting(at date: Date) -> String {
@@ -272,13 +301,21 @@ struct StartPageView: View {
     }
 }
 
-/// "12,345 ads blocked so far": on its own, so the count ticking up redraws only these words.
-private struct BlockedSoFar: View {
+/// "214 ads and trackers stopped today": on its own, so the count ticking up redraws only these words. Opens Force
+/// Field's settings, where the rest of the figures are.
+private struct StoppedToday: View {
     @ObservedObject private var stats = BlockStats.shared
 
     var body: some View {
-        // Ads and trackers: the total counts both (it called 2,000 trackers "ads"). Still, as all of Ufolio is.
-        Text(stats.total == 1 ? "1 ad or tracker blocked so far" : "\(stats.total.formatted()) ads and trackers blocked so far")
+        Button { SettingsWindow.show(.forceField) } label: {
+            Label(words, systemImage: "shield.lefthalf.filled").monospacedDigit().contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .help("Open Force Field’s settings")
+    }
+    private var words: String {
+        let n = stats.today
+        return n == 0 ? "Force Field is ready" : n == 1 ? "1 ad or tracker stopped today" : "\(n.formatted()) ads and trackers stopped today"
     }
 }
 
@@ -306,68 +343,112 @@ private struct StartSection<Content: View, Accessory: View>: View {
     }
 }
 
-private struct RecentlyClosedSection: View {
-    let tabs: [RecentlyClosed.Tab]
-    /// The list shown: the window's own (a private window's, in one).
-    let closed: RecentlyClosed
+/// Carry On: what you were in the middle of, from History, then tabs you've just closed. Three cards.
+private struct CarryOnSection: View {
     @ObservedObject var model: StartPageModel
+    /// The list shown: the window's own.
+    @ObservedObject var closed: RecentlyClosed
+    private static let most = 3
 
     var body: some View {
-        StartSection(title: "Recently Closed Tabs") {
-            Button { closed.clear() } label: {
-                Label("Clear All", systemImage: "xmark.circle.fill").font(.system(size: 13, weight: .medium))
-            }
-            .buttonStyle(.press)
-            .foregroundStyle(Brand.ink.opacity(0.85))
-        } content: {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
-                ForEach(tabs) { tab in ClosedTabPill(tab: tab, closed: closed, model: model) }
+        let trips = Array(model.trips.prefix(Self.most))
+        // Not a closed tab that's already one of a trip's pages.
+        let inTrips = Set(trips.flatMap { $0.entries.map(\.id) })
+        let tabs = closed.tabs.filter { !inTrips.contains($0.id) }.prefix(Self.most - trips.count)
+        if !trips.isEmpty || !tabs.isEmpty {
+            StartSection(title: "Carry On") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: Self.most), spacing: 12) {
+                    ForEach(trips) { trip in
+                        CarryOnCard(url: trip.entries[0].url, title: trip.name, pages: trip.entries.count, date: trip.latest, model: model) {
+                            model.onOpenAll(trip.openable)
+                        }
+                        .help(trip.entries.prefix(HistoryTrip.mostOpened).map { StartPageModel.named($0.title, or: TileIcons.host($0.url)) }.joined(separator: "\n"))
+                        .contextMenu {
+                            Button("Open Last Page Only") { model.onOpen(trip.entries[0].url, false) }
+                            Divider()
+                            Button("Don’t Show “\(trip.name)”") { withAnimation(Motion.contentSmooth) { model.hide(trip) } }
+                        }
+                    }
+                    ForEach(tabs) { tab in
+                        CarryOnCard(url: tab.url, title: StartPageModel.named(tab.title, or: TileIcons.host(tab.url)), pages: nil, date: tab.closed, model: model) {
+                            closed.remove(tab)
+                            model.onOpen(tab.url, NSEvent.modifierFlags.contains(.command))
+                        }
+                        .help(tab.url.absoluteString)
+                        .contextMenu {
+                            Button("Open in New Tab") { closed.remove(tab); model.onOpen(tab.url, true) }
+                            Divider()
+                            Button("Remove") { closed.remove(tab) }
+                            Button("Clear Recently Closed Tabs") { closed.clear() }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-private struct ClosedTabPill: View {
-    private static let shape = RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous)
-    let tab: RecentlyClosed.Tab
-    let closed: RecentlyClosed
+private struct CarryOnCard: View {
+    let url: URL
+    let title: String
+    /// How many pages it opens; nil for a closed tab.
+    let pages: Int?
+    let date: Date
     let model: StartPageModel
+    let open: () -> Void
     @ObservedObject private var icons: StartPageModel.IconTick
     @State private var hovering = false
 
-    init(tab: RecentlyClosed.Tab, closed: RecentlyClosed, model: StartPageModel) {
-        self.tab = tab
-        self.closed = closed
+    init(url: URL, title: String, pages: Int?, date: Date, model: StartPageModel, open: @escaping () -> Void) {
+        self.url = url
+        self.title = title
+        self.pages = pages
+        self.date = date
         self.model = model
+        self.open = open
         _icons = ObservedObject(wrappedValue: model.icons)
     }
 
     var body: some View {
         let _ = icons.count   // redraws as icons arrive
-        Button {
-            closed.remove(tab)
-            model.onOpen(tab.url, NSEvent.modifierFlags.contains(.command))
-        } label: {
-            HStack(spacing: 9) {
-                Image(nsImage: Favicons.shared.icon(for: tab.url) ?? TileIcons.shared.icon(for: tab.url) ?? Favicons.placeholder)
-                    .resizable().interpolation(.high).frame(width: 16, height: 16)
-                    .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+        Button(action: open) {
+            HStack(spacing: 11) {
+                Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) ?? Favicons.placeholder)
+                    .resizable().interpolation(.high).frame(width: 18, height: 18)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .foregroundStyle(.secondary)
-                // A page closed before it had a title is named by its site (the pill was blank).
-                Text(StartPageModel.named(tab.title, or: TileIcons.host(tab.url))).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    TimelineView(.everyMinute) { context in
+                        Text(detail(at: context.date)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
-            .frame(height: 38)
-            .background(Self.shape.fill(Color.primary.opacity(hovering ? 0.15 : 0.09)))
-            .modifier(LitEdge(shape: Self.shape, lit: hovering))
+            .frame(height: 58)
+            .modifier(StartGlass(radius: Design.Radius.tile, lit: hovering))
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
         .onHover { hovering = $0 }
         .animation(Motion.contentHover, value: hovering)
-        .help(tab.url.absoluteString)
-        .task(id: tab.url) { TileIcons.shared.load(tab.url) { model.bumpIcons() } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, open)
+        .task(id: url) { TileIcons.shared.load(url) { model.bumpIcons() } }
+    }
+
+    private static let ago: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.dateTimeStyle = .named
+        return f
+    }()
+    private func detail(at now: Date) -> String {
+        let when = now.timeIntervalSince(date) < 60 ? "just now" : Self.ago.localizedString(for: date, relativeTo: now)
+        guard let pages else { return "Closed " + when }
+        return (pages > HistoryTrip.mostOpened ? "Last \(HistoryTrip.mostOpened) pages" : "\(pages) pages") + ", " + when
     }
 }
 
@@ -529,7 +610,7 @@ private struct SuggestionCard: View {
     }
 }
 
-// MARK: Extensions and the Privacy Report
+// MARK: Glass
 
 /// A pane of Liquid Glass over the wallpaper on macOS 26 (Project Beautify: one glass everywhere); flat frosted glass
 /// on 15.
@@ -548,102 +629,6 @@ struct StartGlass: ViewModifier {
                 .background(.ultraThinMaterial, in: shape)
                 .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
         }
-    }
-}
-
-/// Extensions, as Safari's start page offers them: a line on what they do and
-/// a way to the Chrome Web Store. Gone once you've added one, or with its ×.
-private struct ExtensionsCard: View {
-    @ObservedObject var model: StartPageModel
-    let hide: () -> Void
-
-    var body: some View {
-        HStack(spacing: 22) {
-            // One quiet glyph (it was a heap of brightly coloured tiles).
-            Image(systemName: "puzzlepiece.extension.fill")
-                .font(.system(size: 21, weight: .medium))
-                .foregroundStyle(.primary.opacity(0.85))
-                .frame(width: 48, height: 48)
-                .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Extensions").font(.system(size: 17, weight: .semibold)).tracking(-0.3)
-                Text("Add extensions from the Chrome Web Store to find discounts, block more and do more.")
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Button {
-                model.onOpen(URL(string: "https://chromewebstore.google.com/category/extensions")!, false)
-            } label: {
-                Label("Browse Extensions", systemImage: "puzzlepiece.extension")
-            }
-            .buttonStyle(UfolioButtonStyle())
-            .fixedSize()
-        }
-        .padding(.leading, 24)
-        .padding(.trailing, 20)
-        .padding(.vertical, 16)
-        .modifier(StartGlass())
-        .overlay(alignment: .topLeading) {
-            Button(action: hide) {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
-            }
-            .buttonStyle(.press)
-            .help("Hide Extensions")
-            .accessibilityLabel("Hide Extensions")
-            .padding(8)
-        }
-    }
-}
-
-/// The Privacy Report, from Force Field's last 30 days: trackers it stopped, how many of the sites
-/// you visited tried to contact one, and the tracker seen on the most sites.
-private struct PrivacyReportSection: View {
-    let report: PrivacyLog.Report
-
-    var body: some View {
-        StartSection(title: "Privacy Report") {
-            Button("Show More") { SettingsWindow.show(.forceField) }
-                .buttonStyle(.press)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Brand.ink.opacity(0.85))
-        } content: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Image(systemName: "shield.lefthalf.filled")
-                        .font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(LinearGradient(colors: [Color(red: 0.45, green: 0.95, blue: 0.55), Color(red: 0.15, green: 0.70, blue: 0.40)],
-                                                        startPoint: .top, endPoint: .bottom))
-                    Text("Force Field stops trackers from profiling you.")
-                        .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-                    Text("Last 30 days").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(16)
-                .modifier(StartGlass())
-                stat("Trackers stopped", report.trackers.formatted())
-                stat("Websites that contacted trackers", report.share.formatted(.percent.precision(.fractionLength(0))))
-                if let top = report.top {
-                    stat("Most contacted tracker", top.tracker, detail: top.sites == 1 ? "on 1 website" : "on \(top.sites) websites")
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func stat(_ title: String, _ value: String, detail: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
-            Spacer(minLength: 0)
-            Text(value).font(.system(size: 26, weight: .semibold)).tracking(-0.6).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                .contentTransition(.numericText())
-            if let detail { Text(detail).font(.system(size: 12)).foregroundStyle(.secondary) }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(16)
-        .modifier(StartGlass())
-        .accessibilityElement(children: .combine)
     }
 }
 

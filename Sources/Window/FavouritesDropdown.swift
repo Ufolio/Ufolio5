@@ -39,7 +39,7 @@ final class FavouritesDropdown {
     /// `privately`: a Private window's, which shows your Favourites but not the sites you visit most.
     init(field: AddressField, space: ProfileSpace, privately: Bool = false, open: @escaping (URL, _ newTab: Bool) -> Void) {
         self.field = field
-        model = StartPageModel(space: space, showsReport: false, suggests: !privately)
+        model = StartPageModel(space: space, carriesOn: false, suggests: !privately)
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false
         panel.backgroundColor = .clear

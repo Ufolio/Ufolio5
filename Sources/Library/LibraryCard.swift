@@ -46,6 +46,7 @@ final class LibraryCard: NSView, AsideCard {
         addSubview(card)
         // Put away, it stops re-sorting History as you browse (it's sorted afresh as it opens).
         model.isShowing = { [weak self] in self?.isOpen ?? false }
+        model.groupsTrips = true
         card.setContent(SidebarLibraryView(model: model, open: { [weak self] url, newTab in
             open(url, newTab)
             // A page opened here: put the card away to show it. One opened behind (⌘) keeps it out, as does a page in
