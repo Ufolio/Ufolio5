@@ -207,7 +207,7 @@ private struct SetupGuideView: View {
         GuidePage(title: [("Meet ", false), ("Ufolio", true)],
                   // Opened again from Settings, your own settings stay as they are.
                   detail: "Let Ufolio set itself up: it brings over any bookmarks it finds and \(Prefs.bool(Prefs.hasOnboarded) ? "keeps the settings you have" : "uses the settings we recommend"). Or choose for yourself.") {
-            UfolioLogoTile(size: 104)
+            GuideSaucer(lit: true)
         } content: {
             VStack(spacing: Design.Space.s) {
                 Button("Set It Up for Me") {
@@ -294,7 +294,7 @@ private struct SetupGuideView: View {
     private var ready: some View {
         GuidePage(title: [("Ready for ", false), ("lift-off", true)],
                   detail: "You can change all of this in Settings, and find this guide again in Settings › General.") {
-            UfolioLogoTile(size: 104)
+            GuideSaucer(lit: true, tilt: -10, ticked: true)
         } content: {
             VStack(spacing: Design.Space.s) {
                 if beam.isBeaming || beam.isDone || (beam.problem != nil) {
@@ -507,36 +507,81 @@ private struct GuidePage<Picture: View, Content: View>: View {
     }
 }
 
-/// The app icon's saucer (SaucerArt), lifting a bookmark up its amber beam, over the browsers it comes from.
+/// The app icon's saucer, embossed as on the start page's wallpaper and at the head of Force Field's slide-out
+/// (EmbossedSaucer), over the same soft halo. Lit: bright silver, as Force Field's is when it's on.
+private struct GuideSaucer<Extra: View>: View {
+    var lit = false
+    var tilt: Double = 0
+    var ticked = false
+    @ViewBuilder var extra: () -> Extra
+
+    static var side: CGFloat { 150 }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(SlideOut.aurora)
+                .frame(width: 150, height: 150)
+                .blur(radius: 38)
+                .opacity(lit ? 0.5 : 0.22)
+            if let picture = lit ? EmbossedSaucer.darkLit : EmbossedSaucer.dark {
+                Image(decorative: picture, scale: 1).resizable().interpolation(.high)
+                    .frame(width: Self.side, height: Self.side)
+                    .shadow(color: .black.opacity(0.5), radius: 5, y: 3)
+                    .rotationEffect(.degrees(tilt))
+            }
+            extra()
+            if ticked {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 26, weight: .semibold))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, GuideHeadline.green)
+                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                    .offset(x: 58, y: -50)
+            }
+        }
+        .frame(width: 200, height: Self.side)
+        .drawingGroup()
+        .accessibilityHidden(true)
+    }
+}
+
+extension GuideSaucer where Extra == EmptyView {
+    init(lit: Bool = false, tilt: Double = 0, ticked: Bool = false) {
+        self.init(lit: lit, tilt: tilt, ticked: ticked) { EmptyView() }
+    }
+}
+
+/// The embossed saucer, lifting a bookmark up its beam, over the browsers it comes from.
 private struct BeamPicture: View {
     let icons: [NSImage]
     let beaming: Bool
     let done: Bool
 
-    /// The saucer's side; the beam's foot and top below its middle, from the icon's own drawing (IconSaucer.beam).
-    private static let side: CGFloat = 170
-    private static let foot = side * 62 / 216, top = side * 30 / 216
+    /// The beam's foot, and the saucer's disc, below the picture's middle (the icon's own 256 square: IconSaucer).
+    private static let foot = GuideSaucer<EmptyView>.side * (202 - 128) / 256
+    private static let disc = GuideSaucer<EmptyView>.side * (122 - 128) / 256
 
     var body: some View {
         VStack(spacing: Design.Space.s) {
             ZStack {
-                SaucerArt(beam: done && !beaming ? 0.55 : 1)
-                // Waiting at the beam's foot, then taken up into the saucer.
+                // Lit once they're aboard.
+                GuideSaucer(lit: done)
+                // Waiting at the beam's foot, then taken up into the saucer. Outside the saucer's drawing group, so it can move.
                 Image(systemName: "star.fill")
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
-                    .scaleEffect(beaming ? 0.6 : 1)
-                    .offset(y: beaming ? Self.top : Self.foot)
+                    .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                    .scaleEffect(beaming ? 0.5 : 1)
+                    .offset(y: beaming ? Self.disc : Self.foot)
                     .opacity(beaming || done ? 0 : 1)
                     .animation(Motion.guideStill ? nil : .easeIn(duration: 0.85), value: beaming)
             }
-            .frame(width: Self.side, height: Self.side)
             .animation(Motion.guideSpring, value: done)
             if !icons.isEmpty {
                 HStack(spacing: Design.Space.m) {
                     ForEach(Array(icons.enumerated()), id: \.offset) { _, icon in
-                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: 48, height: 48)
+                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: 40, height: 40)
                     }
                 }
                 .opacity(done ? 0.45 : 1)
