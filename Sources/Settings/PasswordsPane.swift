@@ -11,6 +11,8 @@ struct PasswordsPane: View {
     @AppStorage(Prefs.autofillPasswords) private var passwords = true
     @AppStorage(Prefs.autofillCards) private var cards = true
     @AppStorage(Prefs.autofillContact) private var contact = true
+    @AppStorage(Prefs.offerTrials) private var trials = true
+    @AppStorage(Prefs.offerReceipts) private var receipts = true
     @AppStorage(Prefs.passwordFillLock) private var fillLock = UserAuth.FillLock.never.rawValue
     @AppStorage(Prefs.vaultUnlockPeriod) private var vaultUnlock = VaultUnlockPeriod.away.rawValue
 
@@ -104,6 +106,18 @@ struct PasswordsPane: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            }
+
+            Section {
+                SettingToggle(title: "Free trials",
+                              detail: "Offers to remind you before a trial starts charging.",
+                              symbol: "bell.fill", color: .orange, isOn: $trials)
+                SettingToggle(title: "Receipts",
+                              detail: "Offers to keep an order’s total and last day to return it.",
+                              symbol: "bag.fill", color: .teal, isOn: $receipts)
+            } footer: {
+                Text("Pages are read on this Mac, and only those that look like an order or a subscription. Nothing is kept unless you say so. Not in private windows, and English pages only for now. A reminder’s name, date and page are also kept outside The Vault, so it can reach you while The Vault is locked.")
+                    .foregroundStyle(.secondary)
             }
 
             Section {

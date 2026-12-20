@@ -126,6 +126,8 @@ struct VaultItem: Codable, Identifiable, Hashable {
             return fields.first { $0.label == "For" }?.value ?? ""
         case .note:
             return String(notes.split(separator: "\n").first ?? "").trimmingCharacters(in: .whitespaces)
+        case .other where record != nil:
+            return recordSummary
         case .other:
             return fields.first { !$0.secret && !$0.value.isEmpty }?.value ?? ""
         }
@@ -134,7 +136,7 @@ struct VaultItem: Codable, Identifiable, Hashable {
     /// Whether `query` (already lowercased) is in its title, its labels, or its fields that aren't secret.
     func matches(_ query: String) -> Bool {
         guard !query.isEmpty else { return true }
-        if title.lowercased().contains(query) || kind.title.lowercased().contains(query) { return true }
+        if title.lowercased().contains(query) || kindTitle.lowercased().contains(query) { return true }
         if notes.lowercased().contains(query) { return true }
         return fields.contains { $0.label.lowercased().contains(query) || (!$0.secret && $0.value.lowercased().contains(query)) }
     }

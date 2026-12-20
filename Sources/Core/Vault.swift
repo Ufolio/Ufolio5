@@ -214,7 +214,12 @@ enum Vault {
     // login keychain is encrypted with your Mac password, opens only while you're logged in, and
     // asks before any other app reads Ufolio's item. Off unless you turn it on.
 
-    private static let rememberService = "Ufolio Vault Key"
+    /// A test copy (another bundle ID) keeps its own: it shared the real one, and unlocking or setting up The Vault there
+    /// replaced or deleted the key of the Ufolio you use.
+    private static let rememberService: String = {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        return id.isEmpty || id == "com.danxharvard.hushbrowser" ? "Ufolio Vault Key" : "Ufolio Vault Key (\(id))"
+    }()
     private static let rememberAccount = "TheVault"
 
     /// Whether the key is in the keychain (asks nothing: only the item's name is looked at).

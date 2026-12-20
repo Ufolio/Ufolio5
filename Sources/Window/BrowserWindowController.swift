@@ -978,6 +978,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if after != nil { refreshTabUI(id) }
         if id == tabs.selectedID { refreshChrome() }
         offerExtension(on: webView)   // at once, not once the store's page has loaded
+        if after?.url != before?.url, !webView.isLoading { lookForPurchase(webView) }   // moved on without loading, as many checkouts do
         ExtensionEvents.tabChanged(id, in: self)
     }
 
@@ -2654,6 +2655,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             if webView === selectedWebView { ElementHider.pick(in: webView, into: hiddenElements) }
         }
         CacheWarmer.resume()   // Head Start's fetching carries on now your page is in
+        lookForPurchase(webView)   // a trial started or an order placed, offered to The Vault
         // Show website colour, for a site that names no theme colour: the colour along the top of the page. Only the
         // front tab's (a page loaded behind is read when it comes to the front): a burst of links ran a page script
         // in every tab as each finished.
