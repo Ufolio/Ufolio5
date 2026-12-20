@@ -1,5 +1,15 @@
 # Changelog
 
+## Next beta
+
+- SLIDE-OUTS: Force Field, Downloads, History and Bookmarks slide out beside the page, and the page moves aside for them, so nothing is covered. In a small window they slide over it instead
+- FORCE FIELD: three levels, who was stopped on this page, Show on Page to see where, and Page Not Working? when a site needs a little more let through
+- DOWNLOADS: what's on its way comes first, with Pause and the time left. What has finished is listed by day, and files drag straight out of it
+- START PAGE: calmer, with your Favourites first, then Carry On: the things you were in the middle of, and tabs you've just closed. Edit This Page chooses what it shows
+- HISTORY: the slide-out groups pages by what you were doing, such as “Lisbon, 11 pages · 35 minutes”. It's worked out on your Mac. The full History window is as it was
+- THE VAULT: opens on Today, which shows what needs you: trials about to charge, the last days to return something, and passwords worth changing. Everything else is in four places, and a search looks through all of them
+- NOTICES: one slim bar at the foot of the page, which waits while the pointer is on it
+
 ## 5.0.0-beta.20
 
 - BOOMERANG: send a tab away and it comes back by itself when you choose. Right-click a tab, or look in Window › Boomerang to see what's away
