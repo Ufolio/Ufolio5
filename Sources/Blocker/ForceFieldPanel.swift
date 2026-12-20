@@ -322,7 +322,7 @@ struct ChoiceBar: View {
                     .frame(height: 30)
                     .background {
                         if on {
-                            RoundedRectangle(cornerRadius: Design.Radius.item - 3, style: .continuous)   // inside the bar's, 3 in
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)   // inside the bar's (Design.Radius.item, 10), 3 in
                                 .fill(scheme == .dark ? Color.white.opacity(0.17) : .white)
                                 .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.12), radius: 1.5, y: 1)
                         }
@@ -334,7 +334,7 @@ struct ChoiceBar: View {
             }
         }
         .padding(3)
-        .background(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous).fill(Color.primary.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.08)))   // Design.Radius.item: Blocker is built without Window
         .opacity(enabled ? 1 : 0.5)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
