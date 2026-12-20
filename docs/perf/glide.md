@@ -138,3 +138,10 @@ open + close windows: 299 frames at 60Hz, 22 hitches, 94 frames missed (23.9%), 
 new windows, as ⌘N: 959 frames at 60Hz, 16 hitches, 87 frames missed (8.3%), p95 17.4 ms, worst 233.2 ms
   window opens: 41, 26, 28, 26 ms
 ```
+
+## 2026-12-20 · Beta 20, against Beta 18 (two runs each, turn about; frames missed, averages)
+
+Resize with top tabs 5.0% (5.8%), switch tabs 4.2% (5.7%), sidebar slide 0.9% (0.5%), resize with the sidebar 3.2% (4.4%),
+folder 5.9% (3.9%: one run had a single 217 ms stall), menu 6.2% (6.6%), windows 24.4% (23.9%), ⌘N 8.0% (8.0%), opening in about
+25 ms after the first. No real change. Open the copy with `open`: started from the command line it isn't in front, so
+the spare window is never built ("not ready", 140-240 ms).
