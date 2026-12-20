@@ -1,4 +1,4 @@
-// Ufolio: YouTube shield. Version: 2026120301
+// Ufolio: YouTube shield. Version: 2026122001
 // Runs inside YouTube's own page (youtube.com only), before YouTube's code, so YouTube's player never
 // learns an ad was planned. Ported from uBlock Origin's YouTube filters (uAssets, GPL-3.0), the same
 // rules Brave's blocker runs. Updated and signed like youtube-ads.js; Ufolio refuses an unsigned copy.
@@ -146,17 +146,18 @@
   const STUCK_AFTER = 25_000;
   let watched = '', since = 0, started = false, gaveUp = false;
   function watch() {
-    if (gaveUp || isTV || premium()) return;
+    if (gaveUp || isTV || premium()) { rest(); return; }
     // Videos (/watch) and Shorts (/shorts/<id>), whose player is a different element.
     const shorts = location.pathname.startsWith('/shorts/');
     const player = shorts ? document.querySelector('#shorts-player') : document.getElementById('movie_player');
     const video = player && player.querySelector('video');
     const id = shorts ? location.pathname.split('/')[2] || ''
       : location.pathname === '/watch' ? new URLSearchParams(location.search).get('v') || '' : '';
-    if (!player || !video || !id) { watched = ''; return; }
+    if (!id) { watched = ''; rest(); return; }   // not a video's page
+    if (!player || !video) { watched = ''; return; }
     if (id !== watched) { watched = id; since = Date.now(); started = false; return; }
-    if (started) return;
-    if (video.currentTime > 0.5 && !player.classList.contains('ad-showing')) { started = true; return; }
+    if (started) { rest(); return; }
+    if (video.currentTime > 0.5 && !player.classList.contains('ad-showing')) { started = true; rest(); return; }
     // An ad playing, or a video waiting for a click (autoplay off, or paused): not stuck. The clock
     // starts again from when that ends.
     if (player.classList.contains('ad-showing') || video.paused) { since = Date.now(); return; }
@@ -165,7 +166,15 @@
     try { sessionStorage.setItem(OFF_KEY, realStringify({ until: Date.now() + 30 * 60_000 })); } catch (e) { return; }
     location.reload();
   }
-  setInterval(watch, 1000);
+  // Looks once a second only while a video is due to start: from each page YouTube goes to, and each time its player
+  // loads something, until the video plays. (It looked for as long as the tab was open, the home page too.)
+  let timer = null;
+  function look() { if (!timer && !gaveUp) timer = setInterval(watch, 1000); }
+  function rest() { clearInterval(timer); timer = null; }
+  look();
+  document.addEventListener('yt-navigate-finish', look);
+  window.addEventListener('popstate', look);
+  document.addEventListener('loadstart', look, true);
   // 3. YouTube's "abnormality" response (what stops the video when it thinks ads are blocked) does nothing.
   //
   //    The old version matched by `Function.prototype.toString` substring on EVERY `then`, which
