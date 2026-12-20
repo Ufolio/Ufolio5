@@ -8,6 +8,7 @@
 - START PAGE: calmer, with your Favourites first, then Carry On: the things you were in the middle of, and tabs you've just closed. Edit This Page chooses what it shows
 - HISTORY: the slide-out groups pages by what you were doing, such as “Lisbon, 11 pages · 35 minutes”. It's worked out on your Mac. The full History window is as it was
 - THE VAULT: opens on Today, which shows what needs you: trials about to charge, the last days to return something, and passwords worth changing. Everything else is in four places, and a search looks through all of them
+- SETUP GUIDE: four screens rather than eight. One button sets everything up, or choose for yourself: beam up your bookmarks from every browser Ufolio finds at once, and watch a small window change as you pick your tabs, Force Field and search engine
 - NOTICES: one slim bar at the foot of the page, which waits while the pointer is on it
 
 ## 5.0.0-beta.20

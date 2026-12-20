@@ -1,11 +1,12 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: The window
 
 /// The Setup Guide: shown the first time Ufolio opens (people coming from Ufolio2 have seen its
-/// own and don't get it again), and from Settings › General › Show Setup Guide. One question a
-/// screen, each answer saved as it's picked, so Back shows what you chose and quitting halfway
+/// own and don't get it again), and from Settings › General › Show Setup Guide. One button does it
+/// all, or you choose; each answer saved as it's picked, so Back shows what you chose and quitting halfway
 /// keeps the answers given so far.
 @MainActor
 enum SetupGuide {
@@ -64,7 +65,7 @@ enum SetupGuide {
         keyWatch = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { note in
             MainActor.assumeIsolated {
                 guard let guide = window, let other = note.object as? NSWindow, other !== guide,
-                      other.styleMask.contains(.titled), other.parent == nil else { return }
+                      other.styleMask.contains(.titled), other.parent == nil, other.sheetParent == nil, !(other is NSSavePanel) else { return }
                 hide(other)
                 guide.makeKeyAndOrderFront(nil)
             }
@@ -95,6 +96,17 @@ enum SetupGuide {
         hidden = []
         back.forEach { $0.orderFront(nil) }
         back.last?.makeKey()
+    }
+
+    /// Asks for a bookmarks file, on the guide itself.
+    fileprivate static func chooseBookmarksFile(_ chosen: @escaping @MainActor (URL) -> Void) {
+        guard let window, window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.html]
+        panel.message = "Choose a bookmarks file exported from Safari, Firefox or another browser."
+        panel.beginSheetModal(for: window) { answer in
+            MainActor.assumeIsolated { if answer == .OK, let url = panel.url { chosen(url) } }
+        }
     }
 
     fileprivate static func close() {
@@ -133,17 +145,21 @@ private final class GuideClosing: NSObject, NSWindowDelegate {
 
 // MARK: The steps
 
-/// Black, with the saucer embossed in it, edge to edge in a window of its own.
+/// Four screens on the start page's wallpaper, made of Ufolio's own parts: the start page's glass and headline, Force
+/// Field's choice bar, the Downloads saucer and Ufolio's buttons.
 private struct SetupGuideView: View {
-    enum Step: Int, CaseIterable { case welcome, bookmarks, search, forceField, look, updates, defaultBrowser, done }
+    enum Step: Int, CaseIterable { case welcome, bookmarks, yours, ready }
 
-    static let size = NSSize(width: 680, height: 700)
+    static let size = NSSize(width: 680, height: 660)
     /// Room at the top for the close button.
     private static let titleBand: CGFloat = 32
+    /// As wide as the choices and the rows get.
+    private static let column: CGFloat = 520
 
     let onDone: () -> Void
     @State private var step: Step = .welcome
     @State private var forward = true
+    @StateObject private var beam = BookmarkBeam()
 
     @AppStorage(Prefs.searchEngine) private var engine = SearchEngine.google.rawValue
     @AppStorage(Prefs.blockingMode) private var blocking = BlockingMode.strict.rawValue
@@ -152,12 +168,6 @@ private struct SetupGuideView: View {
     @AppStorage(Prefs.compactMode) private var compact = false
     @AppStorage(Prefs.autoInstallUpdates) private var autoInstall = true
     @State private var isDefault = DefaultBrowser.isDefault
-    @State private var imported: [String: Int] = [:]
-    @State private var importMessage: String?
-    /// The other browsers' bookmark files, looked for once when the page shows (they were looked for on the disk at every redraw).
-    @State private var bookmarkSources: [(browser: String, file: URL)]?
-    /// The browser being read now, so a second click can't import it twice.
-    @State private var importing: String?
 
     private var still: Bool { Motion.guideStill }
 
@@ -179,85 +189,141 @@ private struct SetupGuideView: View {
         .ignoresSafeArea()
         .background(UfolioWallpaper(middle: false).ignoresSafeArea())   // the start page's
         .foregroundStyle(.white)
+        .task { await beam.look() }
     }
-
-    // MARK: Pages
 
     @ViewBuilder private func page(_ step: Step) -> some View {
         switch step {
-        case .welcome:
-            StepPage(title: [("Meet ", false), ("Ufolio", true), (",\nthe coolest browser yet.", false)],
-                     detail: "Let’s get you set up: it only takes a minute.", pictureHeight: 150, titleSize: 44) {
-                UfolioLogoTile(size: 124)
-            } extra: {
-                EmptyView()
-            }
-        case .bookmarks:
-            StepPage(title: [("Bring your ", false), ("bookmarks", true)], detail: "Already have bookmarks in another browser? Ufolio can beam them up.", pictureHeight: 110) {
-                GuideBadge(symbol: "star.fill")
-            } extra: {
-                bookmarkChoices
-            }
-        case .search:
-            StepPage(title: [("Choose your ", false), ("search engine", true)], detail: "Pick who Ufolio asks when you go searching. You can switch any time in Settings.", pictureHeight: 110) {
-                GuideBadge(symbol: "magnifyingglass")
-            } extra: {
-                Choices(selection: $engine, options: SearchEngine.allCases.map { ($0.rawValue, $0.name, nil) })
-            }
-        case .forceField:
-            StepPage(title: [("Switch on ", false), ("Force Field", true)], detail: "Ufolio’s beam blocks ads and trackers before they load, so pages are faster and nobody follows you about.", pictureHeight: 110) {
-                GuideBadge(symbol: "shield.lefthalf.filled")
-            } extra: {
-                Choices(selection: $blocking, options: [BlockingMode.standard, .strict].map { ($0.rawValue, $0.label, $0.detail) })
-            }
-        case .look:
-            StepPage(title: [("Make it ", false), ("yours", true)], detail: "Tabs along the top, as in Safari, or down the side, with room for many.", pictureHeight: 160) {
-                HStack(spacing: Design.Space.l) {
-                    LayoutPicture(side: false, chosen: layout == TabLayout.top.rawValue && !compact) {
-                        layout = TabLayout.top.rawValue; compact = false
-                    }
-                    LayoutPicture(side: true, chosen: layout == TabLayout.side.rawValue) { layout = TabLayout.side.rawValue; compact = false }
+        case .welcome: welcome
+        case .bookmarks: bookmarks
+        case .yours: yours
+        case .ready: ready
+        }
+    }
+
+    // MARK: 1. Welcome
+
+    private var welcome: some View {
+        GuidePage(title: [("Meet ", false), ("Ufolio", true)],
+                  // Opened again from Settings, your own settings stay as they are.
+                  detail: "Let Ufolio set itself up: it brings over any bookmarks it finds and \(Prefs.bool(Prefs.hasOnboarded) ? "keeps the settings you have" : "uses the settings we recommend"). Or choose for yourself.") {
+            UfolioLogoTile(size: 104)
+        } content: {
+            VStack(spacing: Design.Space.s) {
+                Button("Set It Up for Me") {
+                    beam.beamUp()
+                    go(to: .ready)
                 }
-            } extra: {
-                EmptyView()
+                .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
+                .keyboardShortcut(.defaultAction)
+                Button("Let Me Choose") { go(to: .bookmarks) }
+                    .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
             }
-        case .updates:
-            StepPage(title: [("Keep Ufolio ", false), ("up to date", true)], detail: "Updates download in the background. Important security fixes always install right away, whichever option you choose.", pictureHeight: 110) {
-                GuideBadge(symbol: "arrow.down")
-            } extra: {
-                Choices(selection: Binding(get: { autoInstall ? "auto" : "choose" }, set: { autoInstall = $0 == "auto" }),
-                        options: [("auto", "Install updates automatically", "Each one installs within 7 days, or when you quit."),
-                                  ("choose", "Let me choose when", "Ufolio tells you when one is ready.")])
+            .frame(width: 240)
+        }
+    }
+
+    // MARK: 2. Beam it up
+
+    private var bookmarks: some View {
+        GuidePage(title: beam.isDone ? [("All ", false), ("aboard", true)] : [("Beam up your ", false), ("bookmarks", true)],
+                  detail: beam.summary) {
+            BeamPicture(icons: beam.icons, beaming: beam.isBeaming, done: beam.isDone)
+        } content: {
+            VStack(spacing: Design.Space.s) {
+                if beam.canBeam || (beam.isBeaming && !beam.isDone) {
+                    Button { beam.beamUp() } label: { Text(beam.isBeaming ? "Beaming Up…" : "Beam Them All Up") }
+                        .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(beam.isBeaming)
+                }
+                Button("From Safari or Firefox…") { beam.chooseFile() }
+                    .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
+                    .disabled(beam.isBeaming)
+                    .help("Choose a bookmarks file exported from Safari, Firefox or another browser")
+                if let problem = beam.problem {
+                    Text(problem).font(.callout).foregroundStyle(.orange).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-        case .defaultBrowser:
-            StepPage(title: [("Make Ufolio ", false), ("your browser", true)], detail: "Links you click in Mail, Messages and other apps will open in Ufolio.", pictureHeight: 110) {
-                GuideBadge(symbol: "link")
-            } extra: {
-                // The button itself says it worked, and then has nothing left to do.
-                Button {
-                    if !isDefault { DefaultBrowser.set { checkDefault() } }
-                } label: {
-                    if isDefault {
-                        Label("Ufolio is your default browser", systemImage: "checkmark.circle.fill").foregroundStyle(GuideHeadline.green)
-                    } else {
-                        Text("Use Ufolio as Default Browser")
+            .frame(width: 240)
+        }
+    }
+
+    // MARK: 3. Make it yours
+
+    private var yours: some View {
+        GuidePage(title: [("Make it ", false), ("yours", true)], detail: "Try each one: the window below shows what it does.") {
+            EmptyView()
+        } content: {
+            VStack(alignment: .leading, spacing: Design.Space.l) {
+                GuidePreview(side: layout == TabLayout.side.rawValue, level: BlockingMode(rawValue: blocking) ?? .strict,
+                             engine: SearchEngine(rawValue: engine)?.name ?? SearchEngine.google.name)
+                question("Tabs") {
+                    ChoiceBar(label: "Tabs", options: [.init(id: TabLayout.top.rawValue, title: "Along the Top"), .init(id: TabLayout.side.rawValue, title: "Down the Side")],
+                              chosen: compact && layout == TabLayout.top.rawValue ? "" : layout) { pick in
+                        withAnimation(Motion.guideSpring) { layout = pick; compact = false }
                     }
                 }
-                .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
-                .frame(width: 300)
-                .allowsHitTesting(!isDefault)
-                .accessibilityRemoveTraits(isDefault ? .isButton : [])
-                .onAppear { checkDefault() }
-                // Back from macOS's question, or from System Settings.
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in checkDefault() }
+                question("Force Field", detail: BlockingMode(rawValue: blocking)?.detail) {
+                    ChoiceBar(label: "Force Field", options: ChoiceBar.levels, chosen: blocking) { pick in
+                        withAnimation(Motion.guideSpring) { blocking = pick }
+                    }
+                }
+                question("Search with") {
+                    ChoiceBar(label: "Search with", options: SearchEngine.allCases.map { .init(id: $0.rawValue, title: $0.name) }, chosen: engine) { engine = $0 }
+                }
             }
-        case .done:
-            StepPage(title: [("Ready for ", false), ("lift-off", true)], detail: "Everything here can be changed in Settings, and this guide is in Settings › General if you’d like it again.", pictureHeight: 150) {
-                UfolioLogoTile(size: 124)
-            } extra: {
-                EmptyView()
+            .frame(width: Self.column)
+        }
+    }
+
+    private func question<Bar: View>(_ title: String, detail: String? = nil, @ViewBuilder bar: () -> Bar) -> some View {
+        VStack(alignment: .leading, spacing: Design.Space.xs) {
+            Text(title).font(.system(size: 13, weight: .semibold)).padding(.horizontal, 4)
+            bar()
+            if let detail {
+                // One line each, so what's below doesn't move as you try them.
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85).padding(.horizontal, 4)
             }
         }
+    }
+
+    // MARK: 4. Ready
+
+    private var ready: some View {
+        GuidePage(title: [("Ready for ", false), ("lift-off", true)],
+                  detail: "You can change all of this in Settings, and find this guide again in Settings › General.") {
+            UfolioLogoTile(size: 104)
+        } content: {
+            VStack(spacing: Design.Space.s) {
+                if beam.isBeaming || beam.isDone || (beam.problem != nil) {
+                    GuideRow(symbol: "star.fill", title: "Bookmarks", detail: beam.problem ?? (beam.isBeaming ? "On their way…" : beam.summary)) {
+                        if beam.isBeaming { ProgressView().controlSize(.small).accessibilityLabel("Importing") }
+                        else if beam.isDone { tick }
+                    }
+                }
+                GuideRow(symbol: "link", title: isDefault ? "Ufolio is your default browser" : "Open links in Ufolio",
+                         detail: "From Mail, Messages and other apps") {
+                    if isDefault { tick } else {
+                        Button("Make Default…") { DefaultBrowser.set { checkDefault() } }
+                            .buttonStyle(UfolioButtonStyle(size: .large, dark: true)).fixedSize()
+                    }
+                }
+                GuideRow(symbol: "arrow.down", title: "Install updates automatically",
+                         detail: autoInstall ? "Within 7 days, or when you quit." : "Ufolio tells you when one is ready. Important security fixes still install right away.") {
+                    Toggle("Install updates automatically", isOn: $autoInstall).labelsHidden().toggleStyle(.switch).switchTint()
+                }
+            }
+            .frame(width: Self.column)
+            .onAppear { checkDefault() }
+            // Back from macOS's question, or from System Settings.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in checkDefault() }
+        }
+    }
+
+    private var tick: some View {
+        Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(GuideHeadline.green).accessibilityLabel("Done")
     }
 
     private func checkDefault() {
@@ -265,82 +331,19 @@ private struct SetupGuideView: View {
         if isDefault != now { withAnimation(Motion.guideSpring) { isDefault = now } }
     }
 
-    private var bookmarkChoices: some View {
-        let sources = bookmarkSources ?? []
-        return VStack(spacing: Design.Space.s) {
-            if bookmarkSources != nil, sources.isEmpty {
-                Text("No other browser’s bookmarks were found. You can import a bookmarks file from the Library later.")
-                    .font(.callout).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.center)
-            }
-            ForEach(sources, id: \.browser) { source in
-                Button {
-                    importBookmarks(from: source)
-                } label: {
-                    HStack {
-                        Text("Import from \(source.browser)")
-                        Spacer()
-                        if let count = imported[source.browser] {
-                            Label(count == 0 ? "Up to date" : "\(count) added", systemImage: "checkmark")
-                                .font(.callout).foregroundStyle(GuideHeadline.green)
-                        } else if importing == source.browser {
-                            // Being read: a big file takes a moment, and nothing showed it had started.
-                            ProgressView().controlSize(.small).accessibilityLabel("Importing")
-                        }
-                    }
-                }
-                .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
-                .disabled(imported[source.browser] != nil || importing != nil)
-            }
-            if let importMessage {
-                Text(importMessage).font(.callout).foregroundStyle(.orange)
-            }
-        }
-        .frame(width: 340)
-        .task {
-            guard bookmarkSources == nil else { return }
-            bookmarkSources = await Task.detached(priority: .userInitiated) { BookmarkImport.chromeLikeFiles }.value
-        }
-    }
-
-    private func importBookmarks(from source: (browser: String, file: URL)) {
-        guard importing == nil else { return }
-        importing = source.browser
-        importMessage = nil
-        let file = source.file
-        Task {
-            // Read off the main thread, as the Library does: a big Chrome file held the guide up.
-            let marks = await Task.detached(priority: .userInitiated) { () -> [ImportedBookmark]? in
-                guard let data = try? Data(contentsOf: file) else { return nil }
-                return BookmarkImport.chrome(data)
-            }.value
-            importing = nil
-            guard let marks else {
-                importMessage = "Ufolio couldn’t read \(source.browser)’s bookmarks."
-                return
-            }
-            // Nothing read at all (a damaged or empty file): said so, as the Library does. It said "Up to date",
-            // ticked, and the button was greyed, though nothing had come over.
-            guard !marks.isEmpty else {
-                importMessage = "Ufolio didn’t find any bookmarks to import from \(source.browser)."
-                return
-            }
-            // Into the profile you're using (it always went to Personal's).
-            let added = (MenuFiller.front?.space.bookmarks ?? .shared).importing(marks)
-            withAnimation(Motion.guideSpring) { imported[source.browser] = added }
-        }
-    }
-
     // MARK: Back, the dots and Continue
 
     private var footer: some View {
-        HStack {
+        // With bookmarks still to bring, theirs is the bright button: this one only passes them by.
+        let passing = step == .bookmarks && beam.canBeam
+        return HStack {
             ZStack {
                 if step != .welcome {
-                    Button("Back") { go(by: -1) }
+                    Button("Back") { go(to: Step(rawValue: step.rawValue - 1) ?? .welcome) }
                         .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
                 }
             }
-            .frame(width: 110)
+            .frame(width: 150, alignment: .leading)
             Spacer()
             HStack(spacing: 7) {
                 ForEach(Step.allCases, id: \.self) { s in
@@ -353,183 +356,261 @@ private struct SetupGuideView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
             Spacer()
-            Button(step == .done ? "Start Browsing" : step == .welcome ? "Get Started" : "Continue") {
-                step == .done ? onDone() : go(by: 1)
+            ZStack {
+                // Welcome has its own two.
+                if step != .welcome {
+                    Button(step == .ready ? "Start Browsing" : passing ? "Skip" : "Continue") {
+                        if let next = Step(rawValue: step.rawValue + 1) { go(to: next) } else { onDone() }
+                    }
+                    .buttonStyle(UfolioButtonStyle(prominent: !passing, fills: true, size: .large, dark: true))
+                    .keyboardShortcut(passing ? nil : .defaultAction)
+                    // Not while bookmarks are on their way: they'd land after the guide had gone, unseen.
+                    .disabled(beam.isBeaming)
+                }
             }
-            .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
             .frame(width: 150)
-            .keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 20)
         .frame(height: 64)
     }
 
-    private func go(by delta: Int) {
-        guard let next = Step(rawValue: step.rawValue + delta) else { return }
-        forward = delta > 0
+    private func go(to next: Step) {
+        forward = next.rawValue > step.rawValue
         withAnimation(still ? .easeInOut(duration: 0.2) : .smooth(duration: 0.38)) { step = next }
+    }
+}
+
+// MARK: Bringing bookmarks over
+
+/// The bookmarks other browsers keep on this Mac: looked for as the guide opens, and brought over all at once.
+@MainActor
+private final class BookmarkBeam: ObservableObject {
+    private struct Source: Sendable {
+        let browser: String
+        let marks: [ImportedBookmark]
+    }
+
+    @Published private var sources: [Source]?
+    @Published private(set) var isBeaming = false
+    /// How many were new, once they're in.
+    @Published private var added: Int?
+    @Published private(set) var problem: String?
+    /// Those browsers' own icons.
+    @Published private(set) var icons: [NSImage] = []
+    /// Asked to bring them before they'd been found ("Set It Up for Me", pressed at once).
+    private var wanted = false
+    /// Those found have been brought over.
+    @Published private var beamed = false
+
+    var isDone: Bool { added != nil }
+    /// Still some to bring: a file chosen first doesn't take the place of those found.
+    var canBeam: Bool { !beamed && sources?.isEmpty == false }
+
+    var summary: String {
+        if let added {
+            return added == 0 ? "You have them all already." : added == 1 ? "1 bookmark is in Ufolio now." : "\(added.formatted()) bookmarks are in Ufolio now."
+        }
+        guard let sources else { return "Looking for your other browsers…" }
+        guard !sources.isEmpty else {
+            return "Export them to a file from your other browser (in Safari: File › Export › Bookmarks), then choose it here."
+        }
+        let count = Set(sources.flatMap { $0.marks.map(\.url) }).count
+        return "\(count.formatted()) found in \(sources.map(\.browser).formatted(.list(type: .and))). Any you have already are left out."
+    }
+
+    /// Read off the main thread, as the Library does: a big Chrome file held the guide up.
+    func look() async {
+        guard sources == nil else { return }
+        let found = await Task.detached(priority: .userInitiated) {
+            BookmarkImport.chromeLikeFiles.compactMap { source -> Source? in
+                guard let data = try? Data(contentsOf: source.file) else { return nil }
+                let marks = BookmarkImport.chrome(data)
+                return marks.isEmpty ? nil : Source(browser: source.browser, marks: marks)
+            }
+        }.value
+        let apps = ["Google Chrome": "com.google.Chrome", "Microsoft Edge": "com.microsoft.edgemac", "Brave": "com.brave.Browser"]
+        icons = found.compactMap { apps[$0.browser] }.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+            .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        sources = found
+        if wanted { wanted = false; beamUp() }
+    }
+
+    func beamUp() {
+        guard !beamed, !isBeaming else { return }
+        guard let sources else { wanted = true; return }
+        guard !sources.isEmpty else { return }
+        beamed = true
+        bring(sources.flatMap(\.marks))
+    }
+
+    /// A moment for the beam, then they're in. (None with Reduce Motion.)
+    private func bring(_ marks: [ImportedBookmark]) {
+        isBeaming = true
+        problem = nil
+        Task {
+            if !Motion.guideStill { try? await Task.sleep(for: .seconds(0.9)) }
+            // Into the profile you're using (it always went to Personal's).
+            let new = (MenuFiller.front?.space.bookmarks ?? .shared).importing(marks)
+            withAnimation(Motion.guideSpring) {
+                added = (added ?? 0) + new
+                isBeaming = false
+            }
+        }
+    }
+
+    /// The bookmarks file any browser exports.
+    func chooseFile() {
+        SetupGuide.chooseBookmarksFile { [weak self] url in
+            guard let self, !self.isBeaming else { return }
+            self.isBeaming = true
+            self.problem = nil
+            Task {
+                let marks = await Task.detached(priority: .userInitiated) { () -> [ImportedBookmark]? in
+                    guard let text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else { return nil }
+                    return BookmarkImport.html(text)
+                }.value
+                self.isBeaming = false
+                if let marks, !marks.isEmpty { self.bring(marks) } else {
+                    self.problem = marks == nil ? "Ufolio couldn’t read that file." : "Ufolio didn’t find any bookmarks in that file."
+                }
+            }
+        }
     }
 }
 
 // MARK: Pieces
 
-/// One page: its picture, title and line, then what to choose.
-private struct StepPage<Picture: View, Extra: View>: View {
+/// One page: its picture, headline and line, then what to choose.
+private struct GuidePage<Picture: View, Content: View>: View {
     /// The headline in pieces; the `true` ones in the website's green.
     let title: [(String, Bool)]
     let detail: String
-    /// Smaller on pages with a list to choose from, so it all fits.
-    var pictureHeight: CGFloat = 220
-    var titleSize: CGFloat = 34
     @ViewBuilder let picture: Picture
-    @ViewBuilder let extra: Extra
+    @ViewBuilder let content: Content
 
     var body: some View {
         VStack(spacing: Design.Space.l) {
-            Spacer(minLength: 16)
-            picture.frame(height: pictureHeight)
-            VStack(spacing: 10) {
-                GuideHeadline(pieces: title, size: titleSize)
+            picture
+            VStack(spacing: Design.Space.s) {
+                GuideHeadline(pieces: title)
                 Text(detail)
-                    .font(.system(size: 16))
-                    .tracking(-0.2)
-                    .lineSpacing(2)
-                    .foregroundStyle(.white.opacity(0.62))   // the website's second white
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 460)
+                    .frame(maxWidth: 420)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            extra
-            Spacer(minLength: 12)
+            content.padding(.top, Design.Space.xxs)
         }
         .padding(.horizontal, 40)
+        .environment(\.colorScheme, .dark)
     }
 }
 
-/// A short list to pick one from, each a frosted row with a tick on the chosen one.
-private struct Choices: View {
-    private static let row = RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
-    @Binding var selection: String
-    let options: [(id: String, title: String, detail: String?)]
+/// The saucer from Downloads, lifting a page up its beam, over the browsers it comes from.
+private struct BeamPicture: View {
+    let icons: [NSImage]
+    let beaming: Bool
+    let done: Bool
 
     var body: some View {
-        VStack(spacing: 6) {
-            ForEach(options, id: \.id) { option in
-                Button { withAnimation(Motion.guideSpring) { selection = option.id } } label: {
-                    HStack(spacing: Design.Space.m) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(option.title).font(.body.weight(.medium))
-                            if let detail = option.detail {
-                                Text(detail).font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(2)
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: selection == option.id ? "checkmark.circle.fill" : "circle")
-                            .font(.title3)
-                            .foregroundStyle(selection == option.id ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.3)))
-                            .contentTransition(.symbolEffect(.replace))
+        VStack(spacing: Design.Space.s) {
+            DownloadSaucerArt(parts: done && !beaming ? [.saucer, .beam] : .all, progress: beaming ? 0 : 1)
+                .frame(width: 188, height: 160)
+                .animation(Motion.guideStill ? nil : .easeIn(duration: 0.85), value: beaming)
+            if !icons.isEmpty {
+                HStack(spacing: Design.Space.m) {
+                    ForEach(Array(icons.enumerated()), id: \.offset) { _, icon in
+                        Image(nsImage: icon).resizable().interpolation(.high).frame(width: 48, height: 48)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, option.detail == nil ? 8 : 10)
-                    .modifier(GuideGlass(shape: Self.row, lit: selection == option.id))
-                    .contentShape(Self.row)
                 }
-                .buttonStyle(.press)
-                .accessibilityAddTraits(selection == option.id ? .isSelected : [])
+                .opacity(done ? 0.45 : 1)
             }
         }
-        .frame(width: 380)
+        .accessibilityHidden(true)
     }
 }
 
-/// A page's picture: its symbol on a tile of glass, the app icon's shape.
-private struct GuideBadge: View {
+/// A line on the last page: what it is, and its button, switch or tick, on the start page's glass.
+private struct GuideRow<Control: View>: View {
     let symbol: String
-    private static let side: CGFloat = 92
+    let title: String
+    let detail: String
+    @ViewBuilder let control: Control
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 38, weight: .medium))
-            .foregroundStyle(LinearGradient(colors: [.white, .white.opacity(0.72)], startPoint: .top, endPoint: .bottom))
-            .contentTransition(.symbolEffect(.replace))
-            .frame(width: Self.side, height: Self.side)
-            .modifier(StartGlass(radius: Self.side * 0.225))
-            .accessibilityHidden(true)
+        HStack(spacing: Design.Space.m) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 14, weight: .semibold))
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: Design.Space.s)
+            control
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(minHeight: 58)
+        .modifier(StartGlass(radius: Design.Radius.tile))
     }
 }
 
-/// A tiny browser window with its tabs along the top or down the side, to pick.
-private struct LayoutPicture: View {
+/// A small Ufolio window that follows your choices: where its tabs are, whether an advert is there, who it searches with.
+private struct GuidePreview: View {
     let side: Bool
-    let chosen: Bool
-    let pick: () -> Void
+    let level: BlockingMode
+    let engine: String
 
-    /// The page: an inset card, as in the window itself.
-    private var pageCard: some View {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.06)], startPoint: .top, endPoint: .bottom))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+    private func tab(_ front: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.white.opacity(front ? 0.26 : 0.1)).frame(height: 13)
+    }
+    private func line(_ width: CGFloat, _ height: CGFloat = 5, _ light: Double = 0.2) -> some View {
+        Capsule().fill(.white.opacity(light)).frame(width: width, height: height)
     }
 
     var body: some View {
-        Button(action: pick) {
-            VStack(spacing: Design.Space.s) {
-                Group {
-                    if side {
-                        HStack(alignment: .top, spacing: 5) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 9)   // the address
-                                ForEach(0..<4, id: \.self) { i in
-                                    Capsule().fill(.white.opacity(i == 1 ? 0.5 : 0.18)).frame(width: 40, height: 6)
-                                }
-                            }
-                            .padding(.top, 14)
-                            pageCard
-                        }
-                    } else {
-                        VStack(spacing: 5) {
-                            Capsule().fill(.white.opacity(0.3)).frame(width: 82, height: 9)   // the address
-                            HStack(spacing: 4) {
-                                ForEach(0..<4, id: \.self) { i in
-                                    Capsule().fill(.white.opacity(i == 1 ? 0.5 : 0.18)).frame(width: 30, height: 6)
-                                }
-                            }
-                            pageCard
-                        }
-                    }
+        VStack(spacing: 7) {
+            Text("Search with \(engine)")
+                .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 210, height: 20)
+                .background(RoundedRectangle(cornerRadius: Design.Radius.control(20), style: .continuous).fill(.black.opacity(0.35)))
+            if !side { HStack(spacing: 5) { ForEach(0..<4, id: \.self) { tab($0 == 0) } } }
+            HStack(spacing: 7) {
+                if side {
+                    VStack(spacing: 5) { ForEach(0..<4, id: \.self) { tab($0 == 0) } }.frame(width: 92).frame(maxHeight: .infinity, alignment: .top)
                 }
-                .padding(5)
-                .frame(width: 180, height: 120)
-                .modifier(GuideGlass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), lit: chosen))
-                Text(side ? "Vertical" : "Original").font(.callout.weight(.medium))
+                page
             }
         }
-        .buttonStyle(.press)
-        .animation(Motion.guideHover, value: chosen)
-        .accessibilityLabel(side ? "Tabs down the side" : "Tabs along the top")
-        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .padding(8)
+        .frame(height: 178)
+        .modifier(StartGlass(radius: Design.Radius.tile))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Preview: tabs \(side ? "down the side" : "along the top"), \(level == .off ? "adverts showing" : "adverts stopped"), searching with \(engine)")
     }
-}
 
-/// The guide's glass: Liquid Glass on macOS 26 (flat frost before it), the wallpaper showing through. `lit`: the
-/// chosen row or the button to go on, a brighter, whiter glass.
-private struct GuideGlass<S: InsettableShape>: ViewModifier {
-    let shape: S
-    let lit: Bool
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content
-                .background(shape.fill(.white.opacity(lit ? 0.16 : 0.06)))
-                .glassEffect(Glass.clear.interactive(), in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(lit ? 0.42 : 0.10), lineWidth: lit ? 1 : 0.5))
-                .animation(Motion.guideHover, value: lit)
-        } else {
-            content
-                .background(shape.fill(lit ? AnyShapeStyle(.white.opacity(0.22)) : AnyShapeStyle(.white.opacity(0.08))))
-                .overlay(shape.strokeBorder(.white.opacity(lit ? 0.42 : 0.12), lineWidth: 0.5))
-                .animation(Motion.guideHover, value: lit)
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            line(150, 9, 0.5)
+            line(230)
+            if level == .off {
+                Text("Advert").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity).frame(height: 30)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(.white.opacity(0.14)))
+                    .transition(.opacity)
+            }
+            line(260)
+            line(190)
+            // What Strict takes out besides.
+            if level != .strict {
+                HStack(spacing: 5) { ForEach(0..<3, id: \.self) { _ in Circle().fill(.white.opacity(0.28)).frame(width: 12, height: 12) } }
+                    .transition(.opacity)
+            }
         }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.black.opacity(0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 
@@ -537,7 +618,8 @@ private struct GuideGlass<S: InsettableShape>: ViewModifier {
 /// words in the frosted green "Ufolio" has on the site.
 private struct GuideHeadline: View {
     let pieces: [(String, Bool)]
-    let size: CGFloat
+    /// The start page's greeting's.
+    private let size: CGFloat = 32
 
     static let green = LinearGradient(colors: [Color(red: 0.725, green: 1, blue: 0.69), Color(red: 0.435, green: 0.89, blue: 0.416),
                                                Color(red: 0.247, green: 0.749, blue: 0.333)],
@@ -556,8 +638,7 @@ private struct GuideHeadline: View {
     var body: some View {
         text
             .font(.system(size: size, weight: .bold))
-            .tracking(-0.03 * size)
-            .lineSpacing(-size * 0.1)
+            .tracking(-0.8)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .ignore)

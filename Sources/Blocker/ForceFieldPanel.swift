@@ -277,17 +277,39 @@ private struct StoppedCount: View {
 private struct LevelPicker: View {
     let level: BlockingMode
     let choose: (BlockingMode) -> Void
+
+    var body: some View {
+        ChoiceBar(label: "Protection on this site", options: ChoiceBar.levels, chosen: level.rawValue) {
+            if let level = BlockingMode(rawValue: $0) { choose(level) }
+        }
+    }
+}
+
+/// A few choices side by side in equal parts, the chosen one raised: Force Field's levels, and the setup guide's questions.
+struct ChoiceBar: View {
+    struct Option: Identifiable {
+        let id: String
+        let title: String
+        /// A green light beside it while it's chosen: it's protecting you.
+        var lights = false
+    }
+    static let levels = [BlockingMode.off, .standard, .strict].map { Option(id: $0.rawValue, title: $0.label, lights: $0 != .off) }
+
+    let label: String
+    let options: [Option]
+    let chosen: String
+    let choose: (String) -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach([BlockingMode.off, .standard, .strict]) { option in
-                let on = option == level
-                Button { choose(option) } label: {
+            ForEach(options) { option in
+                let on = option.id == chosen
+                Button { choose(option.id) } label: {
                     HStack(spacing: 5) {
-                        if on, option != .off { Circle().fill(Color.green).frame(width: 6, height: 6) }
-                        Text(option.label).font(.system(size: 13, weight: on ? .semibold : .medium))
+                        if on, option.lights { Circle().fill(Color.green).frame(width: 6, height: 6) }
+                        Text(option.title).font(.system(size: 13, weight: on ? .semibold : .medium)).lineLimit(1)
                     }
                     .foregroundStyle(on ? .primary : .secondary)
                     .frame(maxWidth: .infinity)
@@ -309,7 +331,7 @@ private struct LevelPicker: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.08)))
         .opacity(enabled ? 1 : 0.5)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Protection on this site")
+        .accessibilityLabel(label)
     }
 }
 
