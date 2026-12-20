@@ -28,7 +28,10 @@ final class WebContainer: NSView {
     var libraryCard: LibraryCard? {
         didSet {
             oldValue?.removeFromSuperview()
-            if let libraryCard { addSubview(libraryCard, positioned: .above, relativeTo: nil) }
+            if let libraryCard {
+                addSubview(libraryCard, positioned: .above, relativeTo: nil)
+                libraryCard.onAsideMove = { [weak self] in self?.movePageEdge() }
+            }
             needsLayout = true
         }
     }
@@ -159,10 +162,11 @@ final class WebContainer: NSView {
         // On whole pixels, wherever the sidebar's edge falls: a page half a pixel off draws every
         // word soft (on a standard-resolution display).
         let whole = wholeFrame
-        if let card = forceFieldCard, card.isOpen { card.setAside(hasRoomAside(whole)) }
+        for card in asideCards where card.isOpen { card.setAside(hasRoomAside(whole, for: card)) }
         let target = pageFrame(in: whole)
         if !pageMoving { frameView.frame = target }
         orderCards()
+        tellRoomOnRight(whole.maxX - target.maxX)
         if let glance {
             var page = target
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }   // the page runs under the toolbar
@@ -170,7 +174,7 @@ final class WebContainer: NSView {
             glance.pageRadius = isCard || split != nil ? cardRadius : 0
         }
         if let libraryCard {
-            var page = target
+            var page = libraryCard.isAside ? whole : target
             if !(isCard || split != nil) { page.size.height -= safeAreaInsets.top }   // the page runs under the toolbar
             libraryCard.frame = page
             libraryCard.pageRadius = isCard || split != nil ? cardRadius : 0
@@ -207,9 +211,27 @@ final class WebContainer: NSView {
         divider.ratio = splitRatio
     }
 
-    // MARK: Moving aside for Force Field
+    // MARK: Moving aside for Force Field, and History and Bookmarks
 
-    /// The narrowest page worth leaving beside it; any less and Force Field slides over the page instead.
+    /// How much of the right is Force Field's panel, when that changes: notices keep clear of it. (Just after, not in the
+    /// middle of this layout: it moves a constraint.)
+    var onRoomOnRight: (CGFloat) -> Void = { _ in }
+    private(set) var roomOnRight: CGFloat = 0
+    private func tellRoomOnRight(_ room: CGFloat) {
+        guard room != roomOnRight else { return }
+        roomOnRight = room
+        DispatchQueue.main.async { [weak self] in if let self { self.onRoomOnRight(self.roomOnRight) } }
+    }
+
+    /// The cards the page moves aside for, where there's room (one is out at a time).
+    private var asideCards: [any AsideCard] {
+        var cards: [any AsideCard] = []
+        if let libraryCard { cards.append(libraryCard) }
+        if let forceFieldCard { cards.append(forceFieldCard) }
+        return cards
+    }
+
+    /// The narrowest page worth leaving beside it; any less and the card slides over the page instead.
     private static let narrowestBeside: CGFloat = 620
 
     /// The page area with nothing beside it.
@@ -221,35 +243,36 @@ final class WebContainer: NSView {
                      height: bounds.height - safeAreaInsets.top - Self.margin)
             : bounds, options: .alignAllEdgesNearest)
     }
-    private func hasRoomAside(_ whole: NSRect) -> Bool {
-        guard let card = forceFieldCard, card.prefersAside, isCard || split != nil else { return false }
+    private func hasRoomAside(_ whole: NSRect, for card: any AsideCard) -> Bool {
+        guard card.prefersAside, isCard || split != nil else { return false }
         return whole.width - SlideCard.width >= Self.narrowestBeside
     }
     private func pageFrame(in whole: NSRect) -> NSRect {
-        guard let card = forceFieldCard, card.isOpen, card.isAside else { return whole }
+        guard let card = asideCards.first(where: { $0.isOpen && $0.isAside }) else { return whole }
         var page = whole
         page.size.width -= SlideCard.width
+        if card === libraryCard { page.origin.x += SlideCard.width }   // it's on the left
         return page
     }
 
     /// The cards above anything added since (a permission bar, say), Force Field's on top, or beneath the page while
     /// the page has moved aside for it.
     private func orderCards() {
-        if let card = forceFieldCard, card.isAside {
+        for card in asideCards where card.isAside {
             if let at = subviews.firstIndex(of: card), let page = subviews.firstIndex(of: frameView), at > page {
                 addSubview(card, positioned: .below, relativeTo: frameView)
             }
         }
-        let cards: [NSView] = [libraryCard, forceFieldCard.flatMap { $0.isAside ? nil : $0 }, emailCard].compactMap { $0 }
+        let cards: [NSView] = asideCards.filter { !$0.isAside } + [emailCard].compactMap { $0 }
         if !subviews.suffix(cards.count).elementsEqual(cards, by: ===) {
             cards.forEach { addSubview($0, positioned: .above, relativeTo: nil) }
         }
     }
 
-    /// Force Field out, beside the page where there's room and over it where there isn't.
-    func openForceField() {
-        guard let card = forceFieldCard, !card.isOpen else { return }
-        card.setAside(hasRoomAside(wholeFrame))
+    /// A card out, beside the page where there's room and over it where there isn't.
+    func slideOut(_ card: any AsideCard) {
+        guard !card.isOpen else { return }
+        card.setAside(hasRoomAside(wholeFrame, for: card))
         needsLayout = true
         layoutSubtreeIfNeeded()   // its frame is the page's before anything moves
         card.open()
@@ -259,7 +282,7 @@ final class WebContainer: NSView {
     private var pageMoving = false
     private var pageMoves = 0
 
-    /// The page's right edge glides to where it belongs. The page itself is laid out once, not for every step: at the
+    /// The page's edge glides to where it belongs. The page itself is laid out once, not for every step: at the
     /// end as it narrows, and at the start (behind the edge) as it widens.
     private func movePageEdge() {
         let target = pageFrame(in: wholeFrame)

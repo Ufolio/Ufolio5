@@ -2,10 +2,12 @@ import AppKit
 import SwiftUI
 
 /// History and Bookmarks as a card that slides out over the left edge of the page (as Ufolio2's
-/// did), in either layout, from the book button. The page underneath never changes size, so
-/// opening it costs a big page nothing. A click on the page, Esc or the book button puts it away.
+/// did), in either layout, from the book button. A click on the page, Esc or the book button puts it away.
+///
+/// Where there's room, the page moves aside instead and the card sits beneath it, as Force Field's does on the right
+/// (SlideCard): the page can be used beside it, so only Esc and the book button put it away.
 @MainActor
-final class LibraryCard: NSView {
+final class LibraryCard: NSView, AsideCard {
     static var width: CGFloat { SlideCard.width }   // all slide-outs alike
     /// The gap between the card and the page's edges.
     private static let inset: CGFloat = 8
@@ -15,6 +17,18 @@ final class LibraryCard: NSView {
     private(set) var isOpen = false
     /// The card went away by itself (a click on the page, Esc, a page opened): for the book button.
     var onClose: () -> Void = {}
+    let prefersAside = true
+    private(set) var isAside = false
+    var onAsideMove: () -> Void = {}
+
+    func setAside(_ aside: Bool) {
+        guard aside != isAside else { return }
+        isAside = aside
+        card.plain = aside
+        matchWindow()
+        needsLayout = true
+    }
+    func matchWindow() { card.appearance = isAside ? window?.appearance : nil }
     private var clickMonitor: Any?
     private var keyMonitor: Any?
 
@@ -34,8 +48,9 @@ final class LibraryCard: NSView {
         model.isShowing = { [weak self] in self?.isOpen ?? false }
         card.setContent(SidebarLibraryView(model: model, open: { [weak self] url, newTab in
             open(url, newTab)
-            // A page opened here: put the card away to show it. One opened behind (⌘) keeps it out.
-            if !newTab { self?.close() }
+            // A page opened here: put the card away to show it. One opened behind (⌘) keeps it out, as does a page in
+            // full view beside it.
+            if !newTab, self?.isAside != true { self?.close() }
         }, close: { [weak self] in self?.close() }, canSave: canSave).brandTint())
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -60,10 +75,13 @@ final class LibraryCard: NSView {
         }
     }
     private var sliding = false
+    /// Counts each slide out or back, as SlideCard's: only the latest one's end counts.
+    private var slides = 0
 
     /// Where the card sits while it's out: down the page's left edge, the page's height.
     private var shownFrame: NSRect {
-        backingAlignedRect(NSRect(x: Self.inset, y: Self.inset, width: min(Self.width, bounds.width - Self.inset * 2),
+        if isAside { return backingAlignedRect(NSRect(x: 0, y: 0, width: Self.width, height: bounds.height), options: .alignAllEdgesNearest) }
+        return backingAlignedRect(NSRect(x: Self.inset, y: Self.inset, width: min(Self.width, bounds.width - Self.inset * 2),
                                   height: max(0, bounds.height - Self.inset * 2)), options: .alignAllEdgesNearest)
     }
     /// Just past the page's left edge, shadow and all.
@@ -72,7 +90,7 @@ final class LibraryCard: NSView {
     /// The window was resized, or the page moved (the sidebar shown or hidden): the card follows.
     override func layout() {
         super.layout()
-        if isOpen, !sliding { card.frame = shownFrame }
+        if isOpen || isAside, !sliding { card.frame = shownFrame }
     }
 
     /// Slides out over the page's left edge: quick off the mark, gliding gently into place.
@@ -83,6 +101,16 @@ final class LibraryCard: NSView {
         isHidden = false
         setAccessibilityHidden(false)
         watchClicksAndKeys()
+        slides += 1
+        let slide = slides
+        if isAside {   // it's already there; the page uncovers it
+            sliding = false
+            card.frame = shownFrame
+            card.alphaValue = 0
+            Motion.animate(0.24, guide: true) { [card] in card.animator().alphaValue = 1 }
+            onAsideMove()
+            return
+        }
         if Motion.guideStill {   // slides, like the setup guide (the owner's call), unless Reduce Motion is on
             card.frame = shownFrame
             card.alphaValue = 0
@@ -97,7 +125,7 @@ final class LibraryCard: NSView {
             context.timingFunction = Motion.glide
             card.animator().frame = shownFrame
         }, completionHandler: { MainActor.assumeIsolated { [weak self] in
-            guard let self else { return }
+            guard let self, self.slides == slide else { return }
             self.sliding = false
             self.needsLayout = true
         } })
@@ -115,8 +143,18 @@ final class LibraryCard: NSView {
             self.card.alphaValue = 1
             self.model.search = ""
         }
+        slides += 1
+        let slide = slides
+        if isAside { onAsideMove() }
         if Motion.guideStill {
             done()
+        } else if isAside {
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = 0.2
+                card.animator().alphaValue = 0
+            }, completionHandler: { MainActor.assumeIsolated { [weak self] in
+                if self?.slides == slide { done() }
+            } })
         } else {
             sliding = true
             NSAnimationContext.runAnimationGroup({ context in
@@ -124,7 +162,8 @@ final class LibraryCard: NSView {
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 0.9, 0.6)
                 card.animator().frame = hiddenFrame
             }, completionHandler: { MainActor.assumeIsolated { [weak self] in
-                self?.sliding = false
+                guard let self, self.slides == slide else { return }   // brought back out meanwhile
+                self.sliding = false
                 done()
             } })
         }
@@ -139,7 +178,7 @@ final class LibraryCard: NSView {
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             let window = event.window, point = event.locationInWindow, type = event.type
             MainActor.assumeIsolated {
-                guard let self, self.isOpen, let window, window === self.window else { return }
+                guard let self, self.isOpen, !self.isAside, let window, window === self.window else { return }
                 // The toolbar too: a click there puts it away at once (it was left out). Its own button then sees
                 // `justClosedFromToolbar`, so the same click doesn't bring it straight back.
                 let inToolbar = point.y > window.contentLayoutRect.maxY

@@ -1159,8 +1159,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     @objc func toggleSidebarLibrary(_ sender: Any?) {
         if libraryCard.isOpen || libraryCard.justClosedFromToolbar { libraryCard.close(); return }
         closeSlideOuts(except: libraryCard)   // one at a time
-        container.layoutSubtreeIfNeeded()   // its frame is the page's before it moves
-        libraryCard.open()
+        container.slideOut(libraryCard)
         showLibraryButton(open: true)
     }
 
@@ -1219,6 +1218,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             container.appearance = chrome == nil ? nil : NSApp.effectiveAppearance
             window.appearance = chrome
         }
+        container.forceFieldCard?.matchWindow()
+        container.libraryCard?.matchWindow()
     }
 
     /// Reload, at the end of the address field (Stop while a page loads), as Safari's.
@@ -1341,7 +1342,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Testing only: see showForceFieldForReview.
     private var reviewPanel: NSWindow?
     /// Every notice this window shows: the update, Head Start, milestones.
-    private(set) lazy var notices = WindowNotices(in: container)
+    private(set) lazy var notices: WindowNotices = {
+        let notices = WindowNotices(in: container)
+        notices.roomOnRight = container.roomOnRight
+        container.onRoomOnRight = { [weak notices] in notices?.roomOnRight = $0 }
+        return notices
+    }()
     private var updateWatch: AnyCancellable?
     private var updateGate: UpdateGatePresenter?
     /// Tabs you muted (Window › Mute Tab, or the speaker on the tab).
@@ -2741,7 +2747,7 @@ extension BrowserWindowController {
         guard prepareForceField() else { return }
         closeSlideOuts(except: forceFieldCard)
         shieldSiteChanged = []
-        container.openForceField()
+        container.slideOut(forceFieldCard)
     }
 
     /// The Force Field card for the tab in front: its views are made once, then brought up to date for each click and

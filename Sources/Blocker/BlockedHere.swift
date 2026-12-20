@@ -406,7 +406,7 @@ struct StoppedCompanies: View {
         let first = rows.enumerated().filter { $0.offset < Self.listed || $0.element.allowed }.map(\.element)
         if blocking || !rows.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Who was stopped").font(.headline).padding(.horizontal, 4)
+                Text(blocking ? "Who was stopped" : "Let in on this site").font(.headline).padding(.horizontal, 4)
                 if rows.isEmpty {
                     Text("No one yet. Companies stopped on this page show up here.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -449,7 +449,7 @@ struct StoppedCompanies: View {
             .help(row.allowed ? "Stop \(row.name) on \(site) again" : "Let \(row.name) load on \(site) if the page doesn’t work without it")
         }
         .padding(.horizontal, 12)
-        .frame(height: 44)
+        .frame(height: 40)
     }
 
     private func detail(_ row: BlockedCompany, isAd: Bool) -> String {

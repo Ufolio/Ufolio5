@@ -28,6 +28,9 @@ final class WindowNotices {
     }
 
     private weak var container: NSView?
+    /// Room taken on the right by Force Field's panel: notices stay over the page, not over its buttons.
+    var roomOnRight: CGFloat = 0 { didSet { if roomOnRight != oldValue { rightEdge?.constant = -Design.Space.l - roomOnRight } } }
+    private var rightEdge: NSLayoutConstraint?
     private var host: NoticeHost<AnyView>?
     /// The card is gliding away: it no longer takes clicks, and a new notice brings it straight back.
     private var leaving = false
@@ -308,8 +311,10 @@ final class WindowNotices {
         view.translatesAutoresizingMaskIntoConstraints = false
         view.clipsToBounds = false   // the card glides in from beyond its own bounds
         container.addSubview(view)
+        let rightEdge = view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Design.Space.l - roomOnRight)
+        self.rightEdge = rightEdge
         NSLayoutConstraint.activate([
-            view.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Design.Space.l),
+            rightEdge,
             view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Design.Space.l),
             view.widthAnchor.constraint(equalToConstant: 360 + Design.Space.s),   // the close button overhangs
         ])

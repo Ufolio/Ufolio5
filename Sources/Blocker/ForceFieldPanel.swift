@@ -56,7 +56,7 @@ struct ForceFieldPanel: View {
     private var lowered: Bool { loweredChoice ?? visit.lowered }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             header
             if let host {
                 VStack(alignment: .leading, spacing: 7) {
@@ -107,7 +107,7 @@ struct ForceFieldPanel: View {
         }
         .padding(.horizontal, 4)
         .padding(.top, 6)
-        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 106, alignment: .topLeading)
         .padding(.trailing, 112)   // the saucer's side
         .background(alignment: .topTrailing) { CornerSaucer(on: liveState == .on).equatable() }
     }

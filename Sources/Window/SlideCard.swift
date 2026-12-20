@@ -1,6 +1,19 @@
 import AppKit
 import SwiftUI
 
+/// A slide-out the page can move aside for, with the card beneath it on the window's own frosting (WebContainer does the
+/// moving): Force Field on the right, History and Bookmarks on the left.
+@MainActor
+protocol AsideCard: NSView {
+    var isOpen: Bool { get }
+    var prefersAside: Bool { get }
+    var isAside: Bool { get }
+    var onAsideMove: () -> Void { get set }
+    func setAside(_ aside: Bool)
+    func matchWindow()
+    func open()
+}
+
 /// A card that slides out over the page's right edge, as History and Bookmarks' does over its left (the same frosted
 /// card, the same glide): Force Field's, from the shield button. The page underneath never changes size. A click on
 /// the page, Esc, or the button again puts it away.
@@ -9,7 +22,7 @@ import SwiftUI
 /// window's own frosting, uncovered as the page goes (WebContainer moves the page). The page can be used beside it, so
 /// only Esc and the button put it away.
 @MainActor
-final class SlideCard: NSView {
+final class SlideCard: NSView, AsideCard {
     /// Every slide-out's width, so they're all alike (SlideOut.width).
     static var width: CGFloat { SlideOut.width }
     /// The gap between the card and the page's edges.
@@ -31,8 +44,12 @@ final class SlideCard: NSView {
         guard aside != isAside else { return }
         isAside = aside
         card.plain = aside
+        matchWindow()
         needsLayout = true
     }
+    /// Aside, it's on the window's frosting, so it's light or dark as that is. The page area it's in keeps the app's own
+    /// look when the window takes a site's colour (paintWebsiteColor), which left white words on a light window.
+    func matchWindow() { card.appearance = isAside ? window?.appearance : nil }
     private var clickMonitor: Any?
     private var keyMonitor: Any?
 
