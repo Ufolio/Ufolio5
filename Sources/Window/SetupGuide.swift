@@ -193,13 +193,13 @@ private struct SetupGuideView: View {
                 EmptyView()
             }
         case .bookmarks:
-            StepPage(title: [("Bring your ", false), ("bookmarks", true)], detail: "Ufolio can beam up your bookmarks from another browser. Nothing else is taken, and nothing leaves your Mac.", pictureHeight: 110) {
+            StepPage(title: [("Bring your ", false), ("bookmarks", true)], detail: "Already have bookmarks in another browser? Ufolio can beam them up.", pictureHeight: 110) {
                 GuideBadge(symbol: "star.fill")
             } extra: {
                 bookmarkChoices
             }
         case .search:
-            StepPage(title: [("Choose your ", false), ("search engine", true)], detail: "Used when you type something that isn’t an address. You can change it in Settings at any time.", pictureHeight: 110) {
+            StepPage(title: [("Choose your ", false), ("search engine", true)], detail: "Pick who Ufolio asks when you go searching. You can switch any time in Settings.", pictureHeight: 110) {
                 GuideBadge(symbol: "magnifyingglass")
             } extra: {
                 Choices(selection: $engine, options: SearchEngine.allCases.map { ($0.rawValue, $0.name, nil) })
@@ -222,7 +222,7 @@ private struct SetupGuideView: View {
                 EmptyView()
             }
         case .updates:
-            StepPage(title: [("Keep Ufolio ", false), ("up to date", true)], detail: "New versions download quietly in the background, checked against Ufolio’s signature. Important security fixes always install straight away.", pictureHeight: 110) {
+            StepPage(title: [("Keep Ufolio ", false), ("up to date", true)], detail: "Updates download in the background. Important security fixes always install right away, whichever option you choose.", pictureHeight: 110) {
                 GuideBadge(symbol: "arrow.down")
             } extra: {
                 Choices(selection: Binding(get: { autoInstall ? "auto" : "choose" }, set: { autoInstall = $0 == "auto" }),
@@ -230,17 +230,26 @@ private struct SetupGuideView: View {
                                   ("choose", "Let me choose when", "Ufolio tells you when one is ready.")])
             }
         case .defaultBrowser:
-            StepPage(title: [("Make Ufolio ", false), ("your browser", true)], detail: "Links from Mail, Messages and other apps then open here.", pictureHeight: 110) {
+            StepPage(title: [("Make Ufolio ", false), ("your browser", true)], detail: "Links you click in Mail, Messages and other apps will open in Ufolio.", pictureHeight: 110) {
                 GuideBadge(symbol: "link")
             } extra: {
-                if isDefault {
-                    Label("Ufolio is your default browser", systemImage: "checkmark.circle.fill")
-                        .font(.headline).foregroundStyle(GuideHeadline.green)
-                } else {
-                    Button("Use Ufolio as Default Browser") { DefaultBrowser.set { isDefault = DefaultBrowser.isDefault } }
-                        .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
-                        .frame(width: 280)
+                // The button itself says it worked, and then has nothing left to do.
+                Button {
+                    if !isDefault { DefaultBrowser.set { checkDefault() } }
+                } label: {
+                    if isDefault {
+                        Label("Ufolio is your default browser", systemImage: "checkmark.circle.fill").foregroundStyle(GuideHeadline.green)
+                    } else {
+                        Text("Use Ufolio as Default Browser")
+                    }
                 }
+                .buttonStyle(UfolioButtonStyle(fills: true, size: .large, dark: true))
+                .frame(width: 300)
+                .allowsHitTesting(!isDefault)
+                .accessibilityRemoveTraits(isDefault ? .isButton : [])
+                .onAppear { checkDefault() }
+                // Back from macOS's question, or from System Settings.
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in checkDefault() }
             }
         case .done:
             StepPage(title: [("Ready for ", false), ("lift-off", true)], detail: "Everything here can be changed in Settings, and this guide is in Settings › General if you’d like it again.", pictureHeight: 150) {
@@ -249,6 +258,11 @@ private struct SetupGuideView: View {
                 EmptyView()
             }
         }
+    }
+
+    private func checkDefault() {
+        let now = DefaultBrowser.isDefault
+        if isDefault != now { withAnimation(Motion.guideSpring) { isDefault = now } }
     }
 
     private var bookmarkChoices: some View {

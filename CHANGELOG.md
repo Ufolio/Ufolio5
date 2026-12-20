@@ -16,6 +16,7 @@
 - READER: a footnote's link takes you to the note, and back, without leaving Reader
 - TIDIER: old drawing code Ufolio no longer used is gone, and pages run a little less of Ufolio's own script
 - HISTORY: choose how long Ufolio remembers the pages you've visited, from a day to for good (Settings › General). It was always a year
+- SETUP GUIDE: clearer words, and the default browser button shows a tick once Ufolio is your default browser
 - LIGHTER ON MEMORY: as Ufolio nears its memory limit, background tabs give back what they can rebuild first, so fewer have to sleep and load again. When your Mac runs short, the tabs still awake give memory back too, and Ufolio holds on to less while you're in other apps. A closed History & Bookmarks window no longer keeps all your History in memory
 - MORE FIXES, SYNC: a damaged bookmarks file can't delete bookmarks on your other Macs, a Mac whose clock is ahead no longer undoes your changes, and an update no longer puts another Mac's settings back. A new Mac waits for your other Macs' pairing rather than making its own, which could unpair them
 - MORE FIXES, THE VAULT: with two accounts on a site, AutoFill only fills the password that belongs to the username in the form. Importing from Bitwarden never replaces a newer password with an older one, and tells you when something is still only in the file. The Vault stays locked if your Mac locks while a recovery key is checked
