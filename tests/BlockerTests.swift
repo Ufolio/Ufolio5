@@ -95,7 +95,7 @@ func registerBlockerTests() {
     test("converter keeps $important blocks after the list's exceptions, so they still block") {
         let out = try FilterConverter.convert("||ads.example^$important\n@@||ads.example^\n||other.example^")
         let actions = (json(Substring(out.json)) as? [[String: Any]] ?? []).compactMap { ($0["action"] as? [String: Any])?["type"] as? String }
-        expect(actions == ["block", "ignore-previous-rules", "block"], "block, exception, then the important block (got \(actions))")
+        expect(actions == ["block", "block", "ignore-previous-rules", "ignore-previous-rules", "block", "block"], "block, exception, then the important block (got \(actions))")
         expect(out.ruleCount == 3 && out.skipped == 0, "3 rules (got \(out.ruleCount), \(out.skipped))")
     }
     test("converter blocks a bare file name anywhere, not as a site") {
@@ -187,10 +187,15 @@ func registerBlockerTests() {
         expect(out.ruleCount == 1, "only the real rule (got \(out.ruleCount)): \(out.json)")
         expect(out.json.contains("ads"), "the real rule kept: \(out.json)")
     }
-    test("third-party rules take frames too; others leave the page itself alone") {
-        let third = try FilterConverter.convert("||ads.example^$third-party"), any = try FilterConverter.convert("||ads.example^")
-        expect(third.json.contains("\"document\""), "an ad company's frame is stopped")
-        expect(!any.json.contains("\"document\""), "a page you open yourself isn't")
+    test("rules with no type take frames too, and leave the page itself alone") {
+        func triggers(_ list: String) throws -> [[String: Any]] {
+            (json(Substring(try FilterConverter.convert(list).json)) as? [[String: Any]] ?? []).compactMap { $0["trigger"] as? [String: Any] }
+        }
+        let third = try triggers("||ads.example^$third-party"), any = try triggers("||ads.example^\n@@||ads.example/ok^\n||b.example^$image")
+        expect(third.count == 1 && (third[0]["resource-type"] as? [String])?.contains("document") == true, "an ad company's frame is stopped")
+        let frames = any.filter { ($0["resource-type"] as? [String]) == ["document"] }
+        expect(any.count == 5 && frames.count == 2, "the rule and its exception each have one for frames, the typed rule none (\(any.count))")
+        expect(frames.allSatisfy { ($0["load-context"] as? [String]) == ["child-frame"] }, "a page you open yourself isn't blocked")
     }
 
     test("blocked third-party scripts are counted as trackers") {
