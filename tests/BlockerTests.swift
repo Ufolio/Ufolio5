@@ -26,6 +26,40 @@ func registerBlockerTests() {
         expect(out.ruleCount == 2 && out.skipped == 2, "2 rules, 2 skipped (got \(out.ruleCount), \(out.skipped))")
         expect(!out.json.contains("shop.a.example") && !out.json.contains(".ad\""), "neither mixed rule half-kept: \(out.json)")
     }
+    test("a list's lean copy leaves out only what can't matter on most pages") {
+        let scoped = (0..<20).map { "/ad\($0)/*.js$domain=site\($0).example" }.joined(separator: "\n")
+        let out = try FilterConverter.convert("""
+        ||ads.example^
+        @@||ads.example/ok.js$domain=news.example
+        \(scoped)
+        shop.example##.promo
+        ! email tracking
+        /click.*/j/*$image
+        ||pixel.example^$image
+        """)
+        let lean = out.leanJSON ?? ""
+        expect(out.json.contains("click") && out.json.contains("news.example"), "the whole list keeps everything")
+        expect(!lean.isEmpty && !lean.contains("if-domain") && !lean.contains("click"), "no one-site or email rules: \(lean)")
+        expect(lean.contains("ads\\\\.example") && lean.contains("pixel") && lean.contains(".promo"), "everything else stays")
+        let sites = Set(out.fullSites)
+        for host in ["news.example", "www.site3.example", "SITE3.example.", "mail.google.com", "outlook.live.com"] {
+            expect(FilterConverter.needsFull(host, sites: sites), "\(host) gets the whole list")
+        }
+        for host in [nil, "", "example", "othernews.example", "bbc.co.uk", "mail.example"] {
+            expect(!FilterConverter.needsFull(host, sites: sites), "\(host ?? "no site") gets the lean copy")
+        }
+        let small = try FilterConverter.convert("||a.example^\n/b/*$domain=c.example")
+        expect(small.leanJSON == nil, "no second copy for one rule")
+    }
+    test("rules whose options WebKit can't do aren't kept as part of the address") {
+        let out = try FilterConverter.convert("""
+        ||video.example/watch?$xhr,1p,replace=/"ads"/"no_ads"/
+        ||cdn.example/$doc,ipaddress=/^(13\\.2|14$)/
+        ||shop.example/a$b/c.js
+        ||ads.example^$script
+        """)
+        expect(out.ruleCount == 2 && out.skipped == 2, "2 rules, 2 skipped (got \(out.ruleCount), \(out.skipped))")
+    }
     test("block lists naming international sites are kept, in their punycode form") {
         expect(Punycode.encodeHost("bücher.de") == "xn--bcher-kva.de", "bücher.de")
         expect(Punycode.encodeHost("München.example") == "xn--mnchen-3ya.example", "lower-cased first")

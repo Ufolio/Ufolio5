@@ -27,6 +27,11 @@ struct FilterList: Codable, Identifiable, Equatable {
     var extraParts: Int?
     /// Every compiled part's identifier: the first is `identifier`, as before.
     var identifiers: [String] { [identifier] + (0..<(extraParts ?? 0)).map { "\(identifier)-p\($0 + 2)" } }
+    /// The sites that need the whole list; every other page gets its lean copy (FilterConverter.lean). nil = no copy.
+    var fullSites: [String]?
+    var leanIdentifier: String { "\(identifier)-lean" }
+    /// Every compiled copy, for loading and clearing away.
+    var allIdentifiers: [String] { identifiers + (fullSites == nil ? [] : [leanIdentifier]) }
 }
 
 /// Everything Hush blocks, built on WebKit's content blocker (the engine behind
@@ -179,12 +184,17 @@ final class ContentBlocker: ObservableObject {
                     statusIsError = true
                 }
                 // Every part: a big list's later parts (tens of megabytes) stayed compiled on disk.
-                for id in list.identifiers { store.removeContentRuleList(forIdentifier: id) { _ in } }
+                for id in list.allIdentifiers { store.removeContentRuleList(forIdentifier: id) { _ in } }
                 continue
             }
             for (part, id) in list.identifiers.enumerated() {
                 let file = jsonFile(for: list, part: part)
                 loadCompiled(id) { try? String(contentsOf: file, encoding: .utf8) }
+            }
+            // Missing, or WebKit won't have it: pages get the whole list, as before.
+            if list.fullSites != nil {
+                let file = leanFile(for: list)
+                loadCompiled(list.leanIdentifier) { try? String(contentsOf: file, encoding: .utf8) }
             }
         }
     }
@@ -195,7 +205,7 @@ final class ContentBlocker: ObservableObject {
         // removed, so they don't pile up on disk.
         // Filter lists that no longer exist go too: a compiled big list (Hushlist) is tens of
         // megabytes, and every re-import or removal used to leave its old copy behind for good.
-        let current = Set(BuiltInRules.allCases.map(\.identifier)).union(lists.flatMap(\.identifiers))
+        let current = Set(BuiltInRules.allCases.map(\.identifier)).union(lists.flatMap(\.allIdentifiers))
         // The same for the lists' rule files in the Filters folder.
         let known = Set(lists.map(\.id.uuidString))
         for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
@@ -241,6 +251,7 @@ final class ContentBlocker: ObservableObject {
     /// A list that couldn't be set up protects nothing: said in Force Field's settings, not only in the system log.
     private func couldntLoad(_ identifier: String, _ why: String) {
         NSLog("%@", "Ufolio: couldn't compile \(identifier): \(why)")   // as an argument: a "%" in the error was read as a format, and could crash
+        if lists.contains(where: { $0.leanIdentifier == identifier }) { return }   // the whole list does its work
         guard let list = lists.first(where: { $0.identifiers.contains(identifier) }) else {
             // Built-in rules too: said only in the log, part of the protection was off without a word.
             if BuiltInRules.allCases.contains(where: { $0.identifier == identifier }) {
@@ -415,6 +426,7 @@ final class ContentBlocker: ObservableObject {
             || FeedAds.applies(to: old) != FeedAds.applies(to: host) || Live.isOn("feedAds", host: old) != Live.isOn("feedAds", host: host)
             || MainActor.assumeIsolated({ UBlockOrigin.shared.signature(for: old) != UBlockOrigin.shared.signature(for: host) })
             || PageCleanups.siteFixDiffers(old, host)
+            || listsInFull(for: old) != listsInFull(for: host)
             || allowsPlainHTTP(old, privately: privately) != allowsPlainHTTP(host, privately: privately)
             || SiteAllowances.shared.domains(for: old, privately: privately) != SiteAllowances.shared.domains(for: host, privately: privately) {
             configure(controller)
@@ -437,8 +449,24 @@ final class ContentBlocker: ObservableObject {
         }
     }
 
+    /// The lists with rules of their own for `host`'s pages, which get those lists whole. (An exception only undoes
+    /// rules in its own list, so a site's rules can't be a list apart.)
+    private func listsInFull(for host: String?) -> Set<UUID> {
+        guard host != nil else { return [] }
+        return Set(lists.lazy.filter { $0.enabled && $0.fullSites != nil }
+            .filter { FilterConverter.needsFull(host, sites: self.fullSites(of: $0)) }.map(\.id))
+    }
+    /// Kept as sets: asked of each list at every page.
+    private func fullSites(of list: FilterList) -> Set<String> {
+        if let known = fullSitesOf[list.id], known.updatedAt == list.updatedAt { return known.sites }
+        let sites = Set(list.fullSites ?? [])
+        fullSitesOf[list.id] = (list.updatedAt, sites)
+        return sites
+    }
+    private var fullSitesOf: [UUID: (updatedAt: Date, sites: Set<String>)] = [:]
+
     /// The rule lists a page gets with these protections.
-    private func identifiers(for shields: Shields) -> [String] {
+    private func identifiers(for shields: Shields, host: String?) -> [String] {
         var ids: [String] = []
         if shields.blocking != .off {
             if Prefs.bool(Prefs.adBlockEnabled) {
@@ -450,7 +478,11 @@ final class ContentBlocker: ObservableObject {
             if Prefs.bool(Prefs.blockAnnoyances) { ids.append(BuiltInRules.annoyances.identifier) }
             if Prefs.bool(Prefs.blockChatWidgets) { ids.append(BuiltInRules.chatWidgets.identifier) }
             if Prefs.bool(Prefs.blockMiners) { ids.append(BuiltInRules.miners.identifier) }
-            ids += lists.filter { $0.enabled && !$0.isOutdated }.flatMap(\.identifiers)
+            let full = listsInFull(for: host)
+            for list in lists where list.enabled && !list.isOutdated {
+                let lean = list.fullSites != nil && !full.contains(list.id) && compiled[list.leanIdentifier] != nil
+                ids += lean ? [list.leanIdentifier] : list.identifiers
+            }
         }
         switch shields.cookies {
         case .blockThirdParty: ids.append(BuiltInRules.thirdPartyCookies.identifier)
@@ -513,7 +545,7 @@ final class ContentBlocker: ObservableObject {
             case .strict: controller.addUserScript(Fingerprinting.strict)
             case .off: break
             }
-            for id in identifiers(for: shields) {
+            for id in identifiers(for: shields, host: host) {
                 // A site that lets some companies through gets copies of the lists that let them (AllowRules).
                 if let list = AllowRules.shared.list(replacing: id, host: host, privately: privately) ?? compiled[id] { controller.add(list) }
             }
@@ -653,6 +685,14 @@ final class ContentBlocker: ObservableObject {
 
     private func jsonFile(for list: FilterList, part: Int = 0) -> URL {
         folder.appendingPathComponent(part == 0 ? "\(list.id.uuidString).json" : "\(list.id.uuidString)-p\(part + 1).json")
+    }
+
+    private func leanFile(for list: FilterList) -> URL { folder.appendingPathComponent("\(list.id.uuidString)-lean.json") }
+
+    private func removeLean(of list: FilterList) {
+        compiled[list.leanIdentifier] = nil
+        store.removeContentRuleList(forIdentifier: list.leanIdentifier) { _ in }
+        try? FileManager.default.removeItem(at: leanFile(for: list))
     }
 
     private func saveLists() {
@@ -845,13 +885,15 @@ final class ContentBlocker: ObservableObject {
             list.refusedCount = nil
             let oldIdentifiers = existing?.identifiers ?? []
             list.extraParts = output.extraParts.isEmpty ? nil : output.extraParts.count
+            list.fullSites = output.leanJSON == nil ? nil : output.fullSites
 
             let jsons = [output.json] + output.extraParts
             // The daily check found the list as it was: nothing compiled again (every list was, a few seconds of a
             // core each, and every tab set up afresh).
-            if let existing, existing.converterVersion == FilterConverter.version, existing.identifiers == list.identifiers {
+            if let existing, existing.converterVersion == FilterConverter.version, existing.allIdentifiers == list.allIdentifiers,
+               existing.fullSites == list.fullSites {
                 let files = jsons.indices.map { try? String(contentsOf: jsonFile(for: list, part: $0), encoding: .utf8) }
-                let identifiers = list.identifiers   // a copy: the list itself is still being changed
+                let identifiers = list.allIdentifiers   // a copy: the list itself is still being changed
                 let ready = await MainActor.run { identifiers.allSatisfy { self.compiled[$0] != nil } }
                 if ready, files == jsons.map(Optional.some) {
                     await MainActor.run {
@@ -891,6 +933,15 @@ final class ContentBlocker: ObservableObject {
             for (part, json) in jsons.enumerated() {
                 try json.write(to: jsonFile(for: list, part: part), atomically: true, encoding: .utf8)
             }
+            // The lean copy, once the list itself is in. Refused, or not written: pages get the whole list.
+            if let lean = output.leanJSON {
+                if let copy = try? await compile(list.leanIdentifier, json: lean),
+                   (try? lean.write(to: leanFile(for: list), atomically: true, encoding: .utf8)) != nil {
+                    compiledParts.append((list.leanIdentifier, copy))
+                } else {
+                    list.fullSites = nil
+                }
+            }
 
             let finished = list
             let parts = compiledParts
@@ -907,12 +958,14 @@ final class ContentBlocker: ObservableObject {
             if removedMeanwhile {
                 let ids = parts.map(\.0)
                 await MainActor.run { for id in ids { self.store.removeContentRuleList(forIdentifier: id) { _ in } } }
-                for part in 0..<parts.count { try? FileManager.default.removeItem(at: jsonFile(for: finished, part: part)) }
+                for part in finished.identifiers.indices { try? FileManager.default.removeItem(at: jsonFile(for: finished, part: part)) }
+                try? FileManager.default.removeItem(at: leanFile(for: finished))
                 await report("“\(finished.name)” was removed.", error: false)
                 return
             }
             await MainActor.run {
                 for (id, compiledList) in parts { self.compiled[id] = compiledList }
+                if finished.fullSites == nil, existing?.fullSites != nil { self.removeLean(of: finished) }
                 // Parts a smaller update no longer needs.
                 for id in oldIdentifiers where !finished.identifiers.contains(id) {
                     self.compiled[id] = nil
@@ -935,6 +988,7 @@ final class ContentBlocker: ObservableObject {
                 // Only the lists HaGeZi's settings look after: one you added yourself stays.
                 if HaGeZi.isManaged(finished), !HaGeZi.isWanted(finished.sourceURL) {
                     self.lists.removeAll { $0.id == finished.id }
+                    self.removeLean(of: finished)
                     for (part, id) in finished.identifiers.enumerated() {
                         self.compiled[id] = nil
                         self.store.removeContentRuleList(forIdentifier: id) { _ in }
@@ -1009,9 +1063,10 @@ final class ContentBlocker: ObservableObject {
         lists.removeAll { $0.id == list.id }
         if let url = list.sourceURL { waiting.removeAll { $0.url == url } }   // nor fetched again from the queue
         if let url = list.sourceURL, url == downloading { removedWhileDownloading = url }   // nor added back as it arrives
-        for id in list.identifiers { compiled[id] = nil }
+        for id in list.allIdentifiers { compiled[id] = nil }
         saveLists()
         refresh()
+        if list.fullSites != nil { removeLean(of: list) }
         for (part, id) in list.identifiers.enumerated() {
             try? FileManager.default.removeItem(at: jsonFile(for: list, part: part))
             store.removeContentRuleList(forIdentifier: id) { _ in }

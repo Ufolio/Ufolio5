@@ -36,7 +36,20 @@ enum FilterConverter {
         var skipped: Int
         var format: String
         var title: String?
+        /// The list for most pages: without the rules that only work on named sites, or only matter in webmail.
+        /// nil where there are too few of those to be worth a second copy (or the list is in parts).
+        /// WebKit checks every request a page makes against every rule's address before it looks at which site the rule
+        /// is for, so a rule for one site slows the pages of all the others (measured 20 December 2026: uBlock's lists
+        /// cost about 170 µs a request, nearly all of it rules with a "*" in the middle).
+        var leanJSON: String?
+        /// The sites whose pages need the whole list ("example.com", its subdomains included), and `webmail`.
+        var fullSites: [String] = []
     }
+
+    /// In `fullSites`: the list has rules for trackers in emails, so webmail gets all of it.
+    static let webmail = "@webmail"
+    /// Fewer rules than this left out, and a second copy isn't worth its compiling and its space.
+    static let leanWorthwhile = 20
 
     enum ConversionError: LocalizedError {
         case noUsableRules(skipped: Int)
@@ -88,6 +101,10 @@ enum FilterConverter {
         /// How many "site#@#selector" lines there were for each selector (counted as skipped where nothing
         /// generic hides the selector: they used to vanish without a word).
         var selectorExceptionLines: [String: Int] = [:]
+        /// The addresses of rules that stop the pictures emails report back with (uBlock's "email tracking" section):
+        /// hundreds of them, for mail you're reading, asked of every request of every page.
+        var emailFilters: Set<String> = []
+        var inEmailSection = false
 
         let lines = trimmed.split(whereSeparator: \.isNewline)
         // "$badfilter" turns off the rule it names: found first, so a rule listed before its badfilter is left out too
@@ -107,6 +124,7 @@ enum FilterConverter {
                 if title == nil, line.lowercased().hasPrefix("! title:") {
                     title = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)
                 }
+                if line.lowercased() == "! email tracking" { inEmailSection = true }
                 continue
             }
             // Not the rules for every site WebKit can't run ("#?#div:has(…)", "#$#…", "#@?#…"): taken for comments, they
@@ -166,6 +184,14 @@ enum FilterConverter {
             }
             if let (rules, isException, important) = networkRule(line) {
                 if isException { exceptions += rules } else if important { importantBlocks += rules } else { blocks += rules }
+                // Pictures only, and not tied to a company's own address ("||…"): those are quick to check, and stay.
+                if inEmailSection, !isException, !important, !line.hasPrefix("|") {
+                    for rule in rules {
+                        guard let trigger = rule["trigger"] as? [String: Any], trigger["resource-type"] as? [String] == ["image"],
+                              let filter = trigger["url-filter"] as? String else { continue }
+                        emailFilters.insert(filter)
+                    }
+                }
             } else {
                 skipped += 1
             }
@@ -250,8 +276,60 @@ enum FilterConverter {
         guard !parts.isEmpty else { throw ConversionError.noUsableRules(skipped: skipped) }
         let json = try parts.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
         let format = hostLines > abpLines ? "Hosts file" : "Ad-block filter list"
-        return Output(json: json[0], extraParts: Array(json.dropFirst()), ruleCount: min(next, rules.count) + tail.count,
-                      skipped: skipped, format: format, title: title)
+        var output = Output(json: json[0], extraParts: Array(json.dropFirst()), ruleCount: min(next, rules.count) + tail.count,
+                            skipped: skipped, format: format, title: title)
+        if parts.count == 1, let lean = Self.lean(parts[0], emailFilters: emailFilters) {
+            output.leanJSON = String(decoding: try JSONSerialization.data(withJSONObject: lean.rules), as: UTF8.self)
+            output.fullSites = lean.fullSites
+        }
+        return output
+    }
+
+    // MARK: The lean copy
+
+    /// `rules` without those that can't do anything on most pages, in the same order (exceptions still follow what
+    /// they undo), and the sites that need them all. Element hiding stays whichever site it's for: it costs next to nothing.
+    static func lean(_ rules: [[String: Any]], emailFilters: Set<String> = []) -> (rules: [[String: Any]], fullSites: [String])? {
+        var sites: Set<String> = [], kept: [[String: Any]] = [], hasEmail = false
+        kept.reserveCapacity(rules.count)
+        for rule in rules {
+            let trigger = rule["trigger"] as? [String: Any] ?? [:]
+            let isHiding = (rule["action"] as? [String: Any])?["type"] as? String == "css-display-none"
+            if !isHiding, let only = trigger["if-domain"] as? [String] {
+                for site in only { sites.insert(site.hasPrefix("*") ? String(site.dropFirst()) : site) }
+            } else if !isHiding, trigger["resource-type"] as? [String] == ["image"],
+                      let filter = trigger["url-filter"] as? String, emailFilters.contains(filter) {
+                hasEmail = true
+            } else {
+                kept.append(rule)
+            }
+        }
+        guard !kept.isEmpty, rules.count - kept.count >= leanWorthwhile else { return nil }
+        return (kept, sites.sorted() + (hasEmail ? [webmail] : []))
+    }
+
+    /// Whether a page on `host` needs the whole list. No host (a new tab, a file) needs only the lean copy.
+    static func needsFull(_ host: String?, sites: Set<String>) -> Bool {
+        guard var rest = host?.lowercased()[...], !rest.isEmpty else { return false }
+        while rest.hasSuffix(".") { rest.removeLast() }
+        if sites.contains(webmail), isWebmail(String(rest)) { return true }
+        while true {
+            if sites.contains(String(rest)) { return true }
+            guard let dot = rest.firstIndex(of: ".") else { return false }
+            rest = rest[rest.index(after: dot)...]
+        }
+    }
+
+    private static let webmailSites: Set<String> = [
+        "outlook.live.com", "outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft", "icloud.com", "fastmail.com",
+        "proton.me", "protonmail.com", "tuta.com", "tutanota.com", "hey.com", "gmx.com", "gmx.net", "gmx.co.uk", "web.de", "mail.ru",
+        "mail.com", "mailbox.org", "posteo.de", "missiveapp.com", "superhuman.com", "shortwave.com", "roundcube.net",
+    ]
+    /// Where you read email: the well-known ones, and any site's own "mail.", "webmail." or "email." address.
+    static func isWebmail(_ host: String) -> Bool {
+        if let first = host.split(separator: ".").first, host.filter({ $0 == "." }).count >= 2,
+           ["mail", "webmail", "email", "roundcube"].contains(first) { return true }
+        return webmailSites.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     // MARK: Safari JSON
@@ -434,6 +512,9 @@ enum FilterConverter {
             }
         }
 
+        // Options still in the address ("…$script,1p,replace=/…$/": a "$" or "/" inside them hid where they start): it
+        // matched nothing, was counted as working, and was checked on every request.
+        if hasLeftoverOptions(pattern) { return nil }
         guard let filter = urlFilter(pattern, allowMatchAll: hasDomainScope || !types.isEmpty || frames) else { return nil }
         trigger["url-filter"] = filter
         let action = ["type": isException ? "ignore-previous-rules" : "block"]
@@ -457,6 +538,22 @@ enum FilterConverter {
         else { trigger["resource-type"] = loadedTypes }
         rules.append(["trigger": trigger, "action": action])
         return (rules, isException, important)
+    }
+
+    /// Options only uBlock and AdGuard have, for telling where a rule's options start.
+    private static let otherOptions: Set<String> = [
+        "1p", "3p", "first-party", "third-party", "strict1p", "strict3p", "doc", "document", "domain", "from", "to", "header", "method",
+        "replace", "redirect", "redirect-rule", "removeparam", "uritransform", "urlskip", "ipaddress", "csp", "permissions", "denyallow",
+        "important", "match-case", "badfilter", "all", "subdocument", "frame", "popunder", "inline-script", "inline-font", "reason",
+    ]
+    static func hasLeftoverOptions(_ pattern: String) -> Bool {
+        pattern.split(separator: "$", omittingEmptySubsequences: false).dropFirst().contains { rest in
+            let name = rest.prefix { $0 != "," && $0 != "=" }
+            // "$name," or "$name=": a "$" that's part of an address is followed by something else.
+            guard name.endIndex < rest.endIndex else { return false }
+            let bare = name.lowercased().drop { $0 == "~" }
+            return otherOptions.contains(String(bare)) || resourceTypes[String(bare)] != nil
+        }
     }
 
     /// Turns an Adblock Plus address pattern into the limited regex WebKit accepts.
