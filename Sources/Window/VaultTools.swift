@@ -775,7 +775,22 @@ struct VaultImportSheet: View {
                     Spacer()
                     Button("Keep It") { done() }
                     Button("Move to Bin") {
-                        NSWorkspace.shared.recycle([file]) { _, _ in }
+                        let window = NSApp.keyWindow?.sheetParent ?? NSApp.keyWindow
+                        NSWorkspace.shared.recycle([file]) { _, error in
+                            guard error != nil else { return }
+                            // It said nothing, and every password stayed on disk unencrypted (a drive with no Bin, say).
+                            DispatchQueue.main.async {
+                                MainActor.assumeIsolated {
+                                    guard let window, window.isVisible else { return }
+                                    let alert = UfolioAlert()
+                                    alert.alertStyle = .warning
+                                    alert.messageText = "The export couldn’t be moved to the Bin"
+                                    alert.informativeText = "\(file.lastPathComponent) still holds every password unencrypted. Delete it yourself in Finder."
+                                    alert.addButton(withTitle: "OK")
+                                    alert.beginSheetModal(for: window) { _ in }
+                                }
+                            }
+                        }
                         done()
                     }
                     .buttonStyle(UfolioButtonStyle(prominent: true, dark: true)).keyboardShortcut(.defaultAction)

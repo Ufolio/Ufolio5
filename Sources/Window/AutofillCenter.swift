@@ -190,6 +190,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     private var popover: NSPopover?
     /// When: the Mac's running time (by the clock, set back, the same sign-in was never offered again until it caught up).
     private var lastSaveOffer: (key: String, at: TimeInterval)?
+    /// The window with a "Save this card/these details?" box up: a password's offer from the same form waits its turn.
+    private weak var keepAskedOver: NSWindow?
     /// Strong passwords Ufolio filled in this session (kept in memory only).
     /// (Oldest first: trimming a set dropped one at random, sometimes the one just made, which
     /// then couldn't be saved from a Stealth window.)
@@ -266,7 +268,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         case "signInCheck":
             autoFillCheck(host: host, in: webView)
         case "signInForm":
-            autoFill(step: body["step"] as? String ?? "password", username: String((body["username"] as? String ?? "").prefix(256)), host: host, in: webView)
+            autoFill(step: body["step"] as? String ?? "password", username: String((body["username"] as? String ?? "").prefix(256)),
+                     hint: String((body["hint"] as? String ?? "").prefix(256)), host: host, in: webView)
         case "submit":
             // Stealth windows promise not to remember what you type, so they don't offer to save,
             // except a strong password Ufolio made for you there (or it would be lost for good).
@@ -318,15 +321,23 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     }
 
     /// `username`: what the sign-in form already has in it. That login's password or none: with two accounts on a site,
-    /// the latest one's was filled in under the other's name.
-    private func autoFill(step: String, username: String, host: String, in webView: WKWebView) {
+    /// the latest one's was filled in under the other's name. `hint`: the name a two-step sign-in's first step left in a
+    /// hidden box, which picks between several (some sites keep an id of their own there, so a site's only login ignores it).
+    private func autoFill(step: String, username: String, hint: String, host: String, in webView: WKWebView) {
         guard Prefs.bool(Prefs.autofillPasswords), Self.fillsByItself else { return }
-        AutofillWork.run({ () -> Vault.Login? in
+        AutofillWork.run({ () -> (login: Vault.Login, sole: Bool)? in
             let logins = Vault.read().logins.filter { $0.host == host }
-            return username.isEmpty ? logins.max { $0.modified < $1.modified } : logins.first { $0.account.caseInsensitiveCompare(username) == .orderedSame }
-        }) { [weak self, weak webView] login in
-            guard let login, let self, let webView else { return }
+            // The site's only login, saved with no username: it goes with whatever name is in the form (it stopped filling
+            // as soon as there was one).
+            if logins.count == 1, logins[0].account.isEmpty { return (login: logins[0], sole: true) }
+            let name = username.isEmpty && logins.count > 1 ? hint : username
+            let found = name.isEmpty ? logins.max { $0.modified < $1.modified } : logins.first { $0.account.caseInsensitiveCompare(name) == .orderedSame }
+            return found.map { (login: $0, sole: false) }
+        }) { [weak self, weak webView] found in
+            guard let found, let self, let webView else { return }
+            let login = found.login
             var data: [String: String] = ["auto": "1", "username": login.account]
+            if found.sole { data["any"] = "1" }
             if step == "password" { data["password"] = login.password }
             self.send(kind: "login", data: data, host: host, to: webView)
         }
@@ -666,7 +677,10 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     private func showSaveOffer(existing: SavedLogin?, username: String, password: String, host: String, in webView: WKWebView) {
         Self.note("show offer: window=\(webView.window != nil) busy=\(webView.window?.attachedSheet != nil)")
         // Not shown (the tab went, or another sheet is up): signing in again offers it again.
-        guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil, !UfolioAlert.isShowing(over: window) else { lastSaveOffer = nil; return }
+        guard let window = webView.window, !webView.isHiddenOrHasHiddenAncestor, window.attachedSheet == nil,
+              // Behind Ufolio's own question about the same form's address or card, it waits its turn (boxes queue): a
+              // sign-up with an address asked about that, and the strong password just made was never offered.
+              !UfolioAlert.isShowing(over: window) || keepAskedOver === window else { lastSaveOffer = nil; return }
 
         let username = existing?.account ?? username
         let who = username.isEmpty ? "" : " for “\(PasswordVault.shownName(username))”"
@@ -706,7 +720,13 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                             self?.couldNotSave("password", in: webView)
                         }
                     }
-                    if Vault.isSetUp { TheVault.shared.whenOpen(save) } else { save() }
+                    if Vault.isSetUp {
+                        // The Vault's window closed without unlocking: said, and it can be offered again at once.
+                        TheVault.shared.whenOpen(onCancel: {
+                            self?.lastSaveOffer = nil
+                            self?.couldNotSave("password", in: webView)
+                        }, save)
+                    } else { save() }
                 case .alertThirdButtonReturn:
                     PasswordVault.neverSave = PasswordVault.neverSave + [host]
                 default:
@@ -824,8 +844,12 @@ extension AutofillCenter {
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
         if let icon = Favicons.shared.icon(for: webView.url) { alert.icon = icon }
-        alert.beginSheetModal(for: window) { response in
-            MainActor.assumeIsolated { if response == .alertFirstButtonReturn { save() } }
+        keepAskedOver = window
+        alert.beginSheetModal(for: window) { [weak self] response in
+            MainActor.assumeIsolated {
+                self?.keepAskedOver = nil
+                if response == .alertFirstButtonReturn { save() }
+            }
         }
     }
 }

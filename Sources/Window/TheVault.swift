@@ -127,12 +127,13 @@ final class TheVault {
         let before = locks
         Task.detached(priority: .userInitiated) {
             let ok = Vault.unlock(pin: pin, password: password)
+            let unreadable = !ok && Vault.readLock() == nil
             await MainActor.run {
                 self.busy = false
                 // The Mac slept or its screen locked while the codes were checked: it stays locked (it opened behind the
                 // lock screen, and stayed open).
                 if ok, self.locks != before { Vault.lockNow(); done(false); return }
-                if ok { self.opened() } else { self.wrong() }
+                if ok { self.opened() } else if unreadable { self.problem = Self.lockUnreadable } else { self.wrong() }
                 done(ok)
             }
         }
@@ -151,12 +152,13 @@ final class TheVault {
         let before = locks
         Task.detached(priority: .userInitiated) {
             let ok = Vault.recover(recoveryKey: recoveryKey, pin: pin, password: password)
+            let unreadable = !ok && Vault.readLock() == nil
             await MainActor.run {
                 self.busy = false
                 // Asleep or the screen locked while it was worked out: it stays locked, as unlock does. (The new codes are
                 // saved, so it's done.)
                 if ok, self.locks != before { Vault.lockNow(); done(true); return }
-                if ok { self.opened() } else {
+                if ok { self.opened() } else if unreadable { self.problem = Self.lockUnreadable } else {
                     self.wrong()
                     if self.secondsToWait == nil { self.problem = "That recovery key isn’t right. Check it and try again." }
                 }
@@ -164,6 +166,9 @@ final class TheVault {
             }
         }
     }
+
+    /// The lock's file damaged or not readable: right codes were called wrong, and then made to wait.
+    private static let lockUnreadable = "The Vault’s lock file can’t be read, so no code can be checked. Nothing has been changed. If it goes on, restore the TheVault files in Ufolio’s folder from a backup."
 
     private func opened() {
         state = .open

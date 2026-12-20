@@ -323,10 +323,12 @@ struct VaultInterior: View {
                 Image(systemName: padlockOpen ? "lock.open.fill" : "lock.fill").font(.system(size: 34)).foregroundStyle(VaultLight.open.color.opacity(0.5))
                     .symbolSwaps(on: padlockOpen)
                     .task { try? await Task.sleep(for: .milliseconds(300)); padlockOpen = true }
-                Text(model.entries.isEmpty ? "The Vault is empty" : "Choose something on the left")
+                Text(model.unreadable ? "The Vault couldn’t be read" : model.entries.isEmpty ? "The Vault is empty" : "Choose something on the left")
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.6))
                 if model.entries.isEmpty {
-                    Text("Passwords and cards you save as you browse appear here. Add anything else with +.")
+                    Text(model.unreadable
+                         ? "Its file is damaged, or can’t be read just now. It’s left exactly as it is, and nothing new can be saved. Lock The Vault and try again, or restore TheVault.sealed from a backup."
+                         : "Passwords and cards you save as you browse appear here. Add anything else with +.")
                         .font(.system(size: 12)).foregroundStyle(.white.opacity(0.4))
                         .multilineTextAlignment(.center).frame(maxWidth: 260)
                 }
@@ -361,6 +363,8 @@ final class VaultContents {
     /// How many of each kind, for the sidebar (worked out as the entries come in, not on every redraw).
     private(set) var counts: [VaultCategory: Int] = [:]
     var loading = false
+    /// Its file couldn't be read (it said "The Vault is empty", as if everything had gone).
+    private(set) var unreadable = false
     var problem: String?
     private var generation = 0
 
@@ -368,16 +372,17 @@ final class VaultContents {
         generation += 1
         let asked = generation
         loading = entries.isEmpty
-        AutofillWork.run({ () -> [VaultEntry] in
-            guard !Vault.isLocked else { return [] }
+        AutofillWork.run({ () -> ([VaultEntry], Bool) in
+            guard !Vault.isLocked else { return ([], false) }
             let contents = Vault.read()
             let logins = PasswordVault.logins().map(VaultEntry.login)
             let cards = contents.cards.map(VaultEntry.card)
             let items = (contents.items ?? []).map(VaultEntry.item)
-            return (logins + cards + items).sorted { $0.sortKey < $1.sortKey }
-        }) { [weak self] found in
+            return ((logins + cards + items).sorted { $0.sortKey < $1.sortKey }, Vault.isUnreadable())
+        }) { [weak self] found, unreadable in
             guard let self, asked == self.generation else { return }
             self.entries = found
+            self.unreadable = unreadable
             self.counts = Dictionary(uniqueKeysWithValues: VaultCategory.allCases.map { kind in (kind, found.filter { kind.includes($0) }.count) })
             self.loading = false
         }

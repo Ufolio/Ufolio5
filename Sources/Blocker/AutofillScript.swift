@@ -113,6 +113,11 @@ enum AutofillScript {
         })[0];
         return box ? box.value.trim().slice(0, 256) : '';
       }
+      // The first step's username, kept in a hidden box on the second (type=hidden, so nameIn doesn't count it).
+      function hiddenName(pw) {
+        var box = scopeOf(pw).querySelector('input[type=hidden][autocomplete~="username"], input[type=hidden][name="identifier"], input[type=hidden][name="username"]');
+        return box ? box.value.trim().slice(0, 256) : '';
+      }
       function sameName(a, b) {
         function bare(s) { return String(s || '').toLowerCase().replace(/[\s()-]/g, ''); }   // a phone number the site spaced out
         return !a || bare(a) === bare(b);
@@ -132,7 +137,7 @@ enum AutofillScript {
         var target = pw || user;
         if (!target || asked.indexOf(target) !== -1) return;
         asked.push(target);
-        post({ type: 'signInForm', step: pw ? 'password' : 'username', username: pw ? nameIn(pw) : '' });
+        post({ type: 'signInForm', step: pw ? 'password' : 'username', username: pw ? nameIn(pw) : '', hint: pw ? hiddenName(pw) : '' });
       }
       var started = 0;
       // Only for a site you have a saved login for: Ufolio says so (see autoFillCheck). Busy
@@ -333,7 +338,7 @@ enum AutofillScript {
         held = null;
         // Checked again now: a box made invisible and slid under your click afterwards isn't filled.
         if (!h || !document.contains(h.el) || h.el.value || h.el.disabled || h.el.readOnly || !onScreen(h.el)) return;
-        if (!sameName(nameIn(h.el), h.username)) return;   // you've typed another username: not this one's password
+        if (!h.any && !sameName(nameIn(h.el), h.username)) return;   // you've typed another username: not this one's password
         put(h.el, h.password, true);
         if (target === h.el) lastOffered = h.el;   // just filled: no suggestions over it
       }
@@ -423,9 +428,13 @@ enum AutofillScript {
         if (kind === 'newpassword') {
           // Never the box for the password you have now (a change-password form without autocomplete names it only in
           // words): the new one typed there made the change fail.
-          var boxes = list.filter(function (el) {
-            return el.type === 'password' && ac(el) !== 'current-password' && !el.value &&
-              !/current|old|existing|present/.test(words(el));
+          // One already typed in is replaced when it's surely for the new password (the box you're in, one marked new, or
+          // the first of a password and its confirmation): left as it was, the two didn't match. Nor a sign-in form's box.
+          var pws = list.filter(function (el) { return el.type === 'password'; });
+          var pair = pws.length === 2 && /confirm|repeat|again|retype|verify/.test(words(pws[1]));
+          var boxes = pws.filter(function (el) {
+            return kindOf(el) !== 'login' && !/current|old|existing|present/.test(words(el)) &&
+              (!el.value || el === active || pair || /\bnew-password\b/.test(ac(el)) || /new|create|confirm|repeat/.test(words(el)));
           });
           boxes.forEach(function (el) { put(el, data.password); });
           return boxes.length > 0;
@@ -447,7 +456,9 @@ enum AutofillScript {
         }
         if (kind === 'email') {
           // The box you're in, and a "confirm email" box beside it that's still empty.
-          var mails = list.filter(function (el) { return el === active || (!el.value && el.type !== 'password' && /e.?mail/.test(words(el) + ' ' + el.type)); });
+          // Only ever an email box: making the address takes a few seconds, and if you'd gone on to your name or a
+          // password meanwhile, what you'd typed there was replaced with it.
+          var mails = list.filter(function (el) { return isTextInput(el) && (el === active || !el.value) && /e.?mail/.test(words(el) + ' ' + el.type); });
           mails.forEach(function (el) { put(el, data.email); });
           return mails.length > 0;
         }
@@ -473,7 +484,8 @@ enum AutofillScript {
             var typing = active && active !== user && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
             if (user && data.username) put(user, data.username, typing);
             // The password waits for you to click or type in this form (see `held`).
-            if (pw && data.password && sameName(nameIn(pw), data.username)) held = { el: pw, user: user, username: data.username, password: data.password, scope: heldScope(pw, user) };
+            // (`any`: the site's only login, saved with no username, goes with whatever name is there.)
+            if (pw && data.password && (data.any || sameName(nameIn(pw), data.username))) held = { el: pw, user: user, username: data.username, any: !!data.any, password: data.password, scope: heldScope(pw, user) };
             return !!(pw || user);
           }
           if (user) put(user, data.username);

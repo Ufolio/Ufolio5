@@ -103,6 +103,14 @@ enum PasskeyScript {
             reject(fail('AbortError'));
             ask({ type: 'abort' }).then(function () {}, function () {});
           });
+          // So does leaving the page: its box stayed up over the next one, and Save or Replace there kept a passkey the
+          // site never heard of (and Replace threw away the one that worked).
+          window.addEventListener('pagehide', function () {
+            if (settled) return;
+            settled = true;
+            reject(fail('NotAllowedError'));
+            ask({ type: 'abort' }).then(function () {}, function () {});
+          }, { once: true });
           ask(message).then(function (answer) {
             if (settled) return;
             settled = true;

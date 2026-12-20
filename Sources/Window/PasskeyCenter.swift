@@ -144,7 +144,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
                 alert.beginSheetModal(for: window) { [weak self, weak webView] response in
                     MainActor.assumeIsolated {
                         if let webView { self?.answered(alert, in: webView) }
-                        reply(["error": response == .alertFirstButtonReturn ? "InvalidStateError" : "NotAllowedError"])
+                        // Not when the page took the box down itself, which counts as its one button: a page asking and
+                        // giving up at once learnt which passkeys are here without you answering.
+                        reply(["error": response == .alertFirstButtonReturn && !request.turn.over ? "InvalidStateError" : "NotAllowedError"])
                     }
                 }
                 return

@@ -491,6 +491,12 @@ enum Vault {
         lastHosts = decoded.logins.map(\.host)
         return decoded
     }
+    /// Open, but its file is there and couldn't be read: what `read` gives back is empty only for that. Reads the file if
+    /// it hasn't been: off the main thread.
+    static func isUnreadable() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return isSetUp && openKey != nil && !loadedCleanly()
+    }
     /// The keychain's older Ufolio items are only ever looked at by the real app, never by tests.
     static var usesKeychain: Bool { !inTests.withLock { $0 } }
 

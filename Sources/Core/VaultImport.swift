@@ -182,13 +182,14 @@ enum VaultImport {
 
     /// The header names each export uses, so the right columns are read whichever app made the file.
     private static let urlNames = ["url", "login_uri", "website", "web site", "login url", "uri", "hostname", "site", "address"]
-    private static let userNames = ["username", "login_username", "login", "user", "email", "user name", "email address", "account"]
+    private static let userNames = ["username", "login_username", "login", "user", "email", "user name", "login name", "email address", "account"]
     private static let passwordNames = ["password", "login_password", "pass"]
     private static let titleNames = ["title", "name"]
     private static let noteNames = ["notes", "note", "extra", "comments"]
     private static let emailNames = ["email", "email address"]
     private static let totpNames = ["otpauth", "login_totp", "totp", "one-time password", "otp", "otpurl", "otpsecret"]
     private static let typeNames = ["type"]
+    private static let extraNames = ["fields"]   // Bitwarden's custom fields, all in one cell
     private static let changedNames = ["timepasswordchanged", "modified", "last modified", "lastmodified", "password changed"]
 
     static func csv(_ text: String) throws -> Plan {
@@ -198,6 +199,7 @@ enum VaultImport {
         guard let pw = column(passwordNames) else { throw Problem.noPasswords }
         let url = column(urlNames), user = column(userNames), email = column(emailNames), title = column(titleNames)
         let note = column(noteNames), totp = column(totpNames), type = column(typeNames), changed = column(changedNames)
+        let extra = column(extraNames)
 
         let source: Source
         if header.contains("login_uri") { source = .bitwarden }
@@ -214,7 +216,7 @@ enum VaultImport {
             // Bitwarden's secure notes come in the same file as its logins.
             if cell(type) == "note" {
                 var item = VaultItem(kind: .note, title: cell(title).isEmpty ? "Imported Note" : cell(title))
-                item.notes = cell(note)
+                item.notes = [cell(note), cell(extra)].filter { !$0.isEmpty }.joined(separator: "\n")
                 plan.items.append(item)
                 continue
             }
@@ -226,7 +228,9 @@ enum VaultImport {
             let modified = date(cell(changed)) ?? .distantPast
             plan.logins.append(Vault.Login(host: host, account: account, password: password, modified: modified))
             let secret = cell(totp)
-            var left = !cell(note).isEmpty
+            // Bitwarden's other addresses for a login are in the same cell, with commas between: only the first is kept.
+            let sites = source == .bitwarden ? Set(cell(url).split(separator: ",").compactMap { Self.host(from: String($0)) }) : []
+            var left = !cell(note).isEmpty || !cell(extra).isEmpty || sites.count > 1
             if !secret.isEmpty {
                 if let code = try? OneTimeCodes.parse(secret, host: host, account: account) { plan.codes.append(code) } else { left = true }
             }
@@ -282,6 +286,12 @@ enum VaultImport {
         for entry in entries {
             let name = entry["name"] as? String ?? ""
             let notes = entry["notes"] as? String ?? ""
+            // Your own fields on an entry (type 1 is hidden, 3 only points at another): brought in with notes and
+            // addresses. They were dropped without a word, and "Everything's in The Vault" said of the file.
+            let custom = (entry["fields"] as? [[String: Any]] ?? []).compactMap { field -> VaultItem.Field? in
+                guard let value = field["value"] as? String, !value.isEmpty else { return nil }
+                return VaultItem.Field(label: field["name"] as? String ?? "Field", value: value, secret: field["type"] as? Int == 1)
+            }
             switch entry["type"] as? Int {
             case 1:
                 guard let login = entry["login"] as? [String: Any], let password = login["password"] as? String, !password.isEmpty,
@@ -303,6 +313,7 @@ enum VaultImport {
             case 2:
                 var item = VaultItem(kind: .note, title: name.isEmpty ? "Imported Note" : name)
                 item.notes = notes
+                item.fields += custom
                 plan.items.append(item)
             case 3:
                 guard let card = entry["card"] as? [String: Any], let number = (card["number"] as? String)?.filter(\.isNumber),
@@ -311,7 +322,8 @@ enum VaultImport {
                 var month = Int(card["expMonth"] as? String ?? "") ?? 0
                 var year = Int(card["expYear"] as? String ?? "") ?? 0
                 if (1...99).contains(year) { year += 2000 }
-                if !notes.isEmpty { plan.leftOut += 1 }
+                // Its security code too, which Ufolio never keeps.
+                if !notes.isEmpty || !custom.isEmpty || (card["code"] as? String)?.isEmpty == false { plan.leftOut += 1 }
                 if !(1...12).contains(month) || year < 2000 { month = 0; year = 0 }
                 plan.cards.append(SavedCard(name: card["cardholderName"] as? String ?? "", number: number, expMonth: month, expYear: year))
             case 4:
@@ -332,6 +344,7 @@ enum VaultImport {
                     if let v = id[key] as? String, !v.isEmpty { item.fields.append(VaultItem.Field(label: label, value: v, secret: secret)) }
                 }
                 item.notes = notes
+                item.fields += custom
                 plan.items.append(item)
             default:
                 plan.skipped += 1
