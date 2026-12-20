@@ -236,6 +236,10 @@ struct VaultInterior: View {
                     Button("Password") { editing = .newLogin }
                     Button("Card") { editing = .newCard }
                     Divider()
+                    ForEach(VaultItem.Record.allCases) { record in
+                        Button(record.title) { editing = .item(.starting(record), isNew: true) }
+                    }
+                    Divider()
                     ForEach(VaultItem.Kind.allCases) { kind in
                         Button(kind.title) { editing = .item(VaultItem(kind: kind), isNew: true) }
                     }
@@ -338,6 +342,7 @@ struct VaultInterior: View {
             case .item(let item): return VaultItems.delete(item.id)
             }
         }) { ok in
+            if ok, case .item(let item) = entry { Reminders.shared.forget(item.id) }
             if ok { selection = next } else { model.problem = "That couldn’t be deleted. Try again." }
             vault.changed()
         }
@@ -371,6 +376,8 @@ final class VaultContents {
         }) { [weak self] found in
             guard let self, asked == self.generation else { return }
             self.entries = found
+            // A trial or receipt that came another way (Sync, an import) gets its reminder too.
+            for case .item(let item) in found { Reminders.shared.follow(item) }
             self.counts = Dictionary(uniqueKeysWithValues: VaultCategory.allCases.map { kind in (kind, found.filter { kind.includes($0) }.count) })
             self.loading = false
         }
@@ -394,7 +401,7 @@ enum VaultEntry: Identifiable, Hashable {
         switch self {
         case .login(let l): l.host
         case .card(let c): c.label
-        case .item(let i): i.title.isEmpty ? i.kind.title : i.title
+        case .item(let i): i.title.isEmpty ? i.kindTitle : i.title
         }
     }
 
@@ -402,7 +409,7 @@ enum VaultEntry: Identifiable, Hashable {
         switch self {
         case .login(let l): l.account.isEmpty ? "(no username)" : l.account
         case .card(let c): [c.name, c.expMonth == 0 ? "" : "Expires \(c.expiry)"].filter { !$0.isEmpty }.joined(separator: " · ")
-        case .item(let i): i.summary.isEmpty ? i.kind.title : i.summary
+        case .item(let i): i.summary.isEmpty ? i.kindTitle : i.summary
         }
     }
 
@@ -410,7 +417,7 @@ enum VaultEntry: Identifiable, Hashable {
         switch self {
         case .login: "key.fill"
         case .card: "creditcard.fill"
-        case .item(let i): i.kind.symbol
+        case .item(let i): i.kindSymbol
         }
     }
 
@@ -418,7 +425,7 @@ enum VaultEntry: Identifiable, Hashable {
         switch self {
         case .login: VaultCategory.passwords.tint
         case .card: VaultCategory.cards.tint
-        case .item(let i): VaultCategory(i.kind).tint
+        case .item(let i): VaultCategory(i).tint
         }
     }
 
@@ -436,11 +443,12 @@ enum VaultEntry: Identifiable, Hashable {
 }
 
 enum VaultCategory: String, CaseIterable, Identifiable {
-    case all, passwords, cards, bank, identity, pin, note, other
+    case all, passwords, cards, bank, identity, pin, note, trials, receipts, other
     var id: String { rawValue }
 
-    init(_ kind: VaultItem.Kind) {
-        switch kind {
+    init(_ item: VaultItem) {
+        if let record = item.record { self = record == .trial ? .trials : .receipts; return }
+        switch item.kind {
         case .bank: self = .bank
         case .identity: self = .identity
         case .pin: self = .pin
@@ -465,6 +473,8 @@ enum VaultCategory: String, CaseIterable, Identifiable {
         case .all: "Everything"
         case .passwords: "Passwords"
         case .cards: "Cards"
+        case .trials: VaultItem.Record.trial.plural
+        case .receipts: VaultItem.Record.receipt.plural
         default: kind?.plural ?? ""
         }
     }
@@ -474,6 +484,8 @@ enum VaultCategory: String, CaseIterable, Identifiable {
         case .all: "square.grid.2x2.fill"
         case .passwords: "key.fill"
         case .cards: "creditcard.fill"
+        case .trials: VaultItem.Record.trial.symbol
+        case .receipts: VaultItem.Record.receipt.symbol
         default: kind?.symbol ?? "questionmark"
         }
     }
@@ -487,6 +499,8 @@ enum VaultCategory: String, CaseIterable, Identifiable {
         case .identity: Color(red: 0.75, green: 0.6, blue: 1.0)
         case .pin: Color(red: 1.0, green: 0.45, blue: 0.5)
         case .note: Color(red: 1.0, green: 0.9, blue: 0.45)
+        case .trials: Color(red: 1.0, green: 0.58, blue: 0.35)
+        case .receipts: Color(red: 0.35, green: 0.9, blue: 0.8)
         case .other: Color(white: 0.65)
         }
     }
@@ -496,7 +510,7 @@ enum VaultCategory: String, CaseIterable, Identifiable {
         case (.all, _): true
         case (.passwords, .login): true
         case (.cards, .card): true
-        case (_, .item(let item)): item.kind == kind
+        case (_, .item(let item)): VaultCategory(item) == self
         default: false
         }
     }

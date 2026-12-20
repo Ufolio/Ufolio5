@@ -235,7 +235,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .extensions: "safari web extension add-on chrome web store unpacked"
         case .forceField: "ads trackers block cookie banners annoyances filter lists hagezi scripts fingerprinting shred keep hidden elements milestone pop-up autoplay videos notices busy tabs forgotten miners ad walls chat widgets crypto app"
         case .privacy: "tracking https links redirects amp look-alike fraud javascript website data cookies http warning global privacy control reset erase"
-        case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save keep unlocked unlock hour hours day"
+        case .passwords: "autofill passwords credit cards contact card keychain vault touch id lock ask fill save keep unlocked unlock hour hours day free trial reminder subscription receipt order return"
         case .websites: "camera microphone location permissions allow deny ask websites"
         case .updates: "update version beta channel automatic install download release notes"
         case .shortcuts: "keyboard command click shift option control switch tabs favourites orbits reopen undo new tab new window keys glance peek preview option-click links"

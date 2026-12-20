@@ -286,6 +286,7 @@ extension BrowserWindowController {
         }
         add("Duplicate Tab", enabled: hasPage) { [weak self] in self?.duplicate(id) }
         add(mutedTabs.contains(id) ? "Unmute Tab" : "Mute Tab") { [weak self] in self?.toggleMute(id) }
+        if !isPrivate { menu.addItem(boomerangMenuItem(for: id)) }
         menu.addItem(.separator())
         let pinning = orbitItems(for: id)
         if !pinning.isEmpty { pinning.forEach(menu.addItem); menu.addItem(.separator()) }
@@ -410,6 +411,7 @@ extension BrowserWindowController {
         // Reopen Last Closed Tab only beeped.
         case #selector(nextTab(_:)), #selector(previousTab(_:)): return visibleTabs.count > 1
         case #selector(reopenClosedTab(_:)): return !recentlyClosedTabs.isEmpty
+        case #selector(addTrialReminder(_:)), #selector(addReceiptByHand(_:)): return !isPrivate
         case #selector(openFavouriteByNumber(_:)):
             return Prefs.bool(Prefs.commandOptionNumberFavourites) && space.bookmarks.favourites.indices.contains(item.tag - 1)
         case #selector(moveTabToNewWindow(_:)): return hasPage && visibleTabs.count > 1

@@ -390,6 +390,8 @@ final class TheVault {
     /// The Vault is erased for good (forgotten codes and no recovery key): it can be set up again, empty.
     func eraseEverything() {
         Vault.eraseEverything()
+        Reminders.shared.forgetAll()   // what was said about its trials and receipts, kept outside it
+        ReminderAlerts.shared.forgetAll()
         // Erased while open (Reset Ufolio, which then leaves without quitting's clean-up): a password copied from it
         // stayed on the clipboard for good, as locking would have cleared it.
         VaultClipboard.clearIfOurs()

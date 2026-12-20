@@ -123,12 +123,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         launched = true
                         let restored = restoreLastSession()
                         if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
+                        DueClock.shared.start()
                     }
                     return
                 }
                 launched = true
                 let restored = restoreLastSession()
                 if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
+                DueClock.shared.start()   // Boomerangs on their way back, and reminders
             }
             if shredding { whenShredded = open } else { open() }
         }
@@ -322,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func saveSession(waiting: Bool = false) {
+    func saveSession(waiting: Bool = false) {
         guard launched else { return }
         if Prefs.bool(Prefs.autoShredOnQuit) {
             if savedSession != nil || FileManager.default.fileExists(atPath: SavedSession.file.path) {

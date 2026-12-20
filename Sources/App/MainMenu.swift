@@ -208,6 +208,8 @@ enum MainMenu {
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
             item("The Vault", #selector(AppDelegate.showTheVault(_:)), "v", [.command, .option]),
+            item("Add a Trial Reminder…", #selector(BrowserWindowController.addTrialReminder(_:))),
+            item("Keep a Receipt…", #selector(BrowserWindowController.addReceiptByHand(_:))),
             .separator(),
             item("Show Previous Tab", #selector(BrowserWindowController.previousTab(_:)), "[", [.command, .shift]),
             item("Show Next Tab", #selector(BrowserWindowController.nextTab(_:)), "]", [.command, .shift]),
@@ -220,6 +222,14 @@ enum MainMenu {
             item("Pin Tab", #selector(BrowserWindowController.togglePinTab(_:)), "p", [.command, .control]),
             item("New Folder…", #selector(BrowserWindowController.newTabFolder(_:))),
             item("Mute Tab", #selector(BrowserWindowController.toggleMuteTab(_:))),
+            {
+                // Throw this tab until a time, and what's away (filled as it opens).
+                let item = NSMenuItem(title: "Boomerang", action: nil, keyEquivalent: "")
+                let sub = NSMenu(title: "Boomerang")
+                sub.delegate = BoomerangMenuFiller.shared
+                item.submenu = sub
+                return item
+            }(),
             item("Move Tab to New Window", #selector(BrowserWindowController.moveTabToNewWindow(_:))),
             item("Merge All Windows", #selector(AppDelegate.mergeAllWindows(_:))),
             .separator(),
@@ -290,7 +300,7 @@ enum MainMenu {
         "Show Save4Later": "tray.full", "Add Bookmark": "book.badge.plus", "Add Bookmarks for Open Tabs…": "rectangle.stack.badge.plus",
         "Add Bookmark Folder…": "folder.badge.plus", "Favourites": "star",
         "Minimise": "minus", "Zoom": "square.resize", "Show Previous Tab": "chevron.backward.square", "Show Next Tab": "chevron.forward.square",
-        "Duplicate Tab": "plus.square.on.square", "Mute Tab": "speaker.slash", "Move Tab to New Window": "macwindow.badge.plus",
+        "Duplicate Tab": "plus.square.on.square", "Mute Tab": "speaker.slash", "Boomerang": "arrow.uturn.left", "Add a Trial Reminder…": "bell", "Keep a Receipt…": "bag", "Move Tab to New Window": "macwindow.badge.plus",
         "Merge All Windows": "rectangle.stack", "Orbits": "circle.hexagongrid", "Pin Tab": "pin", "New Folder…": "folder.badge.plus", "Bring All to Front": "square.2.layers.3d",
         "Ufolio Browser Help": "questionmark.circle",
     ]

@@ -70,6 +70,9 @@ enum Prefs {
     /// Heavy-page guard (see HeavyPageGuard): crypto-miners blocked, and busy background tabs named.
     static let blockMiners = "blockMiners"
     static let heavyPageWarning = "heavyPageWarning"
+    /// Offers as a page says a free trial has started, or an order has gone through (see PurchaseSpotter).
+    static let offerTrials = "offerTrials"
+    static let offerReceipts = "offerReceipts"
     static let autoplayWaits = "autoplayWaits"
     /// Empty a tab's window.name when it moves to another site (session tracking).
     static let sessionTrackingGuard = "sessionTrackingGuard"
@@ -165,7 +168,7 @@ enum Prefs {
         autoRejectCookies: true, blockThirdPartyCookies: true, httpsUpgrade: true, globalPrivacyControl: true,
         fraudWarning: true, blockPopups: true, blockAnnoyances: true, blockChatWidgets: false,
         autoUpdateLists: true, uBlockOrigin: true, fingerprintProtection: true, deAMP: true, cleanLinks: true, debounceLinks: true, forgetOnClose: false, sessionTrackingGuard: true, autoShredOnQuit: false, blockingMode: "strict",
-        forgetAfter: 600, adWallRemover: true, hideAppBanners: true, blockMiners: true, heavyPageWarning: true,
+        forgetAfter: 600, adWallRemover: true, hideAppBanners: true, blockMiners: true, heavyPageWarning: true, offerTrials: true, offerReceipts: true,
         lookalikeWarning: true, warnHTTP: false, minimumFontSize: 0, tabHighlightsLinks: false, styleSheet: "", developerFeatures: false,
         showFullAddress: false, autoPictureInPicture: true, autoPictureInPictureAway: true, preloadPages: true,
         pauseBackgroundMedia: false, freeMemoryAutomatically: true, clearCacheOnQuit: true, autoOptimiser: true, arrivalSound: true,

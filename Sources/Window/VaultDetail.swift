@@ -36,6 +36,11 @@ struct VaultDetail: View {
                     }
                 }
                 HStack {
+                    if case .item(let item) = entry, item.record != nil, let link = item.link {
+                        Button(item.record == .trial ? (link.path.count > 1 ? "Open Cancel Page" : "Open Site") : "Open Order") { AppDelegate.shared?.openFromVault(link) }
+                            .buttonStyle(UfolioButtonStyle(prominent: true, size: .large, dark: true))
+                            .help(link.absoluteString)
+                    }
                     Button("Edit…", action: onEdit).buttonStyle(UfolioButtonStyle(size: .large, dark: true))
                     Button("Delete…") { deleting = true }.buttonStyle(UfolioButtonStyle(size: .large, dark: true))
                     Spacer()
@@ -53,7 +58,7 @@ struct VaultDetail: View {
         switch entry {
         case .login: "Password"
         case .card(let c): c.brand
-        case .item(let i): i.kind.title
+        case .item(let i): i.kindTitle
         }
     }
 
@@ -398,6 +403,28 @@ private struct CardEditor: View {
     }
 }
 
+/// A day in a trial or receipt: picked, or left out. Kept as words ("12 January 2027").
+private struct RecordDateField: View {
+    let label: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let date = RecordDate.read(text) {
+                DatePicker(label, selection: Binding(get: { date }, set: { text = RecordDate.text($0) }), displayedComponents: .date)
+                    .labelsHidden()
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove \(label)")
+            } else {
+                Button("Add a Day") { text = RecordDate.text(Date()) }
+                    .accessibilityLabel("Add a day for \(label)")
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
 private struct ItemEditor: View {
     @State var item: VaultItem
     let isNew: Bool
@@ -407,11 +434,11 @@ private struct ItemEditor: View {
     @State private var shownSecrets: Set<UUID> = []
 
     var body: some View {
-        EditorFrame(title: (isNew ? "New " : "Edit ") + item.kind.title, canSave: true, saving: saving, problem: problem,
+        EditorFrame(title: (isNew ? "New " : "Edit ") + item.kindTitle, canSave: true, saving: saving, problem: problem,
                     save: save, cancel: { done(nil) }) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    TextField("Title", text: $item.title, prompt: Text(item.kind.title))
+                    TextField("Title", text: $item.title, prompt: Text(item.kindTitle))
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 14, weight: .semibold))
                     ForEach($item.fields) { $field in
@@ -421,7 +448,9 @@ private struct ItemEditor: View {
                                 .frame(width: 130)
                                 .accessibilityLabel("Label")
                             Group {
-                                if field.secret && !shownSecrets.contains(field.id) {
+                                if field.isDate {
+                                    RecordDateField(label: field.label, text: $field.value)
+                                } else if field.secret && !shownSecrets.contains(field.id) {
                                     SecureField(field.label, text: $field.value)
                                 } else {
                                     TextField(field.label, text: $field.value)
@@ -464,10 +493,10 @@ private struct ItemEditor: View {
         saving = true
         var item = item
         item.title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if item.title.isEmpty { item.title = item.summary.isEmpty ? item.kind.title : item.summary }
+        if item.title.isEmpty { item.title = item.record == nil && !item.summary.isEmpty ? item.summary : item.value(for: VaultItem.Key.shop) ?? item.kindTitle }
         AutofillWork.run({ VaultItems.save(item) }) { ok in
             saving = false
-            if ok { done("i" + item.id.uuidString) } else { problem = "It couldn’t be saved. Is The Vault still unlocked?" }
+            if ok { Reminders.shared.follow(item); done("i" + item.id.uuidString) } else { problem = "It couldn’t be saved. Is The Vault still unlocked?" }
         }
     }
 }

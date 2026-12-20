@@ -108,12 +108,13 @@ enum ResetUfolio {
             let moved = contents.logins.map { $0.host + "\u{0}" + $0.account }
             contents.logins = []
             contents.cards = []
+            contents.items = nil   // trials and receipts kept before The Vault is set up
             var hidden = contents.hiddenKeychain ?? []
             for key in oldLogins + oldCards + moved where !hidden.contains(key) { hidden.append(key) }
             contents.hiddenKeychain = hidden
         }
         // Only once the vault has taken the change: refused, the box says nothing was reset, and the addresses stayed.
-        if emptied { EmailAliases.forgetAll() }
+        if emptied { EmailAliases.forgetAll(); Reminders.shared.forgetAll(); ReminderAlerts.shared.forgetAll() }
         return emptied
     }
 
@@ -129,6 +130,8 @@ enum ResetUfolio {
         BookmarkStore.shared.saveNow(waiting: true)
         PrivacyLog.shared.saveNow(waiting: true)
         RecentlyClosed.shared.flush()   // its emptied list written after its file had gone, putting it back
+        Boomerang.shared.flush()
+        Reminders.shared.flush()
         Save4Later.shared.flush()   // likewise a write still on its way would put Save4Later.json back
 
         // Only names ResetPlan lists, only directly inside Ufolio's own folder.
