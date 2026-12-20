@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.0.0-beta.18
+
+- FASTER PAGES: Force Field checks far fewer rules on every page, and pages started to appear about a tenth sooner in our tests. What it leaves out are rules that only matter on other sites or in webmail, which still get them. uBlock's lists switch over the next time they update, usually within a day
+- HEAD START FOR LINKS: rest on a link to another page of the site you're on and Ufolio fetches it early, so it's ready sooner when you click. It works on sites that let browsers keep a copy of their pages, never in private windows, and goes off with Head Start (Settings › Performance)
+
 ## 5.0.0-beta.17
 
 - FROSTING AT 65%: the window's frost now hides the same amount of your desktop in light and dark. Dark windows are a little more solid, so text reads more clearly over bright wallpapers; light windows let far more of your desktop's colour through
