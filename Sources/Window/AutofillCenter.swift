@@ -353,9 +353,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
 
     /// Asks before filling: with The Vault, unlocking it is the asking (it opens to ask if it's locked);
     /// before it, Touch ID as Settings › Passwords says.
-    private func whenAllowed(_ reason: String, _ go: @escaping @MainActor () -> Void) {
+    private func whenAllowed(_ reason: String, host: String, _ go: @escaping @MainActor () -> Void) {
         if Vault.isSetUp {
-            TheVault.shared.whenOpenForFill(reason: reason, go)
+            TheVault.shared.whenOpenForFill(reason: reason, host: host, go)
         } else {
             UserAuth.confirm(reason, for: .fill) { ok in if ok { MainActor.assumeIsolated { go() } } }
         }
@@ -403,7 +403,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         }
         // The Vault is locked: one row, to open it; once it is, the suggestions come up here again.
         // (Reopened just for a fill: this box's own suggestions, once.)
-        if Vault.isLocked, !(Vault.canRead && TheVault.shared.fillCredit > 0), ["login", "card", "contact", "onetimecode"].contains(kind) {
+        if Vault.isLocked, !(Vault.canRead && TheVault.shared.fillCredit > 0 && TheVault.shared.creditHost == host), ["login", "card", "contact", "onetimecode"].contains(kind) {
             let wanted = ((kind == "login" || kind == "onetimecode") && Prefs.bool(Prefs.autofillPasswords)) || (kind == "card" && Prefs.bool(Prefs.autofillCards))
                 || (kind == "contact" && Prefs.bool(Prefs.autofillContact))
             guard wanted else { return }
@@ -559,7 +559,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             if generatedPasswords.count > 20 { generatedPasswords.removeFirst() }
             send(kind: "newpassword", data: ["password": password], host: host, to: webView)
         case .oneTimeCode(let code):
-            whenAllowed("fill your two-factor code for \(host)") { [weak self, weak webView] in
+            whenAllowed("fill your two-factor code for \(host)", host: host) { [weak self, weak webView] in
                 guard let self, let webView else { return }
                 // Made at the moment it's filled: one made when the menu opened could have just changed.
                 self.send(kind: "onetimecode", data: ["code": code.code()], host: host, to: webView)
@@ -580,14 +580,14 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 }
             }
         case .login(let login):
-            whenAllowed("fill your password for \(host)") { [weak self, weak webView] in
+            whenAllowed("fill your password for \(host)", host: host) { [weak self, weak webView] in
                 AutofillWork.run({ PasswordVault.password(for: login) }) { password in
                     guard let password, let self, let webView else { return }
                     self.send(kind: "login", data: ["username": login.account, "password": password], host: host, to: webView)
                 }
             }
         case .card(let summary):
-            whenAllowed("fill your card details") { [weak self, weak webView] in
+            whenAllowed("fill your card details", host: host) { [weak self, weak webView] in
                 // Read in the background, like passwords: an older card still in the keychain is
                 // slow to read (or asks for your Mac password), and that froze the window.
                 AutofillWork.run({ CardVault.card(summary.id) }) { card in
@@ -612,7 +612,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             }
             if MyCard.status == .authorized { go() } else { MyCard.requestAccess { if $0 { go() } } }
         case .identity(let id, _):
-            whenAllowed("fill your details") { [weak self, weak webView] in
+            whenAllowed("fill your details", host: host) { [weak self, weak webView] in
                 AutofillWork.run({ VaultItems.all().first { $0.id == id }?.formFields }) { fields in
                     guard let fields, !fields.isEmpty, let self, let webView else { return }
                     self.send(kind: "contact", data: fields, host: host, to: webView)
@@ -620,7 +620,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             }
         case .unlock:
             // Unlocked, the suggestions for the box you were in come up again.
-            TheVault.shared.whenOpenForFill(reason: "fill in what you keep in The Vault") { [weak self] in
+            TheVault.shared.whenOpenForFill(reason: "fill in what you keep in The Vault", host: pendingOffer?.host, offersAfter: true) { [weak self] in
                 guard let self, let pending = self.pendingOffer, let webView = pending.webView else { return }
                 self.pendingOffer = nil
                 webView.window?.makeKeyAndOrderFront(nil)

@@ -25,23 +25,51 @@ enum AutofillScript {
       function clear(c) { return !c || c === 'transparent' || /rgba?\([^)]*,\s*0(\.0+)?\s*\)$/.test(c) || /\/\s*0(\.0+)?\s*\)$/.test(c); }
       // Painted over by something clicks pass through (pointer-events: none): the middle-of-the-box test can't see it,
       // as clicks and that test both go straight through, and the password filled into a box you couldn't see.
-      // Counted: anything not part of the box, later in the page or raised above it, solid enough to hide it.
+      // Looked for everywhere one can hide: anything positioned (whatever its z-index or place in the page), the top
+      // layer (dialogs, popovers), ::before and ::after, open shadow roots, and the field's own label. Too many
+      // elements to look through counts as covered (a page padded past the limit hid its cover beyond it).
+      function solid(cs) { return parseFloat(cs.opacity) >= 0.3 && cs.visibility === 'visible' && (!clear(cs.backgroundColor) || cs.backgroundImage !== 'none'); }
       function paintedOver(el) {
         var r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-        var all = document.body ? document.body.getElementsByTagName('*') : [];
-        for (var i = 0, n = Math.min(all.length, 4000); i < n; i++) {
-          var o = all[i];
-          if (o === el || o.contains(el) || el.contains(o) || (el.labels && Array.prototype.indexOf.call(el.labels, o) >= 0)) continue;
+        var looked = 0;
+        function over(o) {
           var b = o.getBoundingClientRect();
-          if (x < b.left || x > b.right || y < b.top || y > b.bottom) continue;
-          var cs = getComputedStyle(o);
-          if (cs.pointerEvents !== 'none' || cs.visibility !== 'visible' || parseFloat(cs.opacity) < 0.3) continue;
-          var later = el.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING;
-          var raised = cs.position !== 'static' && parseInt(cs.zIndex, 10) > 0;
-          if (!later && !raised) continue;
-          if (!clear(cs.backgroundColor) || cs.backgroundImage !== 'none' || /^(IMG|SVG|CANVAS|VIDEO|IFRAME)$/i.test(o.tagName)) return true;
+          return !(x < b.left || x > b.right || y < b.top || y > b.bottom);
         }
-        return false;
+        function pseudoCover(o) {
+          for (var k = 0; k < 2; k++) {
+            var ps = getComputedStyle(o, k ? '::after' : '::before');
+            if (ps.content === 'none' || ps.content === 'normal' || ps.pointerEvents !== 'none' || !solid(ps) || parseInt(ps.zIndex, 10) < 0) continue;
+            // An ::before in what the field is in paints under it unless raised (a card's own background).
+            if (!k && o.contains(el) && !(parseInt(ps.zIndex, 10) > 0)) continue;
+            // Its box can't be measured: fixed (the window) or absolute (its element) and big enough to hide the field.
+            if (ps.position === 'fixed') return true;
+            if (ps.position === 'absolute' && (o === el.parentElement || o.contains(el) || over(o))) return true;
+          }
+          return false;
+        }
+        function walk(root) {
+          var all = root.querySelectorAll('*');
+          for (var i = 0; i < all.length; i++) {
+            if (++looked > 20000) return true;
+            var o = all[i];
+            if (o.shadowRoot && walk(o.shadowRoot)) return true;
+            if (o === el || el.contains(o)) continue;
+            var cs = getComputedStyle(o);
+            if (cs.display === 'none') continue;
+            if (pseudoCover(o)) return true;
+            if (o.contains(el) || cs.pointerEvents !== 'none' || !over(o)) continue;
+            var later = el.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING;
+            if (parseInt(cs.zIndex, 10) < 0) continue;   // put behind the page
+            var raised = cs.position !== 'static' || (o.matches && (o.matches(':modal') || (function () { try { return o.matches(':popover-open'); } catch (_) { return false; } })()));
+            if (!later && !raised && !(o.getRootNode() instanceof ShadowRoot)) continue;
+            // Only something filled hides it: words alone over it (the field's own floating label, a hint) don't, and are how
+            // many sign-in pages look. The field's own label counts like anything else (it was let through, filled or not).
+            if (solid(cs) || /^(IMG|SVG|CANVAS|VIDEO|IFRAME|OBJECT|EMBED)$/i.test(o.tagName)) return true;
+          }
+          return false;
+        }
+        return walk(document);
       }
       function inView(el) { var r = el.getBoundingClientRect(); return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth; }
       function smaller(a, b) { return a.width * a.height < b.width * b.height * 0.8; }
@@ -343,7 +371,11 @@ enum AutofillScript {
         if (!e.isTrusted && !putting) return;
         var t = e.target;
         if (!(t instanceof HTMLInputElement) || t.type !== 'password' || !t.value) return;
-        if (!putting && !t.__ufolioKeyed) return;
+        // Each change needs its own key press or paste (spent here): one real key once let the page then insert its own
+        // password with execCommand, and that was offered to save as yours. Typing with an input method counts while it's
+        // composing (only the keyboard does that).
+        if (!putting && !t.__ufolioKeyed && !(e.isComposing)) return;
+        if (e.type === 'input') t.__ufolioKeyed = false;
         t.__ufolioYours = t.value;   // what you typed (kept in Ufolio's own world: the page can't see or set it)
         typed.pw = t.value; typed.user = userNear(t); typed.href = location.href; typed.el = t;
         // Only watched from the moment a password is typed until it's offered (no timer otherwise).

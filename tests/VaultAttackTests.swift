@@ -548,14 +548,12 @@ func registerVaultAttackTests() {
         }
     }
 
-    test("Round 2: erase and restore keep the wrong tries; passwords saved since stop a restore") {
+    test("Round 2: erase keeps the wrong tries with the copy it made") {
         try withVault { _ in
             Vault.eraseEverything()
             Vault.keepTries(5, until: 99)
             let copy = Vault.erasedCopies()[0]
             expect(Vault.keptTries(copy).guesses == 5 && Vault.keptTries(copy).until == 99, "kept with the copy")
-            expect(PasswordVault.save(host: "new.example", account: "me", password: "Another-pass-1"), "saved the old way since")
-            expect(!Vault.restoreErased(copy) && !Vault.isSetUp, "not put back over them")
             Vault.purgeErasedCopies()
         }
     }
@@ -599,6 +597,47 @@ func registerVaultAttackTests() {
             try fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
             try fm.createSymbolicLink(at: folder.appendingPathComponent("Erased Vault 2000-01-01"), withDestinationURL: elsewhere)
             expect(Vault.erasedCopies().isEmpty, "a link isn't an erased copy")
+        }
+    }
+
+    test("Round 3: passwords saved while The Vault was erased don't stop a restore; they're moved in") {
+        try withVault { _ in
+            expect(PasswordVault.save(host: "bank.example", account: "me", password: "s3cret-Pass"), "saved in The Vault")
+            Vault.eraseEverything()
+            let copy = Vault.erasedCopies()[0]
+            expect(PasswordVault.save(host: "new.example", account: "me", password: "Another-pass-1"), "saved the old way since")
+            expect(Vault.restoreErased(copy), "put back all the same")
+            expect(Vault.unlock(pin: pin, password: password), "opens with its codes")
+            expect(Set(PasswordVault.logins().map(\.host)) == ["bank.example", "new.example"], "both there")
+            Vault.purgeErasedCopies()
+        }
+    }
+
+    test("Round 3: changing codes while open only to fill leaves it shut") {
+        try withVault { _ in
+            Vault.lockNow(keepForFilling: true)
+            expect(Vault.reopenFromMemory(), "open to fill")
+            expect(Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password) != nil, "changed")
+            expect(Vault.isLocked && !Vault.canRead, "shut, not opened fully behind a locked door")
+        }
+    }
+
+    test("Round 3: a recovery check from before the salt keeps your written recovery key through new codes") {
+        try withVault { folder in
+            Vault.lockNow()
+            relaunch(folder)
+            Vault.eraseEverything()
+            let recovery = try Vault.setUp(pin: pin, password: password)
+            var lock = try JSONDecoder().decode(VaultCrypto.Lock.self, from: Data(contentsOf: lockFile(folder)))
+            guard let key = VaultCrypto.parseRecoveryKey(recovery).flatMap({ VaultCrypto.open(lock, recovery: $0) }), let publicKey = lock.recoveryPublic else {
+                expect(false, "opened"); return
+            }
+            lock.recoveryCheck = Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery public".utf8) + publicKey, using: key))
+            try JSONEncoder().encode(lock).write(to: lockFile(folder))
+            relaunch(folder)
+            let changed = Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password)
+            expect(changed != nil && changed?.newRecoveryKey == nil, "no new recovery key needed")
+            expect(Vault.recover(recoveryKey: recovery, pin: "8888", password: password), "the written one still works")
         }
     }
 

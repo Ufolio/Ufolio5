@@ -78,7 +78,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let requiresCheck = (body["userVerification"] as? String) == "required"
         let reason = type == "create" ? "save a passkey for \(rpID)" : "sign in to \(rpID) with your passkey"
         // Cancelled (the prompt, or The Vault's window closed): the page is told, and the tab can ask again.
-        TheVault.shared.whenOpenForFill(reason: reason, onCancel: { [weak self, weak webView] in
+        TheVault.shared.whenOpenForFill(reason: reason, saves: type == "create", onCancel: { [weak self, weak webView] in
             if let webView, !turn.over { self?.saidNo(in: webView) }
             reply(["error": "NotAllowedError"])
         }) { [weak self, weak webView] in

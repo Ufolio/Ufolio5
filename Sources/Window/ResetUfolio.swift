@@ -108,6 +108,7 @@ enum ResetUfolio {
             EmailAliases.forgetAll()   // kept outside The Vault, so not erased with it
             return true
         }
+        Vault.destroyErasedCopies()   // an erased Vault kept aside goes too: "can't be undone"
         let oldLogins = Vault.keychainLogins().map(\.id)
         let oldCards = Vault.keychainCards().map { "card\u{0}" + $0.id.uuidString }
         let emptied = Vault.update { contents in

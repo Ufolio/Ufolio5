@@ -97,7 +97,10 @@ enum VaultCrypto {
     /// A lock's recovery check from before the salt was in it, made the new way (only with its key, after the codes).
     static func withSaltInRecoveryCheck(_ lock: Lock, key: SymmetricKey) -> Lock? {
         guard let publicKey = lock.recoveryPublic, let check = lock.recoveryCheck,
-              sameBytes(check, Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery public".utf8) + publicKey, using: key)))
+              sameBytes(check, Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery public".utf8) + publicKey, using: key))),
+              // The salt as it is on disk is vouched for first (the recovery MAC covers it): an edited one isn't blessed.
+              let sealedAuth = lock.recoveryAuth, let auth = unwrap(sealedAuth, with: key), let mac = lock.recoveryMAC,
+              sameBytes(mac, recoveryMAC(auth, byRecovery: lock.byRecovery, publicKey: publicKey, salt: lock.recoverySalt))
         else { return nil }
         var new = lock
         new.recoveryCheck = recoveryCheck(publicKey, salt: lock.recoverySalt, key: key)

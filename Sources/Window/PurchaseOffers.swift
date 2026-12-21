@@ -203,7 +203,7 @@ extension BrowserWindowController {
             }
         }
         if TheVault.shared.state == .notSetUp { save(); return }
-        TheVault.shared.whenOpenForFill(reason: "keep this in The Vault", onCancel: { done(false) }, save)
+        TheVault.shared.whenOpenForFill(reason: "keep this in The Vault", saves: true, onCancel: { done(false) }, save)
     }
 }
 

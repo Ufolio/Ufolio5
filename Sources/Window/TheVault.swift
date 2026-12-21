@@ -49,6 +49,10 @@ final class TheVault {
     private struct Waiting {
         let go: @MainActor () -> Void
         let cancel: @MainActor () -> Void
+        /// It saves something: open only to fill can't, so it goes on to the codes.
+        var saves = false
+        /// "Unlock to Fill…" on this site: the box's suggestions come back up, and one of them may be picked.
+        var offersFor: String? = nil
     }
     private var afterUnlock: [Waiting] = []
     /// A Touch ID or Mac-password prompt already up for filling: further fills wait on it rather than showing a second.
@@ -246,6 +250,7 @@ final class TheVault {
     private static let lockUnreadable = "The Vault’s lock file can’t be read, so no code can be checked. Nothing has been changed. If it goes on, restore the TheVault files in Ufolio’s folder from a backup."
 
     private func opened() {
+        fillCredit = 0
         state = .open
         unlockedAt = Date()
         startAwayTimer()
@@ -296,7 +301,7 @@ final class TheVault {
     /// or the Mac's password; everything else (Lock, sleep, the screen locking) locks it fully.
     func lock(keepForFilling: Bool = false) {
         locks += 1
-        if !keepForFilling { fillCredit = 0 }
+        fillCredit = 0
         // A new recovery key not yet kept goes (the old one still works); its keys aren't left in memory.
         if pendingRecovery != nil { pendingRecovery = nil; madeRecoveryKey = nil }
         guard state == .open else {
@@ -348,20 +353,25 @@ final class TheVault {
     /// - otherwise (Ufolio just started, Touch ID off and not remembered on this Mac): your codes, once, in The Vault's window.
     /// `onCancel` runs instead when it isn't opened (a prompt cancelled, the window closed): a passkey's page was
     /// left waiting for ever, and every later passkey on that tab was refused.
-    func whenOpenForFill(reason: String, onCancel: @escaping @MainActor () -> Void = {}, _ action: @escaping @MainActor () -> Void) {
+    /// `host`: the site a fill is for. `saves`: it saves something (a passkey, a receipt). `offersAfter`: it's
+    /// "Unlock to Fill…", whose box offers its suggestions again once open.
+    func whenOpenForFill(reason: String, host: String? = nil, saves: Bool = false, offersAfter: Bool = false,
+                         onCancel: @escaping @MainActor () -> Void = {}, _ action: @escaping @MainActor () -> Void) {
         checkAway()   // a time that's up locks it first, so it's reopened the quick way rather than filled from regardless
-        // Just reopened for a fill: its one more pick, then it shuts.
-        if state == .locked, fillCredit > 0, Vault.canRead {
-            fillCredit -= 1
+        // Just reopened by "Unlock to Fill…" on this site: the one pick from its suggestions, then it shuts. Never for
+        // another site or tab's request, a passkey (it would count as checked), or anything that saves.
+        if state == .locked, fillCredit > 0, Vault.canRead, !saves, !offersAfter, let host, host == creditHost {
+            fillCredit = 0
             action()
-            endFillSoon(after: 30)
+            endFillSoon(after: 10)
             return
         }
         guard state == .locked else { whenOpen(reason: reason, onCancel: onCancel, action); return }
-        let waiting = Waiting(go: action, cancel: onCancel)
+        let waiting = Waiting(go: action, cancel: onCancel, saves: saves, offersFor: offersAfter ? host : nil)
         // A prompt is already up (two boxes filled quickly): this waits on it; two prompts at once showed.
         if quickWaiting != nil { quickWaiting?.append(waiting); return }
-        let quick = Vault.touchIDIsOn || Vault.canReopenFromMemory || Vault.isRememberedOnThisMac
+        // Open only to fill can't save: a save goes to the codes unless Touch ID or remembering opens it fully.
+        let quick = Vault.touchIDIsOn || (Vault.canReopenFromMemory && !saves) || Vault.isRememberedOnThisMac
         guard quick else {
             afterUnlock.append(Waiting(go: { [weak self] in action(); self?.offerTouchID() }, cancel: onCancel))
             VaultWindow.show(closingWhenUnlocked: true)
@@ -385,8 +395,13 @@ final class TheVault {
                 // The key kept since it locked itself fills, and shuts again: it never opens the door (the Mac's
                 // password alone opened everything in it, and restarted a set time to stay open). One more pick is
                 // allowed (the box's own suggestions, when it was "Unlock to Fill…"), and nothing fills by itself.
-                self.fillCredit = 1
-                waiters.forEach { $0.go() }
+                let offer = waiters.lazy.compactMap(\.offersFor).first
+                self.fillCredit = offer == nil ? 0 : 1
+                self.creditHost = offer
+                for waiter in waiters {
+                    if waiter.saves { self.whenOpen(reason: reason, onCancel: waiter.cancel, waiter.go) } else { waiter.go() }
+                }
+                // Time for a passkey box to be answered, or the pick from the suggestions.
                 self.endFillSoon(after: 30)
             } else if opened {
                 if self.state != .open { self.opened() }
@@ -422,7 +437,7 @@ final class TheVault {
                 // Remembered on this Mac (your choice, with your codes): that opens it fully, so it's tried first.
                 let (fromMemory, remembered) = await Task.detached { () -> (Bool, Bool) in
                     if Vault.isRememberedOnThisMac, Vault.unlockFromThisMac() { return (false, true) }
-                    return (Vault.reopenFromMemory(), false)
+                    return (saves ? false : Vault.reopenFromMemory(), false)
                 }.value
                 fillOnly.value = fromMemory && !remembered
                 finish(fromMemory || remembered, !(fromMemory || remembered))
@@ -434,14 +449,17 @@ final class TheVault {
 
     /// Picks still allowed from a fill-only reopen (see whenOpenForFill).
     private(set) var fillCredit = 0
+    /// The site that pick is for.
+    private(set) var creditHost: String?
     private var fillGeneration = 0
     /// Shuts a fill-only reopen after `seconds` (time for a passkey box to be answered), unless a newer one came since.
     private func endFillSoon(after seconds: Double) {
         fillGeneration += 1
         let generation = fillGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            guard let self, generation == self.fillGeneration, self.state != .open else { return }
+            guard let self, generation == self.fillGeneration else { return }
             self.fillCredit = 0
+            guard self.state != .open else { return }
             AutofillWork.run({ Vault.endFill() }) { _ in }
         }
     }

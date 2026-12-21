@@ -365,9 +365,12 @@ enum Vault {
         // Checked against the lock before it's used: a key that isn't its key now (The Vault erased and set up again, or
         // an old key left by a new key cut short) is forgotten, never opened with.
         lock.lock()
+        // Forgotten only if the lock says it's another key; a lock with no check yet (from before them) leaves it
+        // kept, for after the codes have added one (Beta 21's remembered Macs lost it on the first unlock).
         guard isLockKey(key) else {
+            let knownWrong = readLock().flatMap { VaultCrypto.isKey(key, of: $0) } == false
             lock.unlock()
-            forgetOnThisMac()
+            if knownWrong { forgetOnThisMac() }
             return false
         }
         openKey = key
@@ -470,7 +473,8 @@ enum Vault {
         // Checked against the lock before it's used, as the remembered key is: a TheVault.touchid planted beside a sealed
         // file moved away opened an empty Vault with someone else's key; an old key left by a crash opened old copies.
         lock.lock(); defer { lock.unlock() }
-        guard isLockKey(key) else { return .noLongerValid }
+        // A lock with no check yet (from before them): the codes this time, which add it; Touch ID stays as it is.
+        guard isLockKey(key) else { return readLock().flatMap { VaultCrypto.isKey(key, of: $0) } == nil ? .unavailable : .noLongerValid }
         openKey = key
         cache = nil
         return .opened
@@ -501,7 +505,10 @@ enum Vault {
     /// and your old codes opened today's Vault, as the key never changed. Slow: off the main thread.
     static func changeCodes(pin: String, password: String, newPIN: String, newPassword: String) -> ChangedCodes? {
         guard VaultCrypto.isValidPIN(newPIN), VaultCrypto.passwordNeeds(newPassword).isEmpty else { return nil }
-        guard let saved = readLock(), let key = VaultCrypto.open(saved, pin: pin, password: password) else { return nil }
+        guard let read = readLock(), let key = VaultCrypto.open(read, pin: pin, password: password) else { return nil }
+        // A recovery check from before the salt was in it counts (made again now): otherwise your written recovery key
+        // was replaced by a new one for no reason.
+        let saved = VaultCrypto.withSaltInRecoveryCheck(read, key: key) ?? read
         let fresh = SymmetricKey(size: .bits256)
         var recoveryText: String?
         var newLock = try? VaultCrypto.rekeyed(saved, currentKey: key, newKey: fresh, pin: newPIN, password: newPassword, newRecovery: nil)
@@ -511,7 +518,7 @@ enum Vault {
         }
         // The key isn't opened again by this: if it locked (the Mac slept) while the codes were worked out, opening it
         // again behind a locked door let AutoFill fill passwords without asking.
-        guard let newLock, rekey(from: key, lockedAs: saved, to: newLock, newKey: fresh, openAfter: false) else { return nil }
+        guard let newLock, rekey(from: key, lockedAs: read, to: newLock, newKey: fresh, openAfter: false) else { return nil }   // as on disk
         keepQuickWaysIn(fresh)
         return ChangedCodes(newRecoveryKey: recoveryText)
     }
@@ -581,8 +588,8 @@ enum Vault {
         // What's sealed now, read with the old key. Never sealed again as empty: one missing, or one that won't read just
         // now, stops it (a fresh empty one under the new key lost everything when the real one came back).
         guard isRegularFile(sealedFile), let sealed = try? Data(contentsOf: sealedFile),
-              let plain = try? VaultCrypto.open(sealed, with: oldKey, context: contentsContext),
-              var contents = try? JSONDecoder().decode(Contents.self, from: plain) else { return false }
+              var contents = openContents(sealed, with: oldKey) else { return false }
+        let legacy = contents.contextsEverywhere != true
         // Fingerprints stay as they were (they were made from the old key).
         if contents.fingerprintBase == nil, contents.fingerprintKeys == nil {
             contents.fingerprintKeys = Dictionary(uniqueKeysWithValues: fingerprintPurposes.map { purpose in
@@ -600,7 +607,7 @@ enum Vault {
             // One that can't be read just now stops it all (left under the old key, it would never open again). Only one
             // that reads but doesn't open with the old key (damaged already) is left as it is.
             guard isRegularFile(url), let data = try? Data(contentsOf: url) else { return giveUp() }
-            guard let open = try? VaultCrypto.open(data, with: oldKey, context: documentContext(name)) else { continue }
+            guard let open = try? VaultCrypto.open(data, with: oldKey, context: documentContext(name), legacy: legacy) else { continue }
             guard let again = try? VaultCrypto.seal(open, with: newKey, context: documentContext(name)),
                   writeDurably(again, to: nextFile(url)) else { return giveUp() }
             written.append(url)
@@ -609,7 +616,7 @@ enum Vault {
         // The new key is the one now.
         for url in written { _ = promoteNext(url) }
         keyGeneration += 1
-        let wasOpen = openKey != nil
+        let wasOpen = openKey != nil && !fillOnly   // open just to fill isn't open (it was made fully open, behind a locked door)
         let stillWanted = started.map { $0 == lockGeneration } ?? true
         openKey = ((openAfter && stillWanted) || wasOpen) ? newKey : nil
         cache = openKey == nil ? nil : contents
@@ -661,11 +668,15 @@ enum Vault {
         for name in (try? fm.contentsOfDirectory(atPath: documentsFolder.path)) ?? [] where name.hasSuffix(".next") {
             copies.append(documentsFolder.appendingPathComponent(String(name.dropLast(5))))
         }
+        // The contents first: whether older documents may open without their context is said in them.
+        var legacy = true
         for url in copies where fm.fileExists(atPath: nextFile(url).path) {
-            let context = url == sealedFile ? contentsContext : documentContext(url.lastPathComponent)
+            if url != sealedFile, legacy { legacy = !markedEverywhere(with: key) }
             // Thrown away only if it was read and isn't the lock's (one that couldn't be read just now was the only copy).
             guard isRegularFile(nextFile(url)), let data = try? Data(contentsOf: nextFile(url)) else { continue }
-            if (try? VaultCrypto.open(data, with: key, context: context)) != nil { _ = promoteNext(url) } else { destroy(nextFile(url)) }
+            let opens = url == sealedFile ? openContents(data, with: key) != nil
+                : (try? VaultCrypto.open(data, with: key, context: documentContext(url.lastPathComponent), legacy: legacy)) != nil
+            if opens { _ = promoteNext(url) } else { destroy(nextFile(url)) }
         }
     }
 
@@ -707,20 +718,25 @@ enum Vault {
     static let erasedKeptFor: TimeInterval = 7 * 24 * 3600
 
     /// Moves the lock, the sealed contents and the documents into "Erased Vault <date>". With `lock` held.
+    nonisolated(unsafe) private static var lastErasedCopy: URL?
     private static func keepErasedCopy() {
         let fm = FileManager.default
+        lastErasedCopy = nil
         guard isRegularFile(lockFile) || isRegularFile(sealedFile) else { return }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let aside = folder.appendingPathComponent(erasedPrefix + stamp, isDirectory: true)
         guard (try? fm.createDirectory(at: aside, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return }
-        for url in [lockFile, sealedFile, documentsFolder] where fm.fileExists(atPath: url.path) {
+        // The lock last: a crash part way leaves the lock in place, so The Vault still opens rather than looking set up
+        // with no lock (and the copy holding it, never listed, destroyed a week later).
+        for url in [documentsFolder, sealedFile, lockFile] where fm.fileExists(atPath: url.path) {
             try? fm.moveItem(at: url, to: aside.appendingPathComponent(url.lastPathComponent))
         }
+        lastErasedCopy = aside
     }
 
     /// The wrong tries when it was erased, kept with the copy (erasing and putting back cleared the wait).
     static func keepTries(_ guesses: Int, until: Double) {
-        guard let copy = erasedCopies().first else { return }
+        guard let copy = lock.withLock({ lastErasedCopy }) else { return }   // the copy just made, never a planted newer one
         _ = writeDurably(Data("\(guesses) \(until)".utf8), to: copy.appendingPathComponent("Wrong tries"))
     }
     static func keptTries(_ copy: URL) -> (guesses: Int, until: Double) {
@@ -743,9 +759,10 @@ enum Vault {
         let fm = FileManager.default
         lock.lock(); defer { lock.unlock() }
         // Not with passwords saved the old way since erasing (they'd be hidden, left with their key beside them).
-        guard !isSetUp, !fm.fileExists(atPath: dataFile.path), copy.lastPathComponent.hasPrefix(erasedPrefix), isRealFolder(copy) else { return false }
+        // Passwords saved the older way since erasing stay where they are and are moved in at the next unlock.
+        guard !isSetUp, copy.lastPathComponent.hasPrefix(erasedPrefix), isRealFolder(copy) else { return false }
         var moved: [URL] = []
-        for url in [lockFile, sealedFile, documentsFolder] {
+        for url in [documentsFolder, sealedFile, lockFile] {   // the lock last: until it's there, nothing is set up
             let kept = copy.appendingPathComponent(url.lastPathComponent)
             guard fm.fileExists(atPath: kept.path) else { continue }
             guard (try? fm.moveItem(at: kept, to: url)) != nil else {
@@ -785,6 +802,8 @@ enum Vault {
     /// Erased copies more than a week old go for good.
     static func purgeErasedCopies() {
         let fm = FileManager.default
+        // Not while The Vault is missing its lock or sealed file (an erase or restore cut short): the copy may hold them.
+        if isSetUp, !isRegularFile(lockFile) || !isRegularFile(sealedFile) { return }
         for copy in erasedCopies() {
             let made = (try? copy.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
             guard Date().timeIntervalSince(made) > erasedKeptFor else { continue }
@@ -852,6 +871,50 @@ enum Vault {
 
     /// The Vault's contents, read with its key (with `lock` held). Empty and not kept while it's
     /// locked, or while the file can't be read: then nothing is saved over it.
+    /// The contents, opened with their context; without one only while The Vault doesn't say every file has it (an
+    /// older copy put back in place can't claim that, and isn't taken once it's said).
+    private static func openContents(_ sealed: Data, with key: SymmetricKey) -> Contents? {
+        if let plain = try? VaultCrypto.open(sealed, with: key, context: contentsContext, legacy: false) {
+            return try? JSONDecoder().decode(Contents.self, from: plain)
+        }
+        guard let plain = try? VaultCrypto.open(sealed, with: key, context: contentsContext),
+              let decoded = try? JSONDecoder().decode(Contents.self, from: plain), decoded.contextsEverywhere != true else { return nil }
+        // Only before the reseal: sealed without its context, it's from before; the documents' flag comes from here.
+        return markedEverywhere(with: key) ? nil : decoded
+    }
+    /// Whether the contents on disk (sealed with their context) say every file has its context.
+    private static func markedEverywhere(with key: SymmetricKey) -> Bool {
+        if let cache { return cache.contextsEverywhere == true }
+        guard let data = try? Data(contentsOf: sealedFile), let plain = try? VaultCrypto.open(data, with: key, context: contentsContext, legacy: false),
+              let decoded = try? JSONDecoder().decode(Contents.self, from: plain) else { return false }
+        return decoded.contextsEverywhere == true
+    }
+
+    /// Passwords and cards saved the older way while The Vault was erased, and it was then put back: moved in (anything
+    /// not already there), and the older files go. Restoring was refused while they were there, and the erased Vault was
+    /// then destroyed after a week. With `lock` held, fully open.
+    private static func mergingOlderStore(into contents: Contents, key: SymmetricKey) -> Contents {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: dataFile.path), isRegularFile(keyFile), let keyData = try? Data(contentsOf: keyFile), keyData.count == 32,
+              let sealed = try? Data(contentsOf: dataFile), let box = try? AES.GCM.SealedBox(combined: sealed),
+              let plain = try? AES.GCM.open(box, using: SymmetricKey(data: keyData)),
+              let older = try? JSONDecoder().decode(Contents.self, from: plain) else { return contents }
+        var merged = contents
+        for login in older.logins where !merged.logins.contains(where: { $0.host == login.host && $0.account == login.account }) { merged.logins.append(login) }
+        for card in older.cards where !merged.cards.contains(where: { $0.id == card.id }) { merged.cards.append(card) }
+        if let items = older.items {
+            var all = merged.items ?? []
+            for item in items where !all.contains(where: { $0.id == item.id }) { all.append(item) }
+            merged.items = all
+        }
+        guard let plainNew = try? JSONEncoder().encode(merged),
+              let sealedNew = try? VaultCrypto.seal(plainNew, with: key, context: contentsContext),
+              writeDurably(sealedNew, to: sealedFile) else { return contents }
+        destroy(keyFile)
+        destroy(dataFile)
+        return merged
+    }
+
     private static func loadSealedLocked() -> Contents {
         if let cache { return cache }
         guard let key = openKey else { return Contents() }
@@ -862,12 +925,11 @@ enum Vault {
             NSLog("Ufolio: The Vault’s sealed file is missing; nothing is saved until it’s back")
             return Contents()
         }
-        guard let sealed = try? Data(contentsOf: sealedFile),
-              let plain = try? VaultCrypto.open(sealed, with: key, context: contentsContext),
-              let decoded = try? JSONDecoder().decode(Contents.self, from: plain) else {
+        guard let sealed = try? Data(contentsOf: sealedFile), var decoded = openContents(sealed, with: key) else {
             NSLog("Ufolio: The Vault couldn't be read just now; it's left exactly as it is")
             return Contents()
         }
+        if !fillOnly { decoded = mergingOlderStore(into: decoded, key: key) }
         cache = decoded
         lastHosts = decoded.logins.map(\.host)
         return decoded
@@ -1265,7 +1327,7 @@ enum Vault {
     /// A document's contents, or nil while The Vault is locked (or the document is gone).
     static func openDocument(_ id: UUID) -> Data? {
         lock.lock()
-        let key = openKey
+        let key = fillOnly ? nil : openKey   // open only to fill: documents stay shut
         lock.unlock()
         guard let key else { return nil }
         let url = documentsFolder.appendingPathComponent(id.uuidString)
@@ -1299,16 +1361,25 @@ enum Vault {
     /// so inside The Vault: from then on nothing opens without its context, so an older document copied over another
     /// (or over the contents) is refused.
     static func sealContextsEverywhere() {
-        lock.lock(); defer { lock.unlock() }
-        guard let key = openKey, !fillOnly, loadSealedLocked().contextsEverywhere != true else { return }
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: documentsFolder.path)) ?? [] where UUID(uuidString: name) != nil {
+        // One document at a time, each under the lock (all at once held up locking, and the browser, for as long as it
+        // took). Marked done only once every one was sealed again: one that couldn't be (a full disk) never opened again.
+        lock.lock()
+        guard let first = openKey, !fillOnly, loadedCleanly(), loadSealedLocked().contextsEverywhere != true else { lock.unlock(); return }
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: documentsFolder.path)) ?? []).filter { UUID(uuidString: $0) != nil }
+        lock.unlock()
+        for name in names {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let key = openKey, !fillOnly, VaultCrypto.sameKey(key, first) else { return }
             let url = documentsFolder.appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }   // deleted meanwhile
             guard isRegularFile(url), let data = try? Data(contentsOf: url) else { return }   // tried again next time
             if (try? VaultCrypto.open(data, with: key, context: documentContext(name), legacy: false)) != nil { continue }
-            guard let plain = try? VaultCrypto.open(data, with: key, context: documentContext(name)),
-                  let again = try? VaultCrypto.seal(plain, with: key, context: documentContext(name)),
-                  writeDurably(again, to: url) else { continue }
+            guard let plain = try? VaultCrypto.open(data, with: key, context: documentContext(name)) else { continue }   // damaged already
+            guard let again = try? VaultCrypto.seal(plain, with: key, context: documentContext(name)), writeDurably(again, to: url) else { return }
         }
+        lock.lock(); defer { lock.unlock() }
+        guard let key = openKey, !fillOnly, VaultCrypto.sameKey(key, first) else { return }
         var contents = loadSealedLocked()
         contents.contextsEverywhere = true
         guard let plain = try? JSONEncoder().encode(contents),
