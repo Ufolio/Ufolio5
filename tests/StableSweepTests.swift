@@ -87,4 +87,17 @@ func registerStableSweepTests() {
         expect(again.defaults[.camera] == nil, "allow for every site dropped")
         expect(again.defaults[.microphone] == .deny, "deny kept")
     }
+
+    test("Stable sweep: leaving a tab keeps the Glance open over it counted as seen") {
+        let list = TabList()
+        let start = Date(timeIntervalSinceNow: -7200)
+        let reading = list.open(URL(string: "https://a.example")!, after: nil, select: true, now: start)
+        let glance = list.open(URL(string: "https://b.example")!, after: reading, select: false, now: start)
+        let other = list.open(URL(string: "https://c.example")!, after: glance, select: false, now: start)
+        list.setGlance(TabList.Glance(tab: glance, over: reading))
+        let now = Date()
+        list.select(other, now: now)
+        let seen = list.tabs.first { $0.id == glance }?.lastSelected ?? .distantPast
+        expect(seen > now.addingTimeInterval(-1), "the Glance's clock moved on (\(seen))")
+    }
 }

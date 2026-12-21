@@ -159,8 +159,10 @@ enum EmailAliases {
             if nameEnd < close, b[nameEnd] == UInt8(ascii: "/") { nameEnd += 1 }
             while nameEnd < close, isLetter(b[nameEnd]) { nameEnd += 1 }
             let name = String(decoding: b[(i + 1)..<nameEnd].map(lower), as: UTF8.self)
-            if ["script", "style", "head"].contains(name), let end = next(Array("</\(name)".utf8), from: close + 1),
-               let endClose = next([UInt8(ascii: ">")], from: end) {
+            if ["script", "style", "head"].contains(name), let end = next(Array("</\(name)".utf8), from: close + 1) {
+                // No ">" after its closing tag: the rest is the script's. (Noted as missing from there, the ">" was then
+                // taken as missing from here too, and the script, tags and all, was shown as the email's words.)
+                guard let endClose = next([UInt8(ascii: ">")], from: end) else { out.append(32); break }
                 out.append(32); i = endClose + 1; continue
             }
             if blocks.contains(name) {

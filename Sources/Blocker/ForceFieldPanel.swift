@@ -437,7 +437,7 @@ struct BlockTotals: View {
                               : hours[i] > 0 ? AnyShapeStyle(Color.green.opacity(0.45)) : AnyShapeStyle(Color.primary.opacity(0.12)))
                         .frame(height: max(3, 54 * CGFloat(hours[i]) / CGFloat(peak)))
                         .frame(maxWidth: .infinity)
-                        .help("\(hours[i]) stopped")
+                        .help("\(hours[i].formatted()) stopped")   // grouped, as the total above it ("1,234", not "1234")
                 }
             }
             .frame(height: 54, alignment: .bottom)

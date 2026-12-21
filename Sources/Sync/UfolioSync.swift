@@ -565,6 +565,7 @@ final class UfolioSync: ObservableObject {
                 tabs.filter { SyncEngine.isWeb($0.url) }.prefix(80).map { tab -> SyncFile.Tab in
                     var tab = tab
                     tab.title = String(tab.title.prefix(200))
+                    tab.orbit = tab.orbit.map { String($0.prefix(100)) }   // drawn beside it, as long as it came
                     return tab
                 }
             }

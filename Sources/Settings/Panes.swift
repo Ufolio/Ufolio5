@@ -961,7 +961,7 @@ struct AdvancedPane: View {
                     }
                     .labelsHidden()
                     .fixedSize()
-                    .disabled(minimumFont == 0)
+                    .disabled(!(minimumFont > 0))   // as the switch reads it: a negative or NaN size (synced) left the picker live with the switch off
                     Toggle("Never use font sizes smaller than", isOn: Binding(get: { minimumFont > 0 }, set: { minimumFont = $0 ? 9 : 0 }))
                         .labelsHidden()
                         .toggleStyle(.switch)

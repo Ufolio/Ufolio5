@@ -300,16 +300,22 @@ final class ContentBlocker: ObservableObject {
 
     /// Force Field's rules pack from GitHub (RemoteRules): compiled under its version's name, older
     /// versions removed, and every tab set up again.
+    /// The rules pack asked for last: only its install may take the place of the others.
+    private var latestRemoteRules: String?
+
     func installRemoteRules(json: String, identifier: String, completion: @escaping (Bool) -> Void) {
         // Waited for with the lists set up at launch (whenReady): the windows opened before the pack was in, and the
         // pages they restored loaded what its rules block until it was.
         loading += 1
+        latestRemoteRules = identifier
         let finish: (WKContentRuleList?) -> Void = { [weak self] list in
             guard let self else { return }
             DispatchQueue.main.async {
                 defer { self.loaded() }   // after `completion`, which names the pack's rules for the tabs
                 // A pack WebKit won't compile leaves the working one exactly as it was.
                 guard list != nil else { completion(false); return }
+                // A late answer for a pack since replaced (WebKit took minutes): it removed the newer pack's lists.
+                guard identifier == self.latestRemoteRules else { completion(false); return }
                 for old in self.compiled.keys where old.hasPrefix("ufolio-remote-") && old != identifier {
                     self.compiled[old] = nil
                 }
@@ -338,6 +344,7 @@ final class ContentBlocker: ObservableObject {
     /// The rules pack no longer has rules of its own: its compiled lists go. They stayed in WebKit's store
     /// (and in memory) for good, until a later pack with rules happened to clear them.
     func removeRemoteRules() {
+        latestRemoteRules = nil   // an install still compiling for a removed pack doesn't come back
         for old in compiled.keys where old.hasPrefix("ufolio-remote-") { compiled[old] = nil }
         // Sites' copies of it that let companies through go too (as when a pack is replaced): they stayed for good.
         AllowRules.shared.prune(keeping: SiteAllowances.shared.inUse, currentPack: "")
@@ -1706,10 +1713,19 @@ enum UserScripts {
         if (done) return;
         // OneTrust keeps its hidden settings, Reject button and all, on pages where you've already chosen (it leaves
         // this cookie once you have): pressed there, it undid cookies you'd since allowed, on every page.
-        var answered = false;
-        try { answered = /(^|;\s*)OptanonAlertBoxClosed=/.test(document.cookie); } catch (e) {}
-        for (var i = answered ? 2 : 0; i < DIRECT.length; i++) {   // the first two are OneTrust's
-          if (pressKnown(document.querySelector(DIRECT[i]))) return;
+        // Cookiebot (CookieConsent) and Osano's cookieconsent (cookieconsent_status) do the same: their hidden Reject
+        // was pressed on every page, turning an Allow you'd chosen back into Reject.
+        var jar = '';
+        try { jar = document.cookie; } catch (e) {}
+        var otAnswered = /(^|;\s*)OptanonAlertBoxClosed=/.test(jar);
+        var cbAnswered = /(^|;\s*)CookieConsent=/.test(jar);
+        var ccAnswered = /(^|;\s*)cookieconsent_status=/.test(jar);
+        for (var i = 0; i < DIRECT.length; i++) {
+          var known = DIRECT[i];
+          if (otAnswered && i < 2) continue;   // the first two are OneTrust's
+          if (cbAnswered && known.indexOf('#CybotCookiebot') === 0) continue;
+          if (ccAnswered && known === '.cc-deny') continue;
+          if (pressKnown(document.querySelector(known))) return;
         }
         var uc = document.querySelector('#usercentrics-root');
         if (uc && uc.shadowRoot && pressKnown(inShadow(uc.shadowRoot, 'button[data-testid="uc-deny-all-button"]'))) return;
@@ -1801,20 +1817,29 @@ enum UserScripts {
           // Only what was unlocked here, and only while the banner is there: left on for good, it broke the site's
           // own scroll lock behind its menus and pop-ups.
           var unlocked = [];
+          // The click watch is only on while something is unlocked here: left on for the life of the page, every click
+          // toggled the style sheet and measured the banners again.
+          var watching = false;
+          function watch(on){
+            if (on === watching) return;
+            watching = on;
+            if (on) document.addEventListener('click', release, true); else document.removeEventListener('click', release, true);
+          }
           function unlock(){
             if (unlocked.length || !showing()) return;
             [document.documentElement, document.body].forEach(function(el){
               if (el && getComputedStyle(el).overflow === 'hidden') { el.style.setProperty('overflow','auto','important'); unlocked.push(el); }
             });
+            if (unlocked.length) watch(true);
           }
           function release(){
             if (!unlocked.length || showing()) return;
             unlocked.forEach(function(el){ el.style.removeProperty('overflow'); });
             unlocked = [];
+            watch(false);
           }
           document.addEventListener('DOMContentLoaded', unlock);
           setTimeout(unlock, 1500); setTimeout(unlock, 4000); setTimeout(release, 10000);
-          document.addEventListener('click', release, true);
         })();
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)

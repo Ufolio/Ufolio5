@@ -195,7 +195,21 @@ enum InstantAnswers {
         // Six figures, but never fewer than the whole number has: a mile in millimetres said 1,609,340, not 1,609,344.
         let whole = abs(result) >= 1 ? Int(log10(abs(result)).rounded(.down)) + 1 : 0
         let shown = number(result, digits: min(15, max(6, whole)))
-        return InstantAnswer(answer: "\(shown) \(to.name)", detail: "\(number(value)) \(from.name)", copy: shown, kind: .unit)
+        let given = number(value)
+        return InstantAnswer(answer: "\(shown) \(said(to, after: shown))", detail: "\(given) \(said(from, after: given))", copy: shown, kind: .unit)
+    }
+
+    /// A unit's name after its number: one of it is "1 mile", "1 inch" (it said "1 miles", "1 kilometres").
+    private static func said(_ unit: Unit, after shown: String) -> String {
+        guard shown == "1" || shown == "-1" else { return unit.name }
+        switch unit.name {
+        case "inches": return "inch"
+        case "feet": return "foot"
+        case "US gallons": return "US gallon"
+        default:
+            let plural = unit.name.hasSuffix("s") && !unit.name.contains("/") && unit.name.first?.isLowercase == true
+            return plural ? String(unit.name.dropLast()) : unit.name
+        }
     }
 
     // MARK: The time somewhere
