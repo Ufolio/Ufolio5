@@ -13,7 +13,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="$(cat VERSION)"
+# Spaces and line endings taken out, as build-app.sh reads it (a stray CR went into the copy's version).
+VERSION="$(tr -d '[:space:]' < VERSION)"
 TRY="build/try"
 OBJ="$TRY/obj"
 APP="$TRY/Ufolio Force Field.app"

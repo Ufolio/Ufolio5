@@ -3,7 +3,7 @@
 // the coolest browser yet." in its heavy white with "Ufolio" in its frosted green, and two panes of glass for the
 // icons, joined by a trail.
 // Usage: swift scripts/make-dmg-background.swift <output-folder>
-// Writes background.png (640×420) and background@2x.png; build-app.sh combines them.
+// Writes background.png (640×420) and background@2x.png; make-installer.sh combines them.
 import AppKit
 
 let width: CGFloat = 640
