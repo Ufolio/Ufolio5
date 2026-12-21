@@ -68,7 +68,7 @@ extension BrowserWindowController {
         guard let g = tabs.glance else { return }
         hideFindBar()
         closeTabs([g.tab], remembering: remembering)
-        if let page = selectedWebView { window?.makeFirstResponder(page) }
+        if let target = frontReader ?? selectedWebView { window?.makeFirstResponder(target) }
     }
 
     func openGlanceAsTab() { if let g = tabs.glance { select(g.tab) } }
@@ -213,7 +213,9 @@ final class GlanceView: NSView {
         let frame = cardFrame
         card.frame = frame
         shade.frame = frame
-        shade.layer?.shadowPath = CGPath(roundedRect: shade.bounds, cornerWidth: Self.radius, cornerHeight: Self.radius, transform: nil)
+        // A corner no bigger than half the card: CoreGraphics stops on one that is (a card laid out at no size yet).
+        let corner = max(0, min(Self.radius, shade.bounds.width / 2, shade.bounds.height / 2))
+        shade.layer?.shadowPath = CGPath(roundedRect: shade.bounds, cornerWidth: corner, cornerHeight: corner, transform: nil)
         let w = frame.width, y = frame.height - Self.barHeight, button = Design.Size.pointerTarget
         let buttonY = y + (Self.barHeight - button) / 2
         bar.frame = NSRect(x: 0, y: y, width: w, height: Self.barHeight)

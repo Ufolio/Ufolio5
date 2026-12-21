@@ -31,6 +31,8 @@ enum FrameSaver {
         }
         watch.tokens = [
             centre.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main, using: soon),
+            centre.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main, using: soon),
+            centre.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main, using: soon),
             centre.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main, using: now),
             centre.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main, using: now),
         ]
@@ -49,6 +51,8 @@ enum FrameSaver {
         watch.pending?.cancel()
         watch.pending = nil
         guard let window = watch.window, !window.inLiveResize else { return }   // a resize's end saves it
+        // Not full screen's frame: the next open was an ordinary window filling the screen.
+        guard !window.styleMask.contains(.fullScreen) else { return }
         window.saveFrame(usingName: name)
     }
 }

@@ -161,7 +161,8 @@ enum PageTranslator {
                 // Marked only once the page took it: reloaded meanwhile (the same address), the new page has nothing to
                 // put translations into, and was said to be translated.
                 page.callAsyncJavaScript(apply, arguments: ["pairs": pairs, "title": title ?? ""], in: nil, in: .defaultClient) { result in
-                    if case .success(let n as Int) = result, n > 0 { translated.insert(pageID) } else { left.yes = true }
+                    // Not if Show Original was pressed while this was on its way: the page was marked translated again.
+                    if case .success(let n as Int) = result, n > 0, !stopped.contains(pageID) { translated.insert(pageID) } else { left.yes = true }
                 }
                 return true
             },

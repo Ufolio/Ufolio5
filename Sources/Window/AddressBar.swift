@@ -231,6 +231,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     private var rows: [SuggestionRow] = []
     /// The scope `rows` were laid out for.
     private var laidScope: String?
+    /// What was typed when `rows` were laid out.
+    private var laidQuery: String?
     /// One for every preview (a new one was made on every keystroke and arrow press).
     private static let relative = RelativeDateTimeFormatter()
     /// What `items` answer: the part of each that you typed is told apart.
@@ -355,6 +357,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         guard new != model.scope else { return }
         model.scope = new
         table.deselectAll(nil)
+        show(typed)   // a row arrowed to had put its words in the field, and Return then opened them
         if !typed.isEmpty { update(typed) }
     }
 
@@ -460,7 +463,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             // opened as an address, so "readme.md" chosen as a search went to https://readme.md. With nothing picked,
             // an answer at the top is copied, and in one place only (a scope) the first row opens.
             guard isShown else { return false }
-            let first = items.first.flatMap { $0.kind == .answer || scope != .all ? $0 : nil }
+            // Only rows laid out for what's typed now: a single-place search still under way showed the last one's, and
+            // Return opened the first of those.
+            let first = laidQuery == query ? items.first.flatMap { $0.kind == .answer || scope != .all ? $0 : nil } : nil
             guard let pick = selected ?? first,
                   pick.tab != nil || [.search, .answer, .vault, .unlockVault].contains(pick.kind) || selected == nil else { return false }
             open(pick)
@@ -628,9 +633,11 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         // The same list again (typing often gives one): the rows stay as they are.
         // Or the same list under another scope: its heading and the size of its first row differ.
-        if list != items || scopeName != laidScope || !isShown {
+        // Or for other words: the bold part of each row follows what's typed.
+        if list != items || scopeName != laidScope || query != laidQuery || !isShown {
             let picked = selected
             laidScope = scopeName
+            laidQuery = query
             items = list
             rows = laid
             hoveredRow = -1
@@ -638,6 +645,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             if let picked, let i = items.firstIndex(of: picked), let row = row(of: i) { table.selectRowIndexes([row], byExtendingSelection: false) }
         }
         guard !items.isEmpty else { hide(); return }
+        // The Vault's logins: kept out of screenshots and screen sharing, as The Vault's own window is.
+        panel.sharingType = scope == .vault ? .none : .readOnly
         // At least wide enough to read (the field in the sidebar is narrow).
         // Wide enough for the preview beside the list where the window allows (answers show there as you type).
         let roomy = min(Self.widthWithPreview, max(window.frame.width - 24, 520))

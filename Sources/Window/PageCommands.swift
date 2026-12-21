@@ -33,7 +33,7 @@ extension BrowserWindowController {
         guard isFinding else { return }
         findAccessory.isHidden = true
         findBar?.forgetFound()   // (the Find bar's own close clears its match; this ran on the new tab's page too)
-        if let webView = frontWebView { window?.makeFirstResponder(webView) }
+        if let target = keyTarget { window?.makeFirstResponder(target) }
     }
 
     // MARK: Zoom

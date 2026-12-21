@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 final class SidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     var onSelect: (TabID) -> Void = { _ in }
+    /// Chosen with the arrow keys: may be passed over at speed.
+    var onKeySelect: (TabID) -> Void = { _ in }
     /// The pointer has rested on a tab's row for a moment (see TabBar.onRest).
     var onRest: (TabID) -> Void = { _ in }
     var menuFor: (TabID) -> NSMenu? = { _ in nil }
@@ -398,7 +400,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         // Moved with the arrow keys: the keyboard stays in the list for the next tab (it went to the page, and the
         // next arrow scrolled the page instead).
         let byKeys = NSApp.currentEvent?.type == .keyDown && view.window?.firstResponder === table
-        onSelect(picked.id)
+        if byKeys { onKeySelect(picked.id) } else { onSelect(picked.id) }
         if byKeys { view.window?.makeFirstResponder(table) }
     }
 

@@ -407,8 +407,9 @@ extension BrowserWindowController {
         let title = page.title.flatMap { $0.isEmpty || PageError.isShowing(page) ? nil : $0 } ?? (url.host ?? url.absoluteString)
         // Only a line's worth comes across: a page's description of megabytes was sent whole, then trimmed on the main thread.
         let about = "((document.querySelector('meta[name=description]')||document.querySelector('meta[property=\"og:description\"]')||{}).content||'').slice(0, 2000)"
-        page.evaluateJavaScript(about, in: nil, in: .defaultClient) { [weak self] result in
-            let summary = (try? result.get()) as? String
+        page.evaluateJavaScript(about, in: nil, in: .defaultClient) { [weak self, weak page] result in
+            // Moved on meanwhile (a link clicked at once): not the next page's summary with this one's address.
+            let summary = page.flatMap { self?.shownURL($0) } == url ? (try? result.get()) as? String : nil
             let again = Save4Later.shared.contains(url)
             Save4Later.shared.add(url, title: title, summary: summary)
             self?.notices.show(.feature("save4later", symbol: "tray.and.arrow.down.fill",

@@ -47,7 +47,9 @@ enum ElementHider {
 
     /// Starts picking on the page; what you click is hidden and remembered for its site.
     static func pick(in webView: WKWebView, into store: HiddenElements) {
-        guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { NSSound.beep(); return }
+        // Not on Ufolio's own error page, shown at the site's address: what was hidden there stayed hidden on the site.
+        guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? ""), !PageError.isShowingOrArriving(webView)
+        else { NSSound.beep(); return }
         let site = Domains.site(host)
         webView.window?.makeFirstResponder(webView)
         picking.add(webView)
@@ -65,16 +67,19 @@ enum ElementHider {
     /// sits in, as the picker would), kept for the site with the rest of Force Field's hidden elements. `point` is
     /// in the web view's own coordinates.
     static func hide(at point: NSPoint, in webView: WKWebView, into store: HiddenElements) {
-        guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? "") else { NSSound.beep(); return }
+        guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? ""), !PageError.isShowingOrArriving(webView)
+        else { NSSound.beep(); return }
         let site = Domains.site(host)
         // The page's own CSS pixels: its zoom and any pinch scale the view's points.
         let scale = max(webView.pageZoom * webView.magnification, 0.01)
-        // Less the part the toolbar covers: the page runs under it, so its top is that far down (as LinkBench has it).
-        // Without it, the box a toolbar's height below was hidden, and kept hidden on the whole site.
-        let y = (webView.isFlipped ? point.y : webView.bounds.height - point.y) - webView.safeAreaInsets.top
-        let script = selectorScript + "var el = document.elementFromPoint(x, y); el = usable(el) ? boxOf(el) : null; return el ? selector(el) : '';"
-        webView.callAsyncJavaScript(script, arguments: ["x": point.x / scale, "y": y / scale], in: nil, in: .defaultClient) { result in
+        // Measured up from the page's foot, which nothing covers: its top is under the toolbar in a normal window and at
+        // the very top in Compact Mode, and measuring from there hid the box above or below what was clicked.
+        let fromBottom = webView.isFlipped ? webView.bounds.height - point.y : point.y
+        let script = selectorScript + "var el = document.elementFromPoint(x, window.innerHeight - fromBottom); el = usable(el) ? boxOf(el) : null; return el ? selector(el) : '';"
+        webView.callAsyncJavaScript(script, arguments: ["x": point.x / scale, "fromBottom": fromBottom / scale], in: nil, in: .defaultClient) { [weak webView] result in
             guard case .success(let value) = result, let selector = value as? String, !selector.isEmpty else { return NSSound.beep() }
+            // Still the same site: a page that moved on meanwhile had its box kept for the site you'd clicked on.
+            guard let webView, webView.url?.host.map(Domains.site) == site else { return NSSound.beep() }
             remember(selector, site: site, in: webView, store: store)
         }
     }
