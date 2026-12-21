@@ -179,7 +179,11 @@ extension BrowserWindowController {
             if let window { alert.beginSheetModal(for: window) } else { _ = alert.runModal() }
             return
         }
-        OrbitLook.askName(title: "New Orbit", button: "Create", placeholder: "Orbit \(orbitStore.orbits.count + 1)", in: window) { [weak self] name in
+        // The name an empty field gets, worked out as the store does: with "Orbit 3" taken, the field offered "Orbit 3"
+        // and the Orbit made was called "Orbit 4".
+        var number = orbitStore.orbits.count + 1
+        while orbitStore.orbits.contains(where: { $0.name == "Orbit \(number)" }) { number += 1 }
+        OrbitLook.askName(title: "New Orbit", button: "Create", placeholder: "Orbit \(number)", in: window) { [weak self] name in
             guard let self, let orbit = self.orbitStore.add(name: name) else { return }
             self.switchOrbit(to: orbit.id)
         }

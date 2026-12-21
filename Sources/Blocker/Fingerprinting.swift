@@ -245,6 +245,11 @@ enum Fingerprinting {
             if (p.length <= 2) return p.join('.');
             if (p.length > 4 && THREE.hasOwnProperty(p.slice(-4).join('.'))) return p.slice(-5).join('.');
             if (p.length > 3 && THREE.hasOwnProperty(p.slice(-3).join('.'))) return p.slice(-4).join('.');
+            // Amazon S3 in a region, each bucket a site, as Domains.site has it: every bucket was one "amazonaws.com",
+            // and the name passed from one bucket's site to another's.
+            if (p.length > 3 && p[p.length - 1] === 'com' && p[p.length - 2] === 'amazonaws') {
+              for (var k = p.length - 1; k > 0; k--) if (p[k] === 's3' || p[k].indexOf('s3-') === 0) return p.slice(k - 1).join('.');
+            }
             if (TWO.hasOwnProperty(p.slice(-2).join('.'))) return p.slice(-3).join('.');
             if (p[p.length - 1].length === 2 && GENERIC.hasOwnProperty(p[p.length - 2])) return p.slice(-3).join('.');
             return p.slice(-2).join('.');

@@ -21,14 +21,17 @@ enum HeadStartPicks {
     /// Worked out at most every 5 minutes for each profile: every window walked all of History for it every 4 minutes.
     /// Made again sooner when pages have left History since (cleared, or a site removed): sites you'd just erased
     /// went on being fetched ahead for up to 5 minutes.
-    @MainActor private static var warmLists: [UUID: (made: Date, pages: Int, list: [URL])] = [:]
+    @MainActor private static var warmLists: [UUID: (made: Date, pages: Int, marks: [URL], list: [URL])] = [:]
 
     @MainActor static func warmList(space: ProfileSpace) -> [URL] {
         let pages = space.history.entries.count
+        // Made again when Favourites change too: one you'd just removed went on being connected to ahead for 5 minutes.
+        let marks = space.bookmarks.favourites.map(\.url)
         // (Not "from the future" either: with the clock set back, one list was kept for as long as it had gone back.)
-        if let kept = warmLists[space.id], (0..<300).contains(Date().timeIntervalSince(kept.made)), pages >= kept.pages { return kept.list }
+        if let kept = warmLists[space.id], (0..<300).contains(Date().timeIntervalSince(kept.made)), pages >= kept.pages,
+           kept.marks == marks { return kept.list }
         let list = makeWarmList(space: space)
-        warmLists[space.id] = (Date(), pages, list)
+        warmLists[space.id] = (Date(), pages, marks, list)
         return list
     }
 
@@ -140,6 +143,8 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
     private var spare: WKWebView?
     /// The site's own load: callbacks for the blank page, or a load that was stopped, don't count.
     private var current: WKNavigation?
+    /// The site being fetched (as listed, not where it went on to).
+    private var loading: URL?
     private var timeout: DispatchWorkItem?
     private var paused = false
     private var resumeWork: DispatchWorkItem?
@@ -173,7 +178,9 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
     static func pause() {
         let w = shared
         guard !w.queue.isEmpty || w.view != nil else { return }   // nothing to wait
-        if let current = w.view?.url { w.queue.insert(current, at: 0) }
+        // The site it was fetching, as asked for: the view's own address was still the blank page between sites until the
+        // site had answered, so that went back on the list and the site was dropped.
+        if w.view != nil, let current = w.loading { w.queue.insert(current, at: 0) }
         w.paused = true
         w.close()
         w.carryOn(after: 15)
@@ -212,6 +219,7 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
         let webView = reusableView() ?? makeView()
         ContentBlocker.shared.update(webView.configuration.userContentController, forHost: url.host)
         current = webView.load(URLRequest(url: url))
+        loading = url
         view = webView
         let work = DispatchWorkItem { [weak self] in self?.next() }
         timeout = work

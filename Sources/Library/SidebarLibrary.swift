@@ -487,6 +487,7 @@ struct LibrarySearchField: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)   // read as "magnifying glass" before the field
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))

@@ -197,6 +197,8 @@ final class TheVault {
     /// Opens with the recovery key, and gives The Vault new codes.
     func recover(recoveryKey: String, pin: String, password: String, done: @escaping @MainActor (Bool) -> Void) {
         guard !busy else { return }
+        // As unlock: a wait set by a clock since put back becomes an hour, rather than no wait at all for recovery keys.
+        settleWait()
         if let wait = secondsToWait {
             problem = "Too many wrong tries. Try again in \(Self.describe(wait))."
             done(false)
@@ -212,7 +214,14 @@ final class TheVault {
                 self.busy = false
                 // Asleep or the screen locked while it was worked out: it stays locked, as unlock does. (The new codes are
                 // saved, so it's done.)
-                if ok, self.locks != before || self.windowClosings != closes { Vault.lockNow(); done(true); return }
+                if ok, self.locks != before || self.windowClosings != closes {
+                    Vault.lockNow()
+                    // The recovery key was right and the new codes are in use: the wrong tries before it no longer
+                    // count (they made the new codes wait, as if guessed).
+                    self.forgetWrongTries()
+                    done(true)
+                    return
+                }
                 if ok { self.opened() } else if unreadable { self.problem = Self.lockUnreadable } else {
                     self.wrong()
                     if self.secondsToWait == nil { self.problem = "That recovery key isn’t right. Check it and try again." }
@@ -255,17 +264,21 @@ final class TheVault {
         unlockedAt = Date()
         startAwayTimer()
         problem = nil
-        wrongGuesses = 0
-        waitUntil = nil
-        UserDefaults.standard.removeObject(forKey: Self.guessesKey)
-        UserDefaults.standard.removeObject(forKey: Self.waitKey)
-        VaultTries.write(guesses: 0, until: 0)
+        forgetWrongTries()
         AutofillWork.run({ Vault.sealContextsEverywhere() }) { _ in }   // once: older files sealed again with what they are
         revision += 1
         let waiting = afterUnlock
         afterUnlock = []
         waiting.forEach { $0.go() }
         AutofillWork.run({ Vault.tidyDocuments(); Vault.forgetHiddenInKeychain() }) { _ in }
+    }
+
+    private func forgetWrongTries() {
+        wrongGuesses = 0
+        waitUntil = nil
+        UserDefaults.standard.removeObject(forKey: Self.guessesKey)
+        UserDefaults.standard.removeObject(forKey: Self.waitKey)
+        VaultTries.write(guesses: 0, until: 0)
     }
 
     private func wrong() {

@@ -141,7 +141,8 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
                 unapproved[record.id] = nil
             } else {
                 unapproved[record.id] = (extraPermissions, extraPatterns)
-                NSLog("Ufolio: \(record.name) now asks for more access than you agreed to; not granted until you allow it: \((extraPermissions.map(\.rawValue) + extraPatterns.map(\.string)).sorted())")
+                // As an argument, not the format: a "%" in the extension's name or a site pattern was read as one, and could crash.
+                NSLog("%@", "Ufolio: \(record.name) now asks for more access than you agreed to; not granted until you allow it: \((extraPermissions.map(\.rawValue) + extraPatterns.map(\.string)).sorted())")
             }
             // Turned off or removed while it was loading: it stays off (it used to run until relaunch).
             guard ExtensionStore.shared.installed.contains(where: { $0.id == record.id && $0.enabled }) else { return }
@@ -158,7 +159,7 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
                 }
             }
         } catch {
-            NSLog("Ufolio: couldn't load extension \(record.name): \(error)")
+            NSLog("%@", "Ufolio: couldn't load extension \(record.name): \(error)")   // as an argument: a "%" in its name was read as a format
             problems[record.id] = error.localizedDescription
         }
     }

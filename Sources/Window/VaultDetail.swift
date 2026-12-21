@@ -193,8 +193,9 @@ struct VaultFieldRow: View {
 
     private func copy() {
         withValue { value in
-            VaultClipboard.copyFromVault(copyValue ?? value)
+            let ok = VaultClipboard.copyFromVault(copyValue ?? value)
             if !shown, self.value == nil { loaded = nil }   // read only to copy: not kept on screen's state
+            guard ok else { return }   // The Vault locked as it was read: no tick for a copy that never happened
             withAnimation(nil) { copied = true }
             copies += 1
             let copy = copies

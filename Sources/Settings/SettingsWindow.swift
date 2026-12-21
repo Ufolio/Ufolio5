@@ -1,20 +1,25 @@
 import AppKit
 import SwiftUI
 
-/// Ufolio's Settings window (⌘,): a home page (a search, how Ufolio's doing, and a card for every pane) with the
-/// main panes as tabs along the top, as a Mac app's settings have them. Liquid Glass on macOS 26.
+/// Ufolio's Settings window (⌘,): a sidebar of panes (a search, how Ufolio's doing, then every pane) with the chosen pane
+/// beside it, as System Settings has them. Liquid Glass on macOS 26.
 @MainActor
 enum SettingsWindow {
     private static var controller: NSWindowController?
     static let model = SettingsModel()
 
     private static var savedWatch: NSObjectProtocol?
+    private static var unhideWatch: NSObjectProtocol?
     private static var lastSettings = NSDictionary()
 
     /// The settings "Saved" watches: the ones Prefs registers, and those Settings stores with no registered default
     /// (Force Field's site defaults, its notices and HaGeZi, Private Browsing's engine, what Sync sends): switching
     /// those flashed nothing. Listed once: it was gathered and sorted again at every settings write.
-    private static let watchedKeys: [String] = Array(Prefs.defaults.keys) + Array(Prefs.tabDefaults.keys) + [
+    /// Not what a browser window keeps for itself as you use it (the side tabs' width, a split's divider, the setup
+    /// guide seen): dragging those in a window beside Settings flashed "Saved" over and over.
+    private static let watchedKeys: [String] = Array(Prefs.defaults.keys).filter {
+        ![Prefs.sideTabsWidth, Prefs.splitRatio, Prefs.hasOnboarded].contains($0)
+    } + Array(Prefs.tabDefaults.keys) + [
         Prefs.scriptPolicy, Prefs.fingerprintMode, Prefs.cookiePolicy, Prefs.privateSearchEngine, Prefs.autoplayWaits,
         Prefs.siteForgottenNotices, KeptSites.key, "hagezi.level", "hagezi.popupAds",
     ] + SyncKind.allCases.map { "sync.kind." + $0.rawValue }
@@ -41,6 +46,17 @@ enum SettingsWindow {
                 model.saved += 1
             }
         }
+        // Ufolio hidden (⌘H) hides Settings too: what Sync changed meanwhile isn't "Saved" once it's back.
+        unhideWatch = NotificationCenter.default.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { forgetUnseenChanges() }
+        }
+    }
+
+    /// Settings changed while it was out of sight (minimised, or Ufolio hidden) aren't "Saved" once it's back: they
+    /// went unrecorded, so the next write of anything (block counts, several a second) flashed "Saved" for nothing.
+    static func forgetUnseenChanges() {
+        guard model.isOpen else { return }
+        lastSettings = settingsNow()
     }
 
     /// Settings is open and can be seen: not minimised to the Dock nor hidden behind other windows.
@@ -53,11 +69,10 @@ enum SettingsWindow {
         watchForSaves()
         // Settings changed elsewhere while it was closed aren't "Saved" here.
         if !model.isOpen { lastSettings = settingsNow() }
-        if let pane {
-            model.open(pane)
-        } else if !model.isOpen {
-            model.goHome()   // opened afresh: the pane you left, its search cleared
-        }
+        // Opened afresh, the sidebar's search is cleared, as System Settings does: opened at a pane (Check for Updates,
+        // Manage Profiles), the last time's search was left filtering the sidebar, the chosen pane often not in it.
+        if !model.isOpen { model.search = "" }
+        if let pane { model.open(pane) }   // otherwise the pane you left
         if controller == nil {
             let host = NSHostingView(rootView: SettingsRoot(model: model))
             host.sizingOptions = []
@@ -100,29 +115,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated { SettingsWindow.model.isOpen = false }
     }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        MainActor.assumeIsolated { SettingsWindow.forgetUnseenChanges() }
+    }
 }
 
 @MainActor @Observable
 final class SettingsModel {
     var pane: SettingsPane = .general
-    /// Kept for the panes that ask: always false now there's no home page (the sidebar shows every pane).
-    var home = false
     /// Goes up each time a setting is changed here: "Saved" flashes (SavedFlash).
     var saved = 0
-    /// Goes up for ⌘F: Home, with the keyboard in its search.
+    /// Goes up for ⌘F: the keyboard goes to the sidebar's search.
     var searchRequest = 0
-    /// ⌘F from a pane, not yet taken up by Home's field (it appears only after the switch).
-    var searchPending = false
     var search = ""
 
     func open(_ pane: SettingsPane) {
         self.pane = pane
-        home = false
-    }
-    /// Opened afresh: the pane you were last on (as System Settings), with the sidebar's search cleared.
-    func goHome() {
-        home = false
-        search = ""
+        // Opened from elsewhere (Privacy's Force Field Settings…, an announcement) while a search hid its row: the
+        // sidebar showed no pane chosen.
+        if !pane.matches(search) { search = "" }
     }
     /// The window is on screen (it's kept, not released, when you close it).
     var isOpen = false
@@ -187,14 +199,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .websites: .mint
         }
     }
-    var group: String {
-        switch self {
-        case .general, .appearance, .tabs, .search, .profiles, .sync: ""
-        case .performance, .extensions: "Browsing"
-        case .forceField, .privacy, .passwords, .websites: "Protection"
-        case .updates, .advanced, .shortcuts: "Ufolio"
-        }
-    }
     var subtitle: String {
         switch self {
         case .general: "How Ufolio starts, and the pages new windows and tabs open with."
@@ -235,12 +239,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
 
-    static let groups: [String] = ["", "Browsing", "Protection", "Ufolio"]
-
-    /// Its name on a tab (short enough to sit under an icon).
-    var shortTitle: String { self == .privacy ? "Privacy" : title }
-
-    /// A few words for its card on the home page.
+    /// A few words on what's in it, for its row's tooltip in the sidebar.
     var blurb: String {
         switch self {
         case .general: "Start-up, new tabs and downloads"
@@ -369,6 +368,7 @@ private struct SettingsSidebar: View {
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if query.isEmpty {
@@ -391,6 +391,12 @@ private struct SettingsSidebar: View {
                 .padding(.bottom, 12)
             }
             .scrollIndicators(.never)
+            // The chosen pane in sight: opened at Updates (Check for Updates…), the foot of the list, in a short window
+            // its row was below the fold, and nothing in the sidebar looked chosen.
+            .onChange(of: model.pane, initial: true) { _, pane in
+                DispatchQueue.main.async { withAnimation(Motion.contentHover) { proxy.scrollTo(pane) } }
+            }
+            }
         }
         .frame(width: 226)
         .background { SidebarBackground() }
@@ -399,6 +405,7 @@ private struct SettingsSidebar: View {
 
     private func row(_ pane: SettingsPane) -> some View {
         SidebarRow(pane: pane, selected: model.pane == pane) { model.open(pane) }
+            .id(pane)
     }
 }
 
@@ -656,15 +663,24 @@ private struct PaneStatus: View {
     let pane: SettingsPane
     @AppStorage(Prefs.blockingMode) private var mode = "strict"
     @ObservedObject private var stats = BlockStats.shared
+    /// Followed, so Performance's line changes with its cards and with Low Power Mode (it said the mode the pane
+    /// opened with, above a different card chosen).
+    @AppStorage(Prefs.performanceMode) private var performanceMode = PerformanceMode.cruise.rawValue
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some View {
-        if let line {
-            HStack(spacing: 6) {
-                Circle().fill(line.colour).frame(width: 7, height: 7)
-                Text(line.text).font(.system(size: 12, weight: .medium)).lineLimit(1)
+        Group {
+            if let line {
+                HStack(spacing: 6) {
+                    Circle().fill(line.colour).frame(width: 7, height: 7)
+                    Text(line.text).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background(line.colour.opacity(0.14), in: Capsule())
             }
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(line.colour.opacity(0.14), in: Capsule())
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
 
@@ -675,7 +691,7 @@ private struct PaneStatus: View {
             return level == .off ? ("Off: ads and trackers get through", Website.hot)
                 : ("\(level.label) · \(stats.week.formatted()) stopped this week", Website.green)
         case .performance:
-            let now = PerformanceMode.current
+            let now = PerformanceMode.effective(chosen: performanceMode, lowPower: lowPower)
             return ("\(now.title) mode", Website.teal)
         case .updates:
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5"

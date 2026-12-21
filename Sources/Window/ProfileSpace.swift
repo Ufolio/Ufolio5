@@ -73,6 +73,11 @@ final class ProfileSpace {
         for profile in Profiles.all() {
             _ = (spaces[profile.id]?.permissions ?? SitePermissionStore(file: permissionsFile(profile.id))).forget(site: site)
         }
+        // And what open private windows were told, kept in memory: shredded from a private window, the site still had
+        // the camera or microphone answer given there.
+        for window in AppDelegate.shared?.allWindows ?? [] where window.isPrivate {
+            _ = window.permissionStore.forget(site: site)
+        }
     }
 
     private init(id: UUID) {

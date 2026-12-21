@@ -212,7 +212,9 @@ final class LivePack: @unchecked Sendable {
             else { return false }
             if let until = item.until {
                 // A last day that isn't one (a typo) means no announcement, rather than one shown for ever.
-                guard dayFormat.date(from: until) != nil, day <= until else { return false }
+                // Compared as written out again: "2027-1-5" reads as a day, but as text it came after every day of 2027's
+                // February to September, so it was shown for months past its last day.
+                guard let last = dayFormat.date(from: until), day <= dayFormat.string(from: last) else { return false }
             }
             if let audience = item.audience {
                 if let low = audience.minVersion, AppVersion.isNewer(low, than: version) { return false }

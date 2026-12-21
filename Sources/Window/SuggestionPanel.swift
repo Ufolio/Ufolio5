@@ -180,6 +180,9 @@ struct SuggestionPreviewPane: View {
         .animation(Motion.contentStill ? nil : .easeOut(duration: 0.15), value: preview.results)
         .accessibilityElement(children: preview.isSearch ? .contain : .combine)
         .accessibilityLabel(preview.answer.map { "Answer: \($0)" } ?? (preview.isSearch ? "Results for \(preview.title)" : "Preview: \(preview.title)"))
+        // The label stands in for everything combined under it: VoiceOver read the title alone, never the site, the
+        // visits, the page's description or what an answer worked out.
+        .accessibilityValue(preview.isSearch ? "" : [preview.site, preview.line, preview.summary].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     /// A search: the engine's answer, then its first results, as you type (no clicking through).

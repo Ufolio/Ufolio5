@@ -137,10 +137,11 @@ struct VaultInterior: View {
         switch entry {
         case .login(let login):
             AutofillWork.run({ PasswordVault.password(for: login) }) { p in
-                if let p { VaultClipboard.copyFromVault(p) } else { NSSound.beep() }
-                done(p != nil)
+                // The Vault can lock while the password is read: then nothing was copied, and it isn't said to be.
+                guard let p else { NSSound.beep(); done(false); return }
+                done(VaultClipboard.copyFromVault(p))
             }
-        case .card(let card): VaultClipboard.copyFromVault(card.digits); done(true)
+        case .card(let card): done(VaultClipboard.copyFromVault(card.digits))
         case .item: return
         }
         used(entry)

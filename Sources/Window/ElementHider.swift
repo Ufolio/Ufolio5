@@ -191,6 +191,7 @@ function boxOf(el) {
       function done(value) {
         removeEventListener('mousemove', move, true); removeEventListener('click', click, true);
         removeEventListener('mousedown', swallow, true); removeEventListener('mouseup', swallow, true);
+        removeEventListener('pointerdown', swallow, true); removeEventListener('pointerup', swallow, true);
         removeEventListener('keydown', key, true);
         box.remove(); tip.remove(); hint.remove(); through.remove();
         window.__ufolioPicking = false;
@@ -207,6 +208,8 @@ function boxOf(el) {
       window.__ufolioCancelPick = function () { done(''); };
       addEventListener('mousemove', move, true); addEventListener('click', click, true);
       addEventListener('mousedown', swallow, true); addEventListener('mouseup', swallow, true);
+      // Pointer events too: a page that opens its menus or links on pointerdown acted on the click that picked.
+      addEventListener('pointerdown', swallow, true); addEventListener('pointerup', swallow, true);
       addEventListener('keydown', key, true);
     });
     """

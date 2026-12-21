@@ -129,7 +129,10 @@ final class OrbitStore: ObservableObject {
     func add(name: String, icon: String? = nil, colour: Profile.Tint? = nil) -> Orbit? {
         guard orbits.count < Self.limit else { return nil }
         let palette = Profile.Tint.allCases.filter { $0 != .gray }
-        let orbit = Orbit(id: OrbitID(), name: Self.clean(name) ?? "Orbit \(orbits.count + 1)",
+        // The next number not taken: with an earlier one deleted, the count gave two Orbits the same name.
+        var number = orbits.count + 1
+        while orbits.contains(where: { $0.name == "Orbit \(number)" }) { number += 1 }
+        let orbit = Orbit(id: OrbitID(), name: Self.clean(name) ?? "Orbit \(number)",
                           icon: icon ?? Orbit.symbols[orbits.count % Orbit.symbols.count],
                           colour: colour ?? palette[orbits.count % palette.count])
         orbits.append(orbit)

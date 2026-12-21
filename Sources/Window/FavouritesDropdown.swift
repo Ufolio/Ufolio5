@@ -152,8 +152,9 @@ final class FavouritesDropdown {
     }
 }
 
-/// Buttons in a panel that never becomes key: the first click presses them (rather than only waking the panel).
-private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+/// Buttons in a panel that never becomes key: the first click presses them (rather than only waking the panel). The live
+/// search results' panel uses it too.
+final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 

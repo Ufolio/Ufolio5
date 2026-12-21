@@ -92,8 +92,14 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         config.backwards = backwards
         config.caseSensitive = false
         config.wraps = true
+        let searchedPage = webView.url.map(Self.withoutFragment)
         pageWatch = webView.observe(\.url) { [weak self] page, _ in
-            MainActor.assumeIsolated { if let self, let counted = self.counted, page.url != counted.url { self.forgetCount() } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // Another page: Find's match went with the last one, and closing Find then cleared what you'd selected since.
+                if page.url.map(Self.withoutFragment) != searchedPage { self.findSelected = false }
+                if let counted = self.counted, page.url != counted.url { self.forgetCount() }
+            }
         }
         // Other words than last time: looked for from the match it stands on, not after it. Typing "apple" found the first
         // "a", then "ap" after that, and went past the first apple on the page.
@@ -176,6 +182,10 @@ final class FindBar: NSView, NSSearchFieldDelegate {
     func forgetFound() {
         forgetCount()
         findSelected = false
+    }
+
+    private static func withoutFragment(_ url: URL) -> String {
+        url.absoluteString.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? url.absoluteString
     }
 
     private func forgetCount() {

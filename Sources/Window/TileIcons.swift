@@ -80,7 +80,9 @@ final class TileIcons {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let waiting = self.readers.removeValue(forKey: host) ?? []
-                guard asked == self.generation else { return }   // cleared meanwhile
+                // Cleared meanwhile: this read isn't kept, but the rows are still told, so they ask again (a site forgotten
+                // left every other site's row read at that moment showing its letter until the list was next drawn).
+                guard asked == self.generation else { waiting.forEach { $0() }; return }
                 if let data, let image = NSImage(data: data) { self.cache.setObject(image, forKey: host as NSString, cost: Self.cost) }
                 else { self.notOnDisk.insert(host) }
                 waiting.forEach { $0() }

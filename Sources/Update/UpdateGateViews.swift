@@ -123,7 +123,8 @@ private struct UpdateGateScreen: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if case .downloading(_, let progress) = updater.state {
-                    ProgressView(value: progress).frame(width: 220)
+                    // Named, as the bar's spinner is: VoiceOver read an unnamed "progress indicator".
+                    ProgressView(value: progress).frame(width: 220).accessibilityLabel("Downloading the update")
                 }
                 HStack(spacing: 10) {
                     Button("Quit") { NSApp.terminate(nil) }

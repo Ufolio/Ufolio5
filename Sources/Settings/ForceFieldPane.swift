@@ -306,15 +306,6 @@ private struct UBlockSection: View {
     }
 }
 
-extension UpdateCenter.Source {
-    /// Switched off (Keep lists up to date, uBlock Origin or Block ads), so nothing is checked: a problem it had before
-    /// is old news. Settings' home page said "Updates need a look" for good after one was switched off mid-failure.
-    @MainActor var isSwitchedOff: Bool {
-        (id == "filter-lists" && !Prefs.bool(Prefs.autoUpdateLists)) || (id == "ublock-scriptlets" && !Prefs.bool(Prefs.uBlockOrigin))
-            || (id == "youtube" && !Prefs.bool(Prefs.adBlockEnabled))
-    }
-}
-
 /// The Update Center: each source, when it was last checked and last changed, and Check Now.
 private struct UpdatesSection: View {
     @ObservedObject private var center = UpdateCenter.shared

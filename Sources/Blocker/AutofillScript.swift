@@ -83,7 +83,10 @@ enum AutofillScript {
       function onScreen(el) {
         var r = el.getBoundingClientRect();
         if (r.width < 24 || r.height < 12) return false;
-        if (r.right <= 0 || r.bottom <= 0 || r.left >= document.documentElement.scrollWidth || r.top + window.scrollY >= document.documentElement.scrollHeight) return false;
+        // Off the page itself, measured on the page: measured in the window, every box scrolled up out of sight counted
+        // as off-screen, and a long address form filled from lower down left its name and email boxes empty.
+        var px = r.left + window.scrollX, py = r.top + window.scrollY;
+        if (px + r.width <= 0 || py + r.height <= 0 || px >= document.documentElement.scrollWidth || py >= document.documentElement.scrollHeight) return false;
         if (typeof el.checkVisibility === 'function' &&
             !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
         var cs = getComputedStyle(el);
@@ -137,7 +140,9 @@ enum AutofillScript {
         var pws = scope.querySelectorAll('input[type=password]');
         if (!pws.length) return false;
         if (pws.length >= 2 || scope.querySelector('input[autocomplete~="new-password"]')) return true;
-        var label = scope === document ? '' : [scope.id, scope.name, scope.getAttribute('action'), scope.className].join(' ').toLowerCase();
+        // The form's own attributes: a field named "name" or "id" stands in for form.name and form.id, and the form's
+        // own sign-up name was lost.
+        var label = scope === document ? '' : [scope.getAttribute('id'), scope.getAttribute('name'), scope.getAttribute('action'), scope.getAttribute('class')].join(' ').toLowerCase();
         return /sign.?up|register|create|join/.test(label + ' ' + words(pws[0]));
       }
 

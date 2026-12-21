@@ -49,6 +49,9 @@ enum VaultWindow {
     /// Every sheet on The Vault's window is put away (each answered "cancel"), sheets on sheets first.
     static func endSheets() {
         guard let window = controller?.window else { return }
+        // Ufolio's own boxes too (a delete asked about in Two-Factor Codes, Passkeys or Documents): they're windows over
+        // it, not sheets, and stayed up over the locked door.
+        UfolioAlert.cancelAll(over: window)
         func end(_ parent: NSWindow) {
             var left = 8   // a sheet that doesn't come off at once would have kept this going for ever
         while left > 0, let sheet = parent.attachedSheet {

@@ -294,7 +294,9 @@ private struct ContextMenuBridge: View {
             if item.isSeparatorItem {
                 Divider()
             } else if let submenu = item.submenu {
+                // Greyed out as the item is: Add to Folder on a tab with no page was offered, and did nothing.
                 Menu(item.title) { AnyView(ContextMenuBridge { submenu }) }
+                    .disabled(!item.isEnabled)
             } else if item.state == .on {
                 Toggle(item.title, isOn: Binding(get: { true }, set: { _ in Self.run(item) }))
                     .disabled(!item.isEnabled)

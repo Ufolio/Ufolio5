@@ -392,6 +392,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     convenience init(spare: Void) {
         self.init(building: false, profile: Profiles.personalID, privateStore: nil)
         isSpare = true
+        // Not the window at last time's place while it waits unseen: built with none open there, it kept the place, and
+        // the next window that wasn't it (another profile's) opened centred instead. `begin` places it as it's used.
+        if Self.personalInPlace === self { Self.personalInPlace = nil }
         window?.isExcludedFromWindowsMenu = true
     }
     private(set) var isSpare = false
@@ -528,7 +531,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         sidebar.onNewTab = { [weak self] in self?.newTab(nil) }
         setUpFolders()
         // The Favourites bar first, so it sits above the tabs (as Safari's).
-        favourites.onOpen = { [weak self] url, newTab in self?.openBookmark(url, inNewTab: newTab, selectNewTab: false) }
+        // ⌘-click: in front if Settings › Tabs makes new tabs active, as a ⌘-clicked link (it always opened behind).
+        favourites.onOpen = { [weak self] url, newTab in self?.openBookmark(url, inNewTab: newTab, selectNewTab: Prefs.bool(Prefs.newTabsActive)) }
         favourites.onRest = { [weak self] url in
             guard let self else { return }
             if let url { self.preloadAhead(url) } else { self.headStart.discardShortLived() }
@@ -838,9 +842,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// doesn't rebuild the tab bar (or wake a neighbour) for every tab it closes.
     /// `remembering`: listed in Recently Closed (not for a tab moved to another window).
     func closeTabs(_ ids: [TabID], remembering: Bool = true) {
+        // Only tabs still here: one gone meanwhile (closed by its page while its menu was open, or before a download's
+        // tab was tidied away) was closed again, and extensions were told of it twice.
+        let present = Set(tabs.tabs.map(\.id))
+        var ids = ids.filter(present.contains)
         guard !ids.isEmpty else { return }
         // The page floating over a tab that closes goes with it.
-        var ids = ids
         if let g = tabs.glance, ids.contains(g.over), !ids.contains(g.tab) { ids.append(g.tab) }
         let closing = Set(ids)
         // Closing one side of Split View shows the other.
@@ -1158,7 +1165,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// time it's asked for). The book button, or a page opened from it, puts it away.
     private lazy var libraryCard: LibraryCard = {
         let card = LibraryCard(model: LibraryModel(space: space), canSave: !isPrivate) { [weak self] url, newTab in
-            if newTab { self?.openTab(url, select: false) } else { self?.go(to: url.absoluteString) }
+            // In front if Settings › Tabs says new tabs are made active, as from the start page (it always opened behind).
+            if newTab { self?.openTab(url, select: Prefs.bool(Prefs.newTabsActive)) } else { self?.go(to: url.absoluteString) }
         } openAll: { [weak self] in self?.openBehind($0) }
         card.onClose = { [weak self] in self?.showLibraryButton(open: false) }
         container.libraryCard = card
@@ -2106,6 +2114,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// its pinned page).
     func forgetTab(_ id: TabID) {
         lightSlept[id] = nil; sleepDeclined[id] = nil; pendingScroll[id] = nil; pinnedIconSeen[id] = nil; sleptHistory[id] = nil
+        // A pinned tab closed while its video floated: its page has gone, so nothing floats (it was still taken for the
+        // floating tab, kept awake and its video "brought home" when next clicked).
+        if floatingTab == id { floatingTab = nil }
         forgetWebView(id)
         blockCounts[id] = nil
     }
@@ -2742,6 +2753,12 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
            webView.url?.host == saved.url.host, webView.url?.path == saved.url.path {   // the page, not just its site (a sign-in page jumped down)
             webView.evaluateJavaScript("window.scrollTo(0, \(saved.y))") { _, _ in }
         }
+    }
+
+    /// A page that stopped part-way after it had begun to arrive (Stop, or its connection lost): it never finishes, so
+    /// Hide an Element waiting for it is called off, as when one never arrives (it started on some later load, unasked).
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        if pickWhenLoaded == ObjectIdentifier(webView) { pickWhenLoaded = nil }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

@@ -34,7 +34,9 @@ struct PagePeek: Equatable {
       for (const h of heads) {
         const a = h.closest('a') || h;
         const url = a.href || '';
+        // Not the engine's own searches ("Images for …", "Videos"): they took a result's place.
         if (!/^https?:/.test(url) || results.some(r => r.url === url)) continue;
+        try { const u = new URL(url); if (u.hostname === location.hostname && /search/.test(u.pathname)) continue; } catch (e) { continue; }
         const box = a.closest('[data-hveid], .g, .MjjYud, li.b_algo, article, .result, .snippet, .web-result');
         const s = box && box.querySelector('.VwiC3b, [data-sncf], .b_caption p, .b_lineclamp2, [data-result="snippet"], .result__snippet, .snippet-description, .result-snippet, .generic-snippet .content');
         results.push({ title: t(h.innerText).slice(0, 140), url, snippet: (s ? t(s.innerText) : '').slice(0, 220) });

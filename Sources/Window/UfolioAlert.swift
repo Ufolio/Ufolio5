@@ -72,6 +72,14 @@ final class UfolioAlert: NSObject {
     /// Taken down as if its way out were pressed (the last button): for a box whose question no longer stands.
     func cancel() { finish(Self.response(max(0, buttons.count - 1))) }
 
+    /// Every box up or waiting over `window` taken down, each answered as its way out (The Vault locking: a box asking
+    /// to delete a document or passkey stayed up over the locked door, naming it).
+    static func cancelAll(over window: NSWindow) {
+        let mine = { (box: UfolioAlert) in box.parent === window }
+        // Those waiting first: one taken down from the front would bring the next up, only to go again.
+        (waiting.filter(mine) + showing.filter(mine)).forEach { $0.cancel() }
+    }
+
     /// Whether a box is up over `window` (or waiting its turn there).
     static func isShowing(over window: NSWindow) -> Bool {
         showing.contains { $0.parent === window } || waiting.contains { $0.parent === window }

@@ -94,6 +94,11 @@ enum LinkWarmup {
       }
       if (document.readyState === 'complete') lookSoon(300);
       else addEventListener('load', function () { lookSoon(300); }, { once: true });
+      // A tab opened behind (⌘-click) loads hidden, when nothing is looked up: done as it comes to the front instead
+      // (it waited for a scroll).
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && looked.size === 0 && document.readyState === 'complete') lookSoon(300);
+      });
       addEventListener('scroll', function () { if (looked.size < 30) lookSoon(400); }, { passive: true });
     })();
     """#, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient)

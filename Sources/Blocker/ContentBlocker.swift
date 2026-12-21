@@ -156,7 +156,9 @@ final class ContentBlocker: ObservableObject {
          Prefs.blockPopups, Prefs.fraudWarning, Prefs.autoplayWaits, Prefs.preloadPages]   // autoplay: open tabs follow the switch
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + Prefs.string(Prefs.blockingMode)
             + Prefs.string(Prefs.scriptPolicy) + Prefs.string(Prefs.fingerprintMode) + Prefs.string(Prefs.cookiePolicy)
-            + Prefs.string(ShieldSettings.sitesKey) + Prefs.string(Prefs.styleSheet) + Prefs.string(Prefs.performanceMode)
+            // The per-site text and the style sheet last, as global() needs: with the performance mode after them, a
+            // chosen mode made every site's switch set up every tab in every window again.
+            + Prefs.string(Prefs.performanceMode) + Prefs.string(ShieldSettings.sitesKey) + Prefs.string(Prefs.styleSheet)
     }
 
     // MARK: Setup
@@ -421,11 +423,14 @@ final class ContentBlocker: ObservableObject {
         // main thread, before the page could start). "No site" is judged the way configure()
         // judges it: shields up, your defaults, https upgrades on, no YouTube script.
         func down(_ h: String?) -> Bool { h.map { isShieldsDown($0, privately: privately) } ?? false }
+        // Embed stand-ins switched off for one site (PushQuick): a tab coming from another site kept them there.
+        let standInsDiffer = EmbedStandIns.isOn(host: old) != EmbedStandIns.isOn(host: host)
         if down(old) != down(host) || shields.effective(for: old, privately: privately) != shields.effective(for: host, privately: privately)
             || YouTubeAds.applies(to: old) != YouTubeAds.applies(to: host)
             || FeedAds.applies(to: old) != FeedAds.applies(to: host) || Live.isOn("feedAds", host: old) != Live.isOn("feedAds", host: host)
             || MainActor.assumeIsolated({ UBlockOrigin.shared.signature(for: old) != UBlockOrigin.shared.signature(for: host) })
             || PageCleanups.siteFixDiffers(old, host)
+            || standInsDiffer
             || listsInFull(for: old) != listsInFull(for: host)
             || allowsPlainHTTP(old, privately: privately) != allowsPlainHTTP(host, privately: privately)
             || SiteAllowances.shared.domains(for: old, privately: privately) != SiteAllowances.shared.domains(for: host, privately: privately) {
@@ -1706,7 +1711,9 @@ enum UserScripts {
           if (!/cookie|consent|gdpr|datenschutz|rgpd|einwilligung|consentement/i.test(text)) continue;
           var buttons = box.querySelectorAll('button, [role="button"], a[href="#"], input[type="button"], input[type="submit"]');
           for (var k = 0; k < buttons.length; k++) {
-            var t = (buttons[k].textContent || buttons[k].value || buttons[k].getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+            // Text that's only spaces (a button drawn with an icon) gives way to its value or label: it stood in for them,
+            // and "Reject all" in an aria-label was never read.
+            var t = ((buttons[k].textContent || '').trim() || buttons[k].value || buttons[k].getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
             if (t.length < 40 && REJECT.test(t) && press(buttons[k])) return;
           }
         }

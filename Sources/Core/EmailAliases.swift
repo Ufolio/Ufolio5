@@ -282,10 +282,11 @@ enum EmailAliases {
 
     /// Twelve random lowercase letters and digits: nothing that says who you are or which site it's for.
     static func randomName() -> String {
+        // The system's secure generator, each character picked evenly: the answer of SecRandomCopyBytes was ignored (had it
+        // failed, every address was "aaaaaaaaaaaa"), and 256 isn't a multiple of these 33 characters, so some came up more.
         let chars = Array("abcdefghijkmnopqrstuvwxyz23456789")
-        var bytes = [UInt8](repeating: 0, count: 12)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return String(bytes.map { chars[Int($0) % chars.count] })
+        var system = SystemRandomNumberGenerator()
+        return String((0..<12).map { _ in chars[Int.random(in: 0..<chars.count, using: &system)] })
     }
 
     // MARK: Kept in memory for this session (see AliasStore): no keychain, no Vault, nothing on disk

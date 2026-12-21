@@ -297,9 +297,11 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         scroll.hasVerticalScroller = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(scroll)
-        let scopeBar = NSHostingView(rootView: SuggestionScopeBar(model: model))
-        let preview = NSHostingView(rootView: SuggestionPreviewPane(model: model))
-        let siteSearch = NSHostingView(rootView: SuggestionSiteSearchBar(model: model))
+        // In a panel that never becomes key, as the Favourites dropdown's: a plain hosting view's buttons (the places to
+        // look, the site searches, a result in the preview) only woke the panel at the first click.
+        let scopeBar = FirstClickHostingView(rootView: SuggestionScopeBar(model: model))
+        let preview = FirstClickHostingView(rootView: SuggestionPreviewPane(model: model))
+        let siteSearch = FirstClickHostingView(rootView: SuggestionSiteSearchBar(model: model))
         // Sized by the panel, not by themselves: a hosting view's own height won over the list's, and the site searches
         // were drawn over the results.
         scopeBar.sizingOptions = []
@@ -418,10 +420,11 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             switch scope {
             case .all: return
             case .tabs:
-                found = LocalSuggestions.openTabs(q, in: self.openTabs(besides: self.owner)).prefix(10)
+                // Ten, not the two the whole list shows: "more of what's there" showed only two tabs or bookmarks.
+                found = LocalSuggestions.openTabs(q, in: self.openTabs(besides: self.owner), limit: 10)
                     .map { Suggestion(page: LocalPage(source: .openTab, url: $0.url, title: $0.title, tab: $0.tab)) }
             case .bookmarks:
-                found = LocalSuggestions.bookmarks(q, in: (self.owner?.space.bookmarks ?? .shared).items).prefix(10).map(Suggestion.init(page:))
+                found = LocalSuggestions.bookmarks(q, in: (self.owner?.space.bookmarks ?? .shared).items, limit: 10).map(Suggestion.init(page:))
             case .history:
                 found = await self.history.search(q, limit: 10).map { Suggestion(page: LocalPage(source: .history, url: $0.url, title: $0.title)) }
             case .vault:
@@ -507,6 +510,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let url = selected.flatMap { pick -> URL? in
             switch pick.kind {
             case .openTab: nil   // already open
+            // Nothing to open: an answer's figure (it was sent to the search engine as a search, loaded ahead, from an
+            // answer worked out on this Mac) or The Vault's unlock row.
+            case .answer, .unlockVault: nil
             case .search: searchURL(pick.text)
             default: AddressInput.resolve(pick.text, search: searchURL)
             }
@@ -670,7 +676,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     /// The field moved or changed size (the sidebar, the window, full screen): the list goes with it.
     func follow() { if isShown { show(items) } }
-    private var anchorWatch: NSObjectProtocol?
+    /// Let go with the list, as the Favourites dropdown's is: a closed window's watcher stayed with the notification
+    /// centre for the rest of the session.
+    nonisolated(unsafe) private var anchorWatch: NSObjectProtocol?
+    deinit { if let anchorWatch { NotificationCenter.default.removeObserver(anchorWatch) } }
     private weak var watchedAnchor: NSView?
     private func watchMoves(of view: NSView) {
         guard watchedAnchor !== view else { return }
@@ -769,29 +778,43 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             preview.webAnswer = old.webAnswer
             preview.results = old.results
         }
-        preview.isSearch = pick.kind == .search
+        // A search's results are read from the page Head Start loads, which a private window never does (nor with Head
+        // Start off): there it shows as a plain row, not "Looking…" for good.
+        preview.isSearch = pick.kind == .search && HeadStart.enabled && !isPrivate
         if model.preview != preview { model.preview = preview }
         // What's on the page: asked again as Head Start gets further (it loads a search after a pause in typing, and a row
         // 0.3 seconds after you rest on it). A search's answer shows without clicking through.
-        guard let url = preview.url, pick.kind != .vault, preview.picture == nil else { return }
-        for delay in [0.45, 1.0, 1.8, 3.0, 4.5] {
+        guard let url = preview.url, pick.kind != .vault, Self.wantsPeek(preview) else { return }
+        let delays = [0.45, 1.0, 1.8, 3.0, 4.5]
+        for delay in delays {
+            let last = delay == delays.last
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self, self.isShown, self.model.preview.url == url, self.model.preview.picture == nil else { return }
+                    guard let self, self.isShown, self.model.preview.url == url, Self.wantsPeek(self.model.preview) else { return }
                     self.onPreviewPicture(url) { [weak self] peek in
-                        guard let self, self.model.preview.url == url, let peek else { return }
+                        guard let self, self.model.preview.url == url else { return }
                         var shown = self.model.preview
-                        shown.picture = peek.picture
-                        if !peek.summary.isEmpty { shown.summary = peek.summary }
-                        shown.webAnswer = peek.answer.isEmpty ? nil : peek.answer
-                        shown.results = peek.results
-                        self.model.preview = shown
+                        if let peek {
+                            shown.picture = peek.picture
+                            if !peek.summary.isEmpty { shown.summary = peek.summary }
+                            shown.webAnswer = peek.answer.isEmpty ? nil : peek.answer
+                            shown.results = peek.results
+                        }
+                        // Still nothing by the last try (the search was never loaded ahead): a plain row, not "Looking…".
+                        if last, shown.isSearch, shown.results.isEmpty, shown.webAnswer == nil { shown.isSearch = false }
+                        if shown != self.model.preview { self.model.preview = shown }
                     }
                 }
             }
             previewWork.append(work)
             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
+    }
+
+    /// Whether the page is worth reading again: no picture yet, or a search whose results haven't come (the first read,
+    /// with the page still loading, found none, and with a picture taken it was never read again).
+    private static func wantsPeek(_ preview: SuggestionPreview) -> Bool {
+        preview.picture == nil || (preview.isSearch && preview.results.isEmpty && preview.webAnswer == nil)
     }
 
     private static func symbol(_ name: String) -> NSImage { NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage() }
@@ -1040,7 +1063,9 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         shot.afterScreenUpdates = false
         view.takeSnapshot(with: shot) { [weak view] image, _ in
             MainActor.assumeIsolated {
-                guard let view, let image else { done(nil); return }
+                // Read without a picture too: a search's answer and results are words, and a page not yet drawn gave
+                // neither.
+                guard let view else { done(nil); return }
                 view.evaluateJavaScript(PagePeek.script, in: nil, in: .defaultClient) { result in
                     MainActor.assumeIsolated {
                         var peek = PagePeek.read(((try? result.get()) as? String) ?? "")

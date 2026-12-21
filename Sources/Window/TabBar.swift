@@ -112,7 +112,9 @@ final class TabBar: NSView {
         var scalars = String.UnicodeScalarView()
         scalars.append(contentsOf: tab.title.unicodeScalars.filter { !turning.contains($0.value) && $0.properties.generalCategory != .control })
         let title = String(scalars)
-        return title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (tab.url?.host ?? "New Tab") : title
+        // A file from this Mac (a text file, a picture) has no title and no site: its name, not "New Tab".
+        let place = tab.url.flatMap { url -> String? in url.isFileURL ? url.lastPathComponent : url.host }.flatMap { $0.isEmpty ? nil : $0 }
+        return title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (place ?? "New Tab") : title
     }
 
     /// The page's icon; a pinned tab asleep since launch has none yet, so the site's own (as on the start page).

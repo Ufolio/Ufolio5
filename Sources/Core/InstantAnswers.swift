@@ -38,7 +38,9 @@ enum InstantAnswers {
               text.allSatisfy({ "0123456789.+-*/^%() ".contains($0) }) else { return nil }
         // A date (2026-12-21) or a phone number (555-0172), or a number with a sign in front, isn't a sum.
         let compact = text.replacingOccurrences(of: " ", with: "")
-        if compact.range(of: #"^\d{4}-\d{1,2}-\d{1,2}$"#, options: .regularExpression) != nil
+        // Written with slashes too, either way round ("21/12/2026", "2026/12/21", "21-12-2026"): each was worked out as a sum.
+        if compact.range(of: #"^\d{4}[-/]\d{1,2}[-/]\d{1,2}$"#, options: .regularExpression) != nil
+            || compact.range(of: #"^\d{1,2}[-/]\d{1,2}[-/](\d{2}|\d{4})$"#, options: .regularExpression) != nil
             || compact.range(of: #"^\d{3,}-\d{3,}(-\d+)*$"#, options: .regularExpression) != nil
             || compact.range(of: #"^[+-]?\d+(\.\d+)?$"#, options: .regularExpression) != nil { return nil }
         var parser = SumParser(Array(compact))
@@ -68,26 +70,31 @@ enum InstantAnswers {
             return value
         }
         private mutating func term(depth: Int) -> Double? {
-            guard var value = power(depth: depth) else { return nil }
+            guard var value = unary(depth: depth) else { return nil }
             while let c = next, c == "*" || c == "/" {
                 at += 1
-                guard let right = power(depth: depth) else { return nil }
+                guard let right = unary(depth: depth) else { return nil }
                 if c == "/" { guard right != 0 else { return nil }; value /= right } else { value *= right }
             }
             return value
         }
+        /// A sign goes on the power, not its base: -2^2 is -4, as on a calculator (it said 4).
+        private mutating func unary(depth: Int) -> Double? {
+            guard depth < 140 else { return nil }
+            if next == "-" { at += 1; return unary(depth: depth + 1).map { -$0 } }
+            if next == "+" { at += 1; return unary(depth: depth + 1) }
+            return power(depth: depth)
+        }
         private mutating func power(depth: Int) -> Double? {
-            guard let base = unary(depth: depth) else { return nil }
+            guard let base = percent(depth: depth) else { return nil }
             if next == "^" {
                 at += 1
-                guard let exponent = power(depth: depth + 1) else { return nil }   // right to left: 2^3^2 is 2^9
+                guard let exponent = unary(depth: depth + 1) else { return nil }   // right to left: 2^3^2 is 2^9; 2^-1 is a half
                 return pow(base, exponent)
             }
             return base
         }
-        private mutating func unary(depth: Int) -> Double? {
-            if next == "-" { at += 1; return unary(depth: depth + 1).map { -$0 } }
-            if next == "+" { at += 1; return unary(depth: depth + 1) }
+        private mutating func percent(depth: Int) -> Double? {
             guard var value = atom(depth: depth) else { return nil }
             while next == "%" { at += 1; value /= 100 }
             return value
@@ -161,11 +168,16 @@ enum InstantAnswers {
 
     /// "5 km in miles", "100f to c", "3.5 lb in kg".
     static func conversion(_ q: String) -> InstantAnswer? {
-        let pattern = #"^\s*(-?\d+(?:[.,]\d+)?)\s*([a-z°/"' ]+?)\s+(?:in|to|into|as)\s+([a-z°/"' ]+?)\s*\??$"#
+        let pattern = #"^\s*(-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?))\s*([a-z°/"' ]+?)\s+(?:in|to|into|as)\s+([a-z°/"' ]+?)\s*\??$"#
         guard let match = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
             .firstMatch(in: q, range: NSRange(q.startIndex..., in: q)), match.numberOfRanges == 4,
-              let a = Range(match.range(at: 1), in: q), let b = Range(match.range(at: 2), in: q), let c = Range(match.range(at: 3), in: q),
-              let value = Double(q[a].replacingOccurrences(of: ",", with: ".")) else { return nil }
+              let a = Range(match.range(at: 1), in: q), let b = Range(match.range(at: 2), in: q), let c = Range(match.range(at: 3), in: q)
+        else { return nil }
+        // "1,000 km" is a thousand (it was read as 1.0); "1,5 kg" is still one and a half.
+        let digits = String(q[a])
+        let grouped = digits.range(of: #"^-?\d{1,3}(,\d{3})+(\.\d+)?$"#, options: .regularExpression) != nil
+        guard let value = Double(grouped ? digits.replacingOccurrences(of: ",", with: "") : digits.replacingOccurrences(of: ",", with: "."))
+        else { return nil }
         let fromWord = q[b].lowercased().trimmingCharacters(in: .whitespaces)
         let toWord = q[c].lowercased().trimmingCharacters(in: .whitespaces)
         guard let from = units[fromWord], let to = units[toWord], from.kind == to.kind, fromWord != toWord else { return nil }
@@ -177,7 +189,9 @@ enum InstantAnswers {
             result = value * from.factor / to.factor
         }
         guard result.isFinite else { return nil }
-        let shown = number(result, digits: 6)
+        // Six figures, but never fewer than the whole number has: a mile in millimetres said 1,609,340, not 1,609,344.
+        let whole = abs(result) >= 1 ? Int(log10(abs(result)).rounded(.down)) + 1 : 0
+        let shown = number(result, digits: min(15, max(6, whole)))
         return InstantAnswer(answer: "\(shown) \(to.name)", detail: "\(number(value)) \(from.name)", copy: shown, kind: .unit)
     }
 

@@ -178,7 +178,12 @@ private struct Chip: View {
             resting?.cancel()   // clicked before the rest: nothing to load ahead now
             open(bookmark.url, NSEvent.modifierFlags.contains(.command))
         }
-        .onDisappear { resting?.cancel() }
+        // Gone from under the pointer (deleted from its menu, the bar hidden): no "left" ever came, and the page it had
+        // loaded ahead was kept its full half minute.
+        .onDisappear {
+            resting?.cancel()
+            if hovering { hovering = false; rest(nil) }
+        }
         .help("\(name)\n\(bookmark.url.absoluteString)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)

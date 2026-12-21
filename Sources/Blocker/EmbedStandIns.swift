@@ -23,7 +23,7 @@ enum EmbedStandIns {
       var here = location.hostname.replace(/^www\./, '');
       var videoSite = /(^|\.)(youtube\.com|youtube-nocookie\.com|vimeo\.com)$/.test(here);
       var keepNow = /(^|\.)(google\.com\/recaptcha|recaptcha\.net|hcaptcha\.com|challenges\.cloudflare\.com|stripe\.com|stripe\.network|paypal\.com|braintreegateway\.com|adyen\.com|appleid\.apple\.com|accounts\.google\.com|login\.microsoftonline\.com|facebook\.com\/plugins\/login)/;
-      var done = new WeakSet();
+      var done = new WeakSet(), standing = new WeakMap();
 
       function esc(s) {
         return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -31,7 +31,8 @@ enum EmbedStandIns {
       function video(url) {
         var host = url.hostname.replace(/^www\./, ''), m;
         if ((host === 'youtube.com' || host === 'youtube-nocookie.com') && (m = url.pathname.match(/^\/embed\/([\w-]{6,20})$/))) {
-          if (url.searchParams.get('enablejsapi') === '1') return null;
+          // A playlist or a live stream isn't a video's id: its picture was YouTube's grey "no picture".
+          if (url.searchParams.get('enablejsapi') === '1' || m[1] === 'videoseries' || m[1] === 'live_stream') return null;
           return { kind: 'youtube', id: m[1] };
         }
         if (host === 'player.vimeo.com' && (m = url.pathname.match(/^\/video\/(\d{3,12})$/))) {
@@ -44,8 +45,12 @@ enum EmbedStandIns {
         url.searchParams.set('autoplay', '1');
         var picture = v.kind === 'youtube' ? '<img src="https://i.ytimg.com/vi/' + v.id + '/hqdefault.jpg" alt="">' : '';
         var label = esc(frame.getAttribute('title') || (v.kind === 'youtube' ? 'YouTube video' : 'Vimeo video'));
-        // Before the stand-in: the player it opens may then play straight away, and go full screen.
-        if (!frame.hasAttribute('allow')) frame.setAttribute('allow', 'autoplay; fullscreen; picture-in-picture; encrypted-media');
+        // Before the stand-in: the player it opens may then play straight away, and go full screen. A page's own list
+        // without autoplay in it gets it added: the click opened a player that then had to be clicked again.
+        var allow = frame.getAttribute('allow');
+        if (allow === null) frame.setAttribute('allow', 'autoplay; fullscreen; picture-in-picture; encrypted-media');
+        else if (!/(^|;)\s*autoplay\b/.test(allow)) frame.setAttribute('allow', (allow.trim() ? allow.replace(/;?\s*$/, '; ') : '') + 'autoplay');
+        standing.set(frame, frame.getAttribute('src'));
         frame.setAttribute('srcdoc',
           '<!doctype html><meta charset="utf-8"><style>' +
           'html,body{margin:0;height:100%;overflow:hidden;background:#111}' +
@@ -64,17 +69,19 @@ enum EmbedStandIns {
         return w >= 120 && h >= 120;
       }
       function look(frame) {
-        if (done.has(frame)) return;
-        done.add(frame);
-        if (frame.hasAttribute('srcdoc') || frame.hasAttribute('loading')) return;
+        if (done.has(frame) || frame.hasAttribute('srcdoc')) return;
         var src = frame.getAttribute('src');
+        // Not yet given its address (a page that loads its frames itself, from data-src): looked at once it is.
         if (!src) return;
+        done.add(frame);
         var url;
         try { url = new URL(src, location.href); } catch (e) { return; }
         if (url.protocol !== 'https:' || url.origin === location.origin) return;
+        // A player the page already loads lazily is still a stand-in (most sites' are, WordPress's for one): only the
+        // waiting below is the page's own choice to make.
         var v = videoSite ? null : video(url);
         if (v) { standIn(frame, url, v); return; }
-        if (keepNow.test(url.hostname + url.pathname) || !big(frame)) return;
+        if (frame.hasAttribute('loading') || keepNow.test(url.hostname + url.pathname) || !big(frame)) return;
         frame.setAttribute('loading', 'lazy');
         frame.removeAttribute('src');
         frame.setAttribute('src', url.href);
@@ -89,10 +96,21 @@ enum EmbedStandIns {
       }
       new MutationObserver(function (changes) {
         for (var i = 0; i < changes.length; i++) {
-          var added = changes[i].addedNodes;
+          var change = changes[i];
+          if (change.type === 'attributes') {
+            var frame = change.target;
+            if (frame.tagName !== 'IFRAME') continue;
+            // The page sends a stand-in's frame somewhere else (another video picked): the stand-in gives way, as the
+            // address it was given is otherwise ignored while one is there.
+            if (standing.has(frame)) {
+              if (frame.getAttribute('src') !== standing.get(frame)) { standing.delete(frame); frame.removeAttribute('srcdoc'); }
+            } else look(frame);
+            continue;
+          }
+          var added = change.addedNodes;
           for (var j = 0; j < added.length; j++) scan(added[j]);
         }
-      }).observe(document, { childList: true, subtree: true });
+      }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
     })();
     """#, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient)
 }

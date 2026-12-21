@@ -178,9 +178,12 @@ enum VaultClipboard {
 
     /// From inside The Vault: only while it's still open (a copy that finished just after it locked put a password on
     /// the clipboard after locking had cleared it).
-    @MainActor static func copyFromVault(_ value: String) {
-        guard TheVault.shared.state == .open else { NSSound.beep(); return }
+    /// False when The Vault had locked, so nothing was copied (Today said "Copied" all the same).
+    @discardableResult
+    @MainActor static func copyFromVault(_ value: String) -> Bool {
+        guard TheVault.shared.state == .open else { NSSound.beep(); return false }
         copy(value)
+        return true
     }
 
     static func copy(_ value: String) {

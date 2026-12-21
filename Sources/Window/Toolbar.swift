@@ -47,7 +47,9 @@ extension BrowserWindowController: NSToolbarDelegate {
         suggestions.onPick = { [weak self] in self?.go(to: $0) }
         suggestions.onPreload = { [weak self] url in
             guard let self else { return }
-            if let url { self.preloadAhead(url) } else { self.headStart.discard() }
+            // Not the start page's pick, kept there for minutes: emptying the field (or Escape) threw it away, and the tile
+            // then opened no sooner (the Favourites bar and the start page let go of short-lived ones only too).
+            if let url { self.preloadAhead(url) } else { self.headStart.discardShortLived() }
         }
         suggestions.onPreviewPicture = { [weak self] url, done in
             guard let self else { done(nil); return }
