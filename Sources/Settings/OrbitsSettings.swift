@@ -62,12 +62,14 @@ struct OrbitsSection: View {
                     .disabled(store.orbits.count >= OrbitStore.limit)
             }
         }
-        .sheet(item: $editing) { orbit in
+        // Put away, it lets go of the profile it was opened for: Settings outlives its window, and a deleted profile's
+        // stores (its whole History among them) stayed in memory with it.
+        .sheet(item: $editing, onDismiss: letGoOfTarget) { orbit in
             OrbitEditor(title: "Edit Orbit", orbit: orbit) { changed in
                 (target?.store ?? store).edit(orbit.id, name: changed.name, icon: changed.icon, colour: changed.colour)
             }
         }
-        .sheet(isPresented: $adding) {
+        .sheet(isPresented: $adding, onDismiss: letGoOfTarget) {
             OrbitEditor(title: "New Orbit", orbit: Orbit(id: OrbitID(), name: "", icon: Orbit.symbols[store.orbits.count % Orbit.symbols.count], colour: .orange)) { made in
                 (target?.store ?? store).add(name: made.name, icon: made.icon, colour: made.colour)
             }
@@ -78,6 +80,11 @@ struct OrbitsSection: View {
                 OrbitActions.delete(orbit.id, in: target?.space ?? space, store: target?.store ?? store)
             }
         }
+        .onChange(of: deleting?.id) { _, id in if id == nil { letGoOfTarget() } }
+    }
+
+    private func letGoOfTarget() {
+        if editing == nil, !adding, deleting == nil { target = nil }
     }
 
     private var heirName: String {

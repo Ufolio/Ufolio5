@@ -19,6 +19,8 @@ enum PageTranslator {
     private static var starting = Set<ObjectIdentifier>()
     /// Pages put back with Show Original while their translation was still going: its later batches are dropped.
     private static var stopped = Set<ObjectIdentifier>()
+    /// Each window's watch for closing while its translator works.
+    private static var closeWatches: [ObjectIdentifier: NSObjectProtocol] = [:]
 
     static func isTranslated(_ page: WKWebView) -> Bool { translated.contains(ObjectIdentifier(page)) }
     static func forget(_ page: WKWebView) { translated.remove(ObjectIdentifier(page)) }
@@ -148,7 +150,7 @@ enum PageTranslator {
         let address = { (url: URL?) in url.map { String($0.absoluteString.prefix { $0 != "#" }) } }
         let started = address(page.url)
         /// You went to another page (or closed the tab) partway: it doesn't then say the page was translated.
-        final class Left { var yes = false }
+        final class Left { var yes = false; var windowClosed = false }
         let left = Left()
         let pageID = ObjectIdentifier(page)
         let host = NSHostingView(rootView: TranslatorHost(configuration: .init(source: source, target: target), texts: texts, title: title,
@@ -164,8 +166,11 @@ enum PageTranslator {
                 return true
             },
             finished: { error in
+                // Its window closed meanwhile: already let go of (another window may now have the same key).
+                guard !left.windowClosed else { return }
                 working[key]?.removeFromSuperview()
                 working[key] = nil
+                if let watch = closeWatches.removeValue(forKey: key) { NotificationCenter.default.removeObserver(watch) }
                 if stopped.remove(pageID) != nil { return }   // put back meanwhile: nothing to report
                 if let error {
                     notify(.feature("translate", symbol: "translate", title: "Translation stopped",
@@ -180,6 +185,16 @@ enum PageTranslator {
         host.alphaValue = 0.01
         window.contentView?.addSubview(host)
         working[key] = host
+        // The window closed partway: its translator goes with it. Left, one still waiting (macOS asking to download a
+        // language, in a window that's gone) kept the page's words for the rest of the session.
+        closeWatches[key] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                left.windowClosed = true
+                if let watch = closeWatches.removeValue(forKey: key) { NotificationCenter.default.removeObserver(watch) }
+                working.removeValue(forKey: key)?.removeFromSuperview()
+                stopped.remove(pageID)
+            }
+        }
     }
 }
 

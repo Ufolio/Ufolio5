@@ -869,7 +869,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     /// A sleeping tab's page loads again, where it was.
     func wake(_ id: TabID) {
-        guard container.webView(for: id) == nil else { return }
+        // Only a tab still here: an extension's tabs.update or tabs.reload on a tab closed (or moved to another window)
+        // made a page for it, out of every list, that nothing ever closed (its web process kept until the window went).
+        guard container.webView(for: id) == nil, tabs.index(of: id) != nil else { return }
         let webView = makeWebView(for: id, configuration: extensionConfiguration(for: tab(id)?.url))
         if standIns.has(id) { underStandIn[id] = ObjectIdentifier(webView) }
         if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {

@@ -815,7 +815,8 @@ struct PrivacyPane: View {
             ResetUfolioSection()   // Reset Ufolio… (SettingsExtras.swift)
         }
         // The profile you're browsing in, as Websites and Orbits use: each keeps its own data.
-        .sheet(isPresented: $showData) { WebsiteDataSheet(space: dataSpace ?? .personal) }
+        // Put away, it lets go of the profile: Settings outlives its window, and a deleted profile's stores stayed with it.
+        .sheet(isPresented: $showData, onDismiss: { dataSpace = nil }) { WebsiteDataSheet(space: dataSpace ?? .personal) }
     }
 }
 

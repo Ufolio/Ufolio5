@@ -164,6 +164,9 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Adds `urls` to the list (sites already listed, or fetched in the last half hour, are skipped).
     static func warm(_ urls: [URL]) {
         let w = shared
+        // Sites fetched over half an hour ago (or "from the future") count as never fetched: let go, as every start page's
+        // picks added theirs for the rest of the session.
+        warmed = warmed.filter { (0...1800).contains(Date().timeIntervalSince($0.value)) }
         for url in urls {
             let site = Domains.site(url.host ?? "")
             // https only, and never a sign-out or "remove" page (as HeadStartPlan): the start page's picks weren't checked.

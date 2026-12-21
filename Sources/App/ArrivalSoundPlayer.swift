@@ -6,7 +6,8 @@ import AVFoundation
 enum ArrivalSoundPlayer {
     private static let queue = DispatchQueue(label: "ufolio.arrivalsound", qos: .userInitiated)
     nonisolated(unsafe) private static var engine: AVAudioEngine?   // only touched on `queue`
-    nonisolated(unsafe) private static var buffer: AVAudioPCMBuffer?   // made once, on `queue`
+    nonisolated(unsafe) private static var player: AVAudioPlayerNode?   // only touched on `queue`
+    nonisolated(unsafe) private static var buffer: AVAudioPCMBuffer?   // made for a play, on `queue`
 
     /// As Ufolio opens, if it's switched on (Settings › Appearance).
     static func playAtLaunch() {
@@ -17,7 +18,6 @@ enum ArrivalSoundPlayer {
     static func play() {
         queue.async {
             guard let buffer = buffer ?? makeBuffer() else { return }
-            self.buffer = buffer
             let engine = AVAudioEngine()
             // No sound output to play to (none connected, or a Mac without one): nothing is played. Wired to an output of
             // no channels, the audio engine stops the whole app (it raises an exception nothing can catch), at launch.
@@ -28,13 +28,19 @@ enum ArrivalSoundPlayer {
             engine.connect(player, to: engine.mainMixerNode, format: buffer.format)
             engine.mainMixerNode.outputVolume = 0.55
             do { try engine.start() } catch { return }
-            self.engine?.stop()   // one at a time: Play pressed again starts it over
+            // One at a time: Play pressed again starts it over. The old player stopped too: with only its engine stopped,
+            // its end never came, and the engine, player and sound (which hold each other) were kept for good.
+            self.player?.stop()
+            self.engine?.stop()
             self.engine = engine
+            self.player = player
+            self.buffer = buffer   // kept only while it plays (not when there's nothing to play it to)
             player.scheduleBuffer(buffer) {
-                // Let the engine go once it's done; only this play's (a newer one may be running).
+                // Let the engine go once it's done; only this play's (a newer one may be running). The sound goes too
+                // (about a megabyte, made again in a moment if Play is pressed): it was kept until Ufolio quit.
                 queue.asyncAfter(deadline: .now() + 0.3) {
                     engine.stop()
-                    if self.engine === engine { self.engine = nil }
+                    if self.engine === engine { self.engine = nil; self.player = nil; self.buffer = nil }
                 }
             }
             player.play()
