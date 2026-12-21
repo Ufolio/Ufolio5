@@ -46,7 +46,10 @@ enum InstantAnswers {
         var parser = SumParser(Array(compact))
         guard let value = parser.parse(), value.isFinite else { return nil }
         let shown = number(value)
-        return InstantAnswer(answer: shown, detail: q.trimmingCharacters(in: .whitespaces) + " =", copy: shown, kind: .sum)
+        // Typed with its own "=" at the end: it said "2+2= =".
+        var asked = q.trimmingCharacters(in: .whitespaces)
+        while asked.hasSuffix("=") { asked.removeLast() }
+        return InstantAnswer(answer: shown, detail: asked.trimmingCharacters(in: .whitespaces) + " =", copy: shown, kind: .sum)
     }
 
     /// Numbers, + - * / ^ (power) % (of a hundred) and brackets, the usual way round.

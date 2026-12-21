@@ -407,6 +407,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Boomerang.shared.flush()   // a tab just back, or a reminder just seen to: its write lost, it came round again
         Reminders.shared.flush()
         BlockStats.shared.save()   // its counts save every 30 s; quitting would lose the rest
+        PendingWrites.wait(seconds: 5)   // a page just saved (Save As, Export as PDF) still being written: it was lost
         let shred = Prefs.bool(Prefs.autoShredOnQuit), clearCache = Prefs.bool(Prefs.clearCacheOnQuit)
         guard shred || clearCache else { return .terminateNow }
         let once = QuitReply()

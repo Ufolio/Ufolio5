@@ -17,6 +17,9 @@ enum VideoCodecs {
     static let hidden: [String] = {
         if TestHooks.value("UFOLIO_CODECS_OFF") != nil { return [] }   // measuring only
         var names: [String] = []
+        // VP9's decoder is a supplemental one: until it's registered in this process, the check below said no even on
+        // Macs that decode VP9 in hardware, so YouTube was held to H.264 (no 4K) there.
+        VTRegisterSupplementalVideoDecoderIfAvailable(0x7670_3039)
         if !VTIsHardwareDecodeSupported(0x7670_3039) { names += ["vp9", "vp09"] }   // 'vp09'
         if !VTIsHardwareDecodeSupported(0x6176_3031) { names += ["av01"] }          // 'av01'
         return names

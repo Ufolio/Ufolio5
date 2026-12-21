@@ -39,13 +39,13 @@ struct OneTimeCode: Codable, Identifiable, Hashable {
         parts.host = "totp"
         let label = issuer.isEmpty ? account : "\(issuer):\(account)"
         parts.path = "/" + label
-        parts.queryItems = [
-            URLQueryItem(name: "secret", value: OneTimeCodes.base32Encode(secret)),
-            URLQueryItem(name: "issuer", value: issuer),
-            URLQueryItem(name: "algorithm", value: algorithm.rawValue),
-            URLQueryItem(name: "digits", value: String(digits)),
-            URLQueryItem(name: "period", value: String(period)),
-        ]
+        // "&", "=", "+" and "#" encoded too: queryItems leaves them as they are, so an issuer like "AT&T" was read
+        // back by other apps (and by `parse`) as "AT", with a stray "T" item.
+        let safe = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+#"))
+        parts.percentEncodedQueryItems = [
+            ("secret", OneTimeCodes.base32Encode(secret)), ("issuer", issuer), ("algorithm", algorithm.rawValue),
+            ("digits", String(digits)), ("period", String(period)),
+        ].map { URLQueryItem(name: $0.0, value: $0.1.addingPercentEncoding(withAllowedCharacters: safe)) }
         return parts.string ?? ""
     }
 }

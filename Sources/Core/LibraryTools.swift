@@ -193,6 +193,9 @@ enum LinkHealth {
                 part.count <= 3 && part.allSatisfy({ $0.isASCII && $0.isNumber }) && (part == "0" || !part.hasPrefix("0"))
                     && (Int(part).map { $0 <= 255 } ?? false)
             }) else { return false }
+            // The shared range (100.64.0.0/10: Tailscale, a carrier's own network) is devices of yours too: a bookmark,
+            // or a redirect, sent the check to them.
+            if parts[0] == "100", let second = Int(parts[1]), (64...127).contains(second) { return false }
         }
         return ![".home", ".lan", ".corp", ".internal", ".intranet", ".localdomain", ".home.arpa"].contains { host.hasSuffix($0) }
     }

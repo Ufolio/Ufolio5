@@ -22,7 +22,9 @@ enum AutofillScript {
       // A page, or a tracker running on it, can add a tiny, see-through or off-screen login box
       // and read what lands in it; such boxes are never filled without you.
       // A floating label laid over the field is fine; a box covering the whole field isn't.
-      function clear(c) { return !c || c === 'transparent' || /rgba?\([^)]*,\s*0(\.0+)?\s*\)$/.test(c) || /\/\s*0(\.0+)?\s*\)$/.test(c); }
+      // Only a zero alpha (the fourth number): "rgb(0, 0, 0)", plain black, also ended in ", 0)" and counted as see-through,
+      // so black-text boxes were never offered or filled and a black cover over a field didn't count as hiding it.
+      function clear(c) { return !c || c === 'transparent' || /^rgba\((?:[^,)]*,){3}\s*0(\.0+)?\s*\)$/.test(c) || /\/\s*0(\.0+)?\s*\)$/.test(c); }
       // Painted over by something clicks pass through (pointer-events: none): the middle-of-the-box test can't see it,
       // as clicks and that test both go straight through, and the password filled into a box you couldn't see.
       // Looked for everywhere one can hide: anything positioned (whatever its z-index or place in the page), the top

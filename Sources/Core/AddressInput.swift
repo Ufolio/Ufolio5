@@ -42,7 +42,9 @@ enum AddressInput {
     /// Typed text that would open as an address rather than a search.
     static func isAddress(_ text: String) -> Bool {
         let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return resolve(s, search: { _ in URL(string: "search:")! })?.scheme != "search"
+        // Nothing (or only spaces) isn't an address: resolve's nil compared as "not a search", so it counted as one.
+        guard let url = resolve(s, search: { _ in URL(string: "search:")! }) else { return false }
+        return url.scheme != "search"
     }
 
     /// This Mac or the local network (opened over http, never warned about).

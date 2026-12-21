@@ -267,8 +267,13 @@ enum FilterConverter {
         // Rules that name no type cover the frames a page loads too, as in other blockers, and so do their exceptions.
         // Measured 20 December 2026: uBlock's lists go from 8,400 rules to 11,600, with no cost to a page's first paint.
         let plain = blocks.count + exceptions.count + importantBlocks.count
+        // Only when the doubled exceptions still fit their share (maxRules / 10): doubled past it, the cut below kept
+        // half as many of the list's real exceptions, and sites the list lets through were blocked.
         if plain <= framesUpTo {
-            blocks = withFrames(blocks); exceptions = withFrames(exceptions); importantBlocks = withFrames(importantBlocks)
+            let framedExceptions = withFrames(exceptions), framedImportant = withFrames(importantBlocks)
+            if framedExceptions.count <= maxRules / 10 && framedImportant.count <= maxRules / 10 {
+                blocks = withFrames(blocks); exceptions = framedExceptions; importantBlocks = framedImportant
+            }
         }
         // Not counted: they're the same lines of the list.
         let frameRules = blocks.count + exceptions.count + importantBlocks.count - plain
