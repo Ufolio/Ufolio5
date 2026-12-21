@@ -70,7 +70,8 @@ cp rules/forcefield.json "$APP/Contents/Resources/forcefield.json"   # Force Fie
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # Free "ad-hoc" signature: needed for Apple Silicon Macs to open the app at all.
-codesign --force --deep --sign - "$APP"
+# The hardened runtime: nothing else can be loaded into Ufolio or attach to it (The Vault's key is in its memory).
+codesign --force --deep --options runtime --entitlements Resources/Ufolio.entitlements --sign - "$APP"
 codesign --verify --deep "$APP"
 
 # The zip is what installed copies download when they update themselves.

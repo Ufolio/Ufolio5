@@ -344,6 +344,139 @@ func registerVaultAttackTests() {
             expect(Vault.isLocked || Vault.read().logins.isEmpty == PasswordVault.logins().isEmpty, "either locked or fully open")
         }
     }
+
+    // Round 1's fixes, each tried again.
+
+    test("Round 1: after a crash mid-change, old codes open nothing and the new copies are never thrown away") {
+        try withVault { folder in
+            expect(PasswordVault.save(host: "bank.example", account: "me", password: "s3cret-Pass"), "saved")
+            let oldSealed = try Data(contentsOf: sealedFile(folder))
+            expect(Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password) != nil, "changed")
+            Vault.lockNow()
+            try fm.moveItem(at: sealedFile(folder), to: sealedFile(folder).appendingPathExtension("next"))
+            try oldSealed.write(to: sealedFile(folder))
+            relaunch(folder)
+            expect(!Vault.unlock(pin: pin, password: password), "the old codes don't open it")
+            expect(fm.fileExists(atPath: sealedFile(folder).appendingPathExtension("next").path), "the new copy is still there")
+            expect(Vault.unlock(pin: "7777", password: password) && PasswordVault.logins().count == 1, "the new codes open everything")
+        }
+    }
+
+    test("Round 1: an old key (kept by Touch ID or the keychain) is known as old by the lock") {
+        try withVault { folder in
+            Vault.lockNow()
+            relaunch(folder)
+            Vault.eraseEverything()
+            let recovery = try Vault.setUp(pin: pin, password: password)
+            let before = try JSONDecoder().decode(VaultCrypto.Lock.self, from: Data(contentsOf: lockFile(folder)))
+            let oldKey = VaultCrypto.parseRecoveryKey(recovery).flatMap { VaultCrypto.open(before, recovery: $0) }
+            expect(oldKey.flatMap { VaultCrypto.isKey($0, of: before) } == true, "its own lock knows it")
+            expect(Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password) != nil, "changed")
+            let after = try JSONDecoder().decode(VaultCrypto.Lock.self, from: Data(contentsOf: lockFile(folder)))
+            expect(oldKey.flatMap { VaultCrypto.isKey($0, of: after) } == false, "the new lock says no to it")
+        }
+    }
+
+    test("Round 1: a new recovery key replaces the old only once you've kept it") {
+        try withVault { folder in
+            Vault.lockNow()
+            relaunch(folder)
+            Vault.eraseEverything()
+            let recovery = try Vault.setUp(pin: pin, password: password)
+            let lockBefore = try Data(contentsOf: lockFile(folder))
+            let pending = Vault.prepareNewRecoveryKey(pin: pin, password: password)
+            expect(pending != nil, "worked out")
+            expect(try Data(contentsOf: lockFile(folder)) == lockBefore, "nothing changed yet")
+            Vault.lockNow()
+            expect(pending.map(Vault.commit) == false, "not put in use once locked")
+            expect(Vault.recover(recoveryKey: recovery, pin: "8888", password: password), "the old one still works")
+        }
+    }
+
+    test("Round 1: erasing keeps a sealed copy for a week, and it can be put back") {
+        try withVault { folder in
+            expect(PasswordVault.save(host: "bank.example", account: "me", password: "s3cret-Pass"), "saved")
+            Vault.eraseEverything()
+            expect(!Vault.isSetUp, "erased")
+            let copies = Vault.erasedCopies()
+            expect(copies.count == 1, "one copy kept aside")
+            expect(Vault.restoreErased(copies[0]), "put back")
+            expect(Vault.isSetUp && Vault.unlock(pin: pin, password: password) && PasswordVault.logins().count == 1, "it opens as before")
+            Vault.purgeErasedCopies()
+        }
+    }
+
+    test("Round 1: a time to stay open written into settings alone changes nothing") {
+        try withVault { _ in
+            UserDefaults.standard.set("day", forKey: Prefs.vaultUnlockPeriod)
+            defer { UserDefaults.standard.removeObject(forKey: Prefs.vaultUnlockPeriod) }
+            expect(VaultUnlockPeriod.current == .away, "not kept in The Vault: until you step away")
+            expect(Vault.update { $0.unlockPeriod = "hour" }, "chosen inside")
+            expect(VaultUnlockPeriod.current == .hour, "the shorter of the two")
+            Vault.lockNow()
+            expect(VaultUnlockPeriod.current == .away, "locked: nothing longer")
+        }
+    }
+
+    test("Round 1: a link planted as a document is never written through") {
+        try withVault { folder in
+            let outside = folder.appendingPathComponent("outside.txt")
+            try Data("keep me".utf8).write(to: outside)
+            let id = UUID()
+            let docs = folder.appendingPathComponent("TheVault.documents")
+            try fm.createDirectory(at: docs, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: docs.appendingPathComponent(id.uuidString), withDestinationURL: outside)
+            Vault.destroyDocument(id)
+            Thread.sleep(forTimeInterval: 0.3)
+            expect((try? Data(contentsOf: outside)) == Data("keep me".utf8), "what it pointed at is untouched")
+        }
+    }
+
+    test("Round 1: documents and contents can't be swapped for each other") {
+        try withVault { folder in
+            let a = UUID(), b = UUID()
+            expect(Vault.sealDocument(Data("A".utf8), id: a) && Vault.sealDocument(Data("B".utf8), id: b), "two documents")
+            let docs = folder.appendingPathComponent("TheVault.documents")
+            let dataA = try Data(contentsOf: docs.appendingPathComponent(a.uuidString))
+            try dataA.write(to: docs.appendingPathComponent(b.uuidString))
+            expect(Vault.openDocument(b) == nil, "A's file under B's name doesn't open")
+            try dataA.write(to: sealedFile(folder))
+            Vault.lockNow()
+            relaunch(folder)
+            expect(Vault.unlock(pin: pin, password: password), "opens")
+            expect(PasswordVault.logins().isEmpty && !Vault.update { _ in }, "a document as the contents is refused, not taken")
+        }
+    }
+
+    test("Round 1: fingerprints stay the same through new codes") {
+        try withVault { _ in
+            let before = Vault.derivedKey(for: "breach check").map { $0.withUnsafeBytes { Data($0) } }
+            expect(Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password) != nil, "changed")
+            let after = Vault.derivedKey(for: "breach check").map { $0.withUnsafeBytes { Data($0) } }
+            expect(before != nil && before == after, "the same")
+        }
+    }
+
+    test("Round 1: two-factor codes stay on their own site, never a neighbour's") {
+        try withVault { _ in
+            let code = try OneTimeCodes.parse("JBSWY3DPEHPK3PXP", host: "mycorp.okta.com", account: "me")
+            expect(OneTimeCodes.save(code), "saved")
+            expect(OneTimeCodes.codes(for: "dev-1234.okta.com").isEmpty, "not on another customer's page")
+            expect(OneTimeCodes.codes(for: "mycorp.okta.com").count == 1, "on its own")
+            let plain = try OneTimeCodes.parse("JBSWY3DPEHPK3PXQ", host: "a.com", account: "me")
+            expect(OneTimeCodes.save(plain), "saved")
+            expect(OneTimeCodes.codes(for: "login.a.com").count == 1 && OneTimeCodes.codes(for: "www.a.com").count == 1, "on the site's own names")
+            expect((try? OneTimeCodes.parse("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&algorithm=MD5", host: "a.com", account: "")) == nil, "an unknown kind is refused")
+        }
+        expect(Domains.site("bucket.s3.eu-west-2.amazonaws.com") == "bucket.s3.eu-west-2.amazonaws.com", "each S3 bucket its own site")
+        expect(Domains.site("x.ondigitalocean.app") == "x.ondigitalocean.app", "each app its own site")
+    }
+
+    test("Round 1: a page can't make the strong password tiny") {
+        let rules = PasswordRules.forField(host: "a.com", attribute: "max-length: 1;", fieldMaxLength: 2)
+        expect(PasswordGenerator.make(following: rules).count >= 6, "6 or more")
+    }
+
 }
 
 /// The results of tries made at once.

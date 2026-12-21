@@ -252,8 +252,10 @@ func registerVaultFeaturesTests() {
         try withVault { _ in
             Vault.update { $0 = existing }
             VaultImport.apply(plan)
+            expect(Vault.read().logins.first { $0.host == "a.com" }?.password == "old", "nothing replaced unless you choose to")
+            VaultImport.apply(plan, replacing: true)
             let after = Vault.read().logins
-            expect(after.first { $0.host == "a.com" }?.password == "new", "the newer import wins")
+            expect(after.first { $0.host == "a.com" }?.password == "new", "the newer import wins when you choose")
             expect(after.first { $0.host == "b.com" }?.password == "fresh", "an older export never overwrites")
         }
     }

@@ -45,6 +45,19 @@ enum VaultWindow {
     static func close() { controller?.window?.performClose(nil) }
 
     static var isVisible: Bool { controller?.window?.isVisible == true }
+
+    /// Every sheet on The Vault's window is put away (each answered "cancel"), sheets on sheets first.
+    static func endSheets() {
+        guard let window = controller?.window else { return }
+        func end(_ parent: NSWindow) {
+            while let sheet = parent.attachedSheet {
+                end(sheet)
+                parent.endSheet(sheet, returnCode: .abort)
+                sheet.orderOut(nil)
+            }
+        }
+        end(window)
+    }
 }
 
 final class VaultWindowController: NSWindowController, NSWindowDelegate {
@@ -302,8 +315,8 @@ private struct UnlockPanel: View {
             if ok {
                 pin = ""; password = ""
             } else {
-                password = ""
-                focus = .password
+                pin = ""; password = ""   // the code too: it stayed in its box after a wrong try
+                focus = .pin
                 guard !Motion.contentStill else { return }
                 withAnimation(.linear(duration: 0.06)) { shake = 9 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
@@ -346,6 +359,9 @@ private struct RecoverPanel: View {
             VaultSecureField(title: "New password", text: $password, focused: $focus, field: .newPassword)
             VaultSecureField(title: "Password again", text: $confirm, focused: $focus, field: .confirm, onSubmit: go)
             PasswordChecklist(password: password).frame(maxWidth: .infinity, alignment: .leading)
+            // Checking it against the Mac's own would count as a failed Mac sign-in each time, so it's said instead.
+            Text("Not your Mac’s login password: anyone who knows that should still need this.")
+                .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
             if let problem = vault.problem ?? mismatch {
                 Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color).multilineTextAlignment(.center)
             }
@@ -366,7 +382,10 @@ private struct RecoverPanel: View {
         .onChange(of: vault.windowClosings) { _, _ in recovery = ""; pin = ""; confirmPIN = ""; password = ""; confirm = "" }
         .ask($erasing) {
             .delete("Erase The Vault?", "Without your code and password or your recovery key, nothing in The Vault can ever be opened, by anyone. Erasing it removes everything in it for good, and you can set up a new, empty Vault.",
-                    button: "Erase Everything") { TheVault.shared.eraseEverything() }
+                    button: "Erase Everything") {
+                // The Mac's password or Touch ID first: anyone at the Mac could erase it with two clicks.
+                UserAuth.confirm("erase The Vault") { ok in if ok { MainActor.assumeIsolated { TheVault.shared.eraseEverything() } } }
+            }
         }
     }
 
@@ -447,11 +466,22 @@ private struct SetUpPanel: View {
                        ? "It locks after 15 minutes away, or when your Mac sleeps."
                        : "It stays unlocked \(VaultUnlockPeriod.current.label.lowercased()) after you unlock it, as set in Settings.")
                 bullet("doc.text.fill", "You’ll get a recovery key, in case you forget them.")
+                // Ones saved before The Vault were kept with their key beside them, and backups have both.
+                if Vault.hasOlderStore {
+                    bullet("clock.arrow.circlepath", "Passwords saved before now may still be in older backups (Time Machine). Change the important ones once they’re in.")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Set Up The Vault") { step = .codes; DispatchQueue.main.async { focus = .pin } }
                 .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
                 .keyboardShortcut(.defaultAction)
+            // Kept aside for a week after erasing, still sealed: put back, it opens with the codes it had.
+            if let erased = TheVault.shared.erasedOn {
+                Button("Restore The Vault Erased \(erased.formatted(date: .abbreviated, time: .shortened))") { TheVault.shared.restoreErased() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
         }
     }
 
@@ -472,6 +502,9 @@ private struct SetUpPanel: View {
             VaultSecureField(title: "Password", text: $password, focused: $focus, field: .password)
             VaultSecureField(title: "Password again", text: $confirm, focused: $focus, field: .confirm, onSubmit: setUp)
             PasswordChecklist(password: password).frame(maxWidth: .infinity, alignment: .leading)
+            // Checking it against the Mac's own would count as a failed Mac sign-in each time, so it's said instead.
+            Text("Not your Mac’s login password: anyone who knows that should still need this.")
+                .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55)).fixedSize(horizontal: false, vertical: true)
             if let problem = vault.problem ?? mismatch {
                 Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)

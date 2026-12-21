@@ -86,7 +86,9 @@ struct VaultInterior: View {
         }
         .sheet(item: $codesFor) { purpose in ConfirmCodesSheet(purpose: purpose) { codesFor = nil } }
         .sheet(item: Binding(get: { vault.madeRecoveryKey.map(IdentifiedString.init) }, set: { vault.madeRecoveryKey = $0?.value })) { key in
-            NewRecoveryKeySheet(key: key.value) { vault.madeRecoveryKey = nil }
+            NewRecoveryKeySheet(key: key.value, pending: vault.pendingRecovery != nil) {
+                Task { if await !vault.finishRecoveryKey() { model.problem = "The new recovery key couldn’t be put in use, so your old one still works. Try making one again." } }
+            }
         }
         .background {
             // ⌘F to search, ⌘N for a new password, ⌘L to lock.
@@ -135,10 +137,10 @@ struct VaultInterior: View {
         switch entry {
         case .login(let login):
             AutofillWork.run({ PasswordVault.password(for: login) }) { p in
-                if let p { VaultClipboard.copy(p) } else { NSSound.beep() }
+                if let p { VaultClipboard.copyFromVault(p) } else { NSSound.beep() }
                 done(p != nil)
             }
-        case .card(let card): VaultClipboard.copy(card.digits); done(true)
+        case .card(let card): VaultClipboard.copyFromVault(card.digits); done(true)
         case .item: return
         }
         used(entry)
@@ -174,11 +176,19 @@ struct VaultInterior: View {
             HStack {
                 Menu {
                     Button("Import Passwords…") { importing = true }
+                    Button("Move In Passwords from the Keychain") {
+                        AutofillWork.run({ Vault.moveAllFromKeychain() }) { result in
+                            vault.changed()
+                            model.problem = result.moved == 0 && result.left == 0 ? "There’s nothing of Ufolio’s left in the keychain."
+                                : "\(result.moved) moved into The Vault and removed from the keychain." + (result.left > 0 ? " \(result.left) couldn’t be moved (macOS may have asked)." : "")
+                        }
+                    }
                     Divider()
                     if Vault.touchIDPossible {
                         Toggle("Unlock with Touch ID", isOn: Binding(get: { _ = vault.revision; return Vault.touchIDIsOn },
                                                                      set: { on in Task {
-                                                                         // It said nothing, and the tick just didn't come.
+                                                                         // Turning it on takes your codes (as the Mac password does).
+                                                                         if on { codesFor = .touchID; return }
                                                                          if await !vault.setTouchID(on) { model.problem = "Touch ID couldn’t be turned on. Check a fingerprint is set up in System Settings › Touch ID & Password." }
                                                                      } }))
                     }
@@ -299,7 +309,7 @@ struct VaultInterior: View {
         Button("Edit…") { edit(entry) }
         switch entry {
         case .login(let login):
-            Button("Copy Username") { VaultClipboard.copy(login.account) }.disabled(login.account.isEmpty)
+            Button("Copy Username") { VaultClipboard.copyFromVault(login.account) }.disabled(login.account.isEmpty)
             Button("Copy Password") { copy(entry) }
         case .card:
             Button("Copy Card Number") { copy(entry) }

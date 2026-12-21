@@ -44,8 +44,18 @@ struct PasswordsPane: View {
     private var unlockPeriod: Binding<String> {
         Binding(get: { vaultUnlock }, set: { new in
             let longer = (VaultUnlockPeriod(rawValue: new)?.duration ?? 0) > (VaultUnlockPeriod(rawValue: vaultUnlock)?.duration ?? 0)
-            guard longer else { vaultUnlock = new; return }
-            confirm("keep The Vault unlocked for longer") { vaultUnlock = new }
+            guard longer else {
+                vaultUnlock = new
+                AutofillWork.run({ Vault.update { $0.unlockPeriod = new } }) { _ in }
+                return
+            }
+            // Longer is kept inside The Vault too, so it has to be open (and you're asked first).
+            guard !Vault.isLocked else { problem = "Unlock The Vault first to keep it open for longer."; return }
+            confirm("keep The Vault unlocked for longer") {
+                AutofillWork.run({ Vault.update { $0.unlockPeriod = new } }) { saved in
+                    if saved { vaultUnlock = new } else { problem = "That couldn’t be saved in The Vault." }
+                }
+            }
         })
     }
     /// Asking less often before filling asks first, likewise (anyone at the Mac could switch it to Never).

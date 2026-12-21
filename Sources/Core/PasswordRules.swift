@@ -44,7 +44,8 @@ struct PasswordRules: Equatable {
             case "minlength":
                 if let n = Int(value), n > 0 { rules.minLength = max(rules.minLength, n) }
             case "maxlength":
-                if let n = Int(value), n > 0 { rules.maxLength = min(rules.maxLength, n) }
+                // Never below 6 (a passcode site's own): a page saying 1 had a one-letter password offered as "Strong".
+                if let n = Int(value), n > 0 { rules.maxLength = min(rules.maxLength, max(n, 6)) }
             case "max-consecutive":
                 if let n = Int(value), n > 0 { rules.maxConsecutive = min(rules.maxConsecutive ?? .max, n) }
             default: continue
@@ -93,7 +94,7 @@ struct PasswordRules: Equatable {
     static func forField(host: String, attribute: String?, fieldMaxLength: Int?) -> PasswordRules {
         var rules = attribute.map(parse) ?? PasswordRules()
         if rules.isEmpty, let quirk = quirks[Domains.site(host)] { rules = parse(quirk) }
-        if let n = fieldMaxLength, n > 0 { rules.maxLength = min(rules.maxLength, n) }
+        if let n = fieldMaxLength, n > 0 { rules.maxLength = min(rules.maxLength, max(n, 6)) }
         return rules
     }
 }

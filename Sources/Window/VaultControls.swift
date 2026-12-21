@@ -17,7 +17,8 @@ struct PINBoxes: View {
 
     var body: some View {
         ZStack {
-            TextField("", text: $pin)
+            // Secure: other apps watching the keyboard, or reading the box through Accessibility, can't see the code.
+            SecureField("", text: $pin)
                 .textFieldStyle(.plain)
                 .font(.system(size: 1))
                 .foregroundStyle(.clear)
@@ -174,6 +175,13 @@ struct VaultHeading: View {
 enum VaultClipboard {
     private static var quitWatch: NSObjectProtocol?
     private static var copiedCount: Int?
+
+    /// From inside The Vault: only while it's still open (a copy that finished just after it locked put a password on
+    /// the clipboard after locking had cleared it).
+    @MainActor static func copyFromVault(_ value: String) {
+        guard TheVault.shared.state == .open else { NSSound.beep(); return }
+        copy(value)
+    }
 
     static func copy(_ value: String) {
         let board = NSPasteboard.general

@@ -148,9 +148,11 @@ enum VaultImport {
         ([item.kind.rawValue, item.title, item.notes] + item.fields.map { "\($0.label)=\($0.value)" }).joined(separator: "\u{0}")
     }
 
-    /// Saves everything in the plan to The Vault in one go. For conflicts, the newer password wins.
+    /// Saves everything in the plan to The Vault in one go. Conflicts: what's saved stays unless `replacing` (you chose
+    /// to, seeing each site), and then only by a newer password (a made-up file quietly put its own password in place
+    /// of your bank's, dated just now).
     @discardableResult
-    static func apply(_ plan: Plan) -> Bool {
+    static func apply(_ plan: Plan, replacing: Bool = false) -> Bool {
         // An export with no dates: dated today, so Password Health doesn't call every one of them old.
         func dated(_ login: Vault.Login) -> Vault.Login {
             var l = login
@@ -161,7 +163,7 @@ enum VaultImport {
             // Not one already there: a login saved (or imported) between the preview and Import was added a second time.
             var have = Set(contents.logins.map { $0.host + "\u{0}" + $0.account })
             contents.logins.append(contentsOf: plan.logins.filter { have.insert($0.host + "\u{0}" + $0.account).inserted }.map(dated))
-            for (saved, imported) in plan.conflicts where imported.modified > saved.modified {
+            for (saved, imported) in plan.conflicts where replacing && imported.modified > saved.modified {
                 if let i = contents.logins.firstIndex(where: { $0.host == saved.host && $0.account == saved.account }) {
                     contents.logins[i] = imported
                 }
@@ -253,6 +255,8 @@ enum VaultImport {
             return chars.next()
         }
         while let c = next() {
+            // No more than any real export has: a file of millions of tiny rows took gigabytes while the sheet waited.
+            if rows.count >= 200_000 || row.count > 200 { break }
             if quoted {
                 if c == "\"" {
                     if let after = next() {

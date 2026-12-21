@@ -346,7 +346,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     /// Whether a saved password may fill in by itself: with The Vault, only while it's unlocked;
     /// before it, as Settings › Passwords says.
     private static var fillsByItself: Bool {
-        Vault.isSetUp ? !Vault.isLocked : UserAuth.FillLock.current == .never
+        // A time that's up locks it first (it filled by itself however long you'd been away, till the next check).
+        if Vault.isSetUp { TheVault.shared.checkAway() }
+        return Vault.isSetUp ? !Vault.isLocked : UserAuth.FillLock.current == .never
     }
 
     /// Asks before filling: with The Vault, unlocking it is the asking (it opens to ask if it's locked);
@@ -470,6 +472,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
         }
     }
 
+    private var shownAt: TimeInterval = 0
+
     private func show(_ options: [Option], at rect: [Double], host: String, in webView: WKWebView) {
         popover?.close()
         // Only for the page in front: a pop-up attached to a page that isn't in a window (a
@@ -499,15 +503,17 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 case .oneTimeCode(let code):
                     // No code or countdown in the row: drawn once, both went stale while it stayed open (and the
                     // code filled is always the current one).
+                    // With the site it was saved for, so a look-alike page shows someone else's name.
                     return AutofillMenu.Row(id: option.id, symbol: "number.square.fill", title: "Fill Two-Factor Code",
-                                            subtitle: code.issuer.isEmpty ? code.account : code.issuer)
+                                            subtitle: [code.issuer.isEmpty ? code.account : code.issuer, code.host].filter { !$0.isEmpty }.joined(separator: " · "))
                 case .throwawayEmail:
                     return AutofillMenu.Row(id: option.id, symbol: "envelope.badge.shield.half.filled.fill", title: "Use a Throwaway Email",
                                             // Its inbox left The Vault for the ⋯ menu's slide-out: this still sent you to The Vault.
                                             subtitle: "A new address; its inbox is in ⋯ › Throwaway Email")
                 case .login(let login):
+                    // One saved for the site's usual port, offered on another (a different server there): said so.
                     return AutofillMenu.Row(id: option.id, symbol: "key.fill", title: login.account.isEmpty ? "(no username)" : login.account,
-                                            subtitle: "Password for \(login.host)")
+                                            subtitle: login.host == host ? "Password for \(login.host)" : "Saved for \(login.host), not this port")
                 case .card(let card):
                     return AutofillMenu.Row(id: option.id, symbol: "creditcard.fill", title: card.label, subtitle: "Fill card details")
                 case .contact(let name):
@@ -526,6 +532,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             },
             onPick: { [weak self, weak webView] id in
                 guard let self else { return }
+                // Not in its first half-second: a click the page timed to land as it appeared (focusing a box under your
+                // pointer) picked whatever was on top.
+                guard ProcessInfo.processInfo.systemUptime - self.shownAt > 0.5 else { return }
                 self.quietUntil = ProcessInfo.processInfo.systemUptime + 1.5
                 self.popover?.close()
                 guard let webView, let option = options.first(where: { $0.id == id }) else { return }
@@ -536,6 +545,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 if Vault.isSetUp { VaultWindow.show() } else { SettingsWindow.show(.passwords) }
             }))
         popover = pop
+        shownAt = ProcessInfo.processInfo.systemUptime
         pop.show(relativeTo: anchor, of: webView, preferredEdge: webView.isFlipped ? .maxY : .minY)
     }
 

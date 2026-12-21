@@ -151,12 +151,14 @@ enum PasswordVault {
 
     @discardableResult
     static func delete(_ login: SavedLogin) -> Bool {
-        // An older copy in the keychain stays there, but isn't shown again: noted in the same write (two writes sealed
-        // the whole Vault twice, and a crash between them left a deleted password showing again from the keychain).
-        Vault.update { contents in
+        // An older copy in the keychain is noted as hidden in the same write (two writes sealed the whole Vault twice, and
+        // a crash between them left a deleted password showing again from the keychain), then removed from the keychain.
+        let deleted = Vault.update { contents in
             contents.logins.removeAll { $0.host == login.host && $0.account == login.account }
             Vault.hide(host: login.host, account: login.account, in: &contents)
         }
+        if deleted { Vault.forgetHiddenInKeychain() }
+        return deleted
     }
 
     /// The site a password belongs to, from what you type in Settings ("https://www.Example.com/login"
@@ -293,9 +295,11 @@ enum CardVault {
 
     @discardableResult
     static func delete(_ id: UUID) -> Bool {
-        Vault.update { contents in
+        let deleted = Vault.update { contents in
             contents.cards.removeAll { $0.id == id }
             Vault.hide(host: "card", account: id.uuidString, in: &contents)   // one write, as a login's
         }
+        if deleted { Vault.forgetHiddenInKeychain() }
+        return deleted
     }
 }

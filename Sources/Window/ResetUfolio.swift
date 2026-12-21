@@ -48,7 +48,11 @@ enum ResetUfolio {
         alert.buttons.first?.hasDestructiveAction = true
         show(alert, in: window) { response in
             guard response == .alertFirstButtonReturn else { return }
-            perform(ResetPlan.items(includingPasswords: passwords))
+            // Erasing The Vault takes the Mac's password or Touch ID too: two clicks from anyone at the Mac erased it.
+            guard passwords, Vault.isSetUp else { perform(ResetPlan.items(includingPasswords: passwords)); return }
+            UserAuth.confirm("erase The Vault and reset Ufolio") { ok in
+                if ok { MainActor.assumeIsolated { perform(ResetPlan.items(includingPasswords: passwords)) } }
+            }
         }
     }
 

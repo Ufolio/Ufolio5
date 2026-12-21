@@ -1,5 +1,6 @@
 import AppKit
 @preconcurrency import LocalAuthentication
+import Security
 import SwiftUI
 
 /// The Vault: where everything you keep safe lives (passwords, cards, bank accounts, addresses,
@@ -32,6 +33,16 @@ final class TheVault {
     /// A recovery key made from inside The Vault, kept until you've said you've kept it: held by the window, it went
     /// with it when The Vault locked, and the old key had already stopped working. Never stored.
     var madeRecoveryKey: String?
+    /// The new recovery key shown, put in use only when you say you've kept it.
+    var pendingRecovery: Vault.PendingRecovery?
+
+    /// You've kept the new recovery key: it's put in use now (the old one stops working). False if it couldn't be.
+    func finishRecoveryKey() async -> Bool {
+        defer { madeRecoveryKey = nil; pendingRecovery = nil; revision += 1 }
+        guard let pending = pendingRecovery else { return true }
+        guard state == .open else { return false }
+        return await Task.detached { Vault.commit(pending) }.value
+    }
 
     /// What to do once you've unlocked (AutoFill asked for it): each runs once, then is forgotten.
     /// What's waiting for The Vault to open, and what to do if it doesn't (a passkey must answer its page either way).
@@ -52,10 +63,32 @@ final class TheVault {
 
     private init() {
         state = Vault.isSetUp ? .locked : .notSetUp
-        wrongGuesses = UserDefaults.standard.integer(forKey: Self.guessesKey)
-        let until = UserDefaults.standard.double(forKey: Self.waitKey)
+        // The larger of the two places they're kept: a setting deleted (defaults delete) no longer starts the count again.
+        let kept = VaultTries.read()
+        wrongGuesses = max(UserDefaults.standard.integer(forKey: Self.guessesKey), kept.guesses)
+        let until = max(UserDefaults.standard.double(forKey: Self.waitKey), kept.until)
         waitUntil = until > Date().timeIntervalSince1970 ? Date(timeIntervalSince1970: until) : nil
         watchForAway()
+        AutofillWork.run({ Vault.purgeErasedCopies() }) { _ in }   // erased more than a week ago: gone for good now
+    }
+
+    /// When the last erased Vault was erased, if one is still kept aside (a week).
+    var erasedOn: Date? {
+        _ = revision
+        guard state == .notSetUp, let copy = Vault.erasedCopies().first else { return nil }
+        return (try? copy.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? nil
+    }
+
+    /// Puts the last erased Vault back, as it was (its own codes open it).
+    func restoreErased() {
+        guard state == .notSetUp, let copy = Vault.erasedCopies().first else { return }
+        UserAuth.confirm("restore the erased Vault") { ok in
+            MainActor.assumeIsolated {
+                guard ok else { return }
+                if Vault.restoreErased(copy) { self.state = .locked; self.revision += 1 }
+                else { self.problem = "The erased Vault couldn’t be put back." }
+            }
+        }
     }
 
     var isOpen: Bool { state == .open }
@@ -126,6 +159,7 @@ final class TheVault {
         busy = true
         problem = nil
         let before = locks
+        let closes = windowClosings
         Task.detached(priority: .userInitiated) {
             let ok = Vault.unlock(pin: pin, password: password)
             let unreadable = !ok && Vault.readLock() == nil
@@ -134,6 +168,8 @@ final class TheVault {
                 // The Mac slept or its screen locked while the codes were checked: it stays locked (it opened behind the
                 // lock screen, and stayed open).
                 if ok, self.locks != before { Vault.lockNow(); done(false); return }
+                // Its window was closed while they were checked: that was "never mind", so it stays shut.
+                if ok, self.windowClosings != closes { Vault.lockNow(); done(false); return }
                 if ok { self.opened() } else if unreadable { self.problem = Self.lockUnreadable } else { self.wrong() }
                 done(ok)
             }
@@ -174,6 +210,7 @@ final class TheVault {
         guard let waitUntil, waitUntil.timeIntervalSinceNow > 3600 else { return }
         self.waitUntil = Date().addingTimeInterval(3600)
         UserDefaults.standard.set(self.waitUntil!.timeIntervalSince1970, forKey: Self.waitKey)
+        VaultTries.write(guesses: wrongGuesses, until: self.waitUntil?.timeIntervalSince1970 ?? 0)
     }
 
     /// Codes checked inside The Vault (making a recovery key, changing codes) count as tries too: they were a way to
@@ -203,16 +240,18 @@ final class TheVault {
         waitUntil = nil
         UserDefaults.standard.removeObject(forKey: Self.guessesKey)
         UserDefaults.standard.removeObject(forKey: Self.waitKey)
+        VaultTries.write(guesses: 0, until: 0)
         revision += 1
         let waiting = afterUnlock
         afterUnlock = []
         waiting.forEach { $0.go() }
-        AutofillWork.run({ Vault.tidyDocuments() }) { _ in }
+        AutofillWork.run({ Vault.tidyDocuments(); Vault.forgetHiddenInKeychain() }) { _ in }
     }
 
     private func wrong() {
         wrongGuesses += 1
         UserDefaults.standard.set(wrongGuesses, forKey: Self.guessesKey)
+        defer { VaultTries.write(guesses: wrongGuesses, until: waitUntil?.timeIntervalSince1970 ?? 0) }
         // Five tries straight away; then a minute, five, fifteen, and an hour for each after that.
         let waits: [Int: TimeInterval] = [5: 60, 6: 300, 7: 900]
         let wait = wrongGuesses < 5 ? 0 : (waits[wrongGuesses] ?? 3600)
@@ -243,10 +282,15 @@ final class TheVault {
     func lock(keepForFilling: Bool = false) {
         locks += 1
         guard state == .open else {
-            if !keepForFilling { Vault.lockNow() }   // a key kept for filling goes too
+            // A key kept for filling goes too, and so does anything waiting for an unlock (a fill or a password to save
+            // ran on the next unlock, the next day, after sleep had locked it).
+            if !keepForFilling { Vault.lockNow(); cancelWaiting() }
             return
         }
         Vault.lockNow(keepForFilling: keepForFilling)
+        // Sheets AppKit put on its window (printing the recovery key, asking before a delete) stayed up over the locked
+        // door, showing what was in it.
+        VaultWindow.endSheets()
         UserAuth.lock()
         VaultClipboard.clearIfOurs()
         stopAwayTimer()
@@ -300,6 +344,7 @@ final class TheVault {
         }
         quickWaiting = [waiting]
         let before = locks
+        let fillOnly = FillOnly()
         // How the prompt ended: opened, refused (each waiting one cancels), or on to The Vault's own codes.
         let finish: @MainActor (_ opened: Bool, _ toCodes: Bool) -> Void = { [weak self] opened, toCodes in
             guard let self else { return }
@@ -311,7 +356,15 @@ final class TheVault {
                 waiters.forEach { $0.cancel() }
                 return
             }
-            if opened {
+            if opened, fillOnly.value {
+                // The key kept since it locked itself fills, and shuts again: it never opens the door (the Mac's
+                // password alone opened everything in it, and restarted a set time to stay open).
+                waiters.forEach { $0.go() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+                    guard let self, self.state != .open else { return }
+                    AutofillWork.run({ Vault.endFill() }) { _ in }
+                }
+            } else if opened {
                 if self.state != .open { self.opened() }
                 waiters.forEach { $0.go() }
             } else if toCodes {
@@ -342,11 +395,17 @@ final class TheVault {
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
             Task { @MainActor in
                 guard ok else { finish(false, false); return }
-                let reopened = await Task.detached { Vault.reopenFromMemory() || Vault.unlockFromThisMac() }.value
-                finish(reopened, !reopened)
+                let (fromMemory, remembered) = await Task.detached { () -> (Bool, Bool) in
+                    if Vault.reopenFromMemory() { return (true, false) }
+                    return (false, Vault.unlockFromThisMac())
+                }.value
+                fillOnly.value = fromMemory && !remembered
+                finish(fromMemory || remembered, !(fromMemory || remembered))
             }
         }
     }
+
+    @MainActor private final class FillOnly { var value = false }
 
     /// The browser window the page you're filling is in. Not the key window: that's The Vault's own just after you
     /// unlock, and a box on it kept it from closing, leaving The Vault open on screen.
@@ -406,15 +465,15 @@ final class TheVault {
         alert.addButton(withTitle: "Not Now")
         alert.beginSheetModal(for: window) { response in
             guard response == .alertFirstButtonReturn else { return }
-            Task { @MainActor in _ = await TheVault.shared.setTouchID(true) }
+            Task { @MainActor in _ = await TheVault.shared.setTouchID(true, pin: "", password: "") }   // codes just typed
         }
     }
 
     /// Turns Touch ID unlock on (while open) or off. True if it's now as asked.
-    func setTouchID(_ on: Bool) async -> Bool {
+    func setTouchID(_ on: Bool, pin: String = "", password: String = "") async -> Bool {
         if !on { await Task.detached { Vault.turnOffTouchID() }.value; revision += 1; return true }
         guard state == .open else { return false }
-        let ok = await Task.detached { Vault.turnOnTouchID() }.value
+        let ok = await Task.detached { Vault.turnOnTouchID(pin: pin, password: password) }.value
         revision += 1
         return ok
     }
@@ -448,12 +507,14 @@ final class TheVault {
         UserAuth.lock()
         UserDefaults.standard.removeObject(forKey: Self.guessesKey)
         UserDefaults.standard.removeObject(forKey: Self.waitKey)
+        VaultTries.write(guesses: 0, until: 0)
         wrongGuesses = 0
         waitUntil = nil
         problem = nil
         cancelWaiting()
         shownRecoveryKey = nil
         madeRecoveryKey = nil
+        pendingRecovery = nil
         stopAwayTimer()
         state = .notSetUp
         revision += 1
@@ -495,10 +556,15 @@ final class TheVault {
     /// 15 minutes with no keyboard, mouse or trackpad at all (in any app) locks it.
     private func startAwayTimer() {
         guard awayTimer == nil else { return }
-        awayTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
+        lastAwayCheck = ProcessInfo.processInfo.systemUptime
+        // In every run-loop mode: in the default one alone it stopped while a menu or an Open panel was up, and The Vault
+        // stayed open however long you were away.
+        let timer = Timer(timeInterval: 30, repeats: true) { _ in
             Task { @MainActor in TheVault.shared.checkAway() }
         }
-        awayTimer?.tolerance = 10
+        timer.tolerance = 10
+        RunLoop.main.add(timer, forMode: .common)
+        awayTimer = timer
     }
 
     private func stopAwayTimer() {
@@ -506,11 +572,53 @@ final class TheVault {
         awayTimer = nil
     }
 
-    private func checkAway() {
+    /// When the away check last ran (time since the Mac started): a gap longer than the away limit means it was held up
+    /// (App Nap, a panel), and you may have been away all that while, so it locks whatever the idle time says now.
+    private var lastAwayCheck: TimeInterval = 0
+
+    func checkAway() {
         guard state == .open else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        defer { lastAwayCheck = now }
+        if VaultUnlockPeriod.current.locksWithMac, lastAwayCheck > 0, now - lastAwayCheck > Self.awayLimit {
+            lock(keepForFilling: true)
+            return
+        }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
         if VaultUnlockPeriod.current.shouldLock(unlockedAt: unlockedAt, now: Date(), idle: idle, awayLimit: Self.awayLimit) {
             lock(keepForFilling: true)
         }
+    }
+}
+
+/// The wrong-try count and wait, kept in the login keychain as well as Ufolio's settings (which anyone at the Mac could
+/// delete with one command to start the count again).
+enum VaultTries {
+    private static let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                              kSecAttrService as String: service, kSecAttrAccount as String: "TheVault"]
+    /// Each copy of Ufolio its own (a test copy's wrong tries never made the real one wait).
+    private static let service = "Ufolio Vault Tries " + (Bundle.main.bundleIdentifier ?? "")
+
+    static func read() -> (guesses: Int, until: Double) {
+        guard Vault.usesKeychain else { return (0, 0) }
+        var query = base
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data,
+              let text = String(data: data, encoding: .utf8) else { return (0, 0) }
+        let parts = text.split(separator: " ")
+        return (Int(parts.first ?? "") ?? 0, parts.count > 1 ? Double(parts[1]) ?? 0 : 0)
+    }
+
+    static func write(guesses: Int, until: Double) {
+        guard Vault.usesKeychain else { return }
+        SecItemDelete(base as CFDictionary)
+        guard guesses > 0 || until > 0 else { return }
+        var item = base
+        item[kSecAttrLabel as String] = "Ufolio – The Vault’s wrong tries"
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        item[kSecValueData as String] = Data("\(guesses) \(until)".utf8)
+        SecItemAdd(item as CFDictionary, nil)
     }
 }

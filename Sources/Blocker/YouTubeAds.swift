@@ -12,8 +12,9 @@ import CryptoKit
 /// only used if it carries Ufolio's own signature (the same key that signs updates) and is newer
 /// than the copy already in use. It runs on YouTube's pages only, nowhere else.
 final class YouTubeAds {
-    /// Skips an ad that gets through and hides ad boxes (in Ufolio's own script world).
-    static let shared = YouTubeAds(name: "youtube-ads", world: .defaultClient)
+    /// Skips an ad that gets through and hides ad boxes, in a script world of its own: in Ufolio's shared one, a script
+    /// that updates itself could talk to AutoFill as if it were AutoFill's own.
+    static let shared = YouTubeAds(name: "youtube-ads", world: .world(name: "ufolio-youtube"))
     /// The YouTube shield: stops ads being planned at all (inside YouTube's page, before its code;
     /// ported from uBlock Origin's YouTube filters, which Brave's blocker runs too).
     static let shield = YouTubeAds(name: "youtube-shield", world: .page)

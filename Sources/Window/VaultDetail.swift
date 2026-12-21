@@ -28,8 +28,13 @@ struct VaultDetail: View {
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
                 if case .item(let item) = entry, !item.notes.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Notes").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
-                        Text(item.notes).font(.system(size: 13)).textSelection(.enabled)
+                        HStack {
+                            Text("Notes").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.5))
+                            Spacer()
+                            Button("Copy") { VaultClipboard.copyFromVault(item.notes) }
+                                .buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+                        }
+                        Text(item.notes).font(.system(size: 13)).textSelection(.disabled)   // copied with Copy (cleared on lock), not ⌘C
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
@@ -188,7 +193,7 @@ struct VaultFieldRow: View {
 
     private func copy() {
         withValue { value in
-            VaultClipboard.copy(copyValue ?? value)
+            VaultClipboard.copyFromVault(copyValue ?? value)
             if !shown, self.value == nil { loaded = nil }   // read only to copy: not kept on screen's state
             withAnimation(nil) { copied = true }
             copies += 1
@@ -588,7 +593,7 @@ struct ChangeCodesSheet: View {
 /// with The Vault open, could make a recovery key of their own and set codes you didn't know.) Wrong ones count as tries.
 struct ConfirmCodesSheet: View {
     enum Purpose: String, Identifiable {
-        case newRecoveryKey, remember
+        case newRecoveryKey, remember, touchID
         var id: String { rawValue }
     }
     let purpose: Purpose
@@ -601,9 +606,7 @@ struct ConfirmCodesSheet: View {
 
     var body: some View {
         VaultPanel(width: 340) {
-            VaultHeading(title: purpose == .newRecoveryKey ? "New Recovery Key" : "Use Mac Password",
-                         subtitle: purpose == .newRecoveryKey ? "Enter your code and password to make a new recovery key."
-                                                              : "Enter your code and password to let your Mac’s password open The Vault instead.")
+            VaultHeading(title: purpose.title, subtitle: purpose.subtitle)
             PINBoxes(pin: $pin, focused: $focus, field: .currentPIN, onComplete: { focus = .current }, label: "Your 4-digit code")
             VaultSecureField(title: "Password", text: $password, focused: $focus, field: .current, onSubmit: go)
             if let problem { Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color).multilineTextAlignment(.center) }
@@ -626,17 +629,23 @@ struct ConfirmCodesSheet: View {
         busy = true
         problem = nil
         let (pin, password, purpose) = (pin, password, purpose)
-        AutofillWork.run({ () -> (right: Bool, key: String?) in
+        AutofillWork.run({ () -> (right: Bool, key: Vault.PendingRecovery?) in
             guard Vault.codesAreRight(pin: pin, password: password) else { return (false, nil) }
-            return (true, purpose == .newRecoveryKey ? Vault.newRecoveryKey(pin: pin, password: password) : nil)
+            return (true, purpose == .newRecoveryKey ? Vault.prepareNewRecoveryKey(pin: pin, password: password) : nil)
         }) { result in
             busy = false
             if let wrong = vault.codesTried(right: result.right) { problem = wrong; self.password = ""; return }
             switch purpose {
             case .newRecoveryKey:
-                guard let key = result.key else { problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?"; return }
+                guard let pending = result.key else { problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?"; return }
                 done()
-                vault.madeRecoveryKey = key
+                vault.pendingRecovery = pending
+                vault.madeRecoveryKey = pending.text
+            case .touchID:
+                Task {
+                    if await vault.setTouchID(true, pin: pin, password: password) { done() }
+                    else { problem = "Touch ID couldn’t be turned on. Check a fingerprint is set up in System Settings › Touch ID & Password." }
+                }
             case .remember:
                 Task {
                     if await vault.setRemembered(true, pin: pin, password: password) { done() }
@@ -647,14 +656,35 @@ struct ConfirmCodesSheet: View {
     }
 }
 
+extension ConfirmCodesSheet.Purpose {
+    var title: String {
+        switch self {
+        case .newRecoveryKey: "New Recovery Key"
+        case .remember: "Use Mac Password"
+        case .touchID: "Unlock with Touch ID"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .newRecoveryKey: "Enter your code and password to make a new recovery key."
+        case .remember: "Enter your code and password to let your Mac’s password open The Vault instead."
+        case .touchID: "Enter your code and password to let Touch ID open The Vault."
+        }
+    }
+}
+
 struct NewRecoveryKeySheet: View {
     let key: String
+    /// Made inside The Vault: the old key keeps working until Done (at setup or after recovery it's already in use).
+    var pending = false
     let done: () -> Void
     @State private var kept = false
 
     var body: some View {
         VaultPanel(width: 380) {
-            VaultHeading(title: "New Recovery Key", subtitle: "Your old recovery key no longer works. Write this one down and keep it somewhere safe. It won’t be shown again.")
+            VaultHeading(title: "New Recovery Key", subtitle: pending
+                         ? "Write this down and keep it somewhere safe. When you click Done, it replaces your old recovery key, which then stops working."
+                         : "Your old recovery key no longer works. Write this one down and keep it somewhere safe. It won’t be shown again.")
             Text(key)
                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
                 .multilineTextAlignment(.center)
@@ -664,7 +694,7 @@ struct NewRecoveryKeySheet: View {
                 // Read a character at a time, as at setup (VoiceOver read it as one long word).
                 .accessibilityLabel("Recovery key: \(key.map { String($0) }.joined(separator: " "))")
             HStack {
-                Button("Copy") { VaultClipboard.copy(key) }.buttonStyle(UfolioButtonStyle(size: .large, dark: true))
+                Button("Copy") { VaultClipboard.copyFromVault(key) }.buttonStyle(UfolioButtonStyle(size: .large, dark: true))
                 Button("Print…") { RecoveryPrint.print(key) }.buttonStyle(UfolioButtonStyle(size: .large, dark: true))
             }
             Toggle("I’ve written it down somewhere safe", isOn: $kept).toggleStyle(.checkbox).font(.system(size: 12))

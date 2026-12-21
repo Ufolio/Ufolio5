@@ -46,6 +46,50 @@ enum VaultCrypto {
         /// `recoveryPublic` signed with the vault's key: a public half swapped in on disk (someone else's) would have had
         /// the next new key sealed for them. Without a good one, a new key comes with a new recovery key.
         var recoveryCheck: Data? = nil
+        /// Which key is this lock's (an HMAC of a fixed label with it): a key from Touch ID, the keychain or memory is
+        /// checked against it before it's used. (Checked only by opening the sealed file, an old key still in the
+        /// keychain after a crash part-way through a new key opened the old copy, and the new ones were thrown away.)
+        var keyCheck: Data? = nil
+        /// A key made from the recovery key alone, sealed with the vault's key, so a new key can be sealed for the
+        /// recovery key and vouched for (`recoveryMAC`) without the recovery key itself.
+        var recoveryAuth: Data? = nil
+        /// `byRecovery` vouched for with that key: anyone could seal a key of their own to the public half, and your real
+        /// recovery key then "recovered" into a Vault of theirs.
+        var recoveryMAC: Data? = nil
+    }
+
+    static func keyCheck(_ key: SymmetricKey) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault key check".utf8), using: key))
+    }
+
+    /// Whether `key` is this lock's. Constant time.
+    static func isKey(_ key: SymmetricKey, of lock: Lock) -> Bool? {
+        guard let check = lock.keyCheck else { return nil }
+        return sameBytes(check, keyCheck(key))
+    }
+
+    /// Two secrets compared without stopping at the first difference.
+    static func sameBytes(_ a: Data, _ b: Data) -> Bool {
+        guard a.count == b.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<a.count { diff |= a[a.startIndex + i] ^ b[b.startIndex + i] }
+        return diff == 0
+    }
+    static func sameKey(_ a: SymmetricKey, _ b: SymmetricKey) -> Bool {
+        a.withUnsafeBytes { x in b.withUnsafeBytes { y in
+            guard x.count == y.count else { return false }
+            var diff: UInt8 = 0
+            for i in 0..<x.count { diff |= x[i] ^ y[i] }
+            return diff == 0
+        } }
+    }
+
+    private static func recoveryAuthKey(_ recovery: Data, salt: Data) -> SymmetricKey {
+        HKDF<SHA512>.deriveKey(inputKeyMaterial: SymmetricKey(data: recovery), salt: salt,
+                               info: Data("Ufolio The Vault recovery auth".utf8), outputByteCount: 32)
+    }
+    private static func recoveryMAC(_ auth: SymmetricKey, byRecovery: Data, publicKey: Data, salt: Data) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery mac".utf8) + byRecovery + publicKey + salt, using: auth))
     }
 
     /// What `recoveryCheck` must be for this key and public half.
@@ -67,6 +111,8 @@ enum VaultCrypto {
     static func passwordNeeds(_ password: String) -> [String] {
         var needs: [String] = []
         if password.count < 14 { needs.append("at least 14 characters") }
+        // A nul or other control character pasted in: accepted here, it never opened The Vault again.
+        if password.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) { needs.append("no hidden control characters") }
         if !password.contains(where: { $0.isUppercase }) { needs.append("a capital letter") }
         if !password.contains(where: { $0.isNumber }) { needs.append("a number") }
         if !password.contains(where: { !$0.isLetter && !$0.isNumber && !$0.isWhitespace }) { needs.append("a symbol, like ! or #") }
@@ -127,7 +173,11 @@ enum VaultCrypto {
     /// The key pair a recovery key stands for (the same every time from the same recovery key and salt).
     static func recoveryPair(_ recovery: Data, salt: Data) -> Curve25519.KeyAgreement.PrivateKey? {
         let seed = HKDF<SHA512>.deriveKey(inputKeyMaterial: SymmetricKey(data: recovery), salt: salt, info: recoveryPairLabel, outputByteCount: 32)
-        return seed.withUnsafeBytes { try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data($0)) }
+        return seed.withUnsafeBytes { bytes in
+            var raw = Data(bytes)
+            defer { raw.resetBytes(in: 0..<raw.count) }
+            return try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: raw)
+        }
     }
 
     /// The vault's key sealed for whoever holds the recovery key: a one-off key pair, agreed with the recovery key's
@@ -177,21 +227,27 @@ enum VaultCrypto {
     }
 
     /// ChaCha20-Poly1305 inside, AES-256-GCM outside, each with its own key and a fresh nonce.
-    static func seal(_ plain: Data, with key: SymmetricKey) throws -> Data {
+    /// `context`: what it is ("contents", "document <id>"), sealed in with it, so one file copied over another (a document
+    /// over The Vault's contents, one document over another) doesn't open as that one.
+    static func seal(_ plain: Data, with key: SymmetricKey, context: String? = nil) throws -> Data {
         let keys = layers(key)
-        guard let inner = try? ChaChaPoly.seal(plain, using: keys.inner, authenticating: magic).combined,
-              let outer = try? AES.GCM.seal(inner, using: keys.outer, authenticating: magic).combined else { throw Failure.seal }
+        let aad = magic + Data((context ?? "").utf8)
+        guard let inner = try? ChaChaPoly.seal(plain, using: keys.inner, authenticating: aad).combined,
+              let outer = try? AES.GCM.seal(inner, using: keys.outer, authenticating: aad).combined else { throw Failure.seal }
         return magic + outer
     }
 
-    static func open(_ sealed: Data, with key: SymmetricKey) throws -> Data {
+    /// Files sealed before contexts came in open without one (the next new key seals them again with theirs).
+    static func open(_ sealed: Data, with key: SymmetricKey, context: String? = nil) throws -> Data {
         guard sealed.count > magic.count, sealed.prefix(magic.count) == magic else { throw Failure.damaged }
         let keys = layers(key)
-        guard let outerBox = try? AES.GCM.SealedBox(combined: sealed.dropFirst(magic.count)),
-              let inner = try? AES.GCM.open(outerBox, using: keys.outer, authenticating: magic),
-              let innerBox = try? ChaChaPoly.SealedBox(combined: inner),
-              let plain = try? ChaChaPoly.open(innerBox, using: keys.inner, authenticating: magic) else { throw Failure.open }
-        return plain
+        for aad in [magic + Data((context ?? "").utf8)] + (context == nil ? [] : [magic]) {
+            if let outerBox = try? AES.GCM.SealedBox(combined: sealed.dropFirst(magic.count)),
+               let inner = try? AES.GCM.open(outerBox, using: keys.outer, authenticating: aad),
+               let innerBox = try? ChaChaPoly.SealedBox(combined: inner),
+               let plain = try? ChaChaPoly.open(innerBox, using: keys.inner, authenticating: aad) { return plain }
+        }
+        throw Failure.open
     }
 
     // MARK: Recovery keys
@@ -243,9 +299,12 @@ enum VaultCrypto {
         guard let pair = recoveryPair(recovery, salt: recoverySalt) else { throw Failure.derive }
         let publicKey = pair.publicKey.rawRepresentation
         let byRecovery = try sealForRecovery(key, to: publicKey, salt: recoverySalt)
+        let auth = recoveryAuthKey(recovery, salt: recoverySalt)
         return Lock(version: 2, rounds: rounds, salt: salt, byCodes: byCodes, byRecovery: byRecovery,
                     recoverySalt: recoverySalt, created: Date(), changed: Date(), recoveryPublic: publicKey,
-                    recoveryCheck: recoveryCheck(publicKey, key: key))
+                    recoveryCheck: recoveryCheck(publicKey, key: key), keyCheck: keyCheck(key),
+                    recoveryAuth: try wrap(auth, with: key),
+                    recoveryMAC: recoveryMAC(auth, byRecovery: byRecovery, publicKey: publicKey, salt: recoverySalt))
     }
 
     /// The same lock for a brand-new vault key: your (new) codes, and the recovery key sealed to its public half, or a
@@ -256,16 +315,25 @@ enum VaultCrypto {
         new.rounds = max(min(lock.rounds, mostRounds), calibratedRounds())
         new.salt = try random(32)
         new.byCodes = try wrap(newKey, with: try codesKey(pin: pin, password: password, salt: new.salt, rounds: new.rounds))
+        let auth: SymmetricKey
         if let recovery {
             new.recoverySalt = try random(32)
             guard let pair = recoveryPair(recovery, salt: new.recoverySalt) else { throw Failure.derive }
             new.recoveryPublic = pair.publicKey.rawRepresentation
+            auth = recoveryAuthKey(recovery, salt: new.recoverySalt)
+        } else {
+            // An older lock, or a public half or recovery part this vault's key didn't vouch for: a new recovery key is needed.
+            guard let publicKey = new.recoveryPublic, let check = lock.recoveryCheck,
+                  sameBytes(check, recoveryCheck(publicKey, key: currentKey)),
+                  let sealedAuth = lock.recoveryAuth, let kept = unwrap(sealedAuth, with: currentKey) else { throw Failure.seal }
+            auth = kept
         }
-        // An older lock, or a public half this vault's key didn't sign: a new recovery key is needed.
-        guard let publicKey = new.recoveryPublic,
-              recovery != nil || lock.recoveryCheck == recoveryCheck(publicKey, key: currentKey) else { throw Failure.seal }
+        guard let publicKey = new.recoveryPublic else { throw Failure.seal }
         new.byRecovery = try sealForRecovery(newKey, to: publicKey, salt: new.recoverySalt)
         new.recoveryCheck = recoveryCheck(publicKey, key: newKey)
+        new.keyCheck = keyCheck(newKey)
+        new.recoveryAuth = try wrap(auth, with: newKey)
+        new.recoveryMAC = recoveryMAC(auth, byRecovery: new.byRecovery, publicKey: publicKey, salt: new.recoverySalt)
         new.changed = Date()
         return new
     }
@@ -276,6 +344,10 @@ enum VaultCrypto {
         var new = lock
         new.recoveryPublic = pair.publicKey.rawRepresentation
         new.recoveryCheck = recoveryCheck(pair.publicKey.rawRepresentation, key: key)
+        new.keyCheck = keyCheck(key)
+        let auth = recoveryAuthKey(recovery, salt: lock.recoverySalt)
+        new.recoveryAuth = try? wrap(auth, with: key)
+        new.recoveryMAC = recoveryMAC(auth, byRecovery: lock.byRecovery, publicKey: pair.publicKey.rawRepresentation, salt: lock.recoverySalt)
         return new
     }
 
@@ -294,7 +366,10 @@ enum VaultCrypto {
     static func open(_ lock: Lock, recovery: Data) -> SymmetricKey? {
         guard let publicKey = lock.recoveryPublic else { return unwrap(lock.byRecovery, with: recoveryKey(recovery, salt: lock.recoverySalt)) }
         // The pair must be this recovery key's: a lock given someone else's public half opens for no one's key but theirs.
-        guard let pair = recoveryPair(recovery, salt: lock.recoverySalt), pair.publicKey.rawRepresentation == publicKey else { return nil }
+        guard let pair = recoveryPair(recovery, salt: lock.recoverySalt), pair.publicKey.rawRepresentation == publicKey,
+              let mac = lock.recoveryMAC,
+              sameBytes(mac, recoveryMAC(recoveryAuthKey(recovery, salt: lock.recoverySalt), byRecovery: lock.byRecovery,
+                                         publicKey: publicKey, salt: lock.recoverySalt)) else { return nil }
         return openForRecovery(lock.byRecovery, pair: pair, salt: lock.recoverySalt)
     }
 }

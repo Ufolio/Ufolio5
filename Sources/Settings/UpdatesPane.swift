@@ -80,7 +80,10 @@ struct UpdatesPane: View {
         // Web links only: the notes come from GitHub, and a javascript:, file: or app link in them opened as any link
         // does, with a click.
         let readable = parsed.transformingAttributes(\.link) { link in
-            if let url = link.value, !["http", "https"].contains(url.scheme?.lowercased() ?? "") { link.value = nil }
+            // And to GitHub only: the notes are shown before the update's signature is checked, so anyone who could
+            // publish a release could put a link in Ufolio's own Settings ("re-verify your Vault at…").
+            let host = link.value?.host?.lowercased() ?? ""
+            if let url = link.value, url.scheme?.lowercased() != "https" || !(host == "github.com" || host.hasSuffix(".github.com")) { link.value = nil }
         }
         lastReadable = (notes, readable)
         return readable

@@ -25,6 +25,13 @@ enum AutofillScript {
       function clear(c) { return !c || c === 'transparent' || /rgba?\([^)]*,\s*0(\.0+)?\s*\)$/.test(c) || /\/\s*0(\.0+)?\s*\)$/.test(c); }
       function inView(el) { var r = el.getBoundingClientRect(); return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth; }
       function smaller(a, b) { return a.width * a.height < b.width * b.height * 0.8; }
+      // Only a drop shadow is let through (some sites put one round a whole form).
+      function masked(cs) {
+        var f = cs.filter || 'none', m = cs.mixBlendMode || 'normal';
+        if (m !== 'normal') return true;
+        if (cs.mask && cs.mask !== 'none' || cs.webkitMaskImage && cs.webkitMaskImage !== 'none') return true;
+        return f !== 'none' && !/^(drop-shadow\([^()]*(\([^()]*\)[^()]*)*\)\s*)+$/.test(f);
+      }
       function onScreen(el) {
         var r = el.getBoundingClientRect();
         if (r.width < 24 || r.height < 12) return false;
@@ -40,10 +47,14 @@ enum AutofillScript {
             !['Top', 'Right', 'Bottom', 'Left'].some(function (side) { return parseFloat(cs['border' + side + 'Width']) > 0 && !clear(cs['border' + side + 'Color']) && cs['border' + side + 'Style'] !== 'none'; }) &&
             !(parseFloat(cs.outlineWidth) > 0 && cs.outlineStyle !== 'none' && !clear(cs.outlineColor))) return false;
         // Nor faded out by what it's in: each faint (0.3 inside 0.3) passed on its own, and the box was all but invisible.
+        // Nor drawn over by a filter or a blend (opacity(0), brightness(0), a blend that wipes it out against the page)
+        // on it or anything it's in: checkVisibility and opacity both said yes, and the box filled unseen.
+        if (masked(cs)) return false;
         var seen = 1;
         for (var up = el.parentElement, n = 0; up && n < 40; up = up.parentElement, n++) {
-          seen *= parseFloat(getComputedStyle(up).opacity);
-          if (seen < 0.1) return false;
+          var ucs = getComputedStyle(up);
+          seen *= parseFloat(ucs.opacity);
+          if (seen < 0.1 || masked(ucs)) return false;
         }
         // Something on top of it (a box hidden under the page): the middle of it must be the field.
         var x = r.left + r.width / 2, y = r.top + r.height / 2;
@@ -188,6 +199,9 @@ enum AutofillScript {
         if (held && e.isTrusted && e.target === held.el && Date.now() - lastTab < 1000) release(e.target);
         var k = kindOf(e.target);
         if (!k) return;
+        // Suggestions only over a box you can see (a hidden one focused by the page's script put them, and a click
+        // meant for the page, on whatever the page chose).
+        if (!onScreen(e.target) || !inView(e.target)) return;
         if (e.target === lastOffered && e.target.value) return;
         lastOffered = e.target;
         var r = e.target.getBoundingClientRect();
@@ -206,7 +220,11 @@ enum AutofillScript {
       function capture(scope) {
         if (!byYou()) return;
         captureDetails(scope || document);
-        var pws = Array.prototype.filter.call((scope || document).querySelectorAll('input[type=password]'), function (p) { return p.value; });
+        // Only a password you typed or Ufolio filled, as it still is: a page's script changing the box after your click
+        // got its own value offered as "Update your saved password?", and one click put it in place of yours.
+        var pws = Array.prototype.filter.call((scope || document).querySelectorAll('input[type=password]'), function (p) {
+          return p.value && (p.value === p.__ufolioYours || p.value === p.__ufolioFilled);
+        });
         if (!pws.length) return;
         var pw = pws[pws.length - 1];
         var form = pw.form || document;
@@ -295,6 +313,7 @@ enum AutofillScript {
         if (!e.isTrusted && !putting) return;
         var t = e.target;
         if (!(t instanceof HTMLInputElement) || t.type !== 'password' || !t.value) return;
+        t.__ufolioYours = t.value;   // what you typed (kept in Ufolio's own world: the page can't see or set it)
         typed.pw = t.value; typed.user = userNear(t); typed.href = location.href;
         // Only watched from the moment a password is typed until it's offered (no timer otherwise).
         if (!watch) watch = setInterval(check, 700);
@@ -349,8 +368,11 @@ enum AutofillScript {
       function release(target) {
         var h = held;
         held = null;
+        if (!h) return;
         // Checked again now: a box made invisible and slid under your click afterwards isn't filled.
-        if (!h || !document.contains(h.el) || h.el.value || h.el.disabled || h.el.readOnly || !onScreen(h.el) || !inView(h.el)) return;
+        if (h.user && h.userWaiting && document.contains(h.user) && !h.user.value && !h.user.disabled && !h.user.readOnly &&
+            onScreen(h.user) && inView(h.user)) put(h.user, h.username, true);
+        if (!h.el || !h.password || !document.contains(h.el) || h.el.value || h.el.disabled || h.el.readOnly || !onScreen(h.el) || !inView(h.el)) return;
         if (!h.any && !sameName(nameIn(h.el), h.username)) return;   // you've typed another username: not this one's password
         put(h.el, h.password, true);
         if (target === h.el) lastOffered = h.el;   // just filled: no suggestions over it
@@ -364,6 +386,8 @@ enum AutofillScript {
         if (!heldFor(e.target)) return;
         // Typing your own password into the box: yours wins, nothing is filled.
         if (e.target === held.el && e.key && e.key.length === 1) { held = null; return; }
+        // Typing a username of your own: yours stays, and the password waits for a click (checked against the name then).
+        if (e.target === held.user && e.key && e.key.length === 1) { held.userWaiting = false; return; }
         release(e.target);
       }, true);
       window.addEventListener('pagehide', function () { held = null; }, true);
@@ -494,11 +518,13 @@ enum AutofillScript {
             })[0] || null;
             // Without taking the keys from a box you're typing in elsewhere (a sign-in box that appeared a few seconds
             // later moved them to itself, and the rest of what you typed went into your username).
-            var typing = active && active !== user && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
-            if (user && data.username) put(user, data.username, typing);
-            // The password waits for you to click or type in this form (see `held`).
+            // The username waits too, with the password, for you to click or type in this form (see `held`): put in at
+            // once, any page learnt who you were there without you doing a thing.
             // (`any`: the site's only login, saved with no username, goes with whatever name is there.)
-            if (pw && data.password && (data.any || sameName(nameIn(pw), data.username))) held = { el: pw, user: user, username: data.username, any: !!data.any, password: data.password, scope: heldScope(pw, user) };
+            var waitUser = !!(user && data.username);
+            var pwOk = !!(pw && data.password && (data.any || waitUser || sameName(nameIn(pw), data.username)));
+            if (waitUser || pwOk) held = { el: pwOk ? pw : null, user: user, username: data.username, userWaiting: waitUser, any: !!data.any,
+                                           password: pwOk ? data.password : null, scope: heldScope(pw || user, user) };
             return !!(pw || user);
           }
           if (user) put(user, data.username);

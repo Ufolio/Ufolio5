@@ -22,6 +22,8 @@ jobs:
     # cancelled, three times; the Apple Silicon ones have done the same before. If a run is dropped,
     # run it again (or switch back). The app is built for both kinds of Mac either way.
     runs-on: macos-15
+    # Run by hand only from main (any branch's code was signed with the update key and shipped), or from a version tag.
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     # The most the build itself may take once a Mac picks it up.
     timeout-minutes: 90
     steps:
@@ -48,7 +50,8 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/dmgenv"
           "$RUNNER_TEMP/dmgenv/bin/python3" -m pip install --quiet dmgbuild
-          echo "$RUNNER_TEMP/dmgenv/bin" >> "$GITHUB_PATH"
+          # Not added to the PATH of every later step: the signing step, with the update key in it, ran whatever tr or
+          # swift a downloaded package had put there. Only the build step below gets it.
 
       # Liquid Glass needs the macOS 26 SDK, so build with the newest Xcode 26 on the machine
       # (its default is still Xcode 16). The app still runs on macOS 15.
@@ -61,7 +64,7 @@ jobs:
 
       - name: Build app, update zip and installer
         # Through bash, so it runs even if the script has lost its executable bit.
-        run: bash scripts/build-app.sh
+        run: PATH="$RUNNER_TEMP/dmgenv/bin:$PATH" bash scripts/build-app.sh
 
       # The app ships without its internal symbol names. This copy keeps them, so the addresses in
       # a crash log can be named (atos -o Hush-symbols -l <loaded at> <address>). Kept privately
@@ -83,7 +86,9 @@ jobs:
         run: |
           V="$(cat VERSION)"
           # Say clearly what's wrong (without ever showing the key).
-          KEY="$(printf %s "$HUSH_UPDATE_KEY" | tr -d '[:space:]')"
+          # The system's own tools by their full paths, with the key.
+          export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$(xcrun -f swift)")"
+          KEY="$(printf %s "$HUSH_UPDATE_KEY" | /usr/bin/tr -d '[:space:]')"
           if [ -z "$KEY" ]; then
             echo "::error::The HUSH_UPDATE_KEY secret is empty or this workflow can't see it. Add it under Settings › Secrets and variables › Actions › Repository secrets (not Environments, Codespaces or Dependabot), named exactly HUSH_UPDATE_KEY."
             exit 1

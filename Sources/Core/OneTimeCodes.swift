@@ -75,7 +75,8 @@ enum OneTimeCodes {
                 if issuer.isEmpty { issuer = String(label[..<colon]) }
                 name = String(label[label.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
             }
-            let algorithm = OneTimeCode.Algorithm(rawValue: (query["algorithm"] ?? "SHA1").uppercased()) ?? .sha1
+            // One it doesn't know is refused, not taken as SHA1 (its codes would all have been wrong).
+            guard let algorithm = OneTimeCode.Algorithm(rawValue: (query["algorithm"] ?? "SHA1").uppercased()) else { throw Problem.unusual }
             let digits = Int(query["digits"] ?? "") ?? 6
             let period = Int(query["period"] ?? "") ?? 30
             guard (6...8).contains(digits), (1...300).contains(period) else { throw Problem.unusual }
@@ -155,9 +156,19 @@ enum OneTimeCodes {
     static func codes(for host: String) -> [OneTimeCode] {
         // Without a port (a server on this Mac keeps its own): Domains.site takes a name with a colon whole, so the code
         // for login.example.com:8443 never came up on example.com:8443.
-        func site(_ name: String) -> String { Domains.site(PasswordVault.withoutPort(name) ?? name) }
-        let wanted = site(host)
-        return all().filter { site($0.host) == wanted }
+        // Same name, or one inside the other (a.com and login.a.com), "www." aside; never a neighbour (another
+        // customer's mycorp.okta.com beside yours, where the whole site matched and your code went to their page).
+        func bare(_ name: String) -> String {
+            let plain = (PasswordVault.withoutPort(name) ?? name).lowercased()
+            return plain.hasPrefix("www.") ? String(plain.dropFirst(4)) : plain
+        }
+        let wanted = bare(host)
+        return all().filter { code in
+            let saved = bare(code.host)
+            // The site itself and a name on it (a.com and login.a.com), either way round.
+            return saved == wanted || (wanted.hasSuffix("." + saved) && Domains.site(wanted) == saved)
+                || (saved.hasSuffix("." + wanted) && Domains.site(saved) == wanted)
+        }
     }
 
     @discardableResult

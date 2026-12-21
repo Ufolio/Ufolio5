@@ -28,6 +28,9 @@ enum Domains {
         "readthedocs.io", "notion.site", "itch.io", "gitbook.io",
         "trycloudflare.com", "duckdns.org", "bitbucket.io", "codeberg.page", "hf.space", "streamlit.app", "lovable.app",
         "canva.site", "mystrikingly.com", "bubbleapps.io",
+        // Shared hosts a Vault attacker named (each customer's its own): missing, a passkey made on one was offered to
+        // every other customer's page beneath it.
+        "ondigitalocean.app", "cloudfunctions.net", "pythonanywhere.com", "run.app",
     ]
     /// Shared hosts three (or four) labels long ("x.s3.amazonaws.com", "x.blogspot.co.uk", "x.web.core.windows.net").
     static let threePartSuffixes: Set<String> = [
@@ -47,6 +50,11 @@ enum Domains {
         // Four labels too ("x.web.core.windows.net"): checked only three at a time, every Azure site was one "windows.net".
         for n in [4, 3] where parts.count > n && threePartSuffixes.contains(parts.suffix(n).joined(separator: ".")) {
             return parts.suffix(n + 1).joined(separator: ".")
+        }
+        // Amazon S3 in a region ("x.s3.eu-west-2.amazonaws.com", "x.s3-website.eu-west-2.amazonaws.com"): each bucket.
+        if parts.count > 3, parts.last == "com", parts[parts.count - 2] == "amazonaws",
+           let s3 = parts.lastIndex(where: { $0 == "s3" || $0.hasPrefix("s3-") || $0.hasPrefix("s3.") }), s3 > 0 {
+            return parts[(s3 - 1)...].joined(separator: ".")
         }
         let lastTwo = parts.suffix(2).joined(separator: ".")
         if twoPartSuffixes.contains(lastTwo) { return parts.suffix(3).joined(separator: ".") }

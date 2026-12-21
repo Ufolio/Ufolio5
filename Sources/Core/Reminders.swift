@@ -52,13 +52,14 @@ final class Reminders: ObservableObject {
     /// One you've already seen to stays quiet unless its date changes. Returns it if there's one still to come.
     @discardableResult
     func follow(_ item: VaultItem, now: Date = Date(), calendar: Calendar = .current) -> Item? {
+        // (The link without its query: kept outside The Vault, an order page's ?token= opened the order for anyone.)
         // Its own fields all taken out in The Vault: an ordinary item now, and its reminder still came.
         guard let record = item.record else { forget(item.id); return nil }
         let day = item.date(for: record == .trial ? VaultItem.Key.trialEnds : VaultItem.Key.returnBy)
         guard let day, let remind = Self.time(for: day, now: now, calendar: calendar) else { forget(item.id); return nil }
         let old = items.first { $0.id == item.id }
         var new = Item(id: item.id, kind: record == .trial ? .trial : .returns, name: item.title.isEmpty ? record.title : item.title,
-                       day: day, date: RecordDate.text(day), link: item.link, remind: remind)
+                       day: day, date: RecordDate.text(day), link: Self.plainLink(item.link), remind: remind)
         // The same date in another time zone is the same day: one you'd seen to was said again once you'd travelled.
         if let old, old.day == day || (old.date != nil && old.date == new.date) { new.remind = old.remind; new.done = old.done }
         if new != old {
@@ -143,5 +144,15 @@ final class Reminders: ObservableObject {
             if items.isEmpty { try? FileManager.default.removeItem(at: file); return }
             if let data = try? JSONEncoder.keptDates.encode(items) { try? data.write(to: file, options: .atomic) }
         }
+    }
+
+    /// A link with its query and fragment taken off (where tokens go).
+    static func plainLink(_ url: URL?) -> URL? {
+        guard let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.query = nil
+        parts.fragment = nil
+        parts.user = nil
+        parts.password = nil
+        return parts.url
     }
 }

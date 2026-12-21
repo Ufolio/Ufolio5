@@ -208,6 +208,18 @@ final class UBlockOrigin: ObservableObject {
         return URLSession(configuration: config)
     }()
 
+    /// uBlock's newest release, if it has been out three days or more (time for a bad one to be found and pulled).
+    private nonisolated static func settledRelease() async throws -> String? {
+        let text = try await download(URL(string: "https://api.github.com/repos/gorhill/uBlock/releases/latest")!, limit: 500_000)
+        guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let tag = json["tag_name"] as? String, json["prerelease"] as? Bool != true, json["draft"] as? Bool != true,
+              tag.range(of: #"^[0-9]+(\.[0-9]+){1,3}$"#, options: .regularExpression) != nil,
+              let published = (json["published_at"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) else {
+            throw UBlockError("uBlock’s latest release couldn’t be read.")
+        }
+        return Date().timeIntervalSince(published) >= 3 * 24 * 3600 ? tag : nil
+    }
+
     private nonisolated static func download(_ url: URL, limit: Int) async throws -> String {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
@@ -224,7 +236,11 @@ final class UBlockOrigin: ObservableObject {
     /// it all runs and holds the scriptlets; otherwise the last good copy stays. True if anything changed.
     func updateScriptlets() async throws -> Bool {
         guard Self.isOn else { return false }
-        let base = URL(string: "https://raw.githubusercontent.com/gorhill/uBlock/master/src/js/")!
+        // From uBlock's latest release, once it has been out three days, never its work in progress: whatever was on
+        // its master branch ran in every page its lists name, before the page's own scripts, able to read a password
+        // AutoFill had just put in.
+        guard let tag = try await Self.settledRelease() else { return false }
+        let base = URL(string: "https://raw.githubusercontent.com/gorhill/uBlock/\(tag)/src/js/")!
         var modules: [String: String] = [:]
         var queue = ["resources/scriptlets.js"]
         while let path = queue.popLast() {

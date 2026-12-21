@@ -29,7 +29,13 @@ enum VaultUnlockPeriod: String, CaseIterable, Identifiable {
         }
     }
 
-    static var current: VaultUnlockPeriod { VaultUnlockPeriod(rawValue: Prefs.string(Prefs.vaultUnlockPeriod)) ?? .away }
+    /// The shorter of what Ufolio's settings say and what's kept inside The Vault (nothing kept: until you step away).
+    /// A longer time written into the settings alone, by anyone at the Mac, changes nothing.
+    static var current: VaultUnlockPeriod {
+        let set = VaultUnlockPeriod(rawValue: Prefs.string(Prefs.vaultUnlockPeriod)) ?? .away
+        let sealed = Vault.sealedUnlockPeriod.flatMap(VaultUnlockPeriod.init(rawValue:)) ?? .away
+        return (set.duration ?? 0) <= (sealed.duration ?? 0) ? set : sealed
+    }
 
     /// Whether The Vault, unlocked at `unlockedAt`, should lock now. `idle`: seconds with no keyboard, mouse or trackpad.
     func shouldLock(unlockedAt: Date, now: Date, idle: TimeInterval, awayLimit: TimeInterval) -> Bool {

@@ -353,7 +353,7 @@ private struct VaultCodesView: View {
                 .frame(width: 24, height: 24)
                 .accessibilityLabel("Changes in \(left) seconds")
                 Button {
-                    VaultClipboard.copy(code.code())
+                    VaultClipboard.copyFromVault(code.code())
                     copied = code.id
                     // Back to the copy icon, as a copied field does (the tick stayed for good).
                     let id = code.id
@@ -366,7 +366,7 @@ private struct VaultCodesView: View {
             }
         }
         .contextMenu {
-            Button("Copy Setup Link") { VaultClipboard.copy(code.setupURL) }
+            Button("Copy Setup Link") { VaultClipboard.copyFromVault(code.setupURL) }
             Divider()
             Button("Delete…", role: .destructive) { confirmDelete(code) }
         }
@@ -752,6 +752,7 @@ struct VaultImportSheet: View {
     let done: () -> Void
     @State private var file: URL?
     @State private var plan: VaultImport.Plan?
+    @State private var replacing = false
     @State private var problem: String?
     @State private var imported = false
     /// Being saved: Return pressed twice brought everything in twice.
@@ -801,7 +802,12 @@ struct VaultImportSheet: View {
                     Text(plan.summary).font(.system(size: 14, weight: .semibold))
                     if plan.alreadySaved > 0 { Text("\(plan.alreadySaved) already in The Vault, kept as saved.").font(.system(size: 12)).foregroundStyle(.secondary) }
                     if !plan.conflicts.isEmpty {
-                        Text("\(plan.conflicts.count) differ from what’s saved: the newer password of each is kept.").font(.system(size: 12)).foregroundStyle(.secondary)
+                        // Each named, and kept as saved unless you say: a file can't quietly swap a password for its own.
+                        Toggle("Use the newer password from the file for \(plan.conflicts.count == 1 ? "this one" : "these \(plan.conflicts.count)"):", isOn: $replacing)
+                            .toggleStyle(.checkbox).font(.system(size: 12))
+                        Text(plan.conflicts.prefix(8).map { "\($0.saved.host) (\($0.saved.account.isEmpty ? "no username" : $0.saved.account))" }.joined(separator: ", ")
+                             + (plan.conflicts.count > 8 ? " and \(plan.conflicts.count - 8) more" : ""))
+                            .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     if plan.skipped > 0 { Text("\(plan.skipped) skipped (app sign-ins, or no website or password).").font(.system(size: 12)).foregroundStyle(.secondary) }
                     if plan.leftOut > 0 {
@@ -871,7 +877,8 @@ struct VaultImportSheet: View {
     private func apply(_ plan: VaultImport.Plan) {
         guard !saving else { return }
         saving = true
-        AutofillWork.run({ VaultImport.apply(plan) }) { ok in
+        let replacing = replacing
+        AutofillWork.run({ VaultImport.apply(plan, replacing: replacing) }) { ok in
             saving = false
             if ok { imported = true; TheVault.shared.changed() } else { problem = "The Vault couldn’t save the import. Is it still unlocked?" }
         }
