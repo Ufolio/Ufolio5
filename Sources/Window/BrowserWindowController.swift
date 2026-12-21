@@ -531,6 +531,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             self.moveShown(id, to: index, among: row.map(\.id))
         }
         sidebar.onSelect = { [weak self] in self?.clickedTab($0) }
+        // The arrow keys in the list: as ⌃Tab, so holding ↓ doesn't wake every tab it passes.
+        sidebar.onKeySelect = { [weak self] in self?.select($0, settling: true) }
         sidebar.onRest = { [weak self] in self?.restingOn($0) }
         sidebar.onClose = { [weak self] in self?.closeTabByUser($0) }
         sidebar.onMute = { [weak self] in self?.toggleMute($0) }
@@ -676,6 +678,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Zoom, Print and permission requests go to it (they went to the page covered by the Glance).
     var frontID: TabID? { shownGlance?.tab ?? tabs.selectedID }
     var frontWebView: WKWebView? { frontID.flatMap(webView(for:)) }
+    /// Where the keyboard goes for the page in front: its Reader if one is over it (the page underneath took the keys,
+    /// and Space scrolled a page you couldn't see).
+    var keyTarget: NSView? { frontReader ?? frontWebView }
     /// The article on screen, if Reader is over the page you're looking at.
     var frontReader: WKWebView? { shownGlance == nil ? tabs.selectedID.flatMap { readers[$0]?.web } : nil }
 
@@ -742,7 +747,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// bar for nothing. Everything else goes through select(), which always redraws.
     func clickedTab(_ id: TabID) {
         if tabs.selectedID == id, floatingTab != id, tab(id)?.orbit == currentOrbit, let webView = container.webView(for: id) {
-            if selectedTabIsEmpty { focusAddressField() } else { window?.makeFirstResponder(frontWebView ?? webView) }
+            if selectedTabIsEmpty { focusAddressField() } else { window?.makeFirstResponder(keyTarget ?? webView) }
             return
         }
         select(id)
@@ -771,7 +776,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if let leaving = tabs.selectedID, leaving != id, pair?.contains(id) != true {
             if let old = container.webView(for: leaving) {
                 // Before it's hidden: a picture for if it sleeps. Not while ⌃Tab is held down (twenty a second).
-                if !rapid { standIns.capture(leaving, from: old) }
+                // Skipped: its older picture goes too (it showed the page as it was before, then jumped).
+                if !rapid { standIns.capture(leaving, from: old) } else { standIns.forget(leaving) }
                 leftTab(leaving, old)
                 ElementHider.stopPicking(in: old)
             }
@@ -802,7 +808,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             settleWake = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
         } else {
+            let wasAsleep = tab(id)?.isSuspended == true
             wake(id)
+            // Its row alone, now it's awake: otherwise the sidebar saw a changed row and rebuilt the whole list, on the
+            // very click that chose it.
+            if wasAsleep { refreshTabUI(id) }
         }
         if let other = tabs.shownSplit?.partner(of: id) { wake(other) }   // never asleep while on screen
         showPages()
@@ -821,7 +831,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         refreshChrome()
         if madeForceFieldCard?.isOpen == true { prepareForceField() }   // the card shows the tab now in front
         // An empty tab: typing goes to the address field (as ⌘T's), not the blank page hidden under the start page.
-        if selectedTabIsEmpty, !forPage { focusAddressField() } else if let webView = frontWebView { window?.makeFirstResponder(webView) }
+        if selectedTabIsEmpty, !forPage { focusAddressField() } else if let target = keyTarget { window?.makeFirstResponder(target) }
         showPermissionBar(for: frontID ?? id)   // a request waiting on this tab comes back with it
         updateCaptureCapsule()
     }
@@ -837,7 +847,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func coverWhileWaking(_ id: TabID) {
         guard let page = container.webView(for: id), underStandIn[id] == ObjectIdentifier(page) else { return }
         standIns.picture(for: id) { [weak self, weak page] image in
-            guard let self, let page, let image, self.underStandIn[id] == ObjectIdentifier(page), self.tabs.isOnScreen(id) else { return }
+            guard let self, let page else { return }
+            // Not shown (moved on, or no picture after all): let go now, or coming back later showed it over the live page.
+            guard let image, self.underStandIn[id] == ObjectIdentifier(page), self.tabs.isOnScreen(id) else { self.uncover(id, page); return }
             self.container.showStandIn(image, for: id)
             // However the page fares, the picture never stays long.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak page] in
@@ -878,7 +890,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // made a page for it, out of every list, that nothing ever closed (its web process kept until the window went).
         guard container.webView(for: id) == nil, tabs.index(of: id) != nil else { return }
         let webView = makeWebView(for: id, configuration: extensionConfiguration(for: tab(id)?.url))
-        underStandIn[id] = standIns.has(id, showing: tab(id)?.url) ? ObjectIdentifier(webView) : nil
+        // Only for a tab woken to be looked at: one woken behind (an extension reloading it) was never uncovered, as its
+        // page never drew in the window, and its old picture covered the live page when you went to it later.
+        underStandIn[id] = tabs.isOnScreen(id) && standIns.has(id, showing: tab(id)?.url) ? ObjectIdentifier(webView) : nil
         if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
             if tab.scrollY > 0 { pendingScroll[id] = (url, tab.scrollY) }
             // Its Back and Forward history comes back with it, where there is one; else just the page.
@@ -911,7 +925,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         var ids = ids.filter(present.contains)
         guard !ids.isEmpty else { return }
         // The page floating over a tab that closes goes with it.
-        if let g = tabs.glance, ids.contains(g.over), !ids.contains(g.tab) { ids.append(g.tab) }
+        // Not kept in Recently Closed: ⌘⇧T brought back the page you'd only glanced at, not the tab you closed.
+        var glanceGoing: TabID?
+        if let g = tabs.glance, ids.contains(g.over), !ids.contains(g.tab) { ids.append(g.tab); glanceGoing = g.tab }
         let closing = Set(ids)
         // Closing one side of Split View shows the other.
         let next = tabs.selectionAfterClosing(closing, shown: reachableTabs, lastUsed: Prefs.bool(Prefs.closeGoesToLastUsed))
@@ -928,7 +944,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if floatingTab == id { floatingTab = nil }
             // A sleeping tab has no page, only its saved address and title.
             let state = tabs.tabs.first { $0.id == id }
-            if remembering, let url = container.webView(for: id)?.url ?? state?.url {
+            if remembering, id != glanceGoing, let url = container.webView(for: id)?.url ?? state?.url {
                 // Not the title of Ufolio's own "can't open this page" page: Recently Closed listed the tab by the error.
                 let page = container.webView(for: id)
                 let title = page.map { PageError.isShowing($0) ? "" : ($0.title ?? "") } ?? state?.title ?? ""
@@ -949,7 +965,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             reloadTabBar()
         } else if let next, tabs.index(of: next) != nil {
             if closingSelected { hideFindBar() }   // before: it took the keyboard from an empty tab's address field
-            select(next)
+            // As ⌃Tab: ⌘W held down (it repeats) woke every tab it passed, only to close it.
+            select(next, settling: true)
             if closingSelected { ExtensionEvents.tabActivated(next, previous: nil, in: self) }
         }
         else if let pinned = repinned.first { select(pinned) }   // only its pinned tab is left: shown
@@ -1474,7 +1491,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         if item.action == #selector(translatePage(_:)) {
             let done = frontWebView.map(PageTranslator.isTranslated) ?? false
             item.title = done ? "Show Original Page" : "Translate Page"
-            return onWebPage
+            return onWebPage && frontReader == nil   // under Reader it translated the page you couldn't see
         }
         if item.action == #selector(addToSave4Later(_:)) { return onWebPage && !isPrivate }
         // Nothing on the clipboard to open: off (Edit › Paste and Go, and the address field's own menu, were on and beeped).
@@ -1484,7 +1501,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             return NSPasteboard.general.availableType(from: [.string]) != nil
         }
         // Only on a web page, where they do something: on the start page or an empty tab they were on, and beeped.
-        if [#selector(addBookmark(_:)), #selector(sharePage(_:)), #selector(hideElement(_:))].contains(item.action) { return onWebPage }
+        // Not under Reader: the picker started in the hidden page and caught your next click after Reader closed.
+        if item.action == #selector(hideElement(_:)) { return onWebPage && frontReader == nil }
+        if [#selector(addBookmark(_:)), #selector(sharePage(_:))].contains(item.action) { return onWebPage }
         return validatePageCommand(item) ?? true
     }
 
@@ -1838,9 +1857,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Address field
 
-    func focusAddressField() {
+    /// `keepTyping`: ⌘L while already typing there keeps what's typed, selected (it put the page's address back over it).
+    /// Everywhere else (a new tab, an empty tab chosen) it starts afresh: kept, one tab's half-typed words came with you.
+    func focusAddressField(keepTyping: Bool = false) {
         revealChrome()   // Compact Mode: the toolbar comes back while you type
-        window?.makeFirstResponder(addressField)
+        if !keepTyping || addressField.currentEditor() == nil { window?.makeFirstResponder(addressField) }
         addressField.currentEditor()?.selectAll(nil)
     }
 

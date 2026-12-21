@@ -73,6 +73,7 @@ final class DueClock {
         // One at a time, and only where it can be read: said to a window behind, each took the place of the one before,
         // and all but the last were put off to the next day unseen (for good, if that was the day).
         if now >= quietUntil, let reminder = Reminders.shared.due(by: now).first, let window = readableWindow {
+            if !window.notices.isPassing { mayStillBeUp = false }   // its time ran out: no longer holding reminders back
             if window.notices.isPassing {
                 quietUntil = now.addingTimeInterval(5)   // "Keep this receipt?" was taken away, and not asked again until Ufolio reopened
             } else {
@@ -171,7 +172,15 @@ final class DueClock {
         })
         window.notices.show(.feature("reminder:\(reminder.id)", symbol: reminder.kind == .trial ? "bell.fill" : "shippingbox.fill",
                                      title: words.title, detail: words.detail), buttons: buttons, stays: 30,
-                            onDismiss: { [weak self] in self?.noticeGone() })
+                            onDismiss: { [weak self] in self?.noticeGone() },
+                            // Taken over at once by another notice (Save4Later, a tab back): said again once that's gone,
+                            // rather than put off to tomorrow unread (for good, on its last day).
+                            onReplaced: { [weak self] in
+                                Reminders.shared.sayAgain(reminder.id)
+                                self?.mayStillBeUp = false
+                                self?.quietUntil = Date().addingTimeInterval(5)
+                                self?.setTimer()
+                            })
     }
 }
 

@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import Combine
 
 /// "Forget this site when it's closed": a while after a site's last tab closes (or moves on to
 /// another site), its cookies and website data are cleared, so you're signed out next time. On for
@@ -28,6 +29,7 @@ enum ForgetOnClose {
     /// At launch, before any page loads: clears the sites owed from the last run, then watches
     /// for Ufolio quitting.
     static func start() {
+        watchTurningOn()
         if let left = UserDefaults.standard.stringArray(forKey: quitKey) {
             // Asked again: a site kept since (from another Mac, by Sync) stays.
             // Quietly: they were owed from last time, and a notice as Ufolio opens would be news of nothing you just did.
@@ -66,9 +68,7 @@ enum ForgetOnClose {
     static func noteChange() {
         // Not on anywhere (the usual case): nothing to look at on every page you open, and any
         // clear still waiting from before it was turned off is called off.
-        // What's open is still noted: a site set to be forgotten from its own tab, then closed, was missing from it, so
-        // its data was never cleared.
-        guard inUse else { lastOpen = openSites(); callOffAll(); return }
+        guard inUse else { lastOpen = []; callOffAll(); return }
         lastOpen.formUnion(openSites())   // a site opened and closed within the pause still counts
         pending?.cancel()
         let work = DispatchWorkItem { MainActor.assumeIsolated { check() } }
@@ -134,6 +134,28 @@ enum ForgetOnClose {
             }
         }
         return result
+    }
+
+    /// Turned on (in Settings, or for a site from its own tab): what's open now is noted at once. Noted only at the next
+    /// change, a site set to be forgotten from its own tab and then closed was missing from it, and never cleared. (Not
+    /// noted on every page while it's off: that walked every tab of every window on each page load.)
+    private static var wasInUse = false
+    private static var watches: [NSObjectProtocol] = []
+    private static var shieldWatch: Any?
+    private static func watchTurningOn() {
+        wasInUse = inUse
+        let look = {
+            // After the change is made (objectWillChange comes before it).
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let now = inUse
+                    if now, !wasInUse { lastOpen.formUnion(openSites()) }
+                    wasInUse = now
+                }
+            }
+        }
+        watches.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in look() })
+        shieldWatch = ShieldSettings.shared.objectWillChange.sink { _ in look() }
     }
 
     private static var inUse: Bool {

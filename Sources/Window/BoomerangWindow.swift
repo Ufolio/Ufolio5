@@ -87,7 +87,7 @@ extension BrowserWindowController {
         if visibleTabs.map(\.id) == [id] { _ = openTab(Self.newPage(Prefs.lastTabPage), select: true) }
         closeTabs([id], remembering: false)   // not "recently closed": it's coming back
         notices.show(.feature("boomerang", symbol: "arrow.uturn.left", title: "Back \(BoomerangTimes.said(due))",
-                              detail: "“\(MenuFiller.shortened(item.title))” comes back by itself. See what’s away in Window › Boomerang."),
+                              detail: "“\(MenuFiller.shortened(StartPageModel.named(item.title, or: TileIcons.host(item.url))))” comes back by itself. See what’s away in Window › Boomerang."),
                      buttons: [NoticeButton(title: "Undo", help: "Bring it back now") { [weak self] in
                          // Gone back already (from the menu): nothing to undo.
                          guard let self, Boomerang.shared.items.contains(where: { $0.id == item.id }) else { return }
@@ -137,7 +137,9 @@ final class BoomerangMenuFiller: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: "Coming Back"))
         for thrown in away.prefix(30) {
-            let item = NSMenuItem(title: MenuFiller.shortened(thrown.title, limit: 44), action: nil, keyEquivalent: "")
+            // Made safe as the reminder's is: a title of direction marks read as another site's name.
+            let name = StartPageModel.named(thrown.title, or: TileIcons.host(thrown.url))
+            let item = NSMenuItem(title: MenuFiller.shortened(name, limit: 44), action: nil, keyEquivalent: "")
             item.subtitle = BoomerangTimes.said(thrown.due)
             item.image = Favicons.shared.icon(for: thrown.url).map { icon in
                 let copy = icon.copy() as? NSImage ?? icon
@@ -145,7 +147,7 @@ final class BoomerangMenuFiller: NSObject, NSMenuDelegate {
                 return copy
             } ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
             item.toolTip = thrown.url.absoluteString
-            let sub = NSMenu(title: thrown.title)
+            let sub = NSMenu(title: name)
             sub.autoenablesItems = false
             sub.addItem(ActionMenuItem(title: "Bring Back Now") { DueClock.shared.bringBack([thrown], select: true) })
             sub.addItem(ActionMenuItem(title: "Don’t Bring Back") { Boomerang.shared.remove(thrown.id) })

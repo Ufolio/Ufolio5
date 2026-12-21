@@ -36,7 +36,8 @@ final class TabStandIns {
         webView.takeSnapshot(with: shot) { [weak self] image, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { self.making.remove(id); return }
+                // None taken: the older picture would show the page as it was before.
+                guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { self.making.remove(id); self.forget(id); return }
                 let picture = SendableImage(cg)
                 let size = webView.bounds.size
                 Self.work.async {
@@ -66,6 +67,10 @@ final class TabStandIns {
             // Only the latest asked for: an older decode arriving later doesn't push it out.
             guard let self, let image, self.preparing == id, self.pictures[id] != nil else { return }
             self.prepared = (id, image)
+            // Not chosen in a while: let go (a full-size picture was held for good after resting on a tab once).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                MainActor.assumeIsolated { if let self, self.prepared?.image === image { self.prepared = nil } }
+            }
         }
     }
     private var prepared: (id: TabID, image: NSImage)?

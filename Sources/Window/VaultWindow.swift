@@ -49,7 +49,9 @@ enum VaultWindow {
     /// As The Vault locks with its window closed: the window goes, and what was read into it with it. Kept, a closed
     /// window isn't redrawn, so everything inside (cards, notes) could stay in memory after locking until it was next opened.
     static func dropIfClosed() {
-        guard let window = controller?.window, !window.isVisible, !window.isMiniaturized else { return }
+        // Not while Ufolio is hidden (⌘H): every window says it isn't visible then, and an open Vault window was let go,
+        // coming back as an orphan or not at all.
+        guard let window = controller?.window, !window.isVisible, !window.isMiniaturized, !NSApp.isHidden else { return }
         controller = nil
     }
 

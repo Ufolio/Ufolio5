@@ -37,7 +37,7 @@ final class BrowserWebView: WKWebView {
         }
         // Force Field's Hide This Element, for what you right-clicked: last, after the page's own items.
         menuPoint = convert(event.locationInWindow, from: nil)
-        if let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+        if let scheme = url?.scheme?.lowercased(), scheme == "http" || scheme == "https", !PageError.isShowingOrArriving(self) {
             if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
             let hide = NSMenuItem(title: "Hide This Element", action: #selector(hideFromMenu(_:)), keyEquivalent: "")
             hide.target = self

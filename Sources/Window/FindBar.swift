@@ -165,7 +165,11 @@ final class FindBar: NSView, NSSearchFieldDelegate {
         }
     }
 
-    @objc private func search() { find() }
+    @objc private func search() {
+        // Not mid-way through a word being composed (Japanese, Chinese): each half-made word was searched for.
+        if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true { return }
+        find()
+    }
     @objc private func arrowClicked() { find(backwards: arrows.selectedSegment == 0) }
     @objc func close() {
         forgetCount()

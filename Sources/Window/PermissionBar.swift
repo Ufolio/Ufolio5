@@ -149,10 +149,12 @@ private struct PermissionBarView: View {
         // The bar drops in from the toolbar and lifts away again (only a fade with Reduce Motion).
         VStack(spacing: 0) {
             if let request = model.shown {
-                PermissionBarCard(request: request, onAnswer: onAnswer, onOpenSettings: onOpenSettings)
+                // A card sliding away answers nothing: its buttons answered whatever request came next (checked as you
+                // click, as a removed view keeps the last modifiers it had).
+                PermissionBarCard(request: request,
+                                  onAnswer: { allow, remember in if model.shown?.id == request.id { onAnswer(allow, remember) } },
+                                  onOpenSettings: { kinds in if model.shown?.id == request.id { onOpenSettings(kinds) } })
                     .id(request.id)
-                    // A card sliding away takes no clicks: its buttons answered whatever request came next.
-                    .allowsHitTesting(model.shown?.id == request.id)
                     .transition(Motion.reduced ? .opacity : .asymmetric(
                         insertion: .move(edge: .top).combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .opacity),
                         removal: .move(edge: .top).combined(with: .opacity)))
