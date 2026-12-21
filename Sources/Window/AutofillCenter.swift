@@ -738,7 +738,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
                             return PasswordVault.save(host: host, account: account, password: password)
                         }) { saved in
                             if saved { TheVault.shared.changed(); return }
-                            NSLog("Ufolio: a password for \(host) couldn't be saved")
+                            NSLog("Ufolio: a password couldn't be saved")   // no site named: it may be a private window's
                             self?.lastSaveOffer = nil   // signing in again offers it again
                             self?.couldNotSave("password", in: webView)
                         }

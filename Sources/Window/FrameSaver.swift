@@ -6,40 +6,49 @@ import AppKit
 /// same way, BrowserWindowController.rememberSize).
 @MainActor
 enum FrameSaver {
-    private static var watching: [ObjectIdentifier: [NSObjectProtocol]] = [:]
-    private static var pending: [ObjectIdentifier: DispatchWorkItem] = [:]
+    /// The windows remembered, by name: the window held weakly, so one let go (a closed Library window) is forgotten
+    /// and the next made under that name is remembered afresh.
+    private final class Watch {
+        weak var window: NSWindow?
+        var tokens: [NSObjectProtocol] = []
+        var pending: DispatchWorkItem?
+        init(_ window: NSWindow) { self.window = window }
+        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
+    }
+    private static var watching: [String: Watch] = [:]
 
     /// From now on `window`'s place is saved under `name` when it's moved or resized, and as it closes.
     static func remember(_ window: NSWindow, as name: String) {
-        let key = ObjectIdentifier(window)
-        guard watching[key] == nil else { return }
+        if let old = watching[name], old.window === window { return }
+        watching = watching.filter { $0.value.window != nil }   // windows since let go
+        let watch = Watch(window)
         let centre = NotificationCenter.default
-        let save: @Sendable (Notification) -> Void = { [weak window] _ in
-            MainActor.assumeIsolated { if let window { soon(window, name) } }
+        let soon: @Sendable (Notification) -> Void = { [weak watch] _ in
+            MainActor.assumeIsolated { if let watch { saveSoon(watch, name) } }
         }
-        let now: @Sendable (Notification) -> Void = { [weak window] _ in
-            MainActor.assumeIsolated { if let window { saveNow(window, name) } }
+        let now: @Sendable (Notification) -> Void = { [weak watch] _ in
+            MainActor.assumeIsolated { if let watch { saveNow(watch, name) } }
         }
-        watching[key] = [
-            centre.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main, using: save),
+        watch.tokens = [
+            centre.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main, using: soon),
             centre.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main, using: now),
             centre.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main, using: now),
         ]
+        watching[name] = watch
     }
 
     /// A move: saved once it has stopped for half a second (a window dragged by its title bar says it moved at each step).
-    private static func soon(_ window: NSWindow, _ name: String) {
-        let key = ObjectIdentifier(window)
-        pending[key]?.cancel()
-        let work = DispatchWorkItem { [weak window] in MainActor.assumeIsolated { if let window { saveNow(window, name) } } }
-        pending[key] = work
+    private static func saveSoon(_ watch: Watch, _ name: String) {
+        watch.pending?.cancel()
+        let work = DispatchWorkItem { [weak watch] in MainActor.assumeIsolated { if let watch { saveNow(watch, name) } } }
+        watch.pending = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
-    private static func saveNow(_ window: NSWindow, _ name: String) {
-        let key = ObjectIdentifier(window)
-        pending.removeValue(forKey: key)?.cancel()
-        guard !window.inLiveResize else { return }   // its end saves it
+    private static func saveNow(_ watch: Watch, _ name: String) {
+        watch.pending?.cancel()
+        watch.pending = nil
+        guard let window = watch.window, !window.inLiveResize else { return }   // a resize's end saves it
         window.saveFrame(usingName: name)
     }
 }

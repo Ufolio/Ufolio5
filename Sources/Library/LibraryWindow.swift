@@ -461,6 +461,7 @@ final class LibraryModel: ObservableObject {
         // it back in History).
         clearClosedTabs(name: "Forget \(site)", undo: undo) { $0.clear(site: site) }
         TileIcons.shared.remove(site: site)   // its kept icons told where you'd been
+        if historyStore === HistoryStore.shared { PrivacyLog.shared.forget(site: site) }   // the Privacy Report named it
         undo?.setActionName("Forget \(site)")   // a site with no History left Edit › Undo with no name
     }
 
@@ -481,6 +482,7 @@ final class LibraryModel: ObservableObject {
         let left = Set(historyStore.entries.values.map { TileIcons.host($0.url) } + bookmarkStore.items.map { TileIcons.host($0.url) })
         TileIcons.shared.remove(hosts: Set(cleared.map { TileIcons.host($0.url) }).subtracting(left))
         clearClosedTabs(name: "Clear History", undo: undo) { $0.clear(since: start) }
+        if historyStore === HistoryStore.shared { PrivacyLog.shared.clear(since: start) }   // those days' sites, in the Privacy Report
     }
 
     /// Undo brings the closed tabs back too (only the history came back, and they'd gone for good),

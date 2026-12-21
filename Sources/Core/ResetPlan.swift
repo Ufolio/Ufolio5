@@ -60,15 +60,25 @@ enum ResetPlan {
         }
     }
 
-    /// The copies kept of a damaged file ("history.damaged-1765432100.json", see AppPaths.read): they hold what the
-    /// file did, so they go with it. A reset left them, and the history or bookmarks in them.
+    /// The copies kept of a damaged file ("history.damaged-1765432100-1A2B3C4D.json", see AppPaths.read; older ones
+    /// have no "-1A2B3C4D"): they hold what the file did, so they go with it. A reset left them, and the history or
+    /// bookmarks in them.
     static func damagedCopies(of names: [String], among present: [String]) -> [String] {
         let bases = Set(names.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) })
         return present.filter { name in
             guard name.hasSuffix(".json"), let mark = name.range(of: ".damaged-") else { return false }
             let stamp = name[mark.upperBound...].dropLast(5)
-            return bases.contains(String(name[..<mark.lowerBound])) && !stamp.isEmpty && stamp.allSatisfy(\.isNumber)
+            return bases.contains(String(name[..<mark.lowerBound])) && isDamageStamp(stamp)
         }
+    }
+
+    /// "1765432100" or "1765432100-1A2B3C4D": the time, then (since beta 24) a few letters so two copies the same
+    /// second don't collide.
+    static func isDamageStamp(_ stamp: Substring) -> Bool {
+        let parts = stamp.split(separator: "-", omittingEmptySubsequences: false)
+        guard let time = parts.first, !time.isEmpty, time.allSatisfy(\.isNumber), parts.count <= 2 else { return false }
+        guard parts.count == 2 else { return true }
+        return parts[1].count == 8 && parts[1].allSatisfy { $0.isASCII && ($0.isNumber || $0.isLetter) }
     }
 
     /// Settings kept through a reset: the update channel and the updater's own state, so a reset

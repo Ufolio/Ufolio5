@@ -822,7 +822,7 @@ final class TabRow: NSTableCellView {
         hovering = true; update()
         (superview as? TabRowView)?.hovering = true
         resting?.invalidate()
-        if let id, !isSelectedTab {
+        if let id, !isSelectedTab, TabRest.pointerIsResting {
             resting = Timer.scheduledTimer(withTimeInterval: TabRest.delay, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { if let self, self.hovering, self.id == id, !self.isSelectedTab { self.onRest(id) } }
             }

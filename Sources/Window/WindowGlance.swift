@@ -21,8 +21,14 @@ extension BrowserWindowController {
     /// shown: one being opened as a tab leaves here first.
     func refreshGlance() {
         guard let g = shownGlance else {
-            guard container.glance != nil else { return }
-            container.glance?.removeFromSuperview()
+            guard let view = container.glance else { return }
+            // Its tab only out of sight: hidden, its page kept in the window, so coming back shows it at once (taken
+            // out, WebKit waited for its page to draw again, as tab switching did). Gone once the Glance closes.
+            if tabs.glance != nil, view.superview != nil {
+                if !view.isHidden { view.isHidden = true; refreshFront() }
+                return
+            }
+            view.removeFromSuperview()
             container.glance = nil
             refreshFront()
             return
@@ -43,7 +49,8 @@ extension BrowserWindowController {
             container.glance = view
             return view
         }()
-        let isNew = view.page !== page
+        let isNew = view.page !== page || view.isHidden
+        view.isHidden = false
         view.show(page)
         updateGlanceTitle()
         if isNew { refreshFront() }

@@ -45,7 +45,8 @@ enum AppPaths {
             return .unreadable
         }
         if let value = try? decoder.decode(type, from: data) { return .found(value) }
-        let backup = file.deletingPathExtension().appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970)).json")
+        // Its own name each time: two damaged reads in the same second named the same copy, and the second version was lost.
+        let backup = file.deletingPathExtension().appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8)).json")
         // No copy, no writing over it: when the copy couldn't be made (a full disk, say), the file was still
         // reported safe to replace, and the next save threw away the only copy there was.
         do { try FileManager.default.copyItem(at: file, to: backup) } catch {

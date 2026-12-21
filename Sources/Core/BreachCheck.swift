@@ -108,7 +108,8 @@ enum BreachCheck {
         var unreachable = failed || ranges.count < prefixes.count
         var results: [Result] = []
         for p in pending {
-            if let old = p.old, now.timeIntervalSince(old.checked) < maxAge { results.append(old); continue }
+            // abs: a clock set back didn't count as "fresh" for as long as it was out.
+            if let old = p.old, abs(now.timeIntervalSince(old.checked)) < maxAge { results.append(old); continue }
             let (prefix, suffix) = hashParts(p.login.password)
             if let range = ranges[prefix] {
                 results.append(Result(host: p.login.host, account: p.login.account, fingerprint: p.print,

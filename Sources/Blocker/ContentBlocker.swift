@@ -1275,7 +1275,7 @@ enum BuiltInRules: String, CaseIterable {
         "fingerprintjs.com", "fpjs.io", "fpcdn.io", "fpnpmcdn.net", "tiqcdn.com", "ensighten.com",
         "js-agent.newrelic.com", "ingest.sentry.io", "cdn.mxpnl.com", "js.hs-analytics.net",
         "googleoptimize.com", "cdn.segment.com", "cdn.heapanalytics.com", "static.hotjar.com",
-        "s.pinimg.com", "sb.scorecardresearch.com", "cdn.taboola.com", "widgets.outbrain.com",
+        "sb.scorecardresearch.com", "cdn.taboola.com", "widgets.outbrain.com",
     ]
 
     /// Push-notification and newsletter pop-up services. (Google's One Tap is hidden rather than

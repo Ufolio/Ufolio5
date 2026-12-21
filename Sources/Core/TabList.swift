@@ -158,7 +158,7 @@ final class TabList {
     /// Settings › Tabs › Automatically close tabs: tabs you haven't looked at for `after` seconds.
     /// Never a tab on screen (the one in front or the other side of Split View), and never a pinned tab.
     func unseenTabs(now: Date, after: TimeInterval) -> [TabID] {
-        tabs.filter { !isOnScreen($0.id) && $0.pinnedPage == nil && now.timeIntervalSince($0.lastSelected) >= after }.map(\.id)
+        tabs.filter { !isOnScreen($0.id) && $0.pinnedPage == nil && Self.idle($0.lastSelected, now: now, for: after) }.map(\.id)
     }
 
     // MARK: Orbits
@@ -237,8 +237,15 @@ final class TabList {
         let recent = Set(tabs.sorted { $0.lastSelected > $1.lastSelected }.prefix(keepRecent).map(\.id))
         return tabs.filter {
             !isOnScreen($0.id) && !recent.contains($0.id) && !$0.isSuspended
-                && now.timeIntervalSince($0.lastSelected) >= idleAfter
+                && Self.idle($0.lastSelected, now: now, for: idleAfter)
         }.map(\.id)
+    }
+
+    /// Not looked at for `after` seconds. A time well ahead of now (chosen while the clock ran fast) counts too: it was
+    /// never closed or put to sleep until the clock got back there, months on.
+    static func idle(_ lastSelected: Date, now: Date, for after: TimeInterval) -> Bool {
+        let since = now.timeIntervalSince(lastSelected)
+        return since >= after || -since > max(after, 86_400)
     }
 
     // MARK: Split View

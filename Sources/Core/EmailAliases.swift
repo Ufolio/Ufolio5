@@ -81,13 +81,17 @@ enum EmailAliases {
     static func messages(for alias: EmailAlias) async throws -> [AliasMessage] {
         let token = try await signIn(alias)
         let page = try await call("GET", "messages", token: token)
+        // With and without fractions of a second: a date with them read as nil, and the mail showed as "just now".
         let formatter = ISO8601DateFormatter()
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let date = { (text: String) in formatter.date(from: text) ?? fractional.date(from: text) }
         return members(page).compactMap { m in
             guard let id = m["id"] as? String else { return nil }
             let from = m["from"] as? [String: Any]
             return AliasMessage(id: id, from: from?["address"] as? String ?? "", fromName: from?["name"] as? String ?? "",
                                 subject: m["subject"] as? String ?? "", intro: m["intro"] as? String ?? "",
-                                received: (m["createdAt"] as? String).flatMap(formatter.date(from:)) ?? Date(),
+                                received: (m["createdAt"] as? String).flatMap(date) ?? Date(),
                                 seen: m["seen"] as? Bool ?? false)
         }.sorted { $0.received > $1.received }
     }

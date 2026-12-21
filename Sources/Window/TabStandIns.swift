@@ -9,48 +9,74 @@ import WebKit
 /// the tab closes or the window does. Pictures are made and read off the main thread.
 @MainActor
 final class TabStandIns {
-    private var pictures: [TabID: Data] = [:]
+    /// Each picture with the address of the page it shows: a tab that has gone elsewhere since shows no picture.
+    private var pictures: [TabID: (data: Data, url: URL)] = [:]
+    /// Pictures being made: one at a time per tab (holding ⌃Tab queued dozens).
+    private var making: Set<TabID> = []
     /// Most recent first.
     private var order: [TabID] = []
     private static let limit = 24
+    /// Whether a tab is still open: a picture that finishes after its tab closed isn't kept.
+    var isOpen: (TabID) -> Bool = { _ in false }
     private static let work = DispatchQueue(label: "Ufolio.TabStandIns", qos: .utility)
 
     /// The tab you're leaving: a picture of it as it is now. Nothing for a page still loading or not drawn yet (the
     /// picture would be a blank or half-drawn page), nor in Glide, which saves the work.
     func capture(_ id: TabID, from webView: WKWebView) {
-        guard webView.window != nil, !webView.isHidden, webView.bounds.width > 50, webView.bounds.height > 50,
-              !webView.isLoading, webView.url != nil, PerformanceMode.current != .glide else { return }
+        guard let url = webView.url, webView.window != nil, !webView.isHidden, webView.bounds.width > 50, webView.bounds.height > 50,
+              !webView.isLoading, PerformanceMode.current != .glide else {
+            forget(id)   // an older picture would show a page the tab has since left
+            return
+        }
+        guard making.insert(id).inserted else { return }
         let shot = WKSnapshotConfiguration()
         shot.afterScreenUpdates = false   // what's on screen now; nothing waits for another frame
         webView.takeSnapshot(with: shot) { [weak self] image, _ in
             MainActor.assumeIsolated {
-                guard let self, let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+                guard let self else { return }
+                guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { self.making.remove(id); return }
                 let picture = SendableImage(cg)
                 Self.work.async {
-                    guard let data = Self.jpeg(picture.image) else { return }
-                    DispatchQueue.main.async { MainActor.assumeIsolated { self.keep(data, for: id) } }
+                    let data = Self.jpeg(picture.image)
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            self.making.remove(id)
+                            if let data { self.keep(data, url: url, for: id) }
+                        }
+                    }
                 }
             }
         }
     }
 
-    /// Whether there's a picture for this tab.
-    func has(_ id: TabID) -> Bool { pictures[id] != nil }
+    /// Whether there's a picture of this tab showing `url` (the page it's about to load).
+    func has(_ id: TabID, showing url: URL?) -> Bool {
+        guard let kept = pictures[id], let url else { return false }
+        return kept.url.absoluteString.prefix(while: { $0 != "#" }) == url.absoluteString.prefix(while: { $0 != "#" })
+    }
 
     /// The pointer resting on a sleeping tab: its picture is decoded now, so it's there the moment the tab is chosen.
     func prepare(_ id: TabID) {
         guard prepared?.id != id, pictures[id] != nil else { return }
+        preparing = id
         picture(for: id) { [weak self] image in
-            if let image, self?.pictures[id] != nil { self?.prepared = (id, image) }
+            // Only the latest asked for: an older decode arriving later doesn't push it out.
+            guard let self, let image, self.preparing == id, self.pictures[id] != nil else { return }
+            self.prepared = (id, image)
         }
     }
     private var prepared: (id: TabID, image: NSImage)?
+    private var preparing: TabID?
 
     /// The tab's picture, decoded off the main thread, then `done` on the main thread (nil: none). At once if it was
     /// prepared.
     func picture(for id: TabID, then done: @escaping @MainActor (NSImage?) -> Void) {
-        if let prepared, prepared.id == id { done(prepared.image); return }
-        guard let data = pictures[id] else { done(nil); return }
+        if let prepared, prepared.id == id {
+            self.prepared = nil   // used: a decoded full-size picture isn't held any longer than that
+            done(prepared.image)
+            return
+        }
+        guard let data = pictures[id]?.data else { done(nil); return }
         Self.work.async {
             let image = Self.decoded(data)
             DispatchQueue.main.async { MainActor.assumeIsolated { done(image?.image) } }
@@ -70,12 +96,16 @@ final class TabStandIns {
         order = []
     }
 
-    private func keep(_ data: Data, for id: TabID) {
+    private func keep(_ data: Data, url: URL, for id: TabID) {
+        guard isOpen(id) else { return }   // closed while its picture was being made: nothing kept for it
         if prepared?.id == id { prepared = nil }   // an older picture
-        pictures[id] = data
+        pictures[id] = (data, url)
         order.removeAll { $0 == id }
         order.insert(id, at: 0)
-        while order.count > Self.limit, let last = order.popLast() { pictures[last] = nil }
+        while order.count > Self.limit, let last = order.popLast() {
+            pictures[last] = nil
+            if prepared?.id == last { prepared = nil }
+        }
     }
 
     nonisolated private static func jpeg(_ image: CGImage) -> Data? {
@@ -105,9 +135,15 @@ private struct SendableNSImage: @unchecked Sendable {
     init(_ image: NSImage) { self.image = image }
 }
 
-/// The picture over a waking tab's page: it takes no clicks or scrolls (they go to the page beneath), and isn't
-/// there for VoiceOver.
+/// The picture over a waking tab's page. A click or scroll on it goes nowhere it can't be seen: the picture goes at
+/// once, showing the live page as it is, and the next click is the page's (a click passed through landed on whatever
+/// the page, still drawing or at its top, had there). Not there for VoiceOver.
 final class StandInView: NSImageView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    var onTouch: () -> Void = {}
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func mouseDown(with event: NSEvent) { onTouch() }
+    override func rightMouseDown(with event: NSEvent) { onTouch() }
+    override func otherMouseDown(with event: NSEvent) { onTouch() }
+    override func scrollWheel(with event: NSEvent) { onTouch() }
     override func isAccessibilityElement() -> Bool { false }
 }

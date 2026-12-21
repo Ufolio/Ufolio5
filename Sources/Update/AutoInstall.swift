@@ -67,8 +67,12 @@ final class AutoInstall {
             defaults.set(first, forKey: Self.firstReadyKey)
             defaults.set(Updater.shared.currentVersion, forKey: Self.firstReadyFromKey)
         }
-        switch UpdatePolicy.decide(now: Date(), firstReady: first, installsByItself: Prefs.bool(Prefs.autoInstallUpdates),
-                                   mandatory: UpdateGate.shared.state != .ok) {
+        var decision = UpdatePolicy.decide(now: Date(), firstReady: first, installsByItself: Prefs.bool(Prefs.autoInstallUpdates),
+                                           mandatory: UpdateGate.shared.state != .ok)
+        // With Shred on Quit, restarting by itself shredded every tab and sign-in mid-work, without your having quit:
+        // it installs when you quit instead (unless it must, to keep Ufolio usable).
+        if Prefs.bool(Prefs.autoShredOnQuit), UpdateGate.shared.state == .ok { decision = .whenYouChoose }
+        switch decision {
         case .installNow:
             // Not in the middle of a download: restarting by itself stopped it with no question (it's asked when
             // you quit). Looked at again in a minute.

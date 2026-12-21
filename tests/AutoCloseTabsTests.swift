@@ -1,6 +1,13 @@
 import Foundation
 
 func registerAutoCloseTabsTests() {
+    test("a tab last chosen while the clock ran well ahead still counts as unseen once it's put right") {
+        let now = Date()
+        expect(TabList.idle(now.addingTimeInterval(90 * 86_400), now: now, for: 3_600), "months ahead: idle")
+        expect(!TabList.idle(now.addingTimeInterval(60), now: now, for: 3_600), "a minute ahead (clock drift): not idle")
+        expect(!TabList.idle(now.addingTimeInterval(-60), now: now, for: 3_600), "a minute ago: not idle")
+        expect(TabList.idle(now.addingTimeInterval(-7_200), now: now, for: 3_600), "two hours ago: idle")
+    }
     test("auto-close tabs: manually closes nothing; the choices are a day, a week, a month") {
         expect(TabAutoClose.after("manually") == nil, "manually")
         expect(TabAutoClose.after("") == nil, "unset")

@@ -206,19 +206,21 @@ final class WebContainer: NSView {
     }
 
     /// The page, or Split View's two, in the page area.
-    private func layoutSides(in area: NSRect) {
+    /// `animated`: through the views' animators, inside an animation group (the divider easing back to the middle).
+    private func layoutSides(in area: NSRect, animated: Bool = false) {
         guard split != nil else {
             sides[0].frame = area
             return
         }
+        let place = { (view: NSView, frame: NSRect) in if animated { view.animator().frame = frame } else { view.frame = frame } }
         let room = max(0, area.width - Self.dividerWidth)
         let leftWidth = CGFloat(SplitLayout.leftWidth(room: Double(room), ratio: splitRatio))
         let left = frameView.backingAlignedRect(NSRect(x: 0, y: 0, width: leftWidth, height: area.height), options: .alignAllEdgesNearest)
         let rightX = left.maxX + Self.dividerWidth
-        sides[0].frame = left
-        divider.frame = NSRect(x: left.maxX, y: 0, width: Self.dividerWidth, height: area.height)
-        sides[1].frame = frameView.backingAlignedRect(NSRect(x: rightX, y: 0, width: max(0, area.width - rightX), height: area.height),
-                                                      options: .alignAllEdgesNearest)
+        place(sides[0], left)
+        place(divider, NSRect(x: left.maxX, y: 0, width: Self.dividerWidth, height: area.height))
+        place(sides[1], frameView.backingAlignedRect(NSRect(x: rightX, y: 0, width: max(0, area.width - rightX), height: area.height),
+                                                     options: .alignAllEdgesNearest))
         divider.ratio = splitRatio
     }
 
@@ -363,7 +365,7 @@ final class WebContainer: NSView {
     /// A double-click on the divider: both sides the same width again, easing there.
     private func resetDivider() {
         splitRatio = SplitLayout.even
-        Motion.animate(Motion.quick) { [self] in layoutSubtreeIfNeeded() }
+        Motion.animate(Motion.quick) { [self] in layoutSides(in: frameView.bounds, animated: true) }
         onRatioChanged(splitRatio)
     }
 
@@ -634,6 +636,7 @@ private final class SplitSide: NSView {
     func showStandIn(_ image: NSImage) {
         standIn?.removeFromSuperview()
         let view = StandInView()
+        view.onTouch = { [weak self] in self?.dropStandIn(now: true) }
         view.image = image
         view.imageScaling = .scaleProportionallyUpOrDown
         view.imageAlignment = .alignTop
@@ -668,6 +671,7 @@ private final class SplitSide: NSView {
             kept.insert(old, at: 0)
         }
         webView = page
+        if readied === page { readied = nil }   // chosen: it's the page on show now
         if let page {
             kept.removeAll { $0 === page }
             page.frame = content.bounds
@@ -679,29 +683,40 @@ private final class SplitSide: NSView {
         trimKept()
     }
 
+    /// The one page got ready for a tab the pointer is resting on: in its own place, so resting on a few tabs in turn
+    /// never pushes out the pages you really visited last.
+    private var readied: WKWebView?
+
     /// Gets a page you're about to go to ready (the pointer resting on its tab): it goes into the window now, hidden,
-    /// so the wait for its process happens before the click rather than after it. The last of those kept goes first.
+    /// so the wait for its process happens before the click rather than after it. One at a time.
     func ready(_ page: WKWebView) {
-        guard page !== webView, page.superview == nil || page.superview === content else { return }
-        if page.superview !== content {
-            page.isHidden = true
-            page.autoresizingMask = []
-            page.frame = content.bounds
-            content.addSubview(page, positioned: .below, relativeTo: nil)
-        }
-        kept.removeAll { $0 === page }
-        kept.insert(page, at: 0)
-        trimKept()
+        guard page !== webView, page !== readied else { return }
+        guard page.superview == nil else { return }   // already in the window (kept here) or on the other side
+        letGoReadied()
+        page.isHidden = true
+        page.autoresizingMask = []
+        page.frame = content.bounds
+        content.addSubview(page, positioned: .below, relativeTo: nil)
+        readied = page
+    }
+
+    /// The page got ready but never chosen leaves the window again.
+    private func letGoReadied() {
+        guard let page = readied else { return }
+        readied = nil
+        if page !== webView, !kept.contains(where: { $0 === page }), page.superview === content { page.removeFromSuperview() }
     }
 
     /// Lets go of the pages kept beyond today's limit (the Mac short of memory, or a leaner mode chosen).
     func trimKept() {
+        if Date() < Self.leanUntil { letGoReadied() }
         kept.removeAll { $0.superview !== content }
         while kept.count > Self.keptLimit, let last = kept.popLast() { last.removeFromSuperview() }
     }
 
     /// A page closing or going to sleep: gone from this side altogether.
     func forget(_ page: WKWebView) {
+        if readied === page { readied = nil }
         kept.removeAll { $0 === page }
         if webView === page { webView = nil }
     }

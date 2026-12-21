@@ -39,6 +39,7 @@ enum ReaderExtract {
       // and threw you out of Reader. One to somewhere Reader leaves out is plain text.
       var here = location.href.split('#')[0], places = Object.create(null);
       function place(a) {
+        if (!(a instanceof HTMLAnchorElement)) return null;   // an SVG link's href isn't a string, and Reader threw
         if ((a.href || '').indexOf('#') < 0 || a.href.split('#')[0] !== here) return null;
         var id = a.hash.slice(1); try { id = decodeURIComponent(id); } catch (e) {}
         return id;

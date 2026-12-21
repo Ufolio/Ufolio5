@@ -26,6 +26,27 @@ func registerPrivacyReportTests() {
         expect(r.trackers == 1 && r.top?.tracker == "new.net", "only new.net (\(r.trackers))")
         expect(log.dayCount <= 30, "old days pruned (\(log.dayCount))")
     }
+    test("privacy report: a forgotten site goes from every day, as visited and as tracked on") {
+        let log = PrivacyLog(file: nil)
+        log.visited("gone.com", at: now - 2 * day); log.visited("kept.com", at: now)
+        log.blocked(tracker: "t.net", on: "gone.com", at: now - 2 * day)
+        log.blocked(tracker: "t.net", on: "kept.com", at: now)
+        log.blocked(tracker: "only.net", on: "gone.com", at: now)
+        _ = log.report(now: now)   // totals worked out first: they must be thrown away too
+        log.forget(site: "gone.com")
+        let r = log.report(now: now)
+        expect(r.sitesVisited == 1 && r.sitesContactingTrackers == 1, "only kept.com (\(r.sitesVisited), \(r.sitesContactingTrackers))")
+        expect(r.trackers == 1 && r.top?.tracker == "t.net", "only.net went with it (\(r.trackers))")
+    }
+    test("privacy report: clearing history since a time drops those days and keeps older ones") {
+        let log = PrivacyLog(file: nil)
+        log.visited("old.com", at: now - 3 * day); log.visited("new.com", at: now)
+        log.blocked(tracker: "t.net", on: "new.com", at: now)
+        _ = log.report(now: now)
+        log.clear(since: now - 60)
+        let r = log.report(now: now)
+        expect(r.sitesVisited == 1 && r.trackers == 0, "only the older day left (\(r.sitesVisited), \(r.trackers))")
+    }
     test("privacy report: saved and read back") {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("privacy-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }

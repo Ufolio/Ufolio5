@@ -54,11 +54,15 @@ final class PermissionBarHost {
                                         .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
+    private var hides = 0
     func hide() {
         guard model.shown != nil else { return }
         model.shown = nil
+        hides += 1
+        let hide = hides
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in   // gone once it has slid away
-            guard let self, self.model.shown == nil else { return }
+            // The latest hide's own: an earlier one's took the bar away mid-slide.
+            guard let self, self.model.shown == nil, self.hides == hide else { return }
             self.host?.removeFromSuperview()
             self.host = nil
         }
@@ -147,6 +151,8 @@ private struct PermissionBarView: View {
             if let request = model.shown {
                 PermissionBarCard(request: request, onAnswer: onAnswer, onOpenSettings: onOpenSettings)
                     .id(request.id)
+                    // A card sliding away takes no clicks: its buttons answered whatever request came next.
+                    .allowsHitTesting(model.shown?.id == request.id)
                     .transition(Motion.reduced ? .opacity : .asymmetric(
                         insertion: .move(edge: .top).combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .opacity),
                         removal: .move(edge: .top).combined(with: .opacity)))

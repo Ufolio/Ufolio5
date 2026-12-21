@@ -37,11 +37,12 @@ enum WebsiteColor {
             return
         }
         reading[id, default: 0] += 1
-        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+        webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak webView] result in
             MainActor.assumeIsolated {
                 // The tab closed or slept meanwhile (forget has run): nothing is kept for a page that's gone. Its entry
-                // stayed for good, ready for the next web view made at the same address.
-                guard let count = reading[id] else { return }
+                // stayed for good, ready for the next web view made at the same address. And the same page still: a new
+                // web view made at the old one's address took its colour.
+                guard let webView, ObjectIdentifier(webView) == id, webView.url?.host == url.host, let count = reading[id] else { return }
                 reading[id] = count > 1 ? count - 1 : nil
                 let answer = try? result.get() as? String
                 // Scrolled down (back to a page, or a tab woken): the top isn't in view, so what was read stays.

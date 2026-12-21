@@ -148,9 +148,12 @@ func registerSettingsExtrasTests() {
     test("Reset Ufolio removes the copies kept of its damaged files, and nothing else") {
         let support = URL(fileURLWithPath: "/Users/someone/Library/Application Support/Hush Browser", isDirectory: true)
         let present = ["history.json", "history.damaged-1765432100.json", "bookmarks.damaged-1765432101.json",
+                       "history.damaged-1765432103-1A2B3C4D.json", "history.damaged-1765432104-x.json",
                        "forcefield.damaged-1765432102.json", "history.damaged-old.json", "Passwords.vault"]
         let names = Set(ResetPlan.files(for: ResetPlan.Item.allCases, in: support, present: present).map(\.lastPathComponent))
         expect(names.contains("history.damaged-1765432100.json") && names.contains("bookmarks.damaged-1765432101.json"), "copies go")
+        expect(names.contains("history.damaged-1765432103-1A2B3C4D.json"), "copies named as AppPaths names them now go too")
+        expect(!names.contains("history.damaged-1765432104-x.json"), "a name that isn't a copy's is kept")
         expect(!names.contains("forcefield.damaged-1765432102.json") && !names.contains("history.damaged-old.json"), "others kept")
     }
 

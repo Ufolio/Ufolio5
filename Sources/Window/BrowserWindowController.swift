@@ -514,6 +514,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         setUpSplitView()
         tabBar.onSelect = { [weak self] in self?.clickedTab($0) }
         tabBar.onRest = { [weak self] in self?.restingOn($0) }
+        standIns.isOpen = { [weak self] in self?.tabs.index(of: $0) != nil }
         tabBar.onClose = { [weak self] in self?.closeTabByUser($0) }
         tabBar.onMute = { [weak self] in self?.toggleMute($0) }
         tabBar.menuFor = { [weak self] in self?.tabMenu($0) }
@@ -769,7 +770,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let pair = tabs.shownSplit
         if let leaving = tabs.selectedID, leaving != id, pair?.contains(id) != true {
             if let old = container.webView(for: leaving) {
-                standIns.capture(leaving, from: old)   // before it's hidden: a picture for if it sleeps
+                // Before it's hidden: a picture for if it sleeps. Not while ⌃Tab is held down (twenty a second).
+                if !rapid { standIns.capture(leaving, from: old) }
                 leftTab(leaving, old)
                 ElementHider.stopPicking(in: old)
             }
@@ -854,6 +856,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The page has arrived: once it has something on screen (its document read, then two frames drawn), the picture goes.
     private func uncoverWhenDrawn(_ webView: WKWebView) {
         guard let id = tabID(of: webView), underStandIn[id] == ObjectIdentifier(webView) else { return }
+        // Going back to where you'd scrolled (didFinish): the picture stays till then, rather than fading to the top
+        // of the page and jumping down.
+        guard pendingScroll[id] == nil else { return }
         let drawn = """
             await new Promise(done => {
               const frames = () => requestAnimationFrame(() => requestAnimationFrame(done));
@@ -873,7 +878,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // made a page for it, out of every list, that nothing ever closed (its web process kept until the window went).
         guard container.webView(for: id) == nil, tabs.index(of: id) != nil else { return }
         let webView = makeWebView(for: id, configuration: extensionConfiguration(for: tab(id)?.url))
-        if standIns.has(id) { underStandIn[id] = ObjectIdentifier(webView) }
+        underStandIn[id] = standIns.has(id, showing: tab(id)?.url) ? ObjectIdentifier(webView) : nil
         if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
             if tab.scrollY > 0 { pendingScroll[id] = (url, tab.scrollY) }
             // Its Back and Forward history comes back with it, where there is one; else just the page.
@@ -2191,6 +2196,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Drops what this window kept about a tab's web view, then the web view itself.
     private func forgetWebView(_ id: TabID) {
         denyPendingPermissions(tab: id)   // it closed or went to sleep: the page that asked is gone
+        if underStandIn.removeValue(forKey: id) != nil { container.dropStandIn(for: id) }   // its page has gone
         observations[id] = nil; audioWatchers[id] = nil
         loweredVisits.raise(id)   // a new web view for the tab starts with Force Field up
         if let webView = container.webView(for: id) {
@@ -2822,8 +2828,15 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // waiting, and some later page jumped to the old place.
         if !failed, let id = tabID(of: webView), let saved = pendingScroll.removeValue(forKey: id),
            webView.url?.host == saved.url.host, webView.url?.path == saved.url.path {   // the page, not just its site (a sign-in page jumped down)
-            webView.evaluateJavaScript("window.scrollTo(0, \(saved.y))") { _, _ in }
+            webView.evaluateJavaScript("window.scrollTo(0, \(saved.y))") { [weak self, weak webView] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let webView, let id = self.tabID(of: webView) else { return }
+                    DispatchQueue.main.async { self.uncover(id, webView) }   // a frame at the new place first
+                }
+            }
         }
+        // Finished with nowhere to go back to (or a different page): a picture still up goes now.
+        if let id = tabID(of: webView), pendingScroll[id] == nil, underStandIn[id] == ObjectIdentifier(webView) { uncoverWhenDrawn(webView) }
     }
 
     /// A page that stopped part-way after it had begun to arrive (Stop, or its connection lost): it never finishes, so

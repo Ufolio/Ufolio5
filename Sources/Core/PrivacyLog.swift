@@ -176,6 +176,38 @@ final class PrivacyLog {
         scheduleSave()
     }
 
+    /// A site forgotten (Library › Forget This Site): its name goes from every day, as a site you visited and as one
+    /// a tracker was stopped on. It stayed for a month, and in the Privacy Report.
+    func forget(site: String) {
+        guard !site.isEmpty else { return }
+        var changed = false
+        for (k, var day) in days {
+            var dayChanged = day.visited.remove(site) != nil
+            for (tracker, sites) in day.trackers where sites.contains(site) {
+                var left = sites; left.remove(site)
+                day.trackers[tracker] = left.isEmpty ? nil : left
+                dayChanged = true
+            }
+            if dayChanged { days[k] = day; pairCounts[k] = nil; changed = true }
+        }
+        guard changed else { return }
+        totals = nil
+        unreadable = false
+        scheduleSave()
+    }
+
+    /// History cleared from `start` on (the last hour, today…): the days it touches go from the report too.
+    func clear(since start: Date) {
+        let from = Self.key(start)
+        let before = days.count
+        days = days.filter { $0.key < from }
+        guard days.count != before else { return }
+        pairCounts = pairCounts.filter { $0.key < from }
+        totals = nil
+        unreadable = false
+        scheduleSave()
+    }
+
     /// Days added since the last prune are all after its cutoff, so pruning again to the same
     /// cutoff would drop nothing.
     private func changed(_ date: Date) {

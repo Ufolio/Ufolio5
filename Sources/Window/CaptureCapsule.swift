@@ -60,17 +60,19 @@ final class CaptureCapsule: NSView {
         setAccessibilityLabel(label)
         toolTip = "\(label). Click to stop."
         needsLayout = true
+        let finalWidth: CGFloat = cameraOn && microphoneOn ? 44 : 28
         Motion.animate(Motion.standard, timing: Motion.glide) { [self] in
             animator().alphaValue = 1
-            width.animator().constant = cameraOn && microphoneOn ? 44 : 28
+            width.animator().constant = finalWidth
         }
-        if opening { pop() }
+        if opening { pop(width: finalWidth) }
     }
 
     /// The slight pop every control opens with: in from just under full size.
-    private func pop() {
+    /// `width`: the size it's growing to (its layer is still 0 wide as it opens, and it popped from its left edge).
+    private func pop(width: CGFloat) {
         guard !Motion.reduced, let layer else { return }
-        let b = layer.bounds
+        let b = NSRect(x: 0, y: 0, width: width, height: layer.bounds.height)
         let shrunk = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-b.midX, -b.midY, 0),
                                                              CATransform3DMakeScale(0.8, 0.8, 1)),
                                          CATransform3DMakeTranslation(b.midX, b.midY, 0))

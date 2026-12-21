@@ -72,7 +72,7 @@ final class WindowNotices {
     private func tour() {
         guard let site = URL(string: "https://www.wikipedia.org") else { return }
         let first = Notice(id: "tour:headStart", kind: .headStart(site), title: "Wikipedia is ready to go",
-                           detail: "Ufolio preloaded it because you visit it often. Mute or turn off anytime.")
+                           detail: "Ufolio preloaded it because you visit it often. Mute or turn off any time.")
         let second = Notice(id: "tour:milestone", kind: .milestone(10_000), title: "10,000 ads and trackers blocked",
                             detail: "Force Field has kept them all away.")
         let steps: [(TimeInterval, @MainActor @Sendable () -> Void)] = [
@@ -234,11 +234,13 @@ final class WindowNotices {
     /// iPhone. Core Animation runs it, not SwiftUI, so a page busy loading can't make it stutter.
     private func arrive() {
         guard let host, let layer = host.layer else { return }
+        // Caught mid-fade on its way out: it fades back from there, not from nothing (it blinked).
+        let from: Float = leaving ? (layer.presentation()?.opacity ?? 0) : 0
         leaving = false
         container?.layoutSubtreeIfNeeded()   // laid out first, so its first frame is already the card
         layer.removeAllAnimations()
         if Motion.reduced {   // Reduce Motion: it fades in where it is
-            layer.add(Self.fade(from: 0, to: 1, duration: 0.2), forKey: "noticeFade")
+            layer.add(Self.fade(from: from, to: 1, duration: 0.2), forKey: "noticeFade")
             return
         }
         let slide = CASpringAnimation(keyPath: "transform.translation.y")

@@ -58,8 +58,8 @@ struct Notice: Identifiable, Equatable {
         Notice(id: "headStart:\(url.absoluteString)", kind: .headStart(url),
                title: Live.text("notice.headStart.title", "Head Start"),
                detail: often
-                   ? Live.text("notice.headStart.often", "\(name) is ready to go. Ufolio preloaded it because you visit it often. Mute or turn off anytime.", ["site": name])
-                   : Live.text("notice.headStart.ahead", "\(name) is ready to go. Ufolio preloaded it before you clicked. Mute or turn off anytime.", ["site": name]))
+                   ? Live.text("notice.headStart.often", "\(name) is ready to go. Ufolio preloaded it because you visit it often. Mute or turn off any time.", ["site": name])
+                   : Live.text("notice.headStart.ahead", "\(name) is ready to go. Ufolio preloaded it before you clicked. Mute or turn off any time.", ["site": name]))
     }
 
     /// Force Field passed a milestone (1,000, 10,000…).

@@ -567,6 +567,7 @@ private struct LoginSheet: View {
                         .disabled(loading)
                         Button { toggleShown() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
                             .buttonStyle(.borderless)
+                            .disabled(loading)   // before the saved one is in, it showed it without asking
                             .help(showPassword ? "Hide Password" : "Show Password")
                             .accessibilityLabel(showPassword ? "Hide password" : "Show password")
                         Button { password = PasswordGenerator.make(); showPassword = true } label: { Image(systemName: "wand.and.stars") }

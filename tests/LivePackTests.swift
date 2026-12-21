@@ -61,7 +61,7 @@ func registerNoticeWordingTests() {
     test("notices keep their own wording until PushQuick sends new wording with the same names") {
         let headStart = Notice.headStart(URL(string: "https://www.wikipedia.org")!, name: "Wikipedia", often: true)
         expect(headStart.title == "Head Start", "built-in title")
-        expect(headStart.detail == "Wikipedia is ready to go. Ufolio preloaded it because you visit it often. Mute or turn off anytime.", "built-in line, site filled in")
+        expect(headStart.detail == "Wikipedia is ready to go. Ufolio preloaded it because you visit it often. Mute or turn off any time.", "built-in line, site filled in")
         expect(Notice.headStart(URL(string: "https://bbc.co.uk")!, name: "BBC", often: false).detail.contains("before you clicked"), "not a regular site")
         expect(Notice.milestone(10_000).title == "10,000 ads abducted", "milestone count filled in")
         expect(Notice.update(version: "5.1", installsOn: nil).title == "Ufolio 5.1 is ready to install", "update version filled in")

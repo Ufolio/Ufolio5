@@ -353,7 +353,7 @@ private struct VaultCodesView: View {
                 .frame(width: 24, height: 24)
                 .accessibilityLabel("Changes in \(left) seconds")
                 Button {
-                    VaultClipboard.copyFromVault(code.code())
+                    guard VaultClipboard.copyFromVault(code.code()) else { return }   // locked meanwhile: nothing copied, no tick
                     copied = code.id
                     // Back to the copy icon, as a copied field does (the tick stayed for good).
                     let id = code.id

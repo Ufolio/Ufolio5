@@ -66,7 +66,9 @@ enum ForgetOnClose {
     static func noteChange() {
         // Not on anywhere (the usual case): nothing to look at on every page you open, and any
         // clear still waiting from before it was turned off is called off.
-        guard inUse else { lastOpen = []; callOffAll(); return }
+        // What's open is still noted: a site set to be forgotten from its own tab, then closed, was missing from it, so
+        // its data was never cleared.
+        guard inUse else { lastOpen = openSites(); callOffAll(); return }
         lastOpen.formUnion(openSites())   // a site opened and closed within the pause still counts
         pending?.cancel()
         let work = DispatchWorkItem { MainActor.assumeIsolated { check() } }

@@ -53,10 +53,12 @@ private struct ZapScene: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onAppear {
+            // One step at a time: set together, SwiftUI only saw the last of each (firing went false to false), so the
+            // saucer never showed.
             withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { arrived = true }
-            withAnimation(.easeOut(duration: 0.12).delay(0.42)) { firing = true }
-            withAnimation(.easeIn(duration: 0.35).delay(0.75)) { firing = false }
-            withAnimation(.easeIn(duration: 0.4).delay(1.05)) { gone = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) { withAnimation(.easeOut(duration: 0.12)) { firing = true } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { withAnimation(.easeIn(duration: 0.35)) { firing = false } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.05) { withAnimation(.easeIn(duration: 0.4)) { gone = true } }
         }
     }
 }

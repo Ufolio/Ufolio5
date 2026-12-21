@@ -229,6 +229,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     private(set) var items: [Suggestion] = []
     /// The table's rows: `items` in their sections, with headings between them.
     private var rows: [SuggestionRow] = []
+    /// The scope `rows` were laid out for.
+    private var laidScope: String?
+    /// One for every preview (a new one was made on every keystroke and arrow press).
+    private static let relative = RelativeDateTimeFormatter()
     /// What `items` answer: the part of each that you typed is told apart.
     private var query = ""
     private var hoveredRow = -1
@@ -623,8 +627,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             laid = SuggestionRow.rows(for: list, query: query, engine: engineName, scope: scopeName)
         }
         // The same list again (typing often gives one): the rows stay as they are.
-        if list != items || !isShown {
+        // Or the same list under another scope: its heading and the size of its first row differ.
+        if list != items || scopeName != laidScope || !isShown {
             let picked = selected
+            laidScope = scopeName
             items = list
             rows = laid
             hoveredRow = -1
@@ -769,7 +775,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             preview.favicon = Favicons.shared.icon(for: url) ?? Favicons.placeholder
             if pick.kind == .openTab { preview.line = "Open in another tab · Return switches to it" }
             else if let url, let seen = history.entries[url.absoluteString], seen.visits > 0 {
-                let when = RelativeDateTimeFormatter().localizedString(for: seen.lastVisit, relativeTo: Date())
+                let when = Self.relative.localizedString(for: seen.lastVisit, relativeTo: Date())
                 preview.line = seen.visits == 1 ? "Visited once, \(when)" : "Visited \(seen.visits) times, last \(when)"
             } else if pick.kind == .website { preview.line = "Return goes to this address" }
         }

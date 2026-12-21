@@ -205,7 +205,7 @@ struct AppearancePane: View {
                     .disabled(!pip)
             }
             Section("Motion and zoom") {
-                SettingToggle(title: "Reduce motion", detail: "Keeps tabs, the sidebar, menus, cards and icons still, and Force Field’s saucer too.", isOn: $reduceMotion)
+                SettingToggle(title: "Reduce motion", detail: "Keeps tabs, the sidebar, menus, cards and icons still.", isOn: $reduceMotion)
                 Picker("Page zoom", selection: $zoom) {
                     ForEach([0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
                 }

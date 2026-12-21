@@ -144,7 +144,7 @@ final class TheVault {
                     self.problem = switch error as? Vault.SetUpProblem {
                     case .unreadable?: "Your saved passwords can’t be read just now, so nothing was moved. Try again in a moment."
                     case .alreadySetUp?: "The Vault is already set up."
-                    case .weakCodes?: "Your code needs 4 digits, and your password everything on the list."
+                    case .weakCodes?: "Your code needs 4 digits, and your password needs everything on the list."
                     default: "The Vault couldn’t be set up. Nothing was changed."
                     }
                     self.state = Vault.isSetUp ? .locked : .notSetUp

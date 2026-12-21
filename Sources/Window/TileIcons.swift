@@ -90,6 +90,8 @@ final class TileIcons {
         }
         return nil
     }
+    /// Looked for on disk and not there: `icon(for:then:)` won't call back, so it's fetched straight away.
+    func knownMissing(_ url: URL) -> Bool { notOnDisk.contains(Self.host(url)) }
     /// Rows waiting on a disk read, by host.
     private var readers: [String: [@MainActor () -> Void]] = [:]
 
@@ -123,7 +125,8 @@ final class TileIcons {
             let (found, answered) = await fetch(host)
             let waiting = fetchers.removeValue(forKey: host) ?? []
             let forgotten = letGo.remove(host) != nil
-            guard asked == clears, !forgotten else { return }   // cleared meanwhile
+            // Cleared meanwhile: not kept, but the tiles waiting are still told, so they ask again (they kept their letter).
+            guard asked == clears, !forgotten else { waiting.forEach { $0() }; return }
             guard let image = found else {
                 // Only a site that answered and has no icon is left alone for a week: offline,
                 // or a site that's down, it's tried again next time.

@@ -821,11 +821,15 @@ final class TabButton: NSView {
     /// The window became or stopped being the main one (the tab row tells every tab: one
     /// observer for the row, not two for each of hundreds of tabs).
     func windowStateChanged() { updateColours() }
+    /// Closed and fading away: it takes no more clicks.
+    private var leaving = false
+    override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); updateColours() }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColours() }
 
     /// A closed tab fades away (a new one grows in: `growIn`).
     func fadeAway() {
+        leaving = true   // a click on a tab already closed did nothing good
         guard window != nil, !Motion.reduced else { removeFromSuperview(); return }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.12
@@ -914,7 +918,7 @@ final class TabButton: NSView {
         resting?.invalidate()
         resting = nil
         // Resting a moment (not passing over on the way somewhere else): its page is got ready before the click.
-        if on, !isSelected {
+        if on, !isSelected, TabRest.pointerIsResting {
             resting = Timer.scheduledTimer(withTimeInterval: TabRest.delay, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { if let self, self.isHovered, !self.isSelected { self.onRest(self.id) } }
             }
@@ -1122,7 +1126,14 @@ extension NSView {
 }
 
 /// How long the pointer rests on a tab before its page is got ready: long enough that passing over the row on the
-/// way somewhere else readies nothing, short enough to be done before most clicks land.
+/// way somewhere else readies nothing (a page put into the window can hold the main thread up), short enough to be
+/// done before most clicks land.
 enum TabRest {
-    static let delay: TimeInterval = 0.12
+    static let delay: TimeInterval = 0.3
+
+    /// The pointer resting, not the list scrolling under it (rows passing a still pointer said it entered each).
+    @MainActor static var pointerIsResting: Bool {
+        guard let event = NSApp.currentEvent else { return true }
+        return event.type != .scrollWheel && NSEvent.pressedMouseButtons == 0
+    }
 }
