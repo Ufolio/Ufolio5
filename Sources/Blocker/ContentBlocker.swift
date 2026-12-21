@@ -518,7 +518,7 @@ final class ContentBlocker: ObservableObject {
                     "fpstandard": Fingerprinting.standard, "fpstrict": Fingerprinting.strict,
                     "rejectcookies": UserScripts.rejectCookieBanners, "hidecookies": UserScripts.hideCookieBanners,
                     "collapse": UserScripts.collapseAdSpace, "gpc": UserScripts.globalPrivacyControl,
-                    "deamp": CleanLinks.deAMPScript, "autofill": AutofillScript.script, "warmup": LinkWarmup.script,
+                    "deamp": CleanLinks.deAMPScript, "autofill": AutofillScript.script, "warmup": LinkWarmup.script, "embeds": EmbedStandIns.script,
                 ]
                     .merging(skip.contains("youtube") ? ["youtube": YouTubeAds.shared.script].compactMapValues { $0 } : [:]) { a, _ in a }
                 let drop = Set(skip.split(separator: ",").compactMap { named[String($0)] }.map(ObjectIdentifier.init))
@@ -549,6 +549,8 @@ final class ContentBlocker: ObservableObject {
                 // A site that lets some companies through gets copies of the lists that let them (AllowRules).
                 if let list = AllowRules.shared.list(replacing: id, host: host, privately: privately) ?? compiled[id] { controller.add(list) }
             }
+            // Video players as stand-ins until clicked, and big frames far down the page loaded as you near them.
+            if EmbedStandIns.isOn(host: host) { controller.addUserScript(EmbedStandIns.script) }
             if shields.blocking != .off {
                 if Prefs.bool(Prefs.autoRejectCookies) { controller.addUserScript(UserScripts.rejectCookieBanners) }
                 if Prefs.bool(Prefs.hideCookieBanners) { controller.addUserScript(UserScripts.hideCookieBanners) }

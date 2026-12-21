@@ -9,6 +9,7 @@ import WebKit
 /// A link to another page of the site you're on (it's already connected) has the page itself fetched once the pointer
 /// has rested on it (100 ms), where the site lets copies be kept (LinkAhead): it knows you're there already. The click
 /// then opens it as ever, so Back, its history and what the tab has stored are untouched. At most 20 a page.
+/// The names of other sites linked from what's on screen are looked up ahead too (no connection, nothing sent to them).
 /// Part of Head Start: off with it (Settings, the performance mode, or PushQuick's `headStart`).
 enum LinkWarmup {
     static let handlerName = "ufolioWarm"
@@ -62,6 +63,38 @@ enum LinkWarmup {
       document.addEventListener('pointerdown', function (e) {
         if (e.isTrusted && e.button === 0) warm(originOf(e.target));
       }, { capture: true, passive: true });
+
+      // Other sites' names, looked up ahead: those of the links on screen (and just below), once the page has settled
+      // and again after each scroll. Only the name is looked up, the cheapest step: no connection is opened and nothing
+      // is sent to the site. WebKit leaves this off on secure pages unless a page asks, which is now nearly all of them.
+      var looked = new Set(), lookTimer = null;
+      function lookAhead() {
+        if (looked.size >= 30 || document.hidden) return;
+        var links = document.links, reach = innerHeight * 2, fresh = [];
+        for (var i = 0; i < links.length && i < 600 && fresh.length < 10; i++) {
+          var a = links[i];
+          if (a.protocol !== 'https:' || !a.hostname || a.hostname === location.hostname || looked.has(a.hostname)) continue;
+          var box = a.getBoundingClientRect();
+          if (box.bottom < 0 || box.top > reach || box.width === 0) continue;
+          looked.add(a.hostname); fresh.push(a.hostname);
+        }
+        var head = document.head || document.documentElement;
+        fresh.forEach(function (name) {
+          var hint = document.createElement('link');
+          hint.rel = 'dns-prefetch'; hint.href = 'https://' + name;
+          head.appendChild(hint);
+          setTimeout(function () { hint.remove(); }, 2000);
+        });
+      }
+      function lookSoon(wait) {
+        clearTimeout(lookTimer);
+        lookTimer = setTimeout(function () {
+          (window.requestIdleCallback || setTimeout)(lookAhead, { timeout: 1000 });
+        }, wait);
+      }
+      if (document.readyState === 'complete') lookSoon(300);
+      else addEventListener('load', function () { lookSoon(300); }, { once: true });
+      addEventListener('scroll', function () { if (looked.size < 30) lookSoon(400); }, { passive: true });
     })();
     """#, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient)
 }

@@ -91,6 +91,7 @@ work in `sites` to turn a feature off on one site only.
 | `adWall` | Removing “turn off your ad blocker” walls |
 | `appBanners` | Hiding “Open in app” banners and sheets |
 | `feedAds` | Hiding sponsored posts in Facebook’s feed and promoted posts on X |
+| `embedStandIns` | Video players shown as stand-ins until clicked, and big frames far down a page loaded as you near them |
 | `autoOptimiser` | The Auto Optimiser (your own switch in Settings › Performance stays as it is) |
 | `announcements` | Showing the announcements below (those not yet shown wait until it's back on) |
 

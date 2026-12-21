@@ -27,6 +27,9 @@ enum WebViewFactory {
         if TestHooks.value("UFOLIO_SCROLL_VARIANT") != "nosubpixel" {   // scripts/measure-scroll.sh
             setPrivate("_setSubpixelAntialiasedLayerTextEnabled:", true, on: config.preferences)
         }
+        // Back and Forward instant: the page you've just left is kept whole in memory (WebKit's back-forward cache), so
+        // going back shows it at once, scrolled where you were, rather than loading it again.
+        setPrivate("_setUsesPageCache:", true, on: config.preferences)
         config.preferences.isElementFullscreenEnabled = true
         config.allowsAirPlayForMediaPlayback = true
         // Videos wait for a click (Settings › Force Field, or one site's own choice) is Force Field's page script,
@@ -78,6 +81,8 @@ enum WebViewFactory {
         WebKitExtras.setFeature("PreferPageRenderingUpdatesNear60FPSEnabled", !mode.fullFrameRate, in: preferences)
         WebKitExtras.setFeature("DNSPrefetchingEnabled", mode.prefetches, in: preferences)
         WebKitExtras.setFeature("LinkPrefetchEnabled", mode.prefetches, in: preferences)
+        // Pages a site itself marks as your likely next step (speculation rules) fetched ahead, as in Chrome.
+        WebKitExtras.setFeature("SpeculationRulesPrefetchEnabled", mode.prefetches, in: preferences)
         WebKitExtras.setFeature("ForceWebGLUsesLowPower", mode.savesEnergy, in: preferences)
         WebKitExtras.setFeature("HiddenPageDOMTimerThrottlingAutoIncreases", mode.savesEnergy, in: preferences)
     }

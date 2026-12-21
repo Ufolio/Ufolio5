@@ -399,6 +399,7 @@ extension BrowserWindowController: NSTextFieldDelegate {
         // The Favourites make way all the same: they stayed up under the words being composed.
         if (obj.userInfo?["NSFieldEditor"] as? NSTextView)?.hasMarkedText() == true { madeDropdown?.hide(); return }
         suggestions.update(addressField.stringValue)
+        PagePool.warm()   // a page process ready for whatever you open
         // Typing takes the Favourites' place; emptying the field brings them back, as in Safari.
         if addressField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { showFavouritesDropdown() } else { madeDropdown?.hide() }
     }

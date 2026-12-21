@@ -23,7 +23,10 @@ enum PagePool {
         guard let pool = NSClassFromString("WKProcessPool") else { return nil }
         guard let kind = NSClassFromString("_WKProcessPoolConfiguration") as? NSObject.Type else { return nil }
         let config = kind.init()
-        for key in ["usesWebProcessCache", "prewarmsProcessesAutomatically", "suspendsWebProcessesAggressivelyOnMemoryPressure"] {
+        // pageCacheEnabled: Back and Forward from memory (see WebViewFactory). diskCacheSpeculativeValidationEnabled:
+        // what a site's pages usually ask for next is checked for freshness ahead, as Safari does.
+        for key in ["usesWebProcessCache", "prewarmsProcessesAutomatically", "suspendsWebProcessesAggressivelyOnMemoryPressure",
+                    "pageCacheEnabled", "diskCacheSpeculativeValidationEnabled"] {
             let setter = NSSelectorFromString("set" + key.prefix(1).uppercased() + key.dropFirst() + ":")
             if config.responds(to: setter) { config.setValue(true, forKey: key) }
         }
@@ -37,6 +40,20 @@ enum PagePool {
             .takeRetainedValue() as? NSObject
     }
 
+    /// A page process got ready now, if none is waiting: called as you start typing in the address bar, so the page you
+    /// open doesn't wait for one to start (the pool readies the next by itself only once one has been used). Does nothing
+    /// when one is already waiting.
+    static func warm() {
+        guard isOn, let shared else { return }
+        let has = NSSelectorFromString("_hasPrewarmedWebProcess"), warm = NSSelectorFromString("_warmInitialProcess")
+        guard shared.responds(to: warm) else { return }
+        if shared.responds(to: has), let method = class_getInstanceMethod(type(of: shared), has) {
+            typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+            if unsafeBitCast(method_getImplementation(method), to: Getter.self)(shared, has) { return }
+        }
+        shared.perform(warm)
+    }
+
     /// Lets go of the processes kept for sites you've left: short of memory, or a site's data is being cleared (a kept
     /// page of it would still be signed in).
     static func letGo() {
@@ -44,6 +61,7 @@ enum PagePool {
         trimming = nil
         let clear = NSSelectorFromString("_clearWebProcessCache")
         if isOn, let shared, shared.responds(to: clear) { shared.perform(clear) }
+        warm()   // the next page still needn't wait
     }
 
     /// A tab closed: its process stays half a minute (Reopen Last Closed Tab is then quick), then goes. Kept for good,
