@@ -293,7 +293,8 @@ private struct UBlockSection: View {
                 let rules = lists.reduce(0) { $0 + $1.ruleCount }
                 LabeledContent("In force") {
                     Text(lists.isEmpty ? "Downloading…"
-                         : "\(lists.count) lists · \(rules.formatted()) rules · \(ublock.filterCount.formatted()) scriptlet filters")
+                         // "1 lists" and "1 rules" while only one had come in.
+                         : "\(lists.count) \(lists.count == 1 ? "list" : "lists") · \(rules.formatted()) \(rules == 1 ? "rule" : "rules") · \(ublock.filterCount.formatted()) scriptlet \(ublock.filterCount == 1 ? "filter" : "filters")")
                         .foregroundStyle(.secondary)
                 }
             }

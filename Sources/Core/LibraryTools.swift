@@ -178,15 +178,18 @@ struct HistoryGroup: Identifiable {
 enum LinkHealth {
     /// Only public web pages are checked. A site on your home or work network (a NAS, a printer,
     /// an intranet) can't be reached from elsewhere, so away from it every one looked closed.
+    /// Only https: Ufolio's own requests may not use plain http (App Transport Security covers web pages only), so an
+    /// http bookmark's check was refused before the site was asked, and it counted as fine. Not asked: can't tell.
     static func canCheck(_ url: URL) -> Bool {
-        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host?.lowercased(),
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
               host.contains("."), !AddressInput.isLocal(host), !host.contains(":") else { return false }
         return ![".home", ".lan", ".corp", ".internal", ".intranet", ".localdomain", ".home.arpa"].contains { host.hasSuffix($0) }
     }
 
     static func isDead(status: Int?, errorCode: Int?) -> Bool {
         if let status { return status == 404 || status == 410 }
-        guard let errorCode else { return false }
+        // Refused by App Transport Security (an https page sent on to http): the site wasn't asked, so can't tell.
+        guard let errorCode, errorCode != NSURLErrorAppTransportSecurityRequiresSecureConnection else { return false }
         return [NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed].contains(errorCode)
     }
 }

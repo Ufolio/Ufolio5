@@ -296,7 +296,7 @@ enum MainMenu {
         "Reopen Last Closed Window": "macwindow", "Reopen All Windows from Last Session": "macwindow.on.rectangle",
         "Shred Site Data…": "flame", "Clear History…": "trash",
         "Show Start Page": "square.grid.3x3", "Show Bookmarks": "book", "Edit Bookmarks": "pencil",
-"Show Reader": "doc.plaintext", "Translate Page": "translate", "Add to Save4Later": "tray.and.arrow.down",
+        "Show Reader": "doc.plaintext", "Translate Page": "translate", "Add to Save4Later": "tray.and.arrow.down",
         "Show Save4Later": "tray.full", "Add Bookmark": "book.badge.plus", "Add Bookmarks for Open Tabs…": "rectangle.stack.badge.plus",
         "Add Bookmark Folder…": "folder.badge.plus", "Favourites": "star",
         "Minimise": "minus", "Zoom": "square.resize", "Show Previous Tab": "chevron.backward.square", "Show Next Tab": "chevron.forward.square",

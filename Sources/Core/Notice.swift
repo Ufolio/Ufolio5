@@ -77,7 +77,6 @@ struct Notice: Identifiable, Equatable {
                detail: Live.text("notice.extension.detail", "Chrome extensions work in Ufolio. Manage them any time in Settings › Extensions."))
     }
 
-    /// Another extension is still being added: this one waits its turn.
     /// Downloading and checking it, after Add to Ufolio (nothing showed until it was done, or asked).
     static func extensionAdding(_ id: String) -> Notice {
         Notice(id: "extension-adding:\(id)", kind: .extensionStore(id),
@@ -85,6 +84,7 @@ struct Notice: Identifiable, Equatable {
                detail: Live.text("notice.extension.adding.detail", "Downloading it from the Chrome Web Store. You’ll see what it can do before it’s added."))
     }
 
+    /// Another extension is still being added: this one waits its turn.
     static func extensionBusy(_ id: String) -> Notice {
         Notice(id: "extension-busy:\(id)", kind: .extensionStore(id),
                title: Live.text("notice.extension.busy.title", "Another extension is being added"),

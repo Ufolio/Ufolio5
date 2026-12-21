@@ -60,4 +60,20 @@ func registerStableSweepTests() {
         expect(Domains.site("www.github.io") == "www.github.io", "www.github.io")
         expect(Domains.site("www.example.com") == "example.com", "ordinary sites lose www as before")
     }
+
+    test("Stable sweep: plain-http bookmarks are never called fine or dead by Tidy Up") {
+        expect(!LinkHealth.canCheck(URL(string: "http://example.com")!), "http isn't checked (ATS refuses it)")
+        expect(!LinkHealth.isDead(status: nil, errorCode: NSURLErrorAppTransportSecurityRequiresSecureConnection), "refused by ATS: can't tell")
+        expect(LinkHealth.canCheck(URL(string: "https://example.com")!), "https still checked")
+    }
+
+    test("Stable sweep: Stable never takes an unflagged test build") {
+        let releases: [[String: Any]] = [
+            ["tag_name": "v5.0.1-rc.1", "prerelease": false, "draft": false],
+            ["tag_name": "v5.0.0", "prerelease": false, "draft": false],
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: releases)
+        expect((try? UpdateReleases.fromAPI(data, beta: false))??.version == "5.0.0", "stable gets 5.0.0")
+        expect((try? UpdateReleases.fromAPI(data, beta: true))??.version == "5.0.1-rc.1", "beta gets the rc")
+    }
 }

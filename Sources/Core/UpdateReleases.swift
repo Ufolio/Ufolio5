@@ -44,8 +44,9 @@ enum UpdateReleases {
         let candidates = all.filter { release in
             guard let version = versionOf(release), !isExperimental(version), !skipping.contains(version),
                   (release["draft"] as? Bool) != true else { return false }
-            // Stable never takes a pre-release from the list (/releases/latest never gives one).
-            return beta || (release["prerelease"] as? Bool) != true
+            // Stable never takes a pre-release from the list (/releases/latest never gives one), nor a test build not
+            // marked as one ("-rc.1"): the updater lets those go on Stable once downloaded, so it was fetched every check.
+            return beta || ((release["prerelease"] as? Bool) != true && !version.contains("-"))
         }
         guard let json = candidates.max(by: { a, b in AppVersion.isNewer(versionOf(b) ?? "", than: versionOf(a) ?? "") }),
               let version = versionOf(json) else { return nil }

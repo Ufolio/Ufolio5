@@ -55,7 +55,7 @@ enum FeedAds {
       const xEntry = (article) => article.closest('[data-testid="cellInnerDiv"]') || article.closest("li") || article.closest('[role="article"]') || article;
       function scanX() {
         let n = 0;
-        for (const article of document.querySelectorAll("article")) {
+        for (const article of changed("article", '[data-testid="cellInnerDiv"], li, article')) {
           const entry = xEntry(article);
           // The entry's first post stands for it: an entry holding two (a thread) was hidden for one and shown again
           // straight away for the other, which wasn't the post it was hidden with.
@@ -75,9 +75,10 @@ enum FeedAds {
 
       // Facebook: each feed entry is a child of the feed; an ad links to its "about ads" page or is labelled
       // "Sponsored" (by an aria-label, or by text Facebook breaks up with invisible characters).
+      const FB_UNIT = 'div[role="feed"] > div, [data-pagelet^="FeedUnit"]';
       function scanFacebook() {
         let n = 0;
-        for (const unit of document.querySelectorAll('div[role="feed"] > div, [data-pagelet^="FeedUnit"]')) {
+        for (const unit of changed(FB_UNIT, FB_UNIT)) {
           // A FeedUnit inside a feed entry is that entry: both were hidden, and the one ad counted twice.
           if (unit.parentElement && unit.parentElement.closest('div[role="feed"] > div')) continue;
           const post = unit.firstElementChild;
@@ -89,6 +90,42 @@ enum FeedAds {
           }
         }
         return n;
+      }
+
+      // Only what changed since the last look: every post on the page was looked through again a few times a second
+      // as you scrolled, and on a long Facebook feed that grew without end. `added`: new elements (and what they hold);
+      // `touched`: elements whose children changed (a post filling in, an entry given another post). Past a few
+      // hundred, or at the first look, the whole page.
+      let added = new Set(), touched = new Set(), whole = true;
+      const note = (records) => {
+        if (!whole) {
+          for (const r of records) {
+            if (added.size + touched.size > 400) { whole = true; added.clear(); touched.clear(); break; }
+            if (r.target.nodeType === 1) touched.add(r.target);
+            for (const node of r.addedNodes) if (node.nodeType === 1) added.add(node);
+          }
+        }
+        soon();
+      };
+      // The elements matching `sel` to look at: each changed element's own (and the ones round it, up to the
+      // feed: a FeedUnit inside an entry is that entry), and every one inside an added element.
+      function changed(sel, box) {
+        if (whole) { whole = false; added.clear(); touched.clear(); return document.querySelectorAll(sel); }
+        const found = new Set();
+        const up = (node) => {
+          for (let b = node.closest(box); b; b = b.parentElement && b.parentElement.closest(box)) {
+            if (b.matches(sel)) found.add(b);
+            else for (const el of b.querySelectorAll(sel)) found.add(el);
+          }
+        };
+        for (const node of touched) if (node.isConnected) up(node);
+        for (const node of added) {
+          if (!node.isConnected) continue;
+          up(node);
+          for (const el of node.querySelectorAll(sel)) found.add(el);
+        }
+        added.clear(); touched.clear();
+        return found;
       }
 
       let queued = false, missed = false;
@@ -108,7 +145,7 @@ enum FeedAds {
       document.addEventListener("visibilitychange", () => { if (!document.hidden && missed) { missed = false; soon(); } });
       const start = () => {
         sweep();
-        new MutationObserver(soon).observe(document.documentElement, { childList: true, subtree: true });
+        new MutationObserver(note).observe(document.documentElement, { childList: true, subtree: true });
       };
       if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
       else start();

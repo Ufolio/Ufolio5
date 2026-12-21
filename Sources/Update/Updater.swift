@@ -322,7 +322,8 @@ final class Updater: ObservableObject {
         }
         // Only a plain version number goes into the download address. Stable can't see the release
         // before a passed-over one from here: nothing, until the API answers again.
-        guard let version, isVersion(version), !skipping.contains(version) else { return nil }
+        // Nor, on Stable, a test build not marked as a pre-release: let go once downloaded, it was fetched every check.
+        guard let version, isVersion(version), !skipping.contains(version), beta || !version.contains("-") else { return nil }
         let page = URL(string: "\(site)/releases/tag/v\(version)")
         // Its files might still be uploading: only announced once the signature is there.
         func ready(_ url: URL) async -> Bool {

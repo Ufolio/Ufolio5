@@ -61,7 +61,9 @@ final class ScrollDriver: NSObject {
               let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0) else { return }
         // Over the middle of the page, in the screen's top-left coordinates.
         let mid = window.convertPoint(toScreen: page.convert(NSPoint(x: page.bounds.midX, y: page.bounds.midY), to: nil))
-        cg.location = CGPoint(x: mid.x, y: screen.frame.maxY - mid.y)
+        // Flipped against the main display (where CG's origin is), not the window's own: on a second display of
+        // another height the events landed off the page.
+        cg.location = CGPoint(x: mid.x, y: (NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY) - mid.y)
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(dy))

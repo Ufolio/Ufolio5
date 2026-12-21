@@ -1052,7 +1052,8 @@ private struct EditBookmark: View {
                 }
                 // A name only if it had one: an untitled bookmark (listed by its site, as imported ones can be) couldn't
                 // have its address changed without making one up.
-                .disabled(url == nil || (title.trimmingCharacters(in: .whitespaces).isEmpty && !bookmark.title.isEmpty))
+                // Trimmed as Save trims it: a name of only a line break passed here and was saved empty.
+                .disabled(url == nil || (title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !bookmark.title.isEmpty))
             }
         }
     }

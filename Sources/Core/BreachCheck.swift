@@ -84,7 +84,9 @@ enum BreachCheck {
             let old = previous.first { $0.host == login.host && $0.account == login.account && $0.fingerprint == print }
             pending.append(Pending(login: login, print: print, old: old))
         }
-        let stale = pending.filter { p in p.old.map { now.timeIntervalSince($0.checked) >= maxAge } ?? true }
+        // abs, as below: with the clock set back, an answer "from the future" was never asked about again, yet
+        // wasn't fresh either, so every check said the service couldn't be reached.
+        let stale = pending.filter { p in p.old.map { abs(now.timeIntervalSince($0.checked)) >= maxAge } ?? true }
         let prefixes = Array(Set(stale.map { hashParts($0.login.password).prefix }))
         // Four at a time, not one after another: hundreds of passwords took minutes. And it stops when the screen
         // that asked goes away (the task is cancelled), rather than carrying on in the background.

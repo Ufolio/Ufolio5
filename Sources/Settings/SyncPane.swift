@@ -101,7 +101,8 @@ struct SyncPane: View {
                                 // This Mac's own tabs are never listed here: opened, its row said just "This Mac".
                                 Text(device.isThisMac ? "This Mac’s own tabs aren’t listed here." : "No open tabs").foregroundStyle(.secondary)
                             }
-                            ForEach(device.tabs, id: \.self) { tab in
+                            // By place, not by value: the same page open twice on another Mac gave two rows one identity.
+                            ForEach(Array(device.tabs.enumerated()), id: \.offset) { _, tab in
                                 // A new window if none is open (it did nothing then).
                                 Button(tab.title.isEmpty ? tab.url.absoluteString : tab.title) { LibraryWindow.open(tab.url, newTab: true) }
                                 .buttonStyle(.link)

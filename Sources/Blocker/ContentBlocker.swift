@@ -1668,8 +1668,18 @@ enum UserScripts {
       var done = false;
 
       function visible(el) { var r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+      // Measured as the page would show it without Ufolio's hide-banners style sheet: that sheet takes the generic
+      // banners (.cookie-banner, .cc-window…) off screen too, so their Reject buttons measured nothing and were never
+      // pressed, leaving the choice unmade. One the site itself has put away still measures nothing.
+      function shown(el) {
+        if (visible(el)) return true;
+        var own = document.getElementById('hush-cookie-banners'), sheet = own && own.sheet;
+        if (!sheet || sheet.disabled) return false;
+        sheet.disabled = true;
+        try { return visible(el); } finally { sheet.disabled = false; }
+      }
       function press(el) {
-        if (!el || done || !visible(el)) return false;
+        if (!el || done || !shown(el)) return false;
         el.click();
         done = true;
         return true;
@@ -1764,14 +1774,27 @@ enum UserScripts {
           if (!inject()) document.addEventListener('readystatechange', inject, {once:true});
           // A banner that would have shown: there, not hidden by the site, and with something in it. An empty or
           // already-answered container (OneTrust and Cookiebot leave theirs in the page) locks nothing.
+          // OneTrust leaves its boxes in the page, full, once you've chosen (it hides them with its own style sheet, and
+          // leaves this cookie): read as still showing, the scroll it had locked was never handed back.
+          // Each box is judged without this script's own style sheet, so a box the site has put away doesn't count.
           function showing(){
             var all = document.querySelectorAll(sel);
-            for (var i = 0; i < all.length; i++) {
-              var el = all[i];
-              if (el.hidden || el.getAttribute('aria-hidden') === 'true' || el.style.display === 'none') continue;
-              if (el.firstElementChild || (el.textContent || '').trim()) return true;
-            }
-            return false;
+            if (!all.length) return false;
+            var answered = false;
+            try { answered = document.cookie.indexOf('OptanonAlertBoxClosed=') >= 0; } catch (e) {}
+            var own = document.getElementById('hush-cookie-banners'), sheet = own && own.sheet;
+            var off = !!sheet && !sheet.disabled;
+            if (off) sheet.disabled = true;
+            try {
+              for (var i = 0; i < all.length; i++) {
+                var el = all[i];
+                if (answered && /onetrust/i.test(el.id)) continue;
+                if (el.hidden || el.getAttribute('aria-hidden') === 'true' || el.style.display === 'none') continue;
+                if (off) { var cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue; }
+                if (el.firstElementChild || (el.textContent || '').trim()) return true;
+              }
+              return false;
+            } finally { if (off) sheet.disabled = false; }
           }
           // Only what was unlocked here, and only while the banner is there: left on for good, it broke the site's
           // own scroll lock behind its menus and pop-ups.

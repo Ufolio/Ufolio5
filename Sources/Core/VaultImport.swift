@@ -283,7 +283,7 @@ enum VaultImport {
     static func bitwardenJSON(_ text: String) throws -> Plan {
         guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { throw Problem.unreadable }
         if object["encrypted"] as? Bool == true {
-            throw Problem.unsupported("This Bitwarden export is encrypted. Export it again choosing \"JSON\" (not \"JSON (Encrypted)\").")
+            throw Problem.unsupported("This Bitwarden export is encrypted. Export it again choosing “JSON” (not “JSON (Encrypted)”).")
         }
         guard let entries = object["items"] as? [[String: Any]] else { throw Problem.noPasswords }
         var plan = Plan(source: .bitwardenJSON)

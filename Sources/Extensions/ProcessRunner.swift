@@ -24,7 +24,13 @@ enum ProcessRunner {
                 process.standardError = FileHandle.nullDevice
                 do { try process.run() } catch { continuation.resume(throwing: error); return }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
-                    if process.isRunning { process.terminate() }
+                    guard process.isRunning else { return }
+                    process.terminate()
+                    // One that ignores the polite stop is ended outright: otherwise it was never stopped at all.
+                    let pid = process.processIdentifier
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 5) {
+                        if process.isRunning { kill(pid, SIGKILL) }
+                    }
                 }
                 // Read before waiting, so a chatty tool can't fill the pipe and stall.
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()

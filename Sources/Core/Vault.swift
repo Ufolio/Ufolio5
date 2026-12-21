@@ -327,7 +327,7 @@ enum Vault {
     /// for good with one click. Slow: off the main thread.
     /// (Just after you typed them to open it, as AutoFill offers this, they aren't asked again.)
     static func rememberOnThisMac(pin: String, password: String) -> Bool {
-        let justTyped = lock.withLock { codesTypedAt.map { -$0.timeIntervalSinceNow < 120 } ?? false } && pin.isEmpty
+        let justTyped = lock.withLock { codesTypedAt.map { (0.0..<120.0).contains(-$0.timeIntervalSinceNow) } ?? false } && pin.isEmpty   // a clock put back doesn't stretch it
         guard usesKeychain, isSetUp, justTyped || codesAreRight(pin: pin, password: password) else { return false }
         guard let key = lock.withLock({ openKey }) else { return false }
         return storeRemembered(key)
@@ -415,7 +415,7 @@ enum Vault {
     /// Needs the codes (or, straight after typing them to fill something, none): Touch ID turned on at a Vault left
     /// open let anyone whose finger was on the Mac (or who added one with its password) in for good.
     static func turnOnTouchID(pin: String, password: String) -> Bool {
-        let justTyped = lock.withLock { codesTypedAt.map { -$0.timeIntervalSinceNow < 120 } ?? false } && pin.isEmpty
+        let justTyped = lock.withLock { codesTypedAt.map { (0.0..<120.0).contains(-$0.timeIntervalSinceNow) } ?? false } && pin.isEmpty   // a clock put back doesn't stretch it
         guard isSetUp, justTyped || codesAreRight(pin: pin, password: password) else { return false }
         guard let key = lock.withLock({ openKey }) else { return false }
         return sealForTouchID(key)

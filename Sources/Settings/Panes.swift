@@ -153,7 +153,9 @@ enum DefaultBrowser {
     /// macOS asks you to confirm; `done` runs once it has answered.
     @MainActor static func set(done: @escaping @MainActor () -> Void) {
         let app = Bundle.main.bundleURL
-        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { _ in
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { error in
+            // Declined (or failed): not asked a second time straight away for https.
+            if error != nil { Task { @MainActor in done() }; return }
             NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "https") { _ in
                 Task { @MainActor in done() }
             }

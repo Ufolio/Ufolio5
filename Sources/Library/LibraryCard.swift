@@ -114,6 +114,9 @@ final class LibraryCard: NSView, AsideCard {
             return
         }
         if Motion.guideStill {   // slides, like the setup guide (the owner's call), unless Reduce Motion is on
+            // Brought back mid-slide away (Reduce Motion switched on meanwhile): that slide's end no longer counts, so
+            // `sliding` stayed set and the card stopped following the window as it was resized.
+            sliding = false
             card.frame = shownFrame
             card.alphaValue = 0
             Motion.animate(Motion.quick) { [card] in card.animator().alphaValue = 1 }

@@ -116,32 +116,54 @@ final class RemoteRules {
     /// At launch (`changed: false`) tabs are only set up again if the pack has rules to add: an
     /// empty pack used to rebuild every restored tab's rules and scripts for nothing.
     func apply(changed: Bool = true) {
-        guard let json = ruleJSON else {
-            let had = ruleListID != nil
-            ruleListID = nil
-            ContentBlocker.shared.removeRemoteRules()   // an earlier pack's, from this run or one before
-            if changed || had { ContentBlocker.shared.refresh() }
-            return
-        }
-        let id = "ufolio-remote-\(pack.version)"
-        ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
-            guard let self else { return }
-            if ok { self.ruleListID = id; return }
-            // The saved pack won't compile here (a newer WebKit can refuse a rule an older one took): it's set aside,
-            // so the next launch starts from the pack built into Ufolio instead of failing the same way every time.
-            NSLog("Ufolio: the saved Force Field rules pack didn't compile, so it was set aside")
-            // Said in Force Field's settings too, not only in the log.
-            ContentBlocker.shared.status = "Force Field’s latest rules couldn’t be set up. The ones built into Ufolio are used until the next update."
-            ContentBlocker.shared.statusIsError = true
-            try? FileManager.default.removeItem(at: self.savedFile)
-            try? FileManager.default.removeItem(at: self.savedSignature)
-            // The built-in pack from now, as the message says: the set-aside pack's switches and rules stayed in
-            // use until Ufolio quit.
-            if let built = Self.builtIn(), built.version < self.pack.version {
-                self.pack = built
-                self.apply()
+        // In turn with any other install: the launch pack's compile could finish after a newer pack's, and
+        // WebKit's store then kept the older one (the newer was removed as "old") with its switches in use.
+        serially { [weak self] finished in
+            guard let self else { return finished() }
+            guard let json = self.ruleJSON else {
+                let had = self.ruleListID != nil
+                self.ruleListID = nil
+                ContentBlocker.shared.removeRemoteRules()   // an earlier pack's, from this run or one before
+                if changed || had { ContentBlocker.shared.refresh() }
+                return finished()
+            }
+            let id = "ufolio-remote-\(self.pack.version)"
+            ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
+                defer { finished() }
+                guard let self else { return }
+                if ok { self.ruleListID = id; return }
+                // The saved pack won't compile here (a newer WebKit can refuse a rule an older one took): it's set aside,
+                // so the next launch starts from the pack built into Ufolio instead of failing the same way every time.
+                NSLog("Ufolio: the saved Force Field rules pack didn't compile, so it was set aside")
+                // Said in Force Field's settings too, not only in the log.
+                ContentBlocker.shared.status = "Force Field’s latest rules couldn’t be set up. The ones built into Ufolio are used until the next update."
+                ContentBlocker.shared.statusIsError = true
+                try? FileManager.default.removeItem(at: self.savedFile)
+                try? FileManager.default.removeItem(at: self.savedSignature)
+                // The built-in pack from now, as the message says: the set-aside pack's switches and rules stayed in
+                // use until Ufolio quit.
+                if let built = Self.builtIn(), built.version < self.pack.version {
+                    self.pack = built
+                    self.apply()   // queued: runs once this install has finished
+                }
             }
         }
+    }
+
+    /// Rule installs run one at a time, in the order asked for, each reading the pack when its turn comes.
+    private var installing = false
+    private var queuedInstalls: [() -> Void] = []
+    private func serially(_ work: @escaping (_ finished: @escaping () -> Void) -> Void) {
+        let run = { [weak self] in
+            guard let self else { return }
+            self.installing = true
+            work { [weak self] in
+                guard let self else { return }
+                self.installing = false
+                if !self.queuedInstalls.isEmpty { self.queuedInstalls.removeFirst()() }
+            }
+        }
+        if installing { queuedInstalls.append(run) } else { run() }
     }
 
     // MARK: Updating
@@ -156,11 +178,10 @@ final class RemoteRules {
         guard !checking else { return DispatchQueue.main.async { MainActor.assumeIsolated { done(false) } } }
         checking = true
         Task { @MainActor in
-            var changed = false
             // Handed on to the pack's compile below: it said "changed" (and let another check start) before WebKit had
             // compiled it, even when it then refused it.
             var handedOn = false
-            defer { if !handedOn { checking = false; done(changed) } }
+            defer { if !handedOn { checking = false; done(false) } }
             func fetch(_ file: String) async -> Data? {
                 var request = URLRequest(url: Self.url(file), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
                 request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
@@ -190,18 +211,28 @@ final class RemoteRules {
                 pack = next
                 UserDefaults.standard.set(max(next.version, Self.floor), forKey: Self.floorKey)
             }
-            guard let json = Self.ruleJSON(for: next) else { changed = true; take(); apply(); return }
-            let id = "ufolio-remote-\(next.version)"
             handedOn = true
-            ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
-                defer { self?.checking = false; MainActor.assumeIsolated { done(ok) } }
-                guard let self else { return }
-                guard ok else {
-                    self.lastProblem = "the new rules didn’t compile, so the current ones were kept"
-                    return NSLog("Ufolio: a Force Field rules update didn't compile, so the current rules were kept")
+            // In turn with the launch pack's install (see apply): one finishing last won over this one.
+            serially { [weak self] finished in
+                guard let self else { MainActor.assumeIsolated { done(false) }; return finished() }
+                guard let json = Self.ruleJSON(for: next) else {
+                    take()
+                    self.checking = false
+                    MainActor.assumeIsolated { done(true) }
+                    finished()
+                    return self.apply()
                 }
-                take()
-                self.ruleListID = id
+                let id = "ufolio-remote-\(next.version)"
+                ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
+                    defer { self?.checking = false; MainActor.assumeIsolated { done(ok) }; finished() }
+                    guard let self else { return }
+                    guard ok else {
+                        self.lastProblem = "the new rules didn’t compile, so the current ones were kept"
+                        return NSLog("Ufolio: a Force Field rules update didn't compile, so the current rules were kept")
+                    }
+                    take()
+                    self.ruleListID = id
+                }
             }
         }
     }

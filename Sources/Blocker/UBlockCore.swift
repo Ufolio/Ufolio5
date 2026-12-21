@@ -77,6 +77,9 @@ enum UBlockCore {
         }
         if !word.isEmpty { tokens.append(word) }
         var i = 0
+        // Nesting capped: a list line of thousands of "!" or "(" ran the parser out of stack and Ufolio crashed (any
+        // list you add goes through here). Past the cap the condition is false and the rest of the line is dropped.
+        var depth = 0
         func or() -> Bool {
             var value = and()
             while i < tokens.count, tokens[i] == "||" { i += 1; let right = and(); value = value || right }
@@ -88,6 +91,9 @@ enum UBlockCore {
             return value
         }
         func not() -> Bool {
+            depth += 1
+            defer { depth -= 1 }
+            guard depth < 64 else { i = tokens.count; return false }
             if i < tokens.count, tokens[i] == "!" { i += 1; return !not() }
             if i < tokens.count, tokens[i] == "(" {
                 i += 1

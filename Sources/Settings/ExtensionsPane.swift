@@ -184,7 +184,11 @@ struct ExtensionsPane: View {
 
     /// The link box, filled in already when you've just copied a Web Store link.
     private func askForLink() {
-        let copied = NSPasteboard.general.string(forType: .string) ?? ""
+        // Read only where macOS lets Ufolio read it freely: otherwise this click brought up macOS's
+        // “allow paste” prompt though you hadn't pasted anything. The field takes ⌘V as ever.
+        var mayRead = true
+        if #available(macOS 15.4, *) { mayRead = NSPasteboard.general.accessBehavior == .alwaysAllow }
+        let copied = mayRead ? (NSPasteboard.general.string(forType: .string) ?? "") : ""
         webStoreLink = WebStoreLink.id(from: copied) != nil ? copied.trimmingCharacters(in: .whitespacesAndNewlines) : ""
         askingLink = true
     }

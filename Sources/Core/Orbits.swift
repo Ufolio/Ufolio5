@@ -297,7 +297,8 @@ final class OrbitStore: ObservableObject {
         guard let folder = existing ?? addFolder(name: wanted, to: id) else { return (0, fresh) }
         let room = max(0, Self.folderPagesLimit - orbit.pages(in: folder.id).count)
         change(id) { orbit in
-            orbit.pinned += fresh.prefix(room).map { PinnedPage(url: $0.url, title: $0.title, folder: folder.id) }
+            // An imported title is kept in bounds, as `pin` keeps a page's own (a file's could be megabytes, saved and drawn).
+            orbit.pinned += fresh.prefix(room).map { PinnedPage(url: $0.url, title: HistoryStore.keptTitle($0.title), folder: folder.id) }
             // Closed to begin with: an import of a dozen folders would bury the tabs you have open.
             if existing == nil, let i = orbit.folders.firstIndex(where: { $0.id == folder.id }) { orbit.folders[i].isOpen = false }
         }
@@ -328,7 +329,8 @@ final class OrbitStore: ObservableObject {
         for page in pinned where known.insert(BookmarkStore.key(page.url)).inserted {
             if orbit.tiles.count + adding.count < Self.pinnedLimit { adding.append(page) } else { overflow.append(page) }
         }
-        change(target) { $0.pinned += adding }
+        // Imported titles kept in bounds, as `pin` keeps a page's own.
+        change(target) { $0.pinned += adding.map { page in var page = page; page.title = HistoryStore.keptTitle(page.title); return page } }
         return (target, overflow)
     }
 
