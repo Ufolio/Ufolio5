@@ -10,5 +10,8 @@
 	<true/>
 	<key>com.apple.security.personal-information.location</key>
 	<true/>
+	<!-- AutoFill's "fill in from my contact card": without it the hardened runtime refused Contacts in every real build. -->
+	<key>com.apple.security.personal-information.addressbook</key>
+	<true/>
 </dict>
 </plist>

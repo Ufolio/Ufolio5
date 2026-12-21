@@ -1,0 +1,63 @@
+import Foundation
+
+/// The Core faults the final sweeps before the stable release fixed, each kept fixed.
+func registerStableSweepTests() {
+    let search: (String) -> URL = { URL(string: "https://search.example/?q=" + ($0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""))! }
+
+    test("Stable sweep: a name and password before the host open as an address, never a search") {
+        let typed = AddressInput.resolve("admin:secret@192.168.1.1", search: search)?.absoluteString ?? ""
+        expect(!typed.hasPrefix("https://search.example"), "router login not sent to the search engine (\(typed))")
+        expect(typed.contains("192.168.1.1"), "opens the router (\(typed))")
+        let bare = AddressInput.resolve("a:b@nas", search: search)?.absoluteString ?? ""
+        expect(bare.hasPrefix("https://search.example"), "a bare name after the @ is still searched (\(bare))")
+    }
+
+    test("Stable sweep: 0.0.0.0 counts as this Mac, a public address doesn't") {
+        expect(AddressInput.isLocal("0.0.0.0"), "0.0.0.0 is local")
+        expect(!AddressInput.isLocal("8.8.8.8"), "8.8.8.8 isn't")
+        expect(!AddressInput.isLocal("100.0.0.1"), "100.x isn't")
+    }
+
+    test("Stable sweep: Ufolio's GitHub page can't be walked out of") {
+        expect(Signing.isOwnPage(URL(string: "https://github.com/Ufolio/Ufolio5/releases")), "own releases page")
+        expect(!Signing.isOwnPage(URL(string: "https://github.com/Ufolio/Ufolio5/../../someone/else")), "../ refused")
+        expect(!Signing.isOwnPage(URL(string: "https://github.com/Ufolio/Ufolio5/%2e%2e/%2e%2e/someone/else")), "%2e%2e refused")
+        expect(!Signing.isOwnPage(URL(string: "https://github.com/someone/else")), "anyone else's")
+    }
+
+    test("Stable sweep: a site's pattern escapes every special character") {
+        let pattern = FilterConverter.domainFilter("odd(name)+x*.example")
+        let regex = try? NSRegularExpression(pattern: pattern)
+        expect(regex != nil, "compiles (\(pattern))")
+        let url = "https://odd(name)+x*.example/page"
+        let hit = regex?.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil
+        expect(hit, "matches the site itself")
+        let other = "https://oddnamex.example/page"
+        expect(regex?.firstMatch(in: other, range: NSRange(other.startIndex..., in: other)) == nil, "and not another site")
+        expect(FilterConverter.domainFilter("google-analytics.com").contains("google-analytics\\.com"), "plain hosts as before")
+    }
+
+    test("Stable sweep: a download name never comes out hidden or empty") {
+        let heavy = "e" + String(repeating: "\u{301}", count: 300) + ".command"
+        let name = DownloadNames.safe(heavy)
+        expect(!name.hasPrefix(".") && !name.isEmpty, "not hidden (\(name.prefix(20)))")
+        expect(name == "Download.command", "falls back to Download (\(name.prefix(20)))")
+    }
+
+    test("Stable sweep: an oversized recently-closed file loads only what the list holds") {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "ufolio-tests-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "RecentlyClosed.json")
+        let many = (0..<500).map { RecentlyClosed.Tab(url: URL(string: "https://s\($0).example")!, title: "\($0)", closed: Date()) }
+        try? JSONEncoder().encode(many).write(to: file)
+        let r = RecentlyClosed(file: file)
+        expect(r.tabs.count == 20, "capped at 20 (\(r.tabs.count))")
+        expect(r.tabs.first?.title == "0", "the newest kept")
+    }
+
+    test("Stable sweep: www on a shared host stays one customer's site") {
+        expect(Domains.site("www.github.io") == "www.github.io", "www.github.io")
+        expect(Domains.site("www.example.com") == "example.com", "ordinary sites lose www as before")
+    }
+}

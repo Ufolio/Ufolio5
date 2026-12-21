@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en_GB</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>Ufolio Browser</string>
 	<key>CFBundleDisplayName</key>
@@ -75,5 +79,13 @@
 	<string>Websites you visit may ask for your location.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Websites you visit may ask for your location.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Ufolio needs this to open pages on your own network, such as your router’s.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Ufolio saves the files you download here.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Ufolio saves the files you download here when you choose this folder.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Ufolio saves the files you download here when you choose this folder.</string>
 </dict>
 </plist>

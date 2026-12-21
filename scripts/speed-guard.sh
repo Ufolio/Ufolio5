@@ -24,7 +24,10 @@ make_copy() {   # make_copy <source folder> <name>
 
 echo "→ Building $BASE"
 git worktree remove --force "$OUT/src" 2>/dev/null || true
-git worktree add --detach "$OUT/src" "$BASE" >/dev/null 2>&1
+# Removed however the script ends: a failed base build left the worktree behind.
+trap 'git worktree remove --force "$OUT/src" 2>/dev/null || true' EXIT
+# git's errors are shown: a failure here used to stop the script with no message.
+git worktree add -q --detach "$OUT/src" "$BASE"
 make_copy "$OUT/src" base
 git worktree remove --force "$OUT/src"
 echo "→ Building this checkout"

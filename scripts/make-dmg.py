@@ -75,6 +75,15 @@ def attach(image):
     return next(e["mount-point"] for e in plistlib.loads(out)["system-entities"] if "mount-point" in e)
 
 
+def detach(mount):
+    """Spotlight or Finder can hold a new disk for a moment ("Resource busy"): tried again, then forced."""
+    for _ in range(5):
+        if subprocess.run(["hdiutil", "detach", mount, "-quiet"], stdout=subprocess.DEVNULL).returncode == 0:
+            return
+        time.sleep(2)
+    run("hdiutil", "detach", mount, "-force", "-quiet")
+
+
 def editable(dmg, work):
     rw = os.path.join(work, "rw.dmg")
     run("hdiutil", "convert", dmg, "-format", "UDRW", "-o", rw)
@@ -99,7 +108,7 @@ def build(settings, volume, out, defines):
                 for code in CODES:
                     store["."][code] = ("blob", base64.b64decode(saved[code]))
         finally:
-            run("hdiutil", "detach", mount, "-quiet")
+            detach(mount)
         if os.path.exists(out):
             os.remove(out)
         run("hdiutil", "convert", rw, "-format", "UDZO", "-imagekey", "zlib-level=9", "-o", out)
@@ -152,7 +161,7 @@ def capture(settings, volume, defines):
             if len(found) != len(CODES):
                 sys.exit("Finder didn't save a bookmark for the background")
         finally:
-            run("hdiutil", "detach", mount, "-quiet")
+            detach(mount)
         found["pBBk"] = scrubbed(found["pBBk"], work)
     saved = {"volume": volume, **{code: base64.b64encode(found[code]).decode() for code in CODES}}
     with open(SAVED, "w") as f:
