@@ -409,6 +409,7 @@ private struct CarryOnCard: View {
     let model: StartPageModel
     let open: () -> Void
     @ObservedObject private var icons: StartPageModel.IconTick
+    @State private var iconArrived = 0   // the icon read from disk off the main thread
     @State private var hovering = false
 
     init(url: URL, title: String, pages: Int?, date: Date, model: StartPageModel, open: @escaping () -> Void) {
@@ -422,10 +423,11 @@ private struct CarryOnCard: View {
     }
 
     var body: some View {
+        let _ = iconArrived
         let _ = icons.count   // redraws as icons arrive
         Button(action: open) {
             HStack(spacing: 11) {
-                Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) ?? Favicons.placeholder)
+                Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) { iconArrived += 1 } ?? Favicons.placeholder)
                     .resizable().interpolation(.high).frame(width: 18, height: 18)
                     .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
                     .foregroundStyle(.secondary)

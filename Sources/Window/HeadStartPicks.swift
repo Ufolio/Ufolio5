@@ -72,20 +72,35 @@ enum HeadStartPicks {
         learnedSites[id] = nil
     }
 
-    @MainActor static func likely(limit: Int = 6, space given: ProfileSpace? = nil) -> [Pick] {
+    /// Your likeliest next sites, best first: Favourites you use, then the sites you visit most. History is scored off the
+    /// main thread (up to 10,000 pages, just as the start page appears and you start typing), then `done` on the main thread.
+    @MainActor static func likely(limit: Int = 6, space given: ProfileSpace? = nil, then done: @escaping @MainActor ([Pick]) -> Void) {
         let space = given ?? .personal
+        let entries = Array(space.history.entries.values)
+        let marks = space.bookmarks.favourites.prefix(12).map { (url: $0.url, title: $0.title) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let ranked = rank(entries: entries, marks: marks, now: Date())
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    // Not a site set to be forgotten when closed, as in warmList: loading it ahead put its cookies back.
+                    done(ranked.filter { !ForgetOnClose.shouldForget(Domains.site($0.url.host ?? "")) }.prefix(limit).map { $0 })
+                }
+            }
+        }
+    }
+
+    /// The scoring itself: pure, so it runs on any thread.
+    nonisolated static func rank(entries: [HistoryEntry], marks: [(url: URL, title: String)], now: Date) -> [Pick] {
         var visits: [String: Double] = [:]
-        let now = Date()
         // Each web page scored once, for both its site's visits and the best pages below (History was walked and
         // scored twice).
-        let pages = space.history.entries.values.compactMap { entry -> (entry: HistoryEntry, score: Double)? in
+        let pages = entries.compactMap { entry -> (entry: HistoryEntry, score: Double)? in
             ["http", "https"].contains(entry.url.scheme ?? "") ? (entry, entry.score(at: now)) : nil
         }
         for page in pages { visits[TileIcons.host(page.entry.url), default: 0] += page.score }
-        let marks = space.bookmarks.favourites
         var scored: [(Pick, Double)] = []
         var seen = Set<String>()
-        for (i, mark) in marks.prefix(12).enumerated() {
+        for (i, mark) in marks.enumerated() {
             let host = TileIcons.host(mark.url)
             guard seen.insert(host).inserted else { continue }
             let used = visits[host] ?? 0
@@ -101,10 +116,7 @@ enum HeadStartPicks {
             guard seen.insert(host).inserted, let used = visits[host], used >= 3 else { continue }
             scored.append((Pick(url: entry.url, title: host, frequent: true), used * 0.8))
         }
-        // Not a site set to be forgotten when closed, as in warmList: loading it ahead put its cookies back.
         return scored.sorted { $0.1 > $1.1 }.map(\.0)
-            .filter { !ForgetOnClose.shouldForget(Domains.site($0.url.host ?? "")) }
-            .prefix(limit).map { $0 }
     }
 
     /// Runs `work` on the main thread if the connection is fast and unmetered, and the Mac isn't

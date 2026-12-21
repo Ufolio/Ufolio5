@@ -162,14 +162,16 @@ private struct PinnedTile: View {
     let icons: Int
     let action: () -> Void
     @State private var hovering = false
+    @State private var iconArrived = 0   // the icon read from disk off the main thread
 
     /// The page's title without the marks that turn text round or hide in it (as the sidebar's rows have it: a page
     /// could dress its tooltip, and what VoiceOver read, as another site's name), else its site.
     private var name: String { StartPageModel.named(tile.title, or: tile.url?.host ?? "Pinned Tab") }
 
     var body: some View {
+        let _ = iconArrived
         Button(action: action) {
-            Image(nsImage: Favicons.shared.icon(for: tile.url) ?? tile.url.flatMap(TileIcons.shared.icon(for:)) ?? Favicons.placeholder)
+            Image(nsImage: Favicons.shared.icon(for: tile.url) ?? tile.url.flatMap { TileIcons.shared.icon(for: $0) { iconArrived += 1 } } ?? Favicons.placeholder)
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 18, height: 18)

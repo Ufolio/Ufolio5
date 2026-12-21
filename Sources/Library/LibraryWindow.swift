@@ -51,7 +51,7 @@ enum LibraryWindow {
             // was put back moved it every time it opened).
             let frameName = space.isPersonal ? "Library" : "Library \(space.id.uuidString)"
             if !window.setFrameUsingName(frameName) { window.center() }
-            window.setFrameAutosaveName(frameName)
+            FrameSaver.remember(window, as: frameName)   // once a move or resize ends, not at every step
             let made = SettingsWindowController(window: window)   // ⌘W closes it
             controllers[space.id] = made
             controller = made

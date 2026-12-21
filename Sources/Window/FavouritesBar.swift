@@ -133,8 +133,9 @@ private struct SiteIcon: View {
         }
         .frame(width: 14, height: 14)
         .task(id: url) {
-            image = Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url)
-            if image == nil { TileIcons.shared.load(url) { image = TileIcons.shared.icon(for: url) } }
+            // Off the main thread from disk (TileIcons), fetched if it has never been seen.
+            image = Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) { image = TileIcons.shared.icon(for: url) { } }
+            if image == nil { TileIcons.shared.load(url) { image = TileIcons.shared.icon(for: url) { } } }
         }
     }
 }

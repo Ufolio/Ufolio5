@@ -30,7 +30,7 @@ enum VaultWindow {
             window.minSize = NSSize(width: 700, height: 520)
             window.setContentSize(NSSize(width: 780, height: 640))
             if !window.setFrameUsingName("The Vault") { window.center() }
-            window.setFrameAutosaveName("The Vault")
+            FrameSaver.remember(window, as: "The Vault")   // once a move or resize ends, not at every step
             // Kept out of screenshots and screen sharing by other apps, as password managers do.
             window.sharingType = .none
             let windowController = VaultWindowController(window: window)

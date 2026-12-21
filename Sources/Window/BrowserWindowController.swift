@@ -1511,7 +1511,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func headStartOnStartPageNow() {
-        let picks = HeadStartPicks.likely(space: space)
+        HeadStartPicks.likely(space: space) { [weak self] picks in
+            guard let self, self.startPage?.model.isShown == true else { return }
+            self.headStartOnStartPage(picks)
+        }
+    }
+
+    private func headStartOnStartPage(_ picks: [HeadStartPicks.Pick]) {
         guard let top = picks.first else { return }
         // Said only once you open it (PageNotice), not while it waits: then it's news, not an advert.
         startPagePick = top

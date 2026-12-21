@@ -106,7 +106,7 @@ enum SettingsWindow {
             if window.frame.width < 720 || window.frame.height < 500 {
                 window.setContentSize(NSSize(width: max(780, window.frame.width), height: max(640, window.frame.height)))
             }
-            window.setFrameAutosaveName("Settings")
+            FrameSaver.remember(window, as: "Settings")   // once a move or resize ends, not at every step
             let windowController = SettingsWindowController(window: window)
             window.delegate = windowController
             controller = windowController

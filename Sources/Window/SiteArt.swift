@@ -75,13 +75,20 @@ enum SiteArt {
 struct SiteArtwork: View {
     let url: URL
     let title: String
+    /// Goes up as the icon arrives from disk: read off the main thread (the start page read each tile's PNG as it drew).
+    @State private var arrived = 0
 
     var body: some View {
-        if let image = TileIcons.shared.icon(for: url) {
-            Image(nsImage: image).resizable().interpolation(.high).background(Color.white)
-        } else {
-            LetterTile(url: url, title: title)
+        let _ = arrived
+        ZStack {
+            if let image = TileIcons.shared.icon(for: url, then: { arrived += 1 }) {
+                Image(nsImage: image).resizable().interpolation(.high).background(Color.white)
+                    .transition(.opacity)
+            } else {
+                LetterTile(url: url, title: title)
+            }
         }
+        .animation(Motion.contentSmooth, value: arrived)
     }
 }
 
