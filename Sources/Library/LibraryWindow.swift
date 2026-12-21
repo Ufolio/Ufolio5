@@ -463,6 +463,7 @@ final class LibraryModel: ObservableObject {
         // it back in History).
         clearClosedTabs(name: "Forget \(site)", undo: undo) { $0.clear(site: site) }
         TileIcons.shared.remove(site: site)   // its kept icons told where you'd been
+        StartPageModel.forgetHidden(site: site, in: space)   // and its name in the sites taken out of Suggestions
         if historyStore === HistoryStore.shared { PrivacyLog.shared.forget(site: site) }   // the Privacy Report named it
         undo?.setActionName("Forget \(site)")   // a site with no History left Edit › Undo with no name
     }
