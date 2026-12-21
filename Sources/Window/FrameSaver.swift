@@ -16,9 +16,14 @@ enum FrameSaver {
         deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
     }
     private static var watching: [String: Watch] = [:]
+    /// Quitting closes no windows: a move in its last half second was lost. Saved as Ufolio quits.
+    private static let atQuit = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated { for (name, watch) in watching where watch.pending != nil { saveNow(watch, name) } }
+    }
 
     /// From now on `window`'s place is saved under `name` when it's moved or resized, and as it closes.
     static func remember(_ window: NSWindow, as name: String) {
+        _ = atQuit
         if let old = watching[name], old.window === window { return }
         watching = watching.filter { $0.value.window != nil }   // windows since let go
         let watch = Watch(window)

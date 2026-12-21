@@ -123,7 +123,10 @@ final class LibraryCard: NSView, AsideCard {
             return
         }
         card.alphaValue = 1
-        card.frame = hiddenFrame
+        // Brought back while still going: it turns round where it is, as Force Field's does.
+        var start = hiddenFrame
+        if sliding, let layer = card.layer, let now = layer.presentation() { start.origin.x = card.frame.minX + (now.frame.minX - layer.frame.minX) }
+        card.frame = start
         sliding = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.34
@@ -271,6 +274,9 @@ final class CardBody: NSView {
     }
     /// Its corners while plain.
     var plainRadius: CGFloat = 0 { didSet { if plainRadius != oldValue { needsLayout = true } } }
+    /// Which corners are round while plain: the window's side only. The side against the page stays square, as Force
+    /// Field's does (rounded there, Bookmarks' glow curved away beside the page, the other way from Force Field's).
+    var plainCorners: CACornerMask = [.layerMinXMinYCorner, .layerMinXMaxYCorner] { didSet { needsLayout = true } }
     private func placeHost() {
         guard let host else { return }
         if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
@@ -332,6 +338,7 @@ final class CardBody: NSView {
         // Plain, it still has corners: the glow behind its picture runs to its edge, and stopped there square.
         layer?.cornerCurve = .continuous
         layer?.cornerRadius = plain ? plainRadius : 0
+        layer?.maskedCorners = plain ? plainCorners : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         layer?.masksToBounds = plain && plainRadius > 0
         if plain { host?.frame = bounds; layer?.shadowPath = nil; styleForAppearance(); return }
         if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {

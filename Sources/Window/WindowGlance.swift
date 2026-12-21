@@ -30,13 +30,23 @@ extension BrowserWindowController {
                 if !view.isHidden { view.isHidden = true; refreshFront() }
                 return
             }
-            view.removeFromSuperview()
+            // Fades away (it vanished in one frame, the only card of its size with no motion): put back for the fade
+            // once the container has let it go, then taken out.
+            let fades = !Motion.contentStill && view.window != nil && !view.isHidden
+            if let w = view.window, let r = w.firstResponder as? NSView, r.isDescendant(of: view) { w.makeFirstResponder(nil) }
             container.glance = nil
             refreshFront()
+            if fades {
+                view.leaving = true
+                container.addSubview(view, positioned: .above, relativeTo: nil)
+                Motion.animate(0.14) { view.animator().alphaValue = 0 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { MainActor.assumeIsolated { view.removeFromSuperview() } }
+            }
             return
         }
         wake(g.tab)   // asleep while its tab was out of sight
         guard let page = webView(for: g.tab) else { return }
+        let fresh = container.glance == nil
         let view = container.glance ?? {
             let view = GlanceView()
             view.onClose = { [weak self] in self?.closeGlance() }
@@ -54,6 +64,11 @@ extension BrowserWindowController {
         let isNew = view.page !== page || view.isHidden
         view.isHidden = false
         view.show(page)
+        // Opening, it fades in (coming back to its tab, it's there at once, as the page under it is).
+        if fresh, !Motion.contentStill {
+            view.alphaValue = 0
+            Motion.animate(0.2, timing: Motion.glide) { view.animator().alphaValue = 1 }
+        }
         updateGlanceTitle()
         if isNew { refreshFront() }
     }
@@ -89,6 +104,9 @@ extension BrowserWindowController {
 /// The floating page: a card over the dimmed page under it, with the site's name and its buttons along the top.
 @MainActor
 final class GlanceView: NSView {
+    /// Fading away once closed: clicks go through it to the page.
+    var leaving = false
+    override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
     var onClose: () -> Void = {}
     var onOpen: () -> Void = {}
     var onSplit: () -> Void = {}

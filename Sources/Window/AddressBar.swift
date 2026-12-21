@@ -465,7 +465,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             guard isShown else { return false }
             // Only rows laid out for what's typed now: a single-place search still under way showed the last one's, and
             // Return opened the first of those.
-            let first = laidQuery == query ? items.first.flatMap { $0.kind == .answer || scope != .all ? $0 : nil } : nil
+            // And for the place chosen now: just switched (Tab to History), the old "all" rows were still up, and Return opened one.
+            let first = laidQuery == query && laidScope == (scope == .all ? nil : scope.title) ? items.first.flatMap { $0.kind == .answer || scope != .all ? $0 : nil } : nil
             guard let pick = selected ?? first,
                   pick.tab != nil || [.search, .answer, .vault, .unlockVault].contains(pick.kind) || selected == nil else { return false }
             open(pick)

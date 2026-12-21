@@ -117,7 +117,9 @@ final class TileIcons {
             _ = icon(for: url) { [weak self] in
                 guard let self else { return }
                 if self.cache.object(forKey: host as NSString) != nil { done(); return }
-                if self.notOnDisk.contains(host) { self.load(url, keep: keep, done: done) }
+                // Either way it's asked again: not found, so fetched; or the read was reset (a site forgotten) and
+                // nobody heard, the tile kept its letter.
+                self.load(url, keep: keep, done: done)
             }
             return
         }

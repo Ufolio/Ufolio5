@@ -358,7 +358,9 @@ private enum GlideSurface {
         let shadow = NSView(frame: body)
         shadow.wantsLayer = true
         if let layer = shadow.layer {
-            layer.shadowPath = CGPath(roundedRect: shadow.bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            // No more than half its size: CoreGraphics stops on a bigger corner (a menu with next to nothing in it).
+            let corner = max(0, min(radius, shadow.bounds.width / 2, shadow.bounds.height / 2))
+            layer.shadowPath = CGPath(roundedRect: shadow.bounds, cornerWidth: corner, cornerHeight: corner, transform: nil)
             layer.shadowColor = NSColor.black.cgColor
             layer.shadowOpacity = 0.25
             layer.shadowRadius = 14

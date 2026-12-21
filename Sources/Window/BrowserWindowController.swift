@@ -747,7 +747,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// bar for nothing. Everything else goes through select(), which always redraws.
     func clickedTab(_ id: TabID) {
         if tabs.selectedID == id, floatingTab != id, tab(id)?.orbit == currentOrbit, let webView = container.webView(for: id) {
-            if selectedTabIsEmpty { focusAddressField() } else { window?.makeFirstResponder(keyTarget ?? webView) }
+            // What's typed there stays: clicking the tab you're typing in threw it away.
+            if selectedTabIsEmpty { focusAddressField(keepTyping: true) } else { window?.makeFirstResponder(keyTarget ?? webView) }
             return
         }
         select(id)
@@ -1271,7 +1272,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         guard layout == .side else { return }
         let collapse = !sidebarItem.isCollapsed
         container.sidebarShown = !collapse
-        Motion.animate { [self] in sidebarItem.animator().isCollapsed = collapse }
+        container.resizingPages(Motion.standard) { [self] in sidebarItem.animator().isCollapsed = collapse }
     }
 
     func refreshChrome() {
@@ -1918,6 +1919,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         loweredVisits.raise(id)
         blockCounts[id]?.reset()
         pendingScroll[id] = nil
+        // Its picture, if one was over the page it replaces: never let go, as its timers were waiting on that page.
+        if underStandIn.removeValue(forKey: id) != nil { container.dropStandIn(for: id) }
         container.replace(id, with: webView)
         attach(webView, for: id)
         // It arrived while out of sight, so what a page's arrival does happens now: History, the site's zoom, things
@@ -2305,6 +2308,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private var rememberSoon: DispatchWorkItem?
 
     func windowWillClose(_ notification: Notification) {
+        // A sheet still up (a download's save panel, when a pop-up closes itself) is answered Cancel: left, what waited
+        // on it never heard, and the download hung.
+        if let window, let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
         if Self.personalInPlace === self { Self.personalInPlace = nil }
         if Self.privateInPlace === self { Self.privateInPlace = nil }
         rememberSoon?.cancel()

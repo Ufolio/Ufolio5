@@ -28,7 +28,12 @@ final class SlideCard: NSView, AsideCard {
     /// The gap between the card and the page's edges.
     private static let inset: CGFloat = 8
 
-    private let card = CardBody()
+    private let card: CardBody = {
+        let card = CardBody()
+        card.plainCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]   // the window's side, on the right
+        card.plainRadius = 12
+        return card
+    }()
     private let width: CGFloat
     private var host: NSHostingView<AnyView>?
     private(set) var isOpen = false
@@ -101,6 +106,7 @@ final class SlideCard: NSView, AsideCard {
             guard pageRadius != oldValue else { return }
             layer?.cornerRadius = pageRadius
             card.radius = max(pageRadius - Self.inset, 10)
+            card.plainRadius = pageRadius   // aside: round on the window's side, as Bookmarks' is on its own
         }
     }
     private var sliding = false
@@ -150,7 +156,10 @@ final class SlideCard: NSView, AsideCard {
             return
         }
         card.alphaValue = 1
-        card.frame = hiddenFrame
+        // Brought back while still going: it turns round where it is (it jumped off the edge first, then slid in again).
+        var start = hiddenFrame
+        if sliding, let layer = card.layer, let now = layer.presentation() { start.origin.x = card.frame.minX + (now.frame.minX - layer.frame.minX) }
+        card.frame = start
         CATransaction.flush()   // the slide starts from there, not from wherever the card was last drawn
         sliding = true
         slides += 1
