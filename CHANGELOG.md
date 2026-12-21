@@ -1,5 +1,14 @@
 # Changelog
 
+## 5.0.0-beta.22
+
+- THE VAULT'S DOOR: a new embossed dial with Ufolio's saucer in a ring of light, on the start page's wallpaper
+- A NEW KEY whenever your codes change, a recovery key is used or a new one made: everything in The Vault is sealed again, safely even if your Mac stops part way, and your recovery key keeps working
+- STRESS-TESTED: The Vault was attacked over and over, and every way in that was found is shut. Erasing it asks for your Mac's password and keeps it aside for a week so it can be put back; your Mac's password alone fills one password at a time and never opens it; Touch ID and keeping it unlocked longer need your codes; a new recovery key only replaces the old one once you've kept it
+- AUTOFILL: a page can no longer hide a login box and have it filled, plant its own password as yours, or get a two-factor code meant for another site or port
+- UPDATES: the release is built, signed and packaged in separate steps, so tools downloaded to make the installer never come near the signing key
+- Notices are a little bigger
+
 ## 5.0.0-beta.21
 
 - SLIDE-OUTS: Force Field, Downloads, History and Bookmarks slide out beside the page, and the page moves aside for them, so nothing is covered. In a small window they slide over it instead
