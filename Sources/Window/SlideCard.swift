@@ -50,8 +50,14 @@ final class SlideCard: NSView, AsideCard {
     /// Aside, it's on the window's frosting, so it's light or dark as that is. The page area it's in keeps the app's own
     /// look when the window takes a site's colour (paintWebsiteColor), which left white words on a light window.
     func matchWindow() { card.appearance = isAside ? window?.appearance : nil }
-    private var clickMonitor: Any?
-    private var keyMonitor: Any?
+    nonisolated(unsafe) private var clickMonitor: Any?
+    nonisolated(unsafe) private var keyMonitor: Any?
+    /// A window closed with the card out never takes it out of the window first: its two watchers stayed, run on every
+    /// click and key for the rest of the session.
+    deinit {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    }
 
     init(width: CGFloat, label: String) {
         self.width = width

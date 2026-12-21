@@ -1022,6 +1022,7 @@ final class ContentBlocker: ObservableObject {
                 // Only the lists HaGeZi's settings look after: one you added yourself stays.
                 if HaGeZi.isManaged(finished), !HaGeZi.isWanted(finished.sourceURL) {
                     self.lists.removeAll { $0.id == finished.id }
+                    self.fullSitesOf[finished.id] = nil   // its sites' set stayed for good
                     self.removeLean(of: finished)
                     for (part, id) in finished.identifiers.enumerated() {
                         self.compiled[id] = nil
@@ -1098,6 +1099,7 @@ final class ContentBlocker: ObservableObject {
         if let url = list.sourceURL { waiting.removeAll { $0.url == url } }   // nor fetched again from the queue
         if let url = list.sourceURL, url == downloading { removedWhileDownloading = url }   // nor added back as it arrives
         for id in list.allIdentifiers { compiled[id] = nil }
+        fullSitesOf[list.id] = nil   // the list's sites, kept as a set: it stayed for good once the list had gone
         saveLists()
         refresh()
         if list.fullSites != nil { removeLean(of: list) }

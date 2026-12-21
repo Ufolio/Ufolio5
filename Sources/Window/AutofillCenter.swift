@@ -175,7 +175,7 @@ enum AutofillWork {
 /// The page script (Blocker/AutofillScript.swift) runs in WebKit's isolated "client" world:
 /// pages can't see it, call it, or fake its messages.
 @MainActor
-final class AutofillCenter: NSObject, WKScriptMessageHandler {
+final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate {
     static let shared = AutofillCenter()
 
     /// What AutoFill needs to know about a page's web view.
@@ -188,6 +188,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
     private let pages = NSMapTable<WKWebView, Page>.weakToStrongObjects()
     private let registered = NSHashTable<WKUserContentController>.weakObjects()
     private var popover: NSPopover?
+    /// The pop-up's rows hold a two-factor code's secret: kept in the closed pop-up, it stayed in memory after The Vault
+    /// locked, until the next box was offered something.
+    private var menuHoldsSecret = false
     /// When: the Mac's running time (by the clock, set back, the same sign-in was never offered again until it caught up).
     private var lastSaveOffer: (key: String, at: TimeInterval)?
     /// The window with a "Save this card/these details?" box up: a password's offer from the same form waits its turn.
@@ -546,8 +549,17 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
                 if Vault.isSetUp { VaultWindow.show() } else { SettingsWindow.show(.passwords) }
             }))
         popover = pop
+        pop.delegate = self
+        menuHoldsSecret = options.contains { if case .oneTimeCode = $0 { return true } else { return false } }
         shownAt = ProcessInfo.processInfo.systemUptime
         pop.show(relativeTo: anchor, of: webView, preferredEdge: webView.isFlipped ? .maxY : .minY)
+    }
+
+    /// Closed with a two-factor secret in its rows: the pop-up goes, and its rows with it (made again next time).
+    func popoverDidClose(_ notification: Notification) {
+        guard menuHoldsSecret, let pop = notification.object as? NSPopover, pop === popover, !pop.isShown else { return }
+        popover = nil
+        menuHoldsSecret = false
     }
 
     private func fill(_ option: Option, host: String, in webView: WKWebView) {

@@ -46,6 +46,13 @@ enum VaultWindow {
 
     static var isVisible: Bool { controller?.window?.isVisible == true }
 
+    /// As The Vault locks with its window closed: the window goes, and what was read into it with it. Kept, a closed
+    /// window isn't redrawn, so everything inside (cards, notes) could stay in memory after locking until it was next opened.
+    static func dropIfClosed() {
+        guard let window = controller?.window, !window.isVisible, !window.isMiniaturized else { return }
+        controller = nil
+    }
+
     /// Every sheet on The Vault's window is put away (each answered "cancel"), sheets on sheets first.
     static func endSheets() {
         guard let window = controller?.window else { return }

@@ -327,6 +327,7 @@ final class TheVault {
         // Sheets AppKit put on its window (printing the recovery key, asking before a delete) stayed up over the locked
         // door, showing what was in it.
         VaultWindow.endSheets()
+        VaultWindow.dropIfClosed()
         UserAuth.lock()
         VaultClipboard.clearIfOurs()
         stopAwayTimer()

@@ -711,6 +711,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             guard let self, self.closing == this else { return }
             self.panel.parent?.removeChildWindow(self.panel)
             self.panel.orderOut(nil)
+            // The preview's picture of the page (a snapshot of a page loaded ahead) went on being held, list put away,
+            // until the next time you typed.
+            if self.model.preview != SuggestionPreview() { self.model.preview = SuggestionPreview() }
         }
     }
 
