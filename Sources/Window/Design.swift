@@ -26,7 +26,7 @@ enum Design {
 
     enum Size {
         /// The address field's capsule in the toolbar.
-        static let addressHeight: CGFloat = 42
+        static let addressHeight: CGFloat = 38
         /// The address field's words: larger than the toolbar's other text, as befits where you type.
         static let addressFont: CGFloat = 15
         /// The smallest a button is clickable (Apple's pointer target).
