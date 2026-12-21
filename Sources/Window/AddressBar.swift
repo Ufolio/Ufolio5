@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import WebKit
 
 /// The address field: the site's name while you browse, the whole address while the pointer is
