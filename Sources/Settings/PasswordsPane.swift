@@ -42,7 +42,8 @@ struct PasswordsPane: View {
     /// Keeping The Vault open longer asks first: anyone at the Mac could set it to a day while it was locked, and it
     /// then stayed open all day, through the screen locking, from your next unlock. A shorter time needs no asking.
     private var unlockPeriod: Binding<String> {
-        Binding(get: { vaultUnlock }, set: { new in
+        // An unknown value is until you step away, as VaultUnlockPeriod.current reads it (the picker showed blank).
+        Binding(get: { VaultUnlockPeriod(rawValue: vaultUnlock)?.rawValue ?? VaultUnlockPeriod.away.rawValue }, set: { new in
             // Either way it's kept inside The Vault, so it has to be open (opened properly, not just to fill): a shorter
             // time chosen while it was locked was never kept there, and a longer one in the settings then counted.
             guard !Vault.isSetUp || TheVault.shared.state == .open else { problem = "Unlock The Vault first to change this."; return }
@@ -62,7 +63,8 @@ struct PasswordsPane: View {
     }
     /// Asking less often before filling asks first, likewise (anyone at the Mac could switch it to Never).
     private var fillLockChoice: Binding<String> {
-        Binding(get: { fillLock }, set: { new in
+        // An unknown value is Never, as FillLock.current reads it (the picker showed blank).
+        Binding(get: { UserAuth.FillLock(rawValue: fillLock)?.rawValue ?? UserAuth.FillLock.never.rawValue }, set: { new in
             let order = UserAuth.FillLock.allCases
             let rank = { (raw: String) in order.firstIndex { $0.rawValue == raw } ?? 0 }
             guard rank(new) < rank(fillLock) else { fillLock = new; return }

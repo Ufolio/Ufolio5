@@ -72,7 +72,8 @@ struct DownloadsSettingsSection: View {
 
     private var location: DownloadLocation { DownloadLocation(stored: stored) }
     private var selection: Binding<String> {
-        Binding(get: { stored }, set: { picked in
+        // As downloads read it: a stored value that isn't a full path is Downloads (it showed a blank picker).
+        Binding(get: { location.stored }, set: { picked in
             guard picked == Self.other else { stored = picked; return }
             // After the menu has closed, so the panel isn't opened from inside it.
             DispatchQueue.main.async { if let path = DownloadsFolder.chooseFolder() { stored = path } else { redraw += 1 } }
@@ -95,7 +96,9 @@ struct DownloadsSettingsSection: View {
             }
             .id(redraw)
             .accessibilityHint("Where Ufolio saves files you download")
-            Picker("Remove download items", selection: $removeAfter) {
+            // As DownloadAutoRemove.current reads it: an unknown value (synced from a newer version) left it blank.
+            Picker("Remove download items", selection: Binding(get: { (DownloadAutoRemove(rawValue: removeAfter) ?? .manually).rawValue },
+                                                               set: { removeAfter = $0 })) {
                 ForEach(DownloadAutoRemove.allCases) { Text($0.label).tag($0.rawValue) }
             }
             .accessibilityHint("When finished downloads leave the downloads list. Their files stay.")

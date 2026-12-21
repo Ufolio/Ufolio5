@@ -83,7 +83,7 @@ final class BookmarkStore: ObservableObject {
     @discardableResult
     func addFavourite(url: URL, title: String) -> Bool {
         let key = Self.key(url)
-        guard !favourites.contains(where: { Self.key($0.url) == key }) else { return false }
+        guard !favourites.contains(where: { cachedKey($0) == key }) else { return false }   // (cached, as in add)
         items.append(Bookmark(title: HistoryStore.keptTitle(title), url: url, folder: nil))
         save()
         return true
@@ -94,6 +94,7 @@ final class BookmarkStore: ObservableObject {
     func remove(ids: Set<UUID>) {
         let was = Set(items.filter { ids.contains($0.id) }.compactMap(\.folder))
         items.removeAll { ids.contains($0.id) }
+        for id in ids { keys[id] = nil }   // the key cache kept every bookmark ever removed
         keepEmptied(was)
         save()
     }
@@ -218,6 +219,7 @@ final class BookmarkStore: ObservableObject {
 
     /// Removes the folder and the bookmarks in it.
     func deleteFolder(_ name: String) {
+        for mark in items where mark.folder == name { keys[mark.id] = nil }   // not kept in the key cache for good
         items.removeAll { $0.folder == name }
         emptyFolders.removeAll { $0 == name }
         save()
@@ -261,6 +263,12 @@ final class BookmarkStore: ObservableObject {
     /// Ufolio Sync: puts the merged bookmarks in place.
     func replaceFromSync(_ new: [Bookmark]) {
         items = new
+        // Bookmarks Sync removed left the key cache too (it only ever grew).
+        let live = Set(new.map(\.id))
+        if keys.keys.contains(where: { !live.contains($0) }) { keys = keys.filter { live.contains($0.key) } }
+        // Folders Sync filled aren't empty now (as with importing): kept as empty, one emptied by Sync later stayed.
+        let filled = Set(new.compactMap(\.folder))
+        if emptyFolders.contains(where: filled.contains) { emptyFolders.removeAll(where: filled.contains) }
         save()
     }
 

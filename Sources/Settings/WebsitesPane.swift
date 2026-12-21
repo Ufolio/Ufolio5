@@ -63,7 +63,8 @@ private struct WebsitesSections: View {
             }
             Section {
                 Picker("When visiting other websites", selection: Binding(
-                    get: { store.defaults[kind] ?? .ask },
+                    // Allow isn't a choice here (a hand-edited or older file can hold it): Ask, the nearest, rather than a blank picker.
+                    get: { let chosen = store.defaults[kind] ?? .ask; return chosen == .allow ? .ask : chosen },
                     set: { store.defaults[kind] = $0 == .ask ? nil : $0 })) {
                     Text("Ask").tag(PermissionAnswer.ask)
                     Text("Deny").tag(PermissionAnswer.deny)

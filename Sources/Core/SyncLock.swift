@@ -48,8 +48,37 @@ enum SyncLock {
     }
 
     private static func save(_ code: String, to file: URL = codeFile) {
-        try? Data(code.utf8).write(to: file, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        writePrivately(Data(code.utf8), to: file)
+    }
+
+    /// Written to a new file made 0600 in the same folder, then renamed over the old one (still atomic). Written
+    /// atomically and only then set to 0600, the code could be read by other accounts on this Mac for a moment, and
+    /// for good had setting the permissions failed.
+    @discardableResult
+    private static func writePrivately(_ data: Data, to file: URL) -> Bool {
+        let temp = file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent)-\(UUID().uuidString)")
+        let fd = Darwin.open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        let written = data.withUnsafeBytes { buffer -> Bool in
+            guard let base = buffer.baseAddress else { return true }   // nothing to write
+            var offset = 0
+            while offset < buffer.count {
+                let n = Darwin.write(fd, base + offset, buffer.count - offset)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                }
+                offset += n
+            }
+            return true
+        }
+        let synced = written && fsync(fd) == 0
+        Darwin.close(fd)
+        guard synced, Darwin.rename(temp.path, file.path) == 0 else {
+            unlink(temp.path)
+            return false
+        }
+        return true
     }
 
     static func newCode() -> String {
@@ -235,8 +264,7 @@ enum SyncLock {
         }
         // The old pairing goes from here too: this Mac is starting afresh, not waiting for its old pairing back.
         try? FileManager.default.removeItem(at: lastGoodFile(for: codeFile))
-        try? Data(newCode().utf8).write(to: codeFile, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: codeFile.path)
+        save(newCode(), to: codeFile)
     }
 
     // MARK: Files

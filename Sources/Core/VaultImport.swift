@@ -164,7 +164,9 @@ enum VaultImport {
             var have = Set(contents.logins.map { $0.host + "\u{0}" + $0.account })
             contents.logins.append(contentsOf: plan.logins.filter { have.insert($0.host + "\u{0}" + $0.account).inserted }.map(dated))
             for (saved, imported) in plan.conflicts where replacing && imported.modified > saved.modified {
-                if let i = contents.logins.firstIndex(where: { $0.host == saved.host && $0.account == saved.account }) {
+                // Against what's saved now: one changed since the preview isn't replaced by an older password.
+                if let i = contents.logins.firstIndex(where: { $0.host == saved.host && $0.account == saved.account }),
+                   imported.modified > contents.logins[i].modified {
                     contents.logins[i] = imported
                 }
             }

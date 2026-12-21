@@ -329,7 +329,9 @@ final class LibraryModel: ObservableObject {
             let entries = historyStore.entries, since = span.start ?? .distantPast, ticket = generation, cap = HistoryStore.maxEntries
             // The glance shows only with no search: every key typed in the search went through all of History for it
             // again, and asked for the Privacy Report on the main thread.
-            let wantsGlance = q.isEmpty, trips = groupsTrips && q.isEmpty
+            // Only where it shows: the window's History over All Time (the slide-out has none, and each page visited with
+            // it open went through all of History for a glance nobody saw).
+            let wantsGlance = q.isEmpty && !groupsTrips && span == .all, trips = groupsTrips && q.isEmpty
             let trackers = wantsGlance && historyStore === HistoryStore.shared ? PrivacyLog.shared.report().trackers : 0
             Task { [weak self] in
                 let sorted = await Task.detached(priority: .userInitiated) {
@@ -461,6 +463,7 @@ final class LibraryModel: ObservableObject {
         // it back in History).
         clearClosedTabs(name: "Forget \(site)", undo: undo) { $0.clear(site: site) }
         TileIcons.shared.remove(site: site)   // its kept icons told where you'd been
+        StartPageModel.forgetHidden(site: site, in: space)   // and its name in the sites taken out of Suggestions
         if historyStore === HistoryStore.shared { PrivacyLog.shared.forget(site: site) }   // the Privacy Report named it
         undo?.setActionName("Forget \(site)")   // a site with no History left Edit › Undo with no name
     }
@@ -771,6 +774,7 @@ private struct BookmarkList: View {
     @State private var preview: URL?
     @State private var tidying = false
     @State private var message: String?
+    @State private var arcResult: ArcImporter.Message?
     /// Bumped as site icons arrive, so the cards redraw with them.
     @State private var icons = 0
     @AppStorage("library.bookmarksGrid") private var grid = false
@@ -843,6 +847,7 @@ private struct BookmarkList: View {
         .sheet(item: $preview) { url in PagePreview(url: url, profile: model.space.id) }
         .sheet(isPresented: $tidying) { TidyUp(model: model) }
         .ask(about: $message) { Ask(title: $0) }
+        .ask(about: $arcResult) { Ask(title: $0.title, message: $0.detail) }
     }
 
     private var moreMenu: some View {
@@ -866,8 +871,8 @@ private struct BookmarkList: View {
             }
             if canImportArc {
                 Button("Import from Arc…") {
-                    let result = ArcImporter.run(space: model.space, undo: undo)
-                    message = result.detail
+                    // Its heading and its detail, as File › Import from Arc… shows them (only the detail showed).
+                    arcResult = ArcImporter.run(space: model.space, undo: undo)
                 }
             }
             Button("Import Bookmarks File…") { importFile() }
@@ -1065,6 +1070,8 @@ private struct TidyUp: View {
     @State private var dead: [Bookmark]?
     @State private var checked = 0
     @State private var checking = false
+    /// How many are being checked: counted against the bookmarks now, one deleted mid-check read "Checking 50 of 49".
+    @State private var total = 0
     @State private var checker: Task<Void, Never>?
     /// No internet, so nothing could be told: it said "No dead links" without having reached one page.
     @State private var offline = false
@@ -1118,7 +1125,7 @@ private struct TidyUp: View {
     }
 
     private var deadTitle: String {
-        if checking { return "Checking \(checked) of \(model.bookmarkStore.items.count)…" }
+        if checking { return "Checking \(checked) of \(total)…" }
         guard let dead else { return offline ? "Couldn’t check: you’re offline" : "Dead links" }
         return dead.isEmpty ? "No dead links" : count(dead.count, "dead link", "dead links")
     }
@@ -1140,6 +1147,7 @@ private struct TidyUp: View {
         offline = false
         checked = 0
         let marks = model.bookmarkStore.items
+        total = marks.count
         checker = Task {
             let found = await LinkChecker.dead(marks) { checked = $0 }
             guard !Task.isCancelled else { return }
