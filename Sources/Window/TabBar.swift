@@ -121,7 +121,13 @@ final class TabBar: NSView {
 
     /// The page's icon; a pinned tab asleep since launch has none yet, so the site's own (as on the start page).
     private func icon(_ tab: TabState) -> NSImage? {
-        Favicons.shared.icon(for: tab.url) ?? (pinned.contains(tab.id) ? tab.url.flatMap(TileIcons.shared.icon(for:)) : nil)
+        // The site's from disk off the main thread (read on it, at every tab switch), then this tab's button again.
+        Favicons.shared.icon(for: tab.url) ?? (pinned.contains(tab.id) ? tab.url.flatMap { url in
+            TileIcons.shared.icon(for: url) { [weak self] in
+                guard let self, let now = self.states[tab.id], now.url == url, TileIcons.shared.icon(for: url, then: {}) != nil else { return }
+                self.buttons[tab.id]?.update(title: Self.title(now), icon: self.icon(now), audio: now.audio, capture: now.capture)
+            }
+        } : nil)
     }
 
     /// `split`: Split View's two tabs, marked so the pair can be found.
@@ -286,7 +292,9 @@ final class TabBar: NSView {
         NSAnimationContext.runAnimationGroup { context in
             context.duration = glide ? 0.28 : 0
             context.timingFunction = Motion.glide
-            context.allowsImplicitAnimation = glide
+            // No implicit animation: a new button's first frame was animated from the row's corner (it only grows in).
+            // The moves that glide use animator() themselves.
+            context.allowsImplicitAnimation = false
             for (id, b) in buttons {
                 guard let frame = frames[id] else { b.isHidden = true; continue }
                 b.isHidden = false

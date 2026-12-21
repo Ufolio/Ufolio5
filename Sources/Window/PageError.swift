@@ -12,8 +12,9 @@ enum PageError {
               let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         arriving[ObjectIdentifier(webView)] = url
-        // Offline: the saucer that's lost contact, and a game while you wait.
-        if [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorDataNotAllowed].contains(error.code) {
+        // Offline: the saucer that's lost contact, and a game while you wait. Not a connection dropped while the Mac is
+        // still online (a server, a Wi-Fi hop): it said you were offline and waited for a reconnection that never came.
+        if [NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed].contains(error.code) {
             webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: OfflinePage.html(for: url))
             return
         }
@@ -63,6 +64,8 @@ enum PageError {
         switch code {
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
             ("Ufolio can’t find the server", "Ufolio can’t find “\(host)”. Check the address for typos.")
+        case NSURLErrorNetworkConnectionLost:
+            ("The connection was lost", "The connection to “\(host)” dropped while the page was loading. Try again.")
         case NSURLErrorTimedOut:
             ("The page took too long to answer", "“\(host)” didn’t respond in time. It may be busy, or down for a while.")
         case NSURLErrorCannotConnectToHost:

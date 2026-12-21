@@ -247,7 +247,15 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
 
     private func configure(_ cell: TabRow, _ tab: TabState, folder: UUID?) {
         // A folder's tab asleep since launch has no page icon yet: the site's own, as the pinned tiles have.
-        let icon = Favicons.shared.icon(for: tab.url) ?? (folder == nil ? nil : tab.url.flatMap(TileIcons.shared.icon(for:)))
+        // The site's from disk off the main thread (read on it as rows scrolled in), then the row again.
+        let icon = Favicons.shared.icon(for: tab.url) ?? (folder == nil ? nil : tab.url.flatMap { url in
+            TileIcons.shared.icon(for: url) { [weak self] in
+                guard let self, TileIcons.shared.icon(for: url, then: {}) != nil, let row = self.row(of: tab.id),
+                      case .tab(let now, let folder) = self.rows[row], now.url == url,
+                      let cell = self.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TabRow else { return }
+                self.configure(cell, now, folder: folder)
+            }
+        })
         cell.configure(id: tab.id, title: Self.rowTitle(tab), icon: icon, audio: tab.audio, capture: tab.capture,
                        asleep: tab.isSuspended, inSplit: split.contains(tab.id), inFolder: folder != nil)
     }

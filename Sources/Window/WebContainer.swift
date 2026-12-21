@@ -635,6 +635,10 @@ private final class SplitSide: NSView {
 
     func showStandIn(_ image: NSImage) {
         standIn?.removeFromSuperview()
+        standIn = nil
+        // Taken at another width (Split View, a card aside, the sidebar, a resize): the page will lay out differently,
+        // and a scaled picture jumped as it gave way. A blank card, as before, rather than the wrong picture.
+        guard abs(image.size.width - content.bounds.width) <= 2, abs(image.size.height - content.bounds.height) <= 2 else { return }
         let view = StandInView()
         view.onTouch = { [weak self] in self?.dropStandIn(now: true) }
         view.image = image
@@ -650,6 +654,7 @@ private final class SplitSide: NSView {
     func dropStandIn(now: Bool = false) {
         guard let view = standIn else { return }
         standIn = nil
+        view.isLeaving = true   // the page's now: clicks and scrolls go to it while the picture fades
         guard !now, !Motion.reduced, window != nil else { view.removeFromSuperview(); return }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.2
@@ -679,8 +684,10 @@ private final class SplitSide: NSView {
             if page.superview !== content { content.addSubview(page, positioned: .below, relativeTo: nil) }
             page.isHidden = false
         }
-        // Beyond the last few, and any that moved to the other side meanwhile, let go as before.
-        trimKept()
+        // Beyond the last few, and any that moved to the other side meanwhile, let go as before. Not on the way to
+        // another page (nil first, then the next): the page about to be shown could be the one let go, and was put
+        // straight back, waiting for WebKit to draw it again.
+        if page != nil { trimKept() }
     }
 
     /// The one page got ready for a tab the pointer is resting on: in its own place, so resting on a few tabs in turn

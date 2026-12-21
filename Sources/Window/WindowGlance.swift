@@ -157,7 +157,9 @@ final class GlanceView: NSView {
             let isEsc = event.keyCode == 53 && event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
             let window = event.window
             let used = MainActor.assumeIsolated { () -> Bool in
-                guard let self, isEsc, let window, window === self.window, window.attachedSheet == nil, self.takesEsc() else { return false }
+                // Not while hidden (its tab out of sight): Esc was taken from every other tab's page, and closed the Glance.
+                guard let self, isEsc, let window, window === self.window, !self.isHiddenOrHasHiddenAncestor,
+                      window.attachedSheet == nil, self.takesEsc() else { return false }
                 // Typing in the address field: Esc is the field's. Mid-way through a Japanese word, say: the page's.
                 if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor { return false }
                 if (window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }

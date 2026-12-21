@@ -43,6 +43,8 @@ final class UfolioAlert: NSObject {
     private var finished = false
     /// Keeps each box alive until it's answered (a sheet's caller often lets go of it).
     private static var showing: [UfolioAlert] = []
+    /// On screen now (not waiting its turn).
+    var isUp: Bool { Self.showing.contains { $0 === self } }
     /// Boxes for a window that already has one: each comes up as the one before is answered, as sheets queue.
     private static var waiting: [UfolioAlert] = []
 

@@ -69,7 +69,9 @@ enum ElementHider {
         let site = Domains.site(host)
         // The page's own CSS pixels: its zoom and any pinch scale the view's points.
         let scale = max(webView.pageZoom * webView.magnification, 0.01)
-        let y = webView.isFlipped ? point.y : webView.bounds.height - point.y
+        // Less the part the toolbar covers: the page runs under it, so its top is that far down (as LinkBench has it).
+        // Without it, the box a toolbar's height below was hidden, and kept hidden on the whole site.
+        let y = (webView.isFlipped ? point.y : webView.bounds.height - point.y) - webView.safeAreaInsets.top
         let script = selectorScript + "var el = document.elementFromPoint(x, y); el = usable(el) ? boxOf(el) : null; return el ? selector(el) : '';"
         webView.callAsyncJavaScript(script, arguments: ["x": point.x / scale, "y": y / scale], in: nil, in: .defaultClient) { result in
             guard case .success(let value) = result, let selector = value as? String, !selector.isEmpty else { return NSSound.beep() }

@@ -127,14 +127,16 @@ final class GlideMenu: NSObject {
     }
 
     /// Closes the whole menu, back to the window.
-    func closeAll() {
+    /// `outside`: closed by a click elsewhere, which may be on its own button (that click mustn't open it again). Any
+    /// other close (Esc, an item chosen) leaves the button free: clicked straight after, it did nothing.
+    func closeAll(outside: Bool = false) {
         guard let root = Self.root else { return }
         if let monitor = root.monitor { NSEvent.removeMonitor(monitor) }
         if let resign = root.resign { NotificationCenter.default.removeObserver(resign) }
         if let closing = root.ownerClosing { NotificationCenter.default.removeObserver(closing) }
         root.monitor = nil; root.resign = nil; root.ownerClosing = nil
         Self.root = nil
-        Self.lastClosed = (WeakView(view: root.anchor), ProcessInfo.processInfo.systemUptime)
+        Self.lastClosed = outside ? (WeakView(view: root.anchor), ProcessInfo.processInfo.systemUptime) : nil
         root.close()
         root.owner?.makeKey()
     }
@@ -149,7 +151,7 @@ final class GlideMenu: NSObject {
                 let clicked = NSApp.window(withWindowNumber: number)
                 let point = clicked.map { $0.convertPoint(toScreen: inWindow) } ?? NSEvent.mouseLocation
                 let menus = NSApp.windows.compactMap { $0 as? GlidePanel }.filter { $0.isVisible && !$0.ignoresMouseEvents && $0.body.contains(point) }   // not one on its way out
-                guard let hit = menus.first(where: { $0 === clicked }) ?? menus.first else { self?.closeAll(); return nil }
+                guard let hit = menus.first(where: { $0 === clicked }) ?? menus.first else { self?.closeAll(outside: true); return nil }
                 return hit === clicked ? nil : (hit.windowNumber, hit.convertPoint(fromScreen: point))
             }
             guard let retarget else { return event }

@@ -110,7 +110,17 @@ final class TileIcons {
 
     func load(_ url: URL, keep: Bool = true, done: @escaping @MainActor () -> Void) {
         let host = Self.host(url)
-        guard Self.fileSafe(host), icon(for: url) == nil else { return }
+        guard Self.fileSafe(host), cache.object(forKey: host as NSString) == nil else { return }
+        // Not looked for on disk yet: that's done first, off the main thread (each favourite's PNG was read on it as the
+        // start page opened), and fetched only if it isn't there.
+        if !notOnDisk.contains(host) {
+            _ = icon(for: url) { [weak self] in
+                guard let self else { return }
+                if self.cache.object(forKey: host as NSString) != nil { done(); return }
+                if self.notOnDisk.contains(host) { self.load(url, keep: keep, done: done) }
+            }
+            return
+        }
         // Already being fetched: told as well once it's in (a second tile for the site never heard, and kept its letter).
         guard loading.insert(host).inserted else { fetchers[host, default: []].append(done); return }
         let none = folder.appendingPathComponent("\(host).noicon")
@@ -145,8 +155,13 @@ final class TileIcons {
             }
             done()
             waiting.forEach { $0() }
+            // Every tile of the site that's showing its letter (one that wasn't asking: its icon was looked for on disk
+            // and wasn't there, so nothing told it, and it kept the letter until something else redrew it).
+            NotificationCenter.default.post(name: Self.arrived, object: host)
         }
     }
+    /// Posted with the host when a site's icon has been fetched.
+    static let arrived = Notification.Name("ufolio.tile-icons.arrived")
     /// Sites found to have no icon, and when (their .noicon marks, read once).
     private var noIcon: [String: Date] = [:]
     /// Others asking for an icon already being fetched, by host.
