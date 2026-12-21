@@ -143,8 +143,11 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         let shown = item.resumedByYou || (gone ? item.startedShown && item.startedIn?.isVisible == true : page.map(Self.isShown) ?? false)
         // The main window, not the key one: that's the Downloads pop-up's, and the save box came down from it.
         let window = item.resumedByYou ? (NSApp.mainWindow ?? page?.window) : page?.window ?? item.startedIn
+        // A save box already up (the last download's, or any other): this one waits in Downloads too. Each came up over
+        // the last as one more box for the whole app, so a page starting downloads in a loop locked Ufolio behind them.
+        let busy = !item.resumedByYou && (NSApp.modalWindow != nil || window?.attachedSheet != nil)
         item.resumedByYou = false
-        if !shown, DownloadsFolder.location == .ask {
+        if !shown || busy, DownloadsFolder.location == .ask {
             // A tab in the background asks nothing over the page you're on: it waits in Downloads, stopped, and Resume
             // asks where to save it. (It was dropped from the list, as if you'd cancelled: gone without a trace.)
             if ["http", "https"].contains(item.source?.scheme?.lowercased() ?? "") {
@@ -293,6 +296,9 @@ final class DownloadItem: ObservableObject, Identifiable {
             return counts
         }
         guard state == .running else { return }
+        // Marked as from the web as soon as it's on disk, not only once it's whole: a "report.pdf.command" still coming
+        // in (or cut short, or left by a crash) opened from Finder without the Mac checking it.
+        if !marked, let file, FileManager.default.fileExists(atPath: file.path) { marked = true; markAsDownloaded() }
         if received != counts.done { received = counts.done }
         if counts.all > 0, total != counts.all { total = counts.all }
         let now = ProcessInfo.processInfo.systemUptime, gap = now - lastTick
@@ -307,14 +313,22 @@ final class DownloadItem: ObservableObject, Identifiable {
 
     func started(file: URL, expected: Int64) {
         self.file = file
+        marked = false
         name = file.lastPathComponent
         if expected > 0 { total = expected }
     }
 
+    /// The file has been marked as downloaded from the web since it last started.
+    private var marked = false
+
+    private func markAsDownloaded() {
+        // A private window's address isn't given: the Mac keeps it in its record of downloads, long after the window.
+        if let file, FileManager.default.fileExists(atPath: file.path) { Self.quarantine(file, from: store?.isPersistent == false ? nil : source) }
+    }
+
     func finished() {
         state = .done
-        // A private window's address isn't given: the Mac keeps it in its record of downloads, long after the window.
-        if let file { Self.quarantine(file, from: store?.isPersistent == false ? nil : source) }
+        markAsDownloaded()
         // The last count WebKit gave, and the file itself: the shown size was only sampled every 0.1 s, so a quick
         // download showed "Zero KB" and a bigger one its size a moment before it ended.
         let counts = latest.withLock { $0 }
@@ -346,6 +360,8 @@ final class DownloadItem: ObservableObject, Identifiable {
 
     func failed(_ error: any Error, resumeData: Data?) {
         watch = nil
+        // What arrived stays in Downloads under its real name until it's cleared: marked too, as a whole file is.
+        markAsDownloaded()
         // Kept if this comes with none: after a Stop, WebKit's "cancelled" can arrive after the
         // data the Stop saved, and wiped it (Resume then started again from nothing).
         if let resumeData { self.resumeData = resumeData }

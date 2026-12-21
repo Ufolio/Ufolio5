@@ -233,10 +233,12 @@ final class TileIcons {
 
     // The page searches' patterns, compiled once (they were compiled again for every page and
     // every tag). Fixed patterns, so try! can't fail; NSRegularExpression is safe across threads.
-    nonisolated private static let manifestTag = try! NSRegularExpression(pattern: "<link\\b[^>]*rel\\s*=\\s*[\"']?manifest[^>]*>", options: .caseInsensitive)
+    // A tag is read only so far ({0,4000}): a page of "<link <link <link…" that never closed one had each search run to
+    // the end of the page from every "<link", and the search went on for minutes.
+    nonisolated private static let manifestTag = try! NSRegularExpression(pattern: "<link\\b[^>]{0,4000}?rel\\s*=\\s*[\"']?manifest[^>]{0,4000}>", options: .caseInsensitive)
     nonisolated private static let quotedHref = try! NSRegularExpression(pattern: "\\bhref\\s*=\\s*[\"']([^\"']+)[\"']", options: .caseInsensitive)
-    nonisolated private static let linkTag = try! NSRegularExpression(pattern: "<link\\b[^>]*>", options: .caseInsensitive)
-    nonisolated private static let imageMeta = try! NSRegularExpression(pattern: "<meta\\b[^>]*itemprop\\s*=\\s*[\"']?image[^>]*>", options: .caseInsensitive)
+    nonisolated private static let linkTag = try! NSRegularExpression(pattern: "<link\\b[^>]{0,4000}>", options: .caseInsensitive)
+    nonisolated private static let imageMeta = try! NSRegularExpression(pattern: "<meta\\b[^>]{0,4000}?itemprop\\s*=\\s*[\"']?image[^>]{0,4000}>", options: .caseInsensitive)
     nonisolated private static let attributes: [String: NSRegularExpression] = Dictionary(uniqueKeysWithValues: ["rel", "href", "sizes", "content"].map { name in
         (name, try! NSRegularExpression(pattern: "\\b\(name)\\s*=\\s*(\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", options: .caseInsensitive))
     })

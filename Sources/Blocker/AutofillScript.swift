@@ -246,6 +246,32 @@ enum AutofillScript {
       // The same field focused again (the suggestions closing hands focus back to it) once it's
       // filled in: not offered again (it came back over and over).
       var lastOffered = null, filling = false;
+      // Your card and your details are offered only over a box you clicked or tabbed into yourself. Focused by the page's
+      // own script (focus() counts as a real event), any site could put "Fill with …" under your pointer mid-click (a
+      // game, a button pressed over and over), and your next click sent it your card or address.
+      var GATED = Object.assign(Object.create(null), { card: 1, contact: 1, signupemail: 1 });
+      var pressed = null, pressedAt = 0;
+      function labelOf(el) { var l = el && el.closest && el.closest('label'); return l ? l.control : null; }
+      function byYourHand(t) {
+        if (Date.now() - lastTab < 1000) return true;
+        return !!pressed && Date.now() - pressedAt < 1000 && (pressed === t || t.contains(pressed) || labelOf(pressed) === t);
+      }
+      function offerBox(t, k) {
+        lastOffered = t;
+        var r = t.getBoundingClientRect();
+        // A new password's box says what the site accepts (Apple's passwordrules, and its own maxlength).
+        var extra = k === 'newpassword' ? { rules: t.getAttribute('passwordrules') || '', maxLength: t.maxLength > 0 ? t.maxLength : 0 } : {};
+        post({ type: 'focus', kind: k, rect: [r.left, r.top, r.width, r.height], rules: extra.rules, maxLength: extra.maxLength });
+      }
+      window.addEventListener('pointerdown', function (e) {
+        if (!e.isTrusted) return;
+        pressed = e.target; pressedAt = Date.now();
+        // A box the page focused as it loaded, clicked: no focus event follows, so its suggestions come now.
+        var t = document.activeElement;
+        if (filling || !t || t === lastOffered || (t !== e.target && labelOf(e.target) !== t)) return;
+        var k = kindOf(t);
+        if (k && GATED[k] && onScreen(t) && inView(t)) offerBox(t, k);
+      }, true);
       document.addEventListener('focusin', function (e) {
         if (filling) return;
         // Tabbing into the waiting password box fills it (before it's offered as an empty box).
@@ -256,11 +282,8 @@ enum AutofillScript {
         // meant for the page, on whatever the page chose).
         if (!onScreen(e.target) || !inView(e.target)) return;
         if (e.target === lastOffered && e.target.value) return;
-        lastOffered = e.target;
-        var r = e.target.getBoundingClientRect();
-        // A new password's box says what the site accepts (Apple's passwordrules, and its own maxlength).
-        var extra = k === 'newpassword' ? { rules: e.target.getAttribute('passwordrules') || '', maxLength: e.target.maxLength > 0 ? e.target.maxLength : 0 } : {};
-        post({ type: 'focus', kind: k, rect: [r.left, r.top, r.width, r.height], rules: extra.rules, maxLength: extra.maxLength });
+        if (GATED[k] && !byYourHand(e.target)) return;
+        offerBox(e.target, k);
       }, true);
 
       // Offer to save a password when a login form is sent, by you: a click or a key press of yours

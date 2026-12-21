@@ -17,13 +17,24 @@ enum Fingerprinting {
         (function () {
           'use strict';
           var KEY = \(String(reflecting: sessionKey)), STRICT = \(strict ? "true" : "false");
-          function hash(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+          // The built-ins used while the page runs, taken now, before any of its code: they're the page's to replace, and
+          // a page that swapped Reflect.apply, Math.imul or WeakMap's get was handed the real, unchanged functions (or made
+          // the noise nothing, or the same on every pixel, so it could be taken back out).
+          var RA = Reflect.apply, IMUL = Math.imul, ROUND = Math.round, desc = Object.getOwnPropertyDescriptor;
+          var wmGet = WeakMap.prototype.get, wsHas = WeakSet.prototype.has, wsAdd = WeakSet.prototype.add;
+          var TA = Object.getPrototypeOf(Uint8Array.prototype);
+          var taTag = desc(TA, Symbol.toStringTag).get, taLen = desc(TA, 'length').get;
+          function kind(a) { try { return RA(taTag, a, []); } catch (e) { return undefined; } }
+          function len(a) { return RA(taLen, a, []); }
+          var imageDataGet = window.ImageData && desc(ImageData.prototype, 'data') && desc(ImageData.prototype, 'data').get;
+          function dataOf(image) { return imageDataGet ? RA(imageDataGet, image, []) : image.data; }
+          function hash(s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = IMUL(h, 16777619); } return h >>> 0; }
           // Seeded by the site in the address bar, not this frame's: a tracker's frame embedded
           // on many sites would otherwise see the same noise everywhere and recognise you.
           var ancestors = location.ancestorOrigins;
           var topSite = (ancestors && ancestors.length) ? ancestors[ancestors.length - 1] : location.origin;
           var seed = hash(KEY + '|' + topSite);
-          function rand(n, s) { var x = ((s === undefined ? seed : s) ^ Math.imul((n | 0) + 1, 0x9E3779B1)) >>> 0; x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) / 4294967296; }
+          function rand(n, s) { var x = ((s === undefined ? seed : s) ^ IMUL((n | 0) + 1, 0x9E3779B1)) >>> 0; x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; return (x >>> 0) / 4294967296; }
           var rate = STRICT ? 0.08 : 0.015;
           // Fingerprinting uses small canvases; big ones (maps, editors, games, video) are left
           // alone so those pages stay fast. Tiny reads are left alone too: canvas apps find what
@@ -31,83 +42,102 @@ enum Fingerprinting {
           // every read meant clicks never landed on some sites. A fingerprint reads the whole
           // drawing, never a few pixels.
           function noise(data) {
-            if (!data || data.length > 4 * 160000 || data.length <= 4 * 256) return;
             // Bytes only: a WebGL read into floats (a page computing on the graphics chip) had every value it read
             // turned into 0 or 1 by the bit flip below.
-            if (!(data instanceof Uint8Array || data instanceof Uint8ClampedArray)) return;
+            var type = kind(data);
+            if (type !== 'Uint8Array' && type !== 'Uint8ClampedArray') return;
+            var n = len(data);
+            if (n > 4 * 160000 || n <= 4 * 256) return;
             // Seeded by what's drawn too: the same noise on every drawing let a page draw something
             // it knew, read the noise off it, and take it back out of its real fingerprint.
             var s = seed;
-            for (var j = 0; j < data.length; j++) { s ^= data[j]; s = Math.imul(s, 16777619); }
+            for (var j = 0; j < n; j++) { s ^= data[j]; s = IMUL(s, 16777619); }
             s = s >>> 0;
-            for (var i = 0; i < data.length; i += 4) { if (rand(i, s) < rate) { data[i] = data[i] ^ 1; data[i + 1] = data[i + 1] ^ (rand(i + 1, s) < 0.5 ? 1 : 0); } }
+            for (var i = 0; i < n; i += 4) { if (rand(i, s) < rate) { data[i] = data[i] ^ 1; data[i + 1] = data[i + 1] ^ (rand(i + 1, s) < 0.5 ? 1 : 0); } }
           }
           // Changed functions still describe themselves as the originals, so pages can't tell.
           var natives = new WeakMap();
           var originalToString = Function.prototype.toString;
           var toStringProxy = new Proxy(originalToString, {
-            apply: function (target, self, args) { return Reflect.apply(target, natives.get(self) || self, args); }
+            apply: function (target, self, args) { return RA(target, RA(wmGet, natives, [self]) || self, args); }
           });
           natives.set(toStringProxy, originalToString);
           Function.prototype.toString = toStringProxy;
+          // Hands back the changed function (nil if there was nothing to change), for calling it later without
+          // looking it up on the page's prototypes.
           function wrap(proto, name, handler) {
             try {
               var original = proto[name];
-              if (typeof original !== 'function') return;
+              if (typeof original !== 'function') return null;
               var proxy = new Proxy(original, { apply: function (target, self, args) { return handler(target, self, args); } });
               natives.set(proxy, original);
               proto[name] = proxy;
-            } catch (e) {}
+              return proxy;
+            } catch (e) { return null; }
           }
+          function getterOf(proto, name) { var d = proto && desc(proto, name); return d && d.get; }
+          function setterOf(proto, name) { var d = proto && desc(proto, name); return d && d.set; }
 
           // Canvas: noise in anything read back from a canvas.
+          var noisedGetImageData = null;
           if (window.CanvasRenderingContext2D) {
-            wrap(CanvasRenderingContext2D.prototype, 'getImageData', function (target, self, args) {
-              var image = Reflect.apply(target, self, args);
-              try { noise(image.data); } catch (e) {}
+            noisedGetImageData = wrap(CanvasRenderingContext2D.prototype, 'getImageData', function (target, self, args) {
+              var image = RA(target, self, args);
+              try { noise(dataOf(image)); } catch (e) {}
               return image;
             });
           }
+          // What the copy below is made with, taken now: a page that made a canvas's width read 0 had its real drawing
+          // read back without noise.
+          var CP = window.HTMLCanvasElement && HTMLCanvasElement.prototype, C2 = window.CanvasRenderingContext2D && CanvasRenderingContext2D.prototype;
+          var canvasW = getterOf(CP, 'width'), canvasH = getterOf(CP, 'height'), setW = setterOf(CP, 'width'), setH = setterOf(CP, 'height');
+          var createElement = Document.prototype.createElement, getContext = CP && CP.getContext;
+          var drawImage = C2 && C2.drawImage, putImageData = C2 && C2.putImageData;
           function noisyCopy(canvas) {
             try {
-              var w = canvas.width, h = canvas.height;
+              var w = RA(canvasW, canvas, []), h = RA(canvasH, canvas, []);
               if (!w || !h || w * h > 160000) return canvas;
-              var copy = document.createElement('canvas'); copy.width = w; copy.height = h;
-              var ctx = copy.getContext('2d'); ctx.drawImage(canvas, 0, 0);
-              var image = ctx.getImageData(0, 0, w, h);   // already noised by the wrapper above
-              ctx.putImageData(image, 0, 0);
+              var copy = RA(createElement, document, ['canvas']); RA(setW, copy, [w]); RA(setH, copy, [h]);
+              var ctx = RA(getContext, copy, ['2d']); RA(drawImage, ctx, [canvas, 0, 0]);
+              var image = RA(noisedGetImageData, ctx, [0, 0, w, h]);   // noised by the wrapper above
+              RA(putImageData, ctx, [image, 0, 0]);
               return copy;
             } catch (e) { return canvas; }
           }
           if (window.HTMLCanvasElement) {
             ['toDataURL', 'toBlob'].forEach(function (name) {
               wrap(HTMLCanvasElement.prototype, name, function (target, self, args) {
-                return Reflect.apply(target, noisyCopy(self), args);
+                return RA(target, noisyCopy(self), args);
               });
             });
           }
           // OffscreenCanvas too, read the same two ways: drawn off screen, a fingerprint came back
           // without any noise at all.
+          var noisedOffscreenGetImageData = null;
           if (window.OffscreenCanvasRenderingContext2D) {
-            wrap(OffscreenCanvasRenderingContext2D.prototype, 'getImageData', function (target, self, args) {
-              var image = Reflect.apply(target, self, args);
-              try { noise(image.data); } catch (e) {}
+            noisedOffscreenGetImageData = wrap(OffscreenCanvasRenderingContext2D.prototype, 'getImageData', function (target, self, args) {
+              var image = RA(target, self, args);
+              try { noise(dataOf(image)); } catch (e) {}
               return image;
             });
           }
           if (window.OffscreenCanvas) {
-            wrap(OffscreenCanvas.prototype, 'convertToBlob', function (target, self, args) {
+            var OC = window.OffscreenCanvas, OP = OffscreenCanvas.prototype;
+            var O2 = window.OffscreenCanvasRenderingContext2D && OffscreenCanvasRenderingContext2D.prototype;
+            var offW = getterOf(OP, 'width'), offH = getterOf(OP, 'height'), offContext = OP.getContext;
+            var offDraw = O2 && O2.drawImage, offPut = O2 && O2.putImageData;
+            wrap(OP, 'convertToBlob', function (target, self, args) {
               var source = self;
               try {
-                var w = self.width, h = self.height;
+                var w = RA(offW, self, []), h = RA(offH, self, []);
                 if (w && h && w * h <= 160000) {
-                  var copy = new OffscreenCanvas(w, h), ctx = copy.getContext('2d');
-                  ctx.drawImage(self, 0, 0);
-                  ctx.putImageData(ctx.getImageData(0, 0, w, h), 0, 0);   // noised by the wrapper above
+                  var copy = new OC(w, h), ctx = RA(offContext, copy, ['2d']);
+                  RA(offDraw, ctx, [self, 0, 0]);
+                  RA(offPut, ctx, [RA(noisedOffscreenGetImageData, ctx, [0, 0, w, h]), 0, 0]);   // noised by the wrapper above
                   source = copy;
                 }
               } catch (e) { source = self; }
-              return Reflect.apply(target, source, args);
+              return RA(target, source, args);
             });
           }
 
@@ -115,26 +145,26 @@ enum Fingerprinting {
           [window.WebGLRenderingContext, window.WebGL2RenderingContext].forEach(function (GL) {
             if (!GL) return;
             wrap(GL.prototype, 'readPixels', function (target, self, args) {
-              var result = Reflect.apply(target, self, args);
-              try { var px = args[6]; if (px && px.length) noise(px); } catch (e) {}
+              var result = RA(target, self, args);
+              try { noise(args[6]); } catch (e) {}
               return result;
             });
             wrap(GL.prototype, 'getParameter', function (target, self, args) {
               if (args[0] === 0x9245) return 'Apple Inc.';      // UNMASKED_VENDOR_WEBGL
               if (args[0] === 0x9246) return 'Apple GPU';       // UNMASKED_RENDERER_WEBGL
-              return Reflect.apply(target, self, args);
+              return RA(target, self, args);
             });
           });
 
           // Audio: tiny, inaudible noise in audio analysis.
           var touched = new WeakSet();
           if (window.AudioBuffer) {
-            wrap(AudioBuffer.prototype, 'getChannelData', function (target, self, args) {
-              var data = Reflect.apply(target, self, args);
+            var noisedChannel = wrap(AudioBuffer.prototype, 'getChannelData', function (target, self, args) {
+              var data = RA(target, self, args);
               try {
-                if (!touched.has(data)) {
-                  touched.add(data);
-                  for (var i = 0; i < data.length; i += 97) data[i] += (rand(i) - 0.5) * 1e-7;
+                if (kind(data) === 'Float32Array' && !RA(wsHas, touched, [data])) {
+                  RA(wsAdd, touched, [data]);
+                  for (var i = 0, n = len(data); i < n; i += 97) data[i] += (rand(i) - 0.5) * 1e-7;
                 }
               } catch (e) {}
               return data;
@@ -142,14 +172,14 @@ enum Fingerprinting {
             // Read with copyFromChannel instead, the sound came back without its noise: the channel is noised first,
             // once, as above, so both ways read the same.
             wrap(AudioBuffer.prototype, 'copyFromChannel', function (target, self, args) {
-              try { self.getChannelData(args[1]); } catch (e) {}
-              return Reflect.apply(target, self, args);
+              try { if (noisedChannel) RA(noisedChannel, self, [args[1]]); } catch (e) {}
+              return RA(target, self, args);
             });
           }
           if (window.AnalyserNode) {
             wrap(AnalyserNode.prototype, 'getFloatFrequencyData', function (target, self, args) {
-              var result = Reflect.apply(target, self, args);
-              try { var a = args[0]; for (var i = 0; i < a.length; i += 11) a[i] += (rand(i) - 0.5) * 0.1; } catch (e) {}
+              var result = RA(target, self, args);
+              try { var a = args[0]; if (kind(a) === 'Float32Array') for (var i = 0, n = len(a); i < n; i += 11) a[i] += (rand(i) - 0.5) * 0.1; } catch (e) {}
               return result;
             });
           }
@@ -168,7 +198,7 @@ enum Fingerprinting {
           function liveGetter(obj, name, read) {
             try {
               var old = Object.getOwnPropertyDescriptor(obj, name);
-              var get = { get [name]() { return read.call(this); } };
+              var get = { get [name]() { return RA(read, this, []); } };
               var fn = Object.getOwnPropertyDescriptor(get, name).get;
               if (old && old.get) natives.set(fn, old.get);
               Object.defineProperty(obj, name, { get: fn, configurable: true, enumerable: old ? old.enumerable : true });
@@ -214,7 +244,7 @@ enum Fingerprinting {
                 var widthDesc = Object.getOwnPropertyDescriptor(TextMetrics.prototype, 'width');
                 if (widthDesc && widthDesc.get) {
                   var realWidth = widthDesc.get;
-                  var nudged = { get width() { var w = realWidth.call(this); return w + (rand(Math.round(w * 64) + 7) - 0.5) * 0.02; } };
+                  var nudged = { get width() { var w = RA(realWidth, this, []); return w + (rand(ROUND(w * 64) + 7) - 0.5) * 0.02; } };
                   var nudgedGet = Object.getOwnPropertyDescriptor(nudged, 'width').get;
                   natives.set(nudgedGet, realWidth);
                   Object.defineProperty(TextMetrics.prototype, 'width', { get: nudgedGet, configurable: true, enumerable: widthDesc.enumerable });

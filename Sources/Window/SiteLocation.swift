@@ -217,6 +217,9 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
            !precise || fix.horizontalAccuracy <= 100 {
             return done(.success(fix))
         }
+        // A page asking in a loop while the fix (or macOS's own question, which has no time limit) is awaited piled up
+        // answers without end: past a few dozen it's told there's no location yet.
+        guard waiting.count < 64 else { return done(.failure(.unavailable)) }
         waiting.append(done)
         // Best only while a page waiting now asked for it: once any page had, every later request stayed at Best
         // (slower, and more power) until Ufolio quit.
@@ -300,6 +303,7 @@ extension BrowserWindowController {
         case .allow: fetch()
         case .deny: reply(.failure(.denied))
         case .ask(let undecided):
+            if refusedOnPage(tab: id, requester) { return reply(.failure(.denied)) }   // turned down on this page already
             // Past the limit it's "unavailable", not Don't Allow: a watch asking every 15 seconds while the bar waits
             // would otherwise end itself before you'd answered.
             guard let isNew = enqueuePermission(tab: id, requester: requester, kinds: undecided,

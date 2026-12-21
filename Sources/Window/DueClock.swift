@@ -130,7 +130,8 @@ final class DueClock {
         if select { Self.bringForward(first.window); return true }
         let one = items.count == 1 ? items[0] : nil
         let notice = Notice.feature("boomerangBack", symbol: "arrow.uturn.left",
-                                    title: one.map { "“\(MenuFiller.shortened($0.title, limit: 40))” is back" } ?? "\(items.count) tabs are back",
+                                    // By its site when thrown with no title (an error page's), and tidied: it said "“” is back".
+                                    title: one.map { "“\(MenuFiller.shortened(StartPageModel.named($0.title, or: TileIcons.host($0.url)), limit: 40))” is back" } ?? "\(items.count) tabs are back",
                                     detail: one.map { "You threw it \(BoomerangTimes.said($0.thrown))." } ?? "They’re at the end of your tabs.")
         var buttons = [NoticeButton(title: "Show", prominent: true) { [weak window = first.window] in
             guard let window, window.tab(first.tab) != nil else { NSSound.beep(); return }   // its tab closed meanwhile

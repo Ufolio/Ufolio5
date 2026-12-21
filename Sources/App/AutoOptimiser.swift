@@ -90,6 +90,9 @@ final class AutoOptimiser: ObservableObject {
 
     /// The next check, sooner while something looks amiss and later while all is quiet in the background.
     private func scheduleNext() {
+        // Switched off: nothing is checked, so it only looks every 5 minutes whether it's been switched back on. It woke
+        // the Mac every minute to do nothing.
+        guard Self.isOn else { schedule(after: 300); return }
         let suspect = busyRuns.values.contains { $0 > 0 }
         let warm = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.fair.rawValue
         let quietAway = backgroundSince.map { Date().timeIntervalSince($0) > 600 } ?? false
@@ -102,6 +105,12 @@ final class AutoOptimiser: ObservableObject {
         t.tolerance = seconds / 4   // lets macOS run it with other work: the Mac wakes less
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    /// Switched back on in Settings: checks start again at the usual pace (while off it only looks every 5 minutes).
+    func switchedOn() {
+        guard started else { return }
+        scheduleNext()
     }
 
     /// Settings › Performance › Optimise Now: every check at once.
@@ -301,7 +310,10 @@ final class AutoOptimiser: ObservableObject {
     /// True if it's clearing.
     @discardableResult
     private func trimCache(bytes: Int64, byHand: Bool) -> Bool {
-        guard PageCache.needsClearing(bytes: bytes), byHand || (Self.isOn && backgroundSince != nil) else { return false }
+        // By itself only while Performance › Disk's "Clear page cache when it's over 1 GB" is on: switched off, the
+        // cache was still cleared whenever Ufolio sat in the background.
+        guard PageCache.needsClearing(bytes: bytes),
+              byHand || (Self.isOn && backgroundSince != nil && Prefs.bool(Prefs.clearCacheOnQuit)) else { return false }
         let stores = ProfileSpace.allDataStores()
         guard !stores.isEmpty else { return false }
         var left = stores.count

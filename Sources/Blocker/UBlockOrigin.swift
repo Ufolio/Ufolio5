@@ -205,6 +205,9 @@ final class UBlockOrigin: ObservableObject {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForResource = 5 * 60
         config.urlCache = nil
+        // No cookies kept or sent (see ContentBlocker's list downloads).
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
         return URLSession(configuration: config)
     }()
 

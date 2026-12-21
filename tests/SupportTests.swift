@@ -8,6 +8,8 @@ func registerSupportTests() {
         expect(Domains.site("www.news.bbc.co.uk") == "bbc.co.uk", "bbc.co.uk")
         expect(Domains.site("WWW.Example.com") == "example.com", "example.com")
         expect(Domains.site("a.b.example.com") == "example.com", "example.com from a.b")
+        expect(Domains.site("www.netlify.app") == "www.netlify.app", "www on a shared host is one customer, not the host")
+        expect(Domains.site("www.shop.netlify.app") == "shop.netlify.app", "a customer of a shared host, www dropped")
         expect(Domains.site("192.168.1.1") == "192.168.1.1", "IP kept whole")
         expect(Domains.site("shop.example.com.vn") == "example.com.vn", "com.vn")
         expect(Domains.site("alice.github.io") == "alice.github.io", "each github.io site its own")

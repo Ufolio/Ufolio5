@@ -467,11 +467,17 @@ final class Updater: ObservableObject {
                     throw UpdateError("Ufolio \(latest.version) needs macOS \(minimum) or later. Update macOS in System Settings › General › Software Update to get it.")
                 }
             }
-            try await Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path])
+            // A signed release whose app fails this check fails it every time: passed over for a day, as the other checks
+            // do, or the whole download was fetched again at every check.
+            do { try await Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path]) } catch {
+                markUnverified(version)
+                throw error
+            }
             // The copy just checked, by its code hashes: only it is installed. It waits in the temporary folder, maybe for
             // days, where any app on this Mac can change it, and the installer's own check passed any app that was signed
             // at all (anyone can sign one), so another app put in its place was installed as Ufolio.
             guard let requirement = await Task.detached(priority: .utility, operation: { Self.designatedRequirement(newApp) }).value else {
+                markUnverified(version)
                 throw UpdateError("The downloaded app couldn’t be verified, so it wasn’t installed.")
             }
             try? FileManager.default.removeItem(at: zip)

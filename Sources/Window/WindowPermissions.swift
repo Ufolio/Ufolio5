@@ -32,6 +32,7 @@ extension BrowserWindowController {
             decisionHandler(.grant)
         case .deny: decisionHandler(.deny)
         case .ask(let undecided):
+            if refusedOnPage(tab: id, requester) { decisionHandler(.deny); return }
             guard let isNew = enqueuePermission(tab: id, requester: requester, kinds: undecided, token: decisionHandler) else { return }
             updateCapture(id)   // its tab shows what's being asked
             if isNew, frontID == id { showPermissionBar(for: id) }
@@ -69,6 +70,10 @@ extension BrowserWindowController {
             for kind in kinds { permissionStore.set(allow ? .allow : .deny, kind, for: requester) }
         }
         if allow { permissionGrants.record(tab: id.raw, requester) }
+        // Turned down just for now (Esc, or Remember off): not asked again by this page. Its script asking again at once
+        // put the bar straight back after every Don't Allow, for as long as you stayed. (Not when it was macOS saying no:
+        // turned on in System Settings, the page's next ask should come to you.)
+        if !allow, !remember, PermissionBarHost.macDenied(kinds).isEmpty { Self.refusals[id.raw, default: []].insert(requester) }
         for handler in permissionQueue.resolve(tab: id.raw) { handler(allow ? .grant : .deny) }
         // Remembered: what else that covers isn't asked again (camera and microphone, then the microphone alone).
         while remember, let (next, asked) = permissionQueue.current(tab: id.raw) {
@@ -84,6 +89,7 @@ extension BrowserWindowController {
     /// Don't Allow for everything waiting on a tab: its page is going (and what it was let use goes with it).
     func denyPendingPermissions(tab id: TabID) {
         permissionGrants.forget(tab: id.raw)
+        Self.refusals[id.raw] = nil   // a new page (or none) asks afresh
         let handlers = permissionQueue.drain(tab: id.raw)
         guard !handlers.isEmpty else { return }
         handlers.forEach { $0(.deny) }
@@ -98,6 +104,15 @@ extension BrowserWindowController {
     /// The window is closing: Don't Allow for every request still waiting, on every tab.
     func denyAllPendingPermissions() {
         permissionQueue.drainAll().forEach { $0(.deny) }
+        for tab in tabs.tabs { Self.refusals[tab.id.raw] = nil }
+    }
+
+    /// Who you've said Don't Allow to (just for now) on each tab's current page.
+    private static var refusals: [UUID: Set<PermissionRequester>] = [:]
+
+    /// Turned down on this page already: refused without asking again.
+    func refusedOnPage(tab id: TabID, _ requester: PermissionRequester) -> Bool {
+        Self.refusals[id.raw]?.contains(requester) == true
     }
 
     /// Shows the request waiting on `id` (the page in front), or takes the bar away.

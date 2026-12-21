@@ -459,7 +459,11 @@ enum FilterConverter {
 
     /// url-filter matching a domain and all its subdomains.
     static func domainFilter(_ domain: String) -> String {
-        "^[^:]+://+([^:/]+\\.)?" + domain.replacingOccurrences(of: ".", with: "\\.") + "[/:]"
+        // Every character with a meaning in a pattern is escaped, not only the dots: a host with "(", "+" or "*" in it
+        // (Let In for one) made the site's whole list fail to compile.
+        let special = Set("\\^$.|?*+()[]{}")
+        let escaped = domain.map { special.contains($0) ? "\\\($0)" : String($0) }.joined()
+        return "^[^:]+://+([^:/]+\\.)?" + escaped + "[/:]"
     }
 
     private static func blockDomain(_ domain: String) -> [String: Any] {

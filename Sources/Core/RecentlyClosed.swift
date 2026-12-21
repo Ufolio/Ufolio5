@@ -24,7 +24,7 @@ final class RecentlyClosed: ObservableObject {
         self.file = file
         guard let file else { return }
         switch AppPaths.read([Tab].self, from: file) {
-        case .found(let saved): tabs = saved
+        case .found(let saved): tabs = Array(saved.prefix(Self.limit))   // a damaged or hand-made file: never a list of thousands on every start page
         case .none, .damaged: break   // a damaged file is kept as a copy
         case .unreadable: unreadable = true
         }

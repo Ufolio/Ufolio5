@@ -32,7 +32,9 @@ enum ReaderExtract {
       if (!best || bestScore < 600) return null;
       var KEEP = { P: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, UL: 1, OL: 1, LI: 1, BLOCKQUOTE: 1, PRE: 1, CODE: 1, EM: 1, I: 1, STRONG: 1, B: 1,
                    FIGURE: 1, FIGCAPTION: 1, TABLE: 1, THEAD: 1, TBODY: 1, TR: 1, TD: 1, TH: 1, SUP: 1, SUB: 1, DL: 1, DT: 1, DD: 1 };
-      var words = 0;
+      // A page of tens of megabytes of text came across whole, was read on the main thread and set out again: what
+      // fits a very long article is kept, and the rest left (as Reader leaves out a page's menus).
+      var words = 0, room = 1500000;
       // Footnotes and contents: links to a place inside the article go there, in Reader. They loaded the page instead,
       // and threw you out of Reader. One to somewhere Reader leaves out is plain text.
       var here = location.href.split('#')[0], places = Object.create(null);
@@ -50,12 +52,15 @@ enum ReaderExtract {
         return id && places[id] ? '<a id="' + esc(id) + '"></a>' + s : s;
       }
       function part(n) {
+        if (room <= 0) return '';
         if (n.nodeType === 3) {
+          var text = n.nodeValue.length > room ? n.nodeValue.slice(0, room) : n.nodeValue;
+          room -= text.length;
           // Chinese and Japanese have no spaces between words: each sentence counted as one, so a long article was a
           // "1 min read". About two characters to a word there.
-          var cjk = (n.nodeValue.match(/[\u3040-\u30ff\u3400-\u9fff]/g) || []).length;
-          words += cjk / 2 + (n.nodeValue.replace(/[\u3040-\u30ff\u3400-\u9fff]/g, ' ').match(/\S+/g) || []).length;
-          return esc(n.nodeValue);
+          var cjk = (text.match(/[\u3040-\u30ff\u3400-\u9fff]/g) || []).length;
+          words += cjk / 2 + (text.replace(/[\u3040-\u30ff\u3400-\u9fff]/g, ' ').match(/\S+/g) || []).length;
+          return esc(text);
         }
         if (n.nodeType !== 1 || n.matches(SKIP)) return '';
         var st = getComputedStyle(n);
@@ -81,15 +86,15 @@ enum ReaderExtract {
       }
       var html = walk(best);
       var title = meta('meta[property="og:title"]') || (document.querySelector('h1') || {}).textContent || document.title || '';
-      title = title.trim();
+      title = title.trim().slice(0, 1000);
       // The article's own heading, when it opens the text, isn't shown twice.
       var first = html.match(/^\s*<h2>([\s\S]*?)<\/h2>/);
       // Every escape esc() makes is undone (only &amp; was: a title with a quote or < in it was shown twice).
       if (first && first[1].replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim() === title) html = html.slice(first[0].length);
       var byline = meta('meta[name="author"]') || meta('[rel=author]') || meta('[itemprop=author] [itemprop=name]') || meta('[itemprop=author]') || meta('.byline');
       return JSON.stringify({
-        title: title, byline: byline.slice(0, 120), site: meta('meta[property="og:site_name"]') || location.hostname.replace(/^www\./, ''),
-        html: html, words: Math.round(words), lang: document.documentElement.lang || '',
+        title: title, byline: byline.slice(0, 120), site: (meta('meta[property="og:site_name"]') || location.hostname.replace(/^www\./, '')).slice(0, 200),
+        html: html, words: Math.round(words), lang: (document.documentElement.lang || '').slice(0, 40),
         rtl: getComputedStyle(best).direction === 'rtl'
       });
     })();
@@ -399,7 +404,8 @@ extension BrowserWindowController {
         guard !isPrivate, let page = selectedWebView, let url = shownURL(page), let scheme = url.scheme, scheme == "http" || scheme == "https" else { return }
         // Never blank, nor the title of Ufolio's "can't open this page": the list showed an empty or misleading row.
         let title = page.title.flatMap { $0.isEmpty || PageError.isShowing(page) ? nil : $0 } ?? (url.host ?? url.absoluteString)
-        let about = "(document.querySelector('meta[name=description]')||document.querySelector('meta[property=\"og:description\"]')||{}).content||''"
+        // Only a line's worth comes across: a page's description of megabytes was sent whole, then trimmed on the main thread.
+        let about = "((document.querySelector('meta[name=description]')||document.querySelector('meta[property=\"og:description\"]')||{}).content||'').slice(0, 2000)"
         page.evaluateJavaScript(about, in: nil, in: .defaultClient) { [weak self] result in
             let summary = (try? result.get()) as? String
             let again = Save4Later.shared.contains(url)

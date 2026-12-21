@@ -185,7 +185,8 @@ enum PurchaseSpotter {
 
     /// The site's own name for itself, if it's a sensible one; otherwise its address.
     private static func name(_ page: Page) -> String {
-        let given = page.siteName.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // Without the marks that turn text round or hide (shown in Ufolio's own notice, then kept as a reminder's name).
+        let given = PasswordVault.shownName(page.siteName)
         if !given.isEmpty, given.count <= 40 { return given }
         return page.url.host?.lowercased().strippingWWW ?? ""
     }

@@ -22,6 +22,8 @@ final class StressMeter: NSObject {
     init(urls: [URL], outPath: String?) { self.urls = urls; self.outPath = outPath }
 
     func start() {
+        // An empty list (or one with no addresses in it): said so and quit. It crashed on the first address.
+        guard !urls.isEmpty else { results.append("no addresses to open"); return finish() }
         AutoOptimiser.shared.start()   // as when you browse
         UserDefaults.standard.set(TabLayout.top.rawValue, forKey: Prefs.tabLayout)
         let controller = BrowserWindowController(open: [urls[0]])

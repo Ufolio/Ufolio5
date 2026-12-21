@@ -19,6 +19,10 @@ enum ArrivalSoundPlayer {
             guard let buffer = buffer ?? makeBuffer() else { return }
             self.buffer = buffer
             let engine = AVAudioEngine()
+            // No sound output to play to (none connected, or a Mac without one): nothing is played. Wired to an output of
+            // no channels, the audio engine stops the whole app (it raises an exception nothing can catch), at launch.
+            let output = engine.outputNode.outputFormat(forBus: 0)
+            guard output.sampleRate > 0, output.channelCount > 0 else { return }
             let player = AVAudioPlayerNode()
             engine.attach(player)
             engine.connect(player, to: engine.mainMixerNode, format: buffer.format)

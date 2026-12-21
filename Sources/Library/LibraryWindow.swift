@@ -422,7 +422,9 @@ final class LibraryModel: ObservableObject {
     private func registerBookmarks(_ state: BookmarkStore.Snapshot, name: String, undo: UndoManager?) {
         let after = bookmarkStore.snapshot
         let shown = place   // the folder you were in, before a rename or delete moved you
-        undo?.registerUndo(withTarget: self) { model in
+        // The undo manager weakly, in this and the changes below: held by its own actions, it was never let go, and kept
+        // every page Clear History removed after the window itself had gone.
+        undo?.registerUndo(withTarget: self) { [weak undo] model in
             let current = model.bookmarkStore.snapshot
             // Only what the change did is taken back: bookmarks and folders added, deleted, renamed or moved since (in a
             // browser window, or on your other Macs) stay as they are now. Those renamed or moved went back with the rest.
@@ -441,9 +443,9 @@ final class LibraryModel: ObservableObject {
         historyStore.remove(ids: Set(removed.map(\.id)))
         // Registered with History itself, not this model: Clear All History lets go of History's undos
         // only (it took the bookmark undos with them).
-        undo?.registerUndo(withTarget: historyStore) { [weak self] store in
+        undo?.registerUndo(withTarget: historyStore) { [weak self, weak undo] store in
             store.restore(removed)
-            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.removeHistory(Set(removed.map(\.id)), name: name, undo: undo) }   // Redo
+            undo?.registerUndo(withTarget: store) { [weak self, weak undo] _ in self?.removeHistory(Set(removed.map(\.id)), name: name, undo: undo) }   // Redo
             undo?.setActionName(name)
         }
         undo?.setActionName(name)
@@ -464,9 +466,9 @@ final class LibraryModel: ObservableObject {
 
     private func forgetPermissions(site: String, undo: UndoManager?) {
         let snapshot = space.permissions.forget(site: site)
-        undo?.registerUndo(withTarget: historyStore) { [weak self] store in
+        undo?.registerUndo(withTarget: historyStore) { [weak self, weak undo] store in
             self?.space.permissions.restore(snapshot)
-            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.forgetPermissions(site: site, undo: undo) }   // Redo
+            undo?.registerUndo(withTarget: store) { [weak self, weak undo] _ in self?.forgetPermissions(site: site, undo: undo) }   // Redo
         }
     }
 
@@ -488,12 +490,12 @@ final class LibraryModel: ObservableObject {
         let closed = closedStore.tabs
         clear(closedStore)
         guard closedStore.tabs != closed else { return }   // nothing cleared: no Undo that does nothing
-        undo?.registerUndo(withTarget: historyStore) { [weak self] store in
+        undo?.registerUndo(withTarget: historyStore) { [weak self, weak undo] store in
             guard let self else { return }
             let since = self.closedStore.tabs.filter { !closed.contains($0) }
             let urls = Set(since.map(\.url))
             self.closedStore.restore(since + closed.filter { !urls.contains($0.url) })
-            undo?.registerUndo(withTarget: store) { [weak self] _ in self?.clearClosedTabs(name: name, undo: undo, clear) }   // Redo
+            undo?.registerUndo(withTarget: store) { [weak self, weak undo] _ in self?.clearClosedTabs(name: name, undo: undo, clear) }   // Redo
             undo?.setActionName(name)
         }
         undo?.setActionName(name)
@@ -1178,10 +1180,10 @@ private enum LinkChecker {
         do {
             var request = URLRequest(url: url, timeoutInterval: 12)
             request.httpMethod = "HEAD"
-            var status = (try await session.data(for: request).1 as? HTTPURLResponse)?.statusCode
+            var status = (try await session.data(for: request, delegate: StayPublic.shared).1 as? HTTPURLResponse)?.statusCode
             if status.map({ $0 >= 400 }) == true {   // some sites refuse HEAD: ask for the page itself
                 // Its answer only, not the page: a bookmark of a big file was downloaded whole into memory.
-                let (body, response) = try await session.bytes(for: URLRequest(url: url, timeoutInterval: 12))
+                let (body, response) = try await session.bytes(for: URLRequest(url: url, timeoutInterval: 12), delegate: StayPublic.shared)
                 body.task.cancel()
                 status = (response as? HTTPURLResponse)?.statusCode
             }
@@ -1189,6 +1191,17 @@ private enum LinkChecker {
         } catch {
             if (error as NSError).code == NSURLErrorNotConnectedToInternet { return nil }
             return LinkHealth.isDead(status: nil, errorCode: (error as NSError).code)
+        }
+    }
+
+    /// A redirect is followed only to another public site: a bookmarked page could send the check to your router or
+    /// another device on your network (it was checked from inside it, with no way of telling). Stopped there, the
+    /// redirect itself is the answer, and the page counts as fine.
+    private final class StayPublic: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        static let shared = StayPublic()
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            request.url.map(LinkHealth.canCheck) == true ? request : nil
         }
     }
 }
@@ -1334,8 +1347,12 @@ private struct HistoryList: View {
         }
         .padding(.vertical, 3)
         .contextMenu {
-            Button("Open \(group.site)") { if let url = URL(string: "https://\(group.site)") { LibraryWindow.open(url, newTab: true, in: model.space.id) } }
-            Divider()
+            // Only a website: pages opened from files on this Mac are grouped by their address, and "Open file:///…" went
+            // to https://file:///…, a page that doesn't exist.
+            if group.entries.first?.url.host?.isEmpty == false {
+                Button("Open \(group.site)") { if let url = URL(string: "https://\(group.site)") { LibraryWindow.open(url, newTab: true, in: model.space.id) } }
+                Divider()
+            }
             Button("Forget This Site", role: .destructive) { model.forgetSite(group.site, undo: undo) }
         }
     }
@@ -1565,11 +1582,11 @@ private struct RecentlyClosedList: View {
         drop(list, from: closed)
         let name = list.count > 1 ? "Remove Closed Tabs" : "Remove Closed Tab"
         // Put back among any closed since, newest first, rather than the list as it was (which lost those).
-        undo?.registerUndo(withTarget: closed) { store in
+        undo?.registerUndo(withTarget: closed) { [weak undo] store in
             // A page once (by address, as the list keeps it), so a tab closed again since isn't listed twice.
             let urls = Set(store.tabs.map(\.url))
             store.restore((store.tabs + list.filter { !urls.contains($0.url) }).sorted { $0.closed > $1.closed })
-            undo?.registerUndo(withTarget: store) { Self.take(list, from: $0, undo: undo) }   // Redo
+            undo?.registerUndo(withTarget: store) { [weak undo] in Self.take(list, from: $0, undo: undo) }   // Redo
             undo?.setActionName(name)
         }
         undo?.setActionName(name)
@@ -1642,7 +1659,14 @@ private struct PreviewWebView: NSViewRepresentable {
         ContentBlocker.shared.attach(config.userContentController)   // Force Field, as in a tab
         ContentBlocker.shared.update(config.userContentController, forHost: url.host)   // the site's own settings, too
         let view = WKWebView(frame: .zero, configuration: config)
-        view.load(URLRequest(url: url))
+        // A file as a tab opens it: reading only what it may (itself, if it came from the web). Loaded as an ordinary
+        // request, a downloaded page looked at here was given the whole disk to read. A bookmarklet (javascript:) isn't a
+        // page to look at, and isn't run.
+        if url.isFileURL {
+            view.loadFileURL(url, allowingReadAccessTo: BrowserWindowController.readAccess(for: url))
+        } else if url.scheme?.lowercased() != "javascript" {
+            view.load(URLRequest(url: url))
+        }
         return view
     }
     func updateNSView(_ view: WKWebView, context: Context) {}

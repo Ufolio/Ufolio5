@@ -559,7 +559,16 @@ final class UfolioSync: ObservableObject {
             guard raw.count < 60_000_000, let data = SyncLock.open(raw, with: key),
                   let file = try? SyncEngine.decoder.decode(SyncFile.self, from: data) else { failed[id] = date; continue }
             var trusted = file.repairingDates()
-            trusted.tabs = trusted.tabs?.filter { SyncEngine.isWeb($0.url) }   // opened from the start page
+            // Opened from the start page. Only as many, and titles only as long, as a Mac sends (see openTabs): another's
+            // list was drawn in full, however long.
+            trusted.tabs = trusted.tabs.map { tabs -> [SyncFile.Tab] in
+                tabs.filter { SyncEngine.isWeb($0.url) }.prefix(80).map { tab -> SyncFile.Tab in
+                    var tab = tab
+                    tab.title = String(tab.title.prefix(200))
+                    return tab
+                }
+            }
+            trusted.name = String(trusted.name.prefix(100))
             changed[id] = (date, trusted)
         }
         return (changed, present, failed)

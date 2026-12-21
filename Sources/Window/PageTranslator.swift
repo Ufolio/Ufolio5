@@ -42,7 +42,9 @@ enum PageTranslator {
       var walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
         acceptNode: function (n) {
           var t = n.nodeValue;
-          if (!t || t.trim().length < 2 || !/\p{L}/u.test(t)) return NodeFilter.FILTER_REJECT;
+          // Not one text of tens of megabytes: the limit below is checked between texts, so a page’s single huge one
+          // came across whole and was sent to be translated.
+          if (!t || t.length > 50000 || t.trim().length < 2 || !/\p{L}/u.test(t)) return NodeFilter.FILTER_REJECT;
           for (var e = n.parentElement; e; e = e.parentElement) {
             if (SKIP[e.tagName.toUpperCase()] || e.isContentEditable || e.getAttribute('translate') === 'no' || e.classList.contains('notranslate')) return NodeFilter.FILTER_REJECT;
           }
@@ -56,7 +58,7 @@ enum PageTranslator {
       // `now`: what each text was last seen or set to. One the page has changed since is the page's own.
       window.__ufolioTranslate = { nodes: nodes, originals: originals, now: nodes.map(function (x) { return x.nodeValue; }),
                                    title: document.title, titleNow: document.title, any: false };
-      return { texts: texts, lang: document.documentElement.lang || '' };
+      return { texts: texts, lang: (document.documentElement.lang || '').slice(0, 40) };
     })();
     """#
 

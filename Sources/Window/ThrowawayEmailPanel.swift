@@ -244,8 +244,13 @@ struct ThrowawayEmailPanel: View {
         found = (nil, nil)
         Task { @MainActor in
             do {
-                let body = try await Task.detached { try await EmailAliases.body(of: m, in: alias) }.value
-                if opened?.id == m.id { opening = false; text = body; found = (EmailAliases.confirmationCode(in: body), EmailAliases.confirmLink(in: body)) }
+                // The code and link looked for off the main thread too: the link finder alone, over a long email, held up the
+                // window as it opened.
+                let (body, code, link) = try await Task.detached { () -> (String, String?, URL?) in
+                    let body = try await EmailAliases.body(of: m, in: alias)
+                    return (body, EmailAliases.confirmationCode(in: body), EmailAliases.confirmLink(in: body))
+                }.value
+                if opened?.id == m.id { opening = false; text = body; found = (code, link) }
             } catch {
                 guard opened?.id == m.id else { return }   // gone back, or on to another email, since
                 opened = nil

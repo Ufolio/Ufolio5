@@ -310,7 +310,7 @@ private struct VaultCodesView: View {
             }
             if codes.isEmpty {
                 ToolEmpty(symbol: "number.square", title: "No Codes Yet",
-                          text: "When a site offers two-factor sign-in, choose \"authenticator app\", then add its setup link, QR code or secret here.")
+                          text: "When a site offers two-factor sign-in, choose “authenticator app”, then add its setup link, QR code or secret here.")
             } else {
                 ScrollView {
                     TimelineView(.periodic(from: .now, by: 1)) { context in

@@ -819,6 +819,10 @@ final class ContentBlocker: ObservableObject {
     private static let listSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForResource = 20 * 60
+        // No cookies kept or sent: a list's server could set one and know each day's download (and so this Mac) again,
+        // from a jar of Ufolio's own that no Shred, Forget or Reset clears (as ExtensionStore found for the Web Store).
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
         return URLSession(configuration: config)
     }()
 

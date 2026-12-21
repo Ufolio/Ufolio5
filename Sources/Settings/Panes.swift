@@ -515,6 +515,7 @@ struct PerformancePane: View {
                 SettingToggle(title: "Auto Optimiser",
                               detail: "Ufolio keeps itself running smoothly as you browse: background pages that keep your Mac busy are rested, tabs sleep when your Mac runs hot, and saved page copies and spare memory are cleared while you’re away.",
                               symbol: "wand.and.sparkles", color: .green, isOn: $autoOptimiser)
+                    .onChange(of: autoOptimiser) { _, on in if on { AutoOptimiser.shared.switchedOn() } }
                 OptimiserHealth(on: autoOptimiser)
             } header: {
                 Text("Auto Optimiser")

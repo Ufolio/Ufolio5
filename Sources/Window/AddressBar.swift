@@ -1069,6 +1069,9 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
                 view.evaluateJavaScript(PagePeek.script, in: nil, in: .defaultClient) { result in
                     MainActor.assumeIsolated {
                         var peek = PagePeek.read(((try? result.get()) as? String) ?? "")
+                        // Moved on to another site since (a "!bang" or "I'm feeling lucky" search, a redirect): that site's
+                        // page could dress its own links up as the engine's answer and results, shown under the engine's name.
+                        if view.url?.host?.lowercased() != target.host?.lowercased() { peek.answer = ""; peek.results = [] }
                         peek.picture = image
                         done(peek)
                     }
@@ -1199,4 +1202,8 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) { completionHandler() }
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) { completionHandler(false) }
+    /// The camera and microphone: never for a page only loaded ahead. Left to WebKit, it asks in its own prompt, past
+    /// Settings › Websites, for a page you'd only rested on or were still typing.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 type: WKMediaCaptureType, decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
 }

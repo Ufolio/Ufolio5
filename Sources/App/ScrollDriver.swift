@@ -37,7 +37,9 @@ final class ScrollDriver: NSObject {
     }
 
     @objc private func tick() {
-        guard let page = controller?.selectedWebView else { return }
+        // The window or its page gone (closed, or its tab put away): it stops and reports nothing. It went on firing every
+        // frame without ever reaching the end, and the run never quit.
+        guard let page = controller?.selectedWebView else { link?.invalidate(); link = nil; return finish("0 0 0") }
         let inSweep = frame % Self.sweep
         let down = (frame / Self.sweep) % 2 == 0
         // A trackpad's phases: began, changed each frame, ended as the fingers lift.
@@ -49,6 +51,8 @@ final class ScrollDriver: NSObject {
             page.evaluateJavaScript(Self.report) { [weak self] answer, _ in
                 MainActor.assumeIsolated { self?.finish(answer as? String ?? "0 0 0") }
             }
+            // A page too busy to answer (or one that has hung) never called back, and the run waited for good.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in MainActor.assumeIsolated { self?.finish("0 0 0") } }
         }
     }
 
@@ -65,7 +69,11 @@ final class ScrollDriver: NSObject {
         if let event = NSEvent(cgEvent: cg) { page.scrollWheel(with: event) }
     }
 
+    private var finished = false
+
     private func finish(_ result: String) {
+        guard !finished else { return }
+        finished = true
         if let outPath { try? result.write(toFile: outPath, atomically: true, encoding: .utf8) }
         NSApp.terminate(nil)
     }

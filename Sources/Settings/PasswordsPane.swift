@@ -224,6 +224,10 @@ struct PasswordsPane: View {
             }
         }
         .animation(Motion.contentSmooth, value: unlocked)
+        // While the list is open, Settings stays out of screenshots and screen sharing, as The Vault's window does: a
+        // password shown here was in every recording and shared screen. (On the whole pane: a row scrolled out of sight
+        // leaves the window.)
+        .background { if unlocked { KeepOutOfCaptures() } }
         .onAppear { vaultSetUp = Vault.isSetUp; load() }
         .onChange(of: TheVault.shared.revision) { _, _ in
             let now = Vault.isSetUp
@@ -477,6 +481,27 @@ private struct SiteFavicon: View {
     }
 }
 
+/// Keeps the window it's in out of screenshots and screen sharing while it's there (as The Vault's window is), and lets
+/// it be seen again once it's gone.
+private struct KeepOutOfCaptures: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Shield() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class Shield: NSView {
+        private weak var shielded: NSWindow?
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow !== shielded { shielded?.sharingType = .readOnly; shielded = nil }
+            super.viewWillMove(toWindow: newWindow)
+        }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            shielded = window
+            window.sharingType = .none
+        }
+    }
+}
+
 // MARK: - Adding or editing a password
 
 private struct LoginSheet: View {
@@ -573,6 +598,7 @@ private struct LoginSheet: View {
         }
         .padding(20)
         .frame(width: 440)
+        .background(KeepOutOfCaptures())   // the password it shows, out of screenshots and screen sharing
         .animation(Motion.contentSmooth, value: error)
         .onAppear(perform: fillIn)
         // "Couldn’t be saved" stayed up (hiding the "This replaces…" note) after you'd changed what was typed, as the card sheet clears its own.
@@ -690,6 +716,7 @@ private struct CardSheet: View {
         }
         .padding(20)
         .frame(width: 420)
+        .background(KeepOutOfCaptures())   // the card number typed, out of screenshots and screen sharing
         .animation(Motion.contentSmooth, value: error)
     }
 

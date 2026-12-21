@@ -2493,7 +2493,9 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
            // Nor an extension's own pages (its Options, or a tab it opens): they were stopped, and offered to "another app".
            !["http", "https", "about", "blob", "data", "file", "javascript", "webkit-extension"].contains(scheme) {
             decisionHandler(.cancel, preferences)
-            if action.navigationType == .linkActivated || action.navigationType == .formSubmitted { offerOtherApp(url, from: webView, frame: action.sourceFrame) }
+            // A script's `location = "zoommtg:…"` (or a redirect) straight after your click too: a meeting's Launch button
+            // did nothing. offerOtherApp still asks only for the page in front, just after a click or key of yours.
+            if [.linkActivated, .formSubmitted, .other].contains(action.navigationType) { offerOtherApp(url, from: webView, frame: action.sourceFrame) }
             return
         }
         // <a download> and the like.

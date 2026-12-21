@@ -1,6 +1,11 @@
 import Foundation
 
 func registerDownloadNamesTests() {
+    test("Download names: a run of spaces can't hide the real ending") {
+        let padded = DownloadNames.safe("invoice.pdf" + String(repeating: " ", count: 80) + ".command")
+        expect(padded == "invoice.pdf .command", "spaces squeezed to one: \(padded)")
+        expect(DownloadNames.safe("a\u{3000}\u{3000}\u{00A0}b.txt") == "a b.txt", "other kinds of space too")
+    }
     test("download names: unsafe names stay in the Downloads folder") {
         expect(DownloadNames.safe("../../etc/passwd") == "passwd", "path parts dropped")
         expect(DownloadNames.safe(".hidden.sh") == "hidden.sh", "no hidden files")

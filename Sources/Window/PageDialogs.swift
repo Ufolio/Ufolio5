@@ -90,7 +90,8 @@ extension BrowserWindowController {
         }
         let alert = UfolioAlert()
         alert.messageText = "Sign in to \(host)"
-        alert.icon = Favicons.shared.icon(for: webView.url)
+        // The page's icon only when it's the page's own sign-in: "Sign in to tracker.example" came with your bank's icon.
+        alert.icon = host.lowercased() == page.lowercased() ? Favicons.shared.icon(for: webView.url) : nil
         alert.symbol = "key.fill"
         // Asked for by something else on the page (a picture, a frame): say which site you're on.
         let asking = !page.isEmpty && page != host ? "You’re on \(page). " : ""
@@ -167,9 +168,10 @@ extension BrowserWindowController {
 
     private static func pageAlert(_ message: String, from frame: WKFrameInfo, in webView: WKWebView) -> UfolioAlert {
         let alert = UfolioAlert()
-        alert.icon = Favicons.shared.icon(for: webView.url)
-        alert.symbol = "text.bubble.fill"
         let host = frame.securityOrigin.host
+        // The page's icon only beside the page's own words: a frame of another site's (an ad) spoke under your bank's icon.
+        alert.icon = frame.isMainFrame || host == webView.url?.host ? Favicons.shared.icon(for: webView.url) : nil
+        alert.symbol = "text.bubble.fill"
         alert.messageText = !host.isEmpty ? "\(host) says" : frame.isMainFrame ? "This page says" : "A frame on this page says"
         alert.informativeText = String(message.prefix(2_000))   // a page can't fill the screen with text
         DialogGuard.offerSilence(on: alert, for: webView)

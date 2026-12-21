@@ -162,8 +162,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static func findOtherCopy() -> NSRunningApplication? {
         guard let id = Bundle.main.bundleIdentifier else { return nil }
         let me = ProcessInfo.processInfo.processIdentifier
+        // Only a copy that started before this one (the lower process number if at the same moment): two copies opened
+        // together each found the other, both handed their links over and both quit, leaving no Ufolio open at all.
+        let mine = NSRunningApplication.current.launchDate ?? Date()
         return NSRunningApplication.runningApplications(withBundleIdentifier: id)
-            .first { $0.processIdentifier != me && !$0.isTerminated }
+            .first { other in
+                guard other.processIdentifier != me, !other.isTerminated else { return false }
+                let theirs = other.launchDate ?? .distantPast
+                return theirs < mine || (theirs == mine && other.processIdentifier < me)
+            }
     }
 
     /// Waits a second, gathering the links this copy was opened with. If the other copy quits
@@ -201,17 +208,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Opened once launch has finished (or, in a second copy, handed to the first: none are
         // taken once that's done, so a link can never come back to this copy and go round).
         guard launched else { if otherCopy == nil || handOverTicks < 10 { pendingURLs += urls }; return }
-        guard let front = frontNormalWindow else {
-            bringForward(openWindow(urls))
-            return
+        let now = Date()
+        var rest = urls[...]
+        var burst: LinkBurst?
+        let front: BrowserWindowController
+        if let open = frontNormalWindow {
+            front = open
+            burst = linkBurst.flatMap { $0.window === front && now.timeIntervalSince($0.at) < TabSleepPolicy.burstWindow ? $0 : nil }
+        } else {
+            // No window to open them in: one opens with the first, and the rest go in behind it as below. Every link
+            // was given to the new window, which loaded them all at once (a hundred links, a hundred pages loading).
+            guard let first = rest.popFirst() else { return }
+            front = openWindow([first])
+            if let shown = front.tabs.selectedID { burst = LinkBurst(window: front, last: shown, behind: 0, at: now) }
         }
         defer { bringForward(front) }
         // Several links at once (from Finder, or another app; macOS often hands them over one by
         // one, a moment apart): the first is shown, the rest go in behind it in their order, the
         // next few loading ready and the others waiting asleep until you get to them.
-        let now = Date()
-        var burst = linkBurst.flatMap { $0.window === front && now.timeIntervalSince($0.at) < TabSleepPolicy.burstWindow ? $0 : nil }
-        var rest = urls[...]
         // A link from another app goes into an empty New Tab rather than leaving one behind, as Safari does.
         if burst == nil, let first = rest.first, ["http", "https"].contains(first.scheme?.lowercased() ?? ""),
            front.selectedTabIsEmpty, let shown = front.tabs.selectedID {

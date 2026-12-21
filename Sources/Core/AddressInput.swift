@@ -13,7 +13,10 @@ enum AddressInput {
         if hasScheme(s), let url = URL(string: s) { return url }
         if s.contains(" ") { return search(s) }
 
-        let host = String(s.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
+        var host = String(s.prefix { $0 != "/" && $0 != "?" && $0 != "#" })
+        // A name and password before the host ("admin:secret@192.168.1.1"): judged by the host after them. Read as
+        // "admin" with a bad port, it was searched for, and the password went to the search engine as you typed.
+        if let at = host.lastIndex(of: "@"), host[..<at].contains(":") { host = String(host[host.index(after: at)...]) }
         // An IPv6 address, "[::1]:8080" or "[fe80::1]/admin": opened (it used to be searched for, sent to the search engine).
         if host.hasPrefix("["), host.contains("]") { return URL(string: "http://" + s) ?? search(s) }
         var name = host.split(separator: ":", maxSplits: 1).first.map(String.init) ?? host
@@ -53,12 +56,13 @@ enum AddressInput {
             || name.hasSuffix(".home.arpa") || name.hasSuffix(".internal") || name.hasSuffix(".home") || isPrivateIPv4(name)
     }
 
-    /// 10.x, 127.x, 169.254.x, 172.16–31.x and 192.168.x: this Mac and the network you're on. Any IPv4 address
+    /// 0.x, 10.x, 127.x, 169.254.x, 172.16–31.x and 192.168.x: this Mac and the network you're on. Any IPv4 address
     /// counted, so a server out on the internet (203.0.113.9) was never warned about over plain http.
     private static func isPrivateIPv4(_ s: String) -> Bool {
         guard isIPv4(s) else { return false }
         let p = s.split(separator: ".").compactMap { Int($0) }
-        return p[0] == 10 || p[0] == 127 || (p[0] == 169 && p[1] == 254) || (p[0] == 172 && (16...31).contains(p[1]))
+        // 0.x too: 0.0.0.0 reaches this Mac, so a redirect there counted as out on the internet.
+        return p[0] == 0 || p[0] == 10 || p[0] == 127 || (p[0] == 169 && p[1] == 254) || (p[0] == 172 && (16...31).contains(p[1]))
             || (p[0] == 192 && p[1] == 168)
     }
 

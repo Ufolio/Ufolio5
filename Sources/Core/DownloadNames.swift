@@ -24,6 +24,9 @@ enum DownloadNames {
             .components(separatedBy: .newlines).joined(separator: " ")
             // Nor the marks that turn text round: "invoice\u{202E}fdp.exe" showed as "invoiceexe.pdf".
             .filter { !$0.unicodeScalars.contains { bidiMarks.contains($0.value) } }
+            // Runs of spaces (of any kind) become one: "invoice.pdf", 80 spaces, ".command" read "invoice.pdf …" where
+            // a long name is cut in the middle, the real ending out of sight.
+            .replacingOccurrences(of: "\\s{2,}", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         // Space after the dots goes too: ". report.pdf" was saved as " report.pdf".
         while name.hasPrefix(".") { name.removeFirst(); name = name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -40,6 +43,9 @@ enum DownloadNames {
                 if bytes > 150 - ext.utf8.count { break }
                 kept.append(character)
             }
+            // A first character longer than the room left (a letter carrying hundreds of accents) left nothing before
+            // the dot: the file was saved hidden (".command"), or with no name at all.
+            if kept.isEmpty { kept = "Download" }
             name = ext.isEmpty ? kept : "\(kept).\(ext)"
         }
         return name

@@ -166,11 +166,14 @@ enum InstantAnswers {
         return all
     }()
 
+    /// Made once: it was compiled afresh at every keystroke in the address field.
+    private static let conversionPattern = try? NSRegularExpression(
+        pattern: #"^\s*(-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?))\s*([a-z°/"' ]+?)\s+(?:in|to|into|as)\s+([a-z°/"' ]+?)\s*\??$"#,
+        options: .caseInsensitive)
+
     /// "5 km in miles", "100f to c", "3.5 lb in kg".
     static func conversion(_ q: String) -> InstantAnswer? {
-        let pattern = #"^\s*(-?(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?))\s*([a-z°/"' ]+?)\s+(?:in|to|into|as)\s+([a-z°/"' ]+?)\s*\??$"#
-        guard let match = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
-            .firstMatch(in: q, range: NSRange(q.startIndex..., in: q)), match.numberOfRanges == 4,
+        guard let match = conversionPattern?.firstMatch(in: q, range: NSRange(q.startIndex..., in: q)), match.numberOfRanges == 4,
               let a = Range(match.range(at: 1), in: q), let b = Range(match.range(at: 2), in: q), let c = Range(match.range(at: 3), in: q)
         else { return nil }
         // "1,000 km" is a thousand (it was read as 1.0); "1,5 kg" is still one and a half.

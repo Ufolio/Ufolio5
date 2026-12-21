@@ -45,7 +45,11 @@ enum Domains {
         // IP addresses are whole sites, so local devices ending in .1.1 aren't lumped together.
         let lower = host.lowercased()
         if lower.contains(":") || (!lower.isEmpty && lower.allSatisfy { $0.isNumber || $0 == "." }) { return lower }
-        let parts = lower.strippingWWW.split(separator: ".").map(String.init)
+        // "www." comes off, unless what's left is a shared host itself: "www.netlify.app" is one customer's site, not
+        // netlify.app's (a passkey made there was for the whole shared host).
+        let bare = lower.strippingWWW
+        let shared = twoPartSuffixes.contains(bare) || threePartSuffixes.contains(bare)
+        let parts = (shared ? lower : bare).split(separator: ".").map(String.init)
         guard parts.count > 2 else { return parts.joined(separator: ".") }
         // Four labels too ("x.web.core.windows.net"): checked only three at a time, every Azure site was one "windows.net".
         for n in [4, 3] where parts.count > n && threePartSuffixes.contains(parts.suffix(n).joined(separator: ".")) {

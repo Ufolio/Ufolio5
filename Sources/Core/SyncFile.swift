@@ -299,6 +299,9 @@ enum SyncEngine {
                 for (key, theirs) in theirs where isWeb(theirs.url) {
                     var r = theirs
                     r.modified = fix(r.modified)
+                    // Kept to the length this Mac keeps a title to: another Mac's (or an older version's) could be
+                    // megabytes, drawn in every list and sent on again from here.
+                    r.title = HistoryStore.keptTitle(r.title)
                     if records[key].map({ SyncFile.newer(r.modified, r.tieBreak, than: $0.modified, $0.tieBreak) }) ?? true { records[key] = r }
                 }
                 mine.bookmarks = records
@@ -318,6 +321,7 @@ enum SyncEngine {
                     for (id, theirs) in theirs where isWeb(theirs.url) {
                         var r = theirs
                         r.last = fix(r.last); r.deleted = r.deleted.map(fix); r.restored = r.restored.map(fix)
+                        r.title = HistoryStore.keptTitle(r.title)   // searched at every keystroke: kept in bounds, as bookmarks'
                         records[id] = records[id].map { SyncFile.HistoryRecord.newer($0, r) } ?? r
                     }
                     mine.history = records

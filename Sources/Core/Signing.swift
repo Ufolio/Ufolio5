@@ -8,7 +8,10 @@ enum Signing {
     /// A link into Ufolio's own repository on GitHub (https), and nowhere else: release notes and the release page come
     /// from GitHub unsigned, and "github.com" alone let in anyone's repository or an app asking for your account.
     static func isOwnPage(_ url: URL?) -> Bool {
-        guard let url, url.scheme?.lowercased() == "https", url.host?.lowercased() == "github.com", url.user == nil, url.port == nil else { return false }
+        guard let url, url.scheme?.lowercased() == "https", url.host?.lowercased() == "github.com", url.user == nil, url.port == nil,
+              // No step back up ("/Ufolio/Ufolio5/../../someone/else", or "%2e%2e"): the path read as Ufolio's own, and the page
+              // that opened was anyone's.
+              !url.pathComponents.contains(where: { $0 == ".." || $0 == "." }) else { return false }
         let path = url.path.lowercased()
         return path.hasPrefix("/" + repo.lowercased() + "/") || path == "/" + repo.lowercased()
     }
