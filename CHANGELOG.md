@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.0.0-beta.23
+
+- LIVE SEARCH: a taller, plain address bar, and a wider results panel. Sums, unit conversions and the time anywhere are answered as you type (Return copies the answer), and a search shows the engine's answer and its top results beside the list, without opening the page. Tab cycles through All, Tabs, History, Bookmarks and The Vault
+- FASTER PAGES, WITHOUT BLOCKING ANYTHING: YouTube and Vimeo players show as a picture with a play button until you click, big frames far down a page load as you near them, Back and Forward come straight from memory, the sites linked from what's on screen are looked up ahead, and a page process is made ready as you type
+- FIXES: 61 faults found and fixed across Ufolio. Instant answers no longer treat dates as sums, the search preview no longer sticks on "Looking...", Cmd-click follows your setting for new tabs, AutoFill fills the top of a form after you've scrolled, cookie banners with icon-only buttons are rejected, The Vault's recovery key waits after wrong tries like your codes, and "Copied" only shows when something was
+
 ## 5.0.0-beta.22
 
 - THE VAULT'S DOOR: a new embossed dial with Ufolio's saucer in a ring of light, on the start page's wallpaper
