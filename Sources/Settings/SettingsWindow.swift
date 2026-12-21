@@ -56,39 +56,30 @@ enum SettingsWindow {
         if let pane {
             model.open(pane)
         } else if !model.isOpen {
-            model.goHome()   // opened afresh: the home page, its search cleared
+            model.goHome()   // opened afresh: the pane you left, its search cleared
         }
         if controller == nil {
             let host = NSHostingView(rootView: SettingsRoot(model: model))
             host.sizingOptions = []
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 640),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 640),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            // Black Liquid Glass, edge to edge: the window itself is clear and the glass is its whole content. Always
-            // dark (the owner's choice), so the website's colours read as they do on its night sky.
+            // As System Settings: the sidebar its own glass (SettingsSidebar), the panes on the window's own background.
+            // Always dark (the owner's choice), so Ufolio's colours read as they do on the website's night sky.
             window.appearance = NSAppearance(named: .darkAqua)
-            if #available(macOS 26.0, *) {
-                let glass = NSGlassEffectView()
-                glass.cornerRadius = 16
-                glass.contentView = host
-                window.contentView = glass
-                window.isOpaque = false
-                window.backgroundColor = .clear
-            } else {
-                window.contentView = host
-            }
+            window.contentView = host
             window.titlebarAppearsTransparent = true
             window.toolbarStyle = .unified
             window.title = "Settings"
-            window.titleVisibility = .hidden   // drawn over the tabs instead (SettingsTabs)
+            window.titleVisibility = .hidden   // the pane's name is drawn over it instead (SettingsTitleBar)
             window.isRestorable = false
-            window.minSize = NSSize(width: 720, height: 500)
+            window.minSize = NSSize(width: 780, height: 520)
             // Where you left it last time; centred only the first time (centring after moved it every launch).
             if !window.setFrameUsingName("Settings") { window.center() }
-            // A size saved by the old sidebar layout could be under the tabs' minimum.
-            if window.frame.width < 720 || window.frame.height < 500 {
-                window.setContentSize(NSSize(width: max(780, window.frame.width), height: max(640, window.frame.height)))
+            // A size saved by the old layout could be under the sidebar's minimum.
+            if window.frame.width < 780 || window.frame.height < 520 {
+                window.setContentSize(NSSize(width: max(860, window.frame.width), height: max(640, window.frame.height)))
             }
             window.setFrameAutosaveName("Settings")
             let windowController = SettingsWindowController(window: window)
@@ -114,8 +105,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 @MainActor @Observable
 final class SettingsModel {
     var pane: SettingsPane = .general
-    /// The home page is showing (rather than `pane`).
-    var home = true
+    /// Kept for the panes that ask: always false now there's no home page (the sidebar shows every pane).
+    var home = false
     /// Goes up each time a setting is changed here: "Saved" flashes (SavedFlash).
     var saved = 0
     /// Goes up for ⌘F: Home, with the keyboard in its search.
@@ -128,8 +119,9 @@ final class SettingsModel {
         self.pane = pane
         home = false
     }
+    /// Opened afresh: the pane you were last on (as System Settings), with the sidebar's search cleared.
     func goHome() {
-        home = true
+        home = false
         search = ""
     }
     /// The window is on screen (it's kept, not released, when you close it).
@@ -189,10 +181,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sync: .cyan
         case .performance: .red
         case .extensions: .orange
-        case .forceField: .purple
+        case .forceField: Color(red: 0.22, green: 0.66, blue: 0.27)   // Ufolio's alien green, deep enough for a white symbol
         case .privacy: .blue
         case .passwords: .gray
-        case .websites: .blue
+        case .websites: .mint
         }
     }
     var group: String {
@@ -278,33 +270,27 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
 }
 
+/// The window, as System Settings: a sidebar of panes (a search, then Ufolio's own row, then the panes in groups with a
+/// little space between), and the chosen pane beside it under a plain title bar.
 struct SettingsRoot: View {
     @Bindable var model: SettingsModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            SettingsTabs(model: model)
-            Divider().opacity(0.6)
-            Group {
-                if model.home { SettingsHome(model: model) } else { pane(model.pane) }
+        HStack(spacing: 0) {
+            SettingsSidebar(model: model)
+            VStack(spacing: 0) {
+                SettingsTitleBar(model: model)
+                pane(model.pane)
+                    .id(model.pane)   // each pane from its top, not scrolled where the last one was
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scrollContentBackground(.hidden)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .scrollContentBackground(.hidden)
-        }
-        .overlay(alignment: .topTrailing) {
-            SavedFlash(count: model.saved).padding(.top, 6).padding(.trailing, 16)   // level with the window's buttons
+            .background(Color(nsColor: .windowBackgroundColor))
         }
         .background {
-            // ⌘F, from any pane: Home's search.
-            Button("Search Settings") {
-                if !model.home { model.home = true; model.searchPending = true }
-                model.searchRequest += 1
-            }
-            .keyboardShortcut("f").opacity(0).accessibilityHidden(true)
-        }
-        // Liquid Glass on macOS 26 (the window's own, see SettingsWindow); dark frost before it.
-        .background {
-            if #unavailable(macOS 26.0) { Frost(material: .hudWindow).ignoresSafeArea() }
+            // ⌘F, from any pane: the sidebar's search.
+            Button("Search Settings") { model.searchRequest += 1 }
+                .keyboardShortcut("f").opacity(0).accessibilityHidden(true)
         }
         .ignoresSafeArea(edges: .top)
         .brandTint()
@@ -328,6 +314,187 @@ struct SettingsRoot: View {
         case .advanced: AdvancedPane()
         case .shortcuts: ShortcutsPane()
         }
+    }
+}
+
+/// The panes in the sidebar, in groups as System Settings has them: a little space between, no headings.
+extension SettingsPane {
+    static let sidebar: [[SettingsPane]] = [
+        [.general, .appearance, .tabs, .search],
+        [.forceField, .privacy, .passwords, .websites],
+        [.profiles, .sync, .performance, .extensions],
+        [.shortcuts, .advanced, .updates],
+    ]
+}
+
+/// The pane's name over the pane, in the title bar's own height, with "Saved" at its far end. The window can be dragged
+/// by it, as by any title bar.
+private struct SettingsTitleBar: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(model.pane.title)
+                .font(.system(size: 15, weight: .semibold))
+                .tracking(-0.2)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            SavedFlash(count: model.saved)
+        }
+        .padding(.horizontal, 22)
+        .frame(height: 52)
+        .background(WindowDragArea())
+    }
+}
+
+/// Lets the window be moved by dragging this view (a title bar drawn by the app itself).
+private struct WindowDragArea: NSViewRepresentable {
+    final class Handle: NSView { override var mouseDownCanMoveWindow: Bool { true } }
+    func makeNSView(context: Context) -> NSView { Handle() }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+/// System Settings' sidebar: room for the window's buttons, the search field, Ufolio's own row (how Force Field is
+/// doing), then every pane. A search narrows the list to the panes that match; Return opens the first.
+private struct SettingsSidebar: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        let query = model.search.trimmingCharacters(in: .whitespaces)
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 44)   // the window's close, minimise and zoom buttons
+            SidebarSearchField(text: $model.search, focusRequest: model.searchRequest) {
+                if let first = SettingsPane.sidebar.joined().first(where: { $0.matches(model.search) }) { model.open(first) }
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if query.isEmpty {
+                        UfolioRow { model.open(.forceField) }
+                            .padding(.bottom, 10)
+                        ForEach(Array(SettingsPane.sidebar.enumerated()), id: \.offset) { index, group in
+                            if index > 0 { Spacer().frame(height: 14) }
+                            ForEach(group) { row($0) }
+                        }
+                    } else {
+                        let found = SettingsPane.sidebar.joined().filter { $0.matches(query) }
+                        if found.isEmpty {
+                            Text("No Results").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity).padding(.top, 24)
+                        }
+                        ForEach(found) { row($0) }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 12)
+            }
+            .scrollIndicators(.never)
+        }
+        .frame(width: 226)
+        .background { SidebarBackground() }
+        .animation(Motion.contentHover, value: query.isEmpty)
+    }
+
+    private func row(_ pane: SettingsPane) -> some View {
+        SidebarRow(pane: pane, selected: model.pane == pane) { model.open(pane) }
+    }
+}
+
+/// The sidebar's own surface: Liquid Glass floating just inside the window on macOS 26, as System Settings has it;
+/// the Mac's sidebar material before.
+private struct SidebarBackground: View {
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            Color.clear
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.vertical, 8).padding(.leading, 8).padding(.trailing, 2)
+                .ignoresSafeArea()
+        } else {
+            Frost(material: .sidebar).ignoresSafeArea()
+                .overlay(alignment: .trailing) { Divider() }
+        }
+    }
+}
+
+/// A pane in the sidebar: its coloured tile and name; the chosen one on the accent colour, as the Mac draws a selection.
+private struct SidebarRow: View {
+    let pane: SettingsPane
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                IconTile(symbol: pane.symbol, color: pane.color, size: 22)
+                Text(pane.title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 30)
+            .background(background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(Motion.contentHover, value: hovering)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .help(pane.blurb)
+    }
+
+    private var background: Color {
+        if selected { return Color.accentColor }
+        return hovering ? Color.primary.opacity(0.06) : .clear
+    }
+}
+
+/// Ufolio's own row at the top of the sidebar, where System Settings has your account: the app's icon, its name and
+/// version, and how Force Field is doing. Opens Force Field.
+private struct UfolioRow: View {
+    let action: () -> Void
+    @AppStorage(Prefs.blockingMode) private var mode = "strict"
+    @ObservedObject private var stats = BlockStats.shared
+    @State private var hovering = false
+
+    var body: some View {
+        let on = BlockingMode(rawValue: mode) != .off
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().interpolation(.high)
+                    .frame(width: 38, height: 38)
+                    .saturation(on ? 1 : 0)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Ufolio \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5")")
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Circle().fill(on ? Website.green : Website.hot).frame(width: 6, height: 6)
+                        Text(on ? "\(stats.week.formatted()) stopped this week" : "Force Field is off")
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 7)
+            .background(hovering ? Color.primary.opacity(0.06) : .clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens Force Field")
     }
 }
 
@@ -369,284 +536,6 @@ private struct SavedFlash: View {
     }
 }
 
-/// The top of the window, as a Mac app's settings: the window's title, then the main panes as icon tabs, Home first.
-/// A pane opened from Home that has no tab of its own gets one at the end while it's open.
-private struct SettingsTabs: View {
-    @Bindable var model: SettingsModel
-    static let pinned: [SettingsPane] = [.general, .appearance, .tabs, .forceField, .privacy, .extensions, .performance, .updates]
-
-    var body: some View {
-        let panes = Self.pinned + (model.home || Self.pinned.contains(model.pane) ? [] : [model.pane])
-        VStack(spacing: 4) {
-            Text(model.home ? "Settings" : model.pane.title)
-                .font(.system(size: 13, weight: .semibold))
-                .frame(height: 28)   // the title bar's own height, level with the window's buttons
-                .accessibilityAddTraits(.isHeader)
-            TabRow {
-                homeTab
-                ForEach(panes) { pane in
-                    tab(pane.shortTitle, symbol: pane.symbol, color: pane.color, selected: !model.home && model.pane == pane) { model.open(pane) }
-                }
-            }
-            .padding(.bottom, 8)
-        }
-        .frame(maxWidth: .infinity)
-    }
-
-    private struct TabRow<Content: View>: View {
-        @ViewBuilder let content: Content
-        var body: some View { HStack(spacing: 2) { content } }
-    }
-
-    /// Home: Ufolio's own icon, alone and as tall as a tab's symbol and name together.
-    private var homeTab: some View {
-        Button { model.goHome() } label: {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable().interpolation(.high)
-                .frame(width: 40, height: 40)
-                .opacity(model.home ? 1 : 0.8)
-                .frame(width: 52, height: 39)
-                .padding(.vertical, 5)
-                .padding(.horizontal, 3)
-                .modifier(SelectedGlass(selected: model.home))
-                .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        }
-        .buttonStyle(TabHover())
-        .accessibilityLabel("Home")
-        .accessibilityAddTraits(model.home ? [.isSelected] : [])
-        .help("Home")
-    }
-
-    /// A tab: its symbol over its name. (Home, the one tab drawn with Ufolio's icon, is `homeTab`.)
-    private func tab(_ title: String, symbol: String, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(selected ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.secondary))
-                    .frame(height: 22)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? .primary : .secondary)
-            }
-            .frame(minWidth: 66)
-            .padding(.vertical, 5)
-            .padding(.horizontal, 3)
-            .modifier(SelectedGlass(selected: selected))
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        }
-        .buttonStyle(TabHover())
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-
-    /// The chosen tab sits on a soft pale wash with a fine rim. (Liquid Glass on the window's own glass hardly
-    /// showed, and lost itself when the tab changed.)
-    private struct SelectedGlass: ViewModifier {
-        let selected: Bool
-        func body(content: Content) -> some View {
-            let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-            content
-                .background(selected ? Color.white.opacity(0.1) : .clear, in: shape)
-                .overlay(shape.strokeBorder(Color.white.opacity(selected ? 0.12 : 0), lineWidth: 0.5))
-        }
-    }
-
-    /// A faint wash on the tab under the pointer.
-    private struct TabHover: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View { Hovered(configuration: configuration) }
-        struct Hovered: View {
-            let configuration: Configuration
-            @State private var hovering = false
-            var body: some View {
-                configuration.label
-                    .background(hovering || configuration.isPressed ? Color.primary.opacity(configuration.isPressed ? 0.1 : 0.04) : .clear,
-                                in: RoundedRectangle(cornerRadius: 11, style: .continuous))   // the chosen tab's own corners
-                    .animation(Motion.contentHover, value: hovering)
-                    .onHover { hovering = $0 }
-            }
-        }
-    }
-}
-
-/// Settings' home page: a greeting with how Ufolio's doing, a search of every setting, three readings (Force Field,
-/// its updates, what it stopped this week), and a card for every pane, grouped as the panes are.
-private struct SettingsHome: View {
-    @Bindable var model: SettingsModel
-    @FocusState private var searching: Bool
-    @AppStorage(Prefs.blockingMode) private var mode = "strict"
-    @ObservedObject private var updates = UpdateCenter.shared
-    @ObservedObject private var ublock = UBlockOrigin.shared
-
-    private let columns = [GridItem(.adaptive(minimum: 200), spacing: 12)]
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                searchField.padding(.top, 20)
-                let query = model.search.trimmingCharacters(in: .whitespaces)
-                if query.isEmpty {
-                    readings.padding(.top, 12)
-                    ForEach(SettingsPane.groups, id: \.self) { group in
-                        Text(group.isEmpty ? "Everyday" : group)
-                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
-                            .padding(.top, 24).padding(.bottom, 8).padding(.leading, 2)
-                            .accessibilityAddTraits(.isHeader)
-                        grid(SettingsPane.allCases.filter { $0.group == group })
-                    }
-                } else {
-                    let found = SettingsPane.allCases.filter { $0.matches(query) }
-                    if found.isEmpty {
-                        Text("No settings match “\(query)”.").foregroundStyle(.secondary).padding(.top, 24)
-                    } else {
-                        grid(found).padding(.top, 18)
-                    }
-                }
-                footer.padding(.top, 30)
-            }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 24)
-            .frame(maxWidth: 860)
-            .frame(maxWidth: .infinity)
-        }
-        .onChange(of: model.searchRequest) { _, _ in searching = true }
-        // ⌘F from a pane: the field has only just appeared. Only that once: after any ⌘F, every later visit to Home put
-        // the keyboard in its search.
-        .task { if model.searchPending { model.searchPending = false; searching = true } }
-    }
-
-    // MARK: Parts
-
-    /// As the website's hero: the "landed" pill, a two-line headline with its second line in alien green, a line
-    /// under it, and the app icon beside it.
-    private var header: some View {
-        let state = headline
-        return HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 7) {
-                    Circle().fill(Website.green).frame(width: 7, height: 7)
-                        .shadow(color: Website.green.opacity(0.8), radius: 4)
-                    Text("Ufolio \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5")")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .padding(.horizontal, 11).padding(.vertical, 5)
-                .background(Color.white.opacity(0.08), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5))
-                .padding(.bottom, 14)
-                // Keeps up with the clock: left open, it said "Good evening" the next morning.
-                TimelineView(.everyMinute) { _ in
-                    Text("\(Self.greeting).").font(.system(size: 34, weight: .heavy)).tracking(-1.1)
-                }
-                Text(state.accent).font(.system(size: 34, weight: .heavy)).tracking(-1.1).foregroundStyle(state.colour)
-                Text(state.lede).font(.system(size: 14.5)).lineSpacing(3).foregroundStyle(Website.text2)
-                    .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            UfolioLogoTile(size: 104)   // the app icon, as the setup guide and start page have it; grey with Force Field off
-                .saturation(BlockingMode(rawValue: mode) == .off ? 0 : 1)
-                .opacity(BlockingMode(rawValue: mode) == .off ? 0.6 : 1)
-                .padding(.trailing, 10)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(.secondary)
-            TextField("Search all settings", text: $model.search)
-                .textFieldStyle(.plain)
-                .font(.system(size: 15))
-                .focused($searching)
-                .onExitCommand { model.search = "" }   // Esc clears it
-                .onSubmit {
-                    // Return opens the first pane found (with nothing typed, every pane matched and General opened).
-                    guard !model.search.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-                    if let first = SettingsPane.allCases.first(where: { $0.matches(model.search) }) { model.open(first) }
-                }
-            if model.search.isEmpty {
-                Text("⌘F").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.tertiary)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.tertiary, lineWidth: 0.5))
-                    .accessibilityHidden(true)
-            } else {
-                Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
-                    .buttonStyle(.press).help("Clear").accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 44)
-        .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)))   // the cards' corners
-        .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: searching))
-    }
-
-    private var readings: some View {
-        let level = BlockingMode(rawValue: mode) ?? .strict
-        let on = level != .off
-        let filters = UBlockOrigin.isOn && ublock.filterCount > 0 ? " · \(ublock.filterCount.formatted()) filters" : ""
-        return HStack(spacing: 12) {
-            Reading(title: "Force Field", value: on ? "\(level.label)\(filters)" : "Off", tint: on ? Website.green : Website.hot) { model.open(.forceField) }
-            // Redrawn each minute, so "5 minutes ago" stays true.
-            TimelineView(.everyMinute) { _ in
-                Reading(title: "Rule updates", value: updatesLine.text, tint: updatesLine.ok ? Website.teal : Website.gold) { model.open(.forceField) }
-            }
-            WeekReading { model.open(.forceField) }
-        }
-    }
-
-    private func grid(_ panes: [SettingsPane]) -> some View {
-        LazyVGrid(columns: columns, spacing: 12) {
-            ForEach(panes) { pane in PaneCard(pane: pane) { model.open(pane) } }
-        }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 8) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 22, height: 22)
-            Text("Small but mighty. Free and open source.")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: Words
-
-    private static var greeting: String {
-        switch Calendar.current.component(.hour, from: Date()) {
-        case 5..<12: "Good morning"
-        case 12..<18: "Good afternoon"
-        default: "Good evening"
-        }
-    }
-
-    private static let relative = RelativeDateTimeFormatter()
-
-    private var headline: (accent: String, colour: Color, lede: String) {
-        if BlockingMode(rawValue: mode) == .off {
-            return ("Force Field is off.", Website.hot, "Ads and trackers get through until you switch it back on.")
-        }
-        if !updatesLine.ok {
-            return ("Updates need a look.", Website.gold, "Force Field couldn’t check for updates. It’ll try again shortly.")
-        }
-        return ("You’re protected.", Website.green, "Ads and trackers are stopped before they load, and Force Field keeps itself up to date.")
-    }
-
-    private var updatesLine: (text: String, ok: Bool) {
-        if !updates.running.isEmpty { return ("Checking…", true) }
-        let records = updates.records.values
-        // Only sources still checked: one switched off kept its last problem, and Home said so for good.
-        let failing = updates.sources.contains { !$0.isSwitchedOff && updates.records[$0.id]?.problem != nil }
-        if failing { return ("Couldn’t check", false) }
-        guard let last = records.compactMap(\.checked).max() else { return ("Not checked yet", true) }
-        if Date().timeIntervalSince(last) < 60 { return ("Checked just now", true) }
-        let ago = Self.relative.localizedString(for: last, relativeTo: Date())
-        return ("Checked \(ago)", true)
-    }
-}
-
 /// The website's colours (ufoliobrowser.com, styles.css).
 enum Website {
     static let green = Color(red: 0x5f / 255, green: 0xd9 / 255, blue: 0x5f / 255)
@@ -656,127 +545,13 @@ enum Website {
     static let text2 = Color.white.opacity(0.62)
 }
 
-/// Liquid Glass on macOS 26 (tinted if asked, and lively under the pointer), flat frosted glass before it, as the
-/// slide-outs' groups.
-private struct LiquidGlass<S: InsettableShape>: ViewModifier {
-    let shape: S
-    var tint: Color? = nil
-    var lit = false
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(tint.map { Glass.regular.tint($0.opacity(0.3)).interactive() } ?? Glass.regular.interactive(), in: shape)
-        } else {
-            content
-                .background(tint.map { shape.fill($0.opacity(0.12)) })
-                .modifier(PanelGlass(shape: shape, lit: lit))
-        }
-    }
-}
-
-/// What Force Field stopped this week. On its own, so the count ticking up as you browse redraws this alone, not
-/// the whole home page.
-private struct WeekReading: View {
-    let action: () -> Void
-    @ObservedObject private var stats = BlockStats.shared
-    var body: some View {
-        Reading(title: "This week", value: "\(stats.week.formatted()) stopped", tint: .white, action: action)
-    }
-}
-
-/// One of the home page's three readings: a small title over a line, in a tint, opening its pane.
-private struct Reading: View {
-    let title: String
-    let value: String
-    let tint: Color
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(tint.opacity(0.85))
-                Text(value).font(.system(size: 14, weight: .semibold)).tracking(-0.2).lineLimit(1).minimumScaleFactor(0.8)
-                    .foregroundStyle(tint)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 13)
-            .padding(.vertical, 10)
-            .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), tint: tint, lit: hovering))
-            .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: hovering))
-            .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
-        }
-        .buttonStyle(.press)
-        .onHover { hovering = $0 }
-        .animation(Motion.contentHover, value: hovering)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-    }
-}
-
-/// A pane's card on the home page, as the slide-outs' cards: flat frosted glass, its title and a line, and its
-/// symbol stamped into the corner over the address sheet's glow (CardStamp).
-private struct PaneCard: View {
-    let pane: SettingsPane
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(pane.title).font(.system(size: 14.5, weight: .semibold)).tracking(-0.25)
-                Text(pane.blurb).font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(1.5)
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
-            }
-            .padding(.trailing, 46)   // the symbol's side
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
-            .background(alignment: .topTrailing) { CardStamp(symbol: pane.symbol, tint: pane.color, lit: hovering) }
-            .clipShape(shape)
-            .background(shape.fill(Color.white.opacity(hovering ? 0.08 : 0.04)))
-            .modifier(LiquidGlass(shape: shape, lit: hovering))
-            .modifier(LitEdge(shape: shape, lit: hovering))
-            .contentShape(shape)
-        }
-        .buttonStyle(.press)
-        .onHover { hovering = $0 }
-        .animation(Motion.contentHover, value: hovering)
-        .accessibilityLabel(pane.title)
-        .accessibilityHint(pane.blurb)
-    }
-}
-
-/// A pane's symbol in its card's corner: crisp, in the pane's colour (lighter at the top, as the website's flat
-/// colour with a little light on it), with a fine shadow under it. No glow or fade: those made it look hazy. Every
-/// symbol is fitted to the same box, so wide ones (Profiles, Extensions) look as big as narrow ones. A touch
-/// brighter while the pointer's on the card.
-private struct CardStamp: View {
-    let symbol: String
-    let tint: Color
-    var lit = false
-
-    var body: some View {
-        Image(systemName: symbol)
-            .resizable()
-            .scaledToFit()
-            .fontWeight(.semibold)
-            .frame(width: 30, height: 30)
-            .foregroundStyle(LinearGradient(colors: [tint.mix(with: .white, by: lit ? 0.4 : 0.3), tint],
-                                            startPoint: .top, endPoint: .bottom))
-            .shadow(color: .black.opacity(0.35), radius: 0.5, y: 1)
-            .frame(width: 44, height: 44)
-            .padding(10)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
-// MARK: Shared parts
-
 /// The standard Mac search field (as System Settings' sidebar has), for the sidebar.
 struct SidebarSearchField: NSViewRepresentable {
     @Binding var text: String
+    /// Goes up for ⌘F: the keyboard goes to the field.
+    var focusRequest = 0
+    /// Return in the field.
+    var onSubmit: () -> Void = {}
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
         field.placeholderString = "Search"
@@ -790,17 +565,27 @@ struct SidebarSearchField: NSViewRepresentable {
     func updateNSView(_ field: NSSearchField, context: Context) {
         // The binding of now: the one kept from making the field could be an older view's, and typing went there.
         context.coordinator.text = $text
+        context.coordinator.onSubmit = onSubmit
         if field.stringValue != text { field.stringValue = text }
+        if focusRequest != context.coordinator.focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        }
     }
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text, focusRequest: focusRequest) }
     final class Coordinator: NSObject, NSSearchFieldDelegate {
         var text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        var focusRequest: Int
+        var onSubmit: () -> Void = {}
+        init(text: Binding<String>, focusRequest: Int) { self.text = text; self.focusRequest = focusRequest }
         func controlTextDidChange(_ note: Notification) {
             if let field = note.object as? NSSearchField { text.wrappedValue = field.stringValue }
         }
         @objc func searched(_ field: NSSearchField) {
             if text.wrappedValue != field.stringValue { text.wrappedValue = field.stringValue }
+            // The field also sends its action as you type: only Return opens a pane.
+            if let event = NSApp.currentEvent, event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
+               !field.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { onSubmit() }
         }
     }
 }
@@ -835,26 +620,69 @@ struct IconTile: View {
     }
 }
 
-/// The top of a pane: its tile, the group in the accent colour, a big title and what's here.
+/// The top of a pane, in a card of its own as System Settings has it: the pane's tile, its name, what's here, and for
+/// the panes that have one, how things stand now.
 struct PaneHeader: View {
     let pane: SettingsPane
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            IconTile(symbol: pane.symbol, color: pane.color, size: 52).padding(.bottom, 10)
-            // SF Pro Display at its size, set tight as Apple sets its own headings; the line under it a little
-            // larger and looser, so it reads easily.
-            // As the website's headlines: heavy and tight, with the line under it in the site's lilac grey.
-            Text(pane.title).font(.system(size: 34, weight: .heavy)).tracking(-1.1)
-            Text(pane.subtitle).font(.system(size: 15)).lineSpacing(3).foregroundStyle(Website.text2).fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 0) {
+            IconTile(symbol: pane.symbol, color: pane.color, size: 54)
+                .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                .padding(.bottom, 12)
+            Text(pane.title)
+                .font(.system(size: 17, weight: .bold))
+                .tracking(-0.3)
+            Text(pane.subtitle)
+                .font(.system(size: 12.5))
+                .lineSpacing(2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 400)
+                .padding(.top, 4)
+            PaneStatus(pane: pane).padding(.top, 10)
         }
-        .textCase(nil)
-        .foregroundStyle(.primary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 8)
-        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// How things stand, under a pane's header: a dot in Ufolio's colours and a few words. Only where there's something
+/// worth saying at a glance (Force Field, Performance, Updates); nothing elsewhere.
+private struct PaneStatus: View {
+    let pane: SettingsPane
+    @AppStorage(Prefs.blockingMode) private var mode = "strict"
+    @ObservedObject private var stats = BlockStats.shared
+
+    var body: some View {
+        if let line {
+            HStack(spacing: 6) {
+                Circle().fill(line.colour).frame(width: 7, height: 7)
+                Text(line.text).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 4)
+            .background(line.colour.opacity(0.14), in: Capsule())
+        }
+    }
+
+    private var line: (text: String, colour: Color)? {
+        switch pane {
+        case .forceField:
+            let level = BlockingMode(rawValue: mode) ?? .strict
+            return level == .off ? ("Off: ads and trackers get through", Website.hot)
+                : ("\(level.label) · \(stats.week.formatted()) stopped this week", Website.green)
+        case .performance:
+            let now = PerformanceMode.current
+            return ("\(now.title) mode", Website.teal)
+        case .updates:
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "5"
+            return ("Ufolio \(version)", Website.teal)
+        default:
+            return nil
+        }
     }
 }
 
@@ -873,7 +701,7 @@ struct SettingsPage<Content: View>: View {
 
     var body: some View {
         Form {
-            Section { EmptyView() } header: { PaneHeader(pane: pane) }
+            Section { PaneHeader(pane: pane) }
             content
         }
         .formStyle(.grouped)
