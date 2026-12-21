@@ -142,8 +142,7 @@ private struct PermissionBarView: View {
     let onOpenSettings: (Set<PermissionKind>) -> Void
 
     var body: some View {
-        // Still, as all of Ufolio is: the bar is simply there, and simply gone (the transition below runs only if an
-        // animation is ever put back here, where it can carry the bar away too).
+        // The bar drops in from the toolbar and lifts away again (only a fade with Reduce Motion).
         VStack(spacing: 0) {
             if let request = model.shown {
                 PermissionBarCard(request: request, onAnswer: onAnswer, onOpenSettings: onOpenSettings)
@@ -154,7 +153,7 @@ private struct PermissionBarView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .top)
-        .animation(nil,
+        .animation(Motion.reduced ? .easeOut(duration: 0.2) : .spring(response: 0.34, dampingFraction: 0.86),
                    value: model.shown?.id)
     }
 }

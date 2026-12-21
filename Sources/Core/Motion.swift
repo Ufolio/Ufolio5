@@ -1,27 +1,27 @@
 import AppKit
 import SwiftUI
 
-/// Ufolio's toolbar, tabs and sidebar are still (the owner's call). The setup guide, the Bookmarks and History card
-/// sliding out (LibraryCard) and content's light touches (`content…` below) move unless the Mac's Reduce Motion or
-/// Ufolio's own (Settings › Accessibility) is on. Everything
-/// that animates asks `reduced` (always true) or uses `smooth`/`hover`/`spring` (always nil); the
-/// guide asks `guideStill` and uses the `guide…` curves. The AppKit side is in Design.swift.
+/// Motion every part of Ufolio shares: short, on Apple's curves, locked to the display, and still when Reduce Motion is
+/// on (the Mac's, or Ufolio's own in Settings › Accessibility). The toolbar, tabs and sidebar move again (Project Butter,
+/// the owner's call on 21 December 2026: "this shouldn't have been turned off"). Everything that animates asks `reduced`
+/// or uses `smooth`/`hover`/`spring`; the setup guide asks `guideStill` and uses the `guide…` curves. The AppKit side is
+/// in Design.swift.
 enum Motion {
-    /// Whether to keep things still: always, outside the setup guide.
-    static var reduced: Bool { true }
-    /// The setup guide's own: the Mac's Reduce Motion, or Ufolio's own (Settings › Accessibility).
-    static var guideStill: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+    /// Whether to keep things still: the Mac's Reduce Motion, or Ufolio's own (Settings › Accessibility).
+    static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || Prefs.bool(Prefs.reduceMotion) }
+    /// The setup guide's own: the same as everywhere else now.
+    static var guideStill: Bool { reduced }
 
-    /// SwiftUI: a state change easing into place. Nil: Ufolio is still.
-    static var smooth: Animation? { nil }
-    /// SwiftUI: hover and press feedback. Nil: Ufolio is still.
-    static var hover: Animation? { nil }
-    /// SwiftUI: something arriving. Nil: Ufolio is still.
-    static var spring: Animation? { nil }
+    /// SwiftUI: a state change easing into place (a switch, a status, a list changing).
+    static var smooth: Animation? { reduced ? nil : .smooth(duration: 0.26) }
+    /// SwiftUI: hover and press feedback.
+    static var hover: Animation? { reduced ? nil : .snappy(duration: 0.16) }
+    /// SwiftUI: something arriving, or lifting under the pointer.
+    static var spring: Animation? { reduced ? nil : .spring(response: 0.3, dampingFraction: 0.8) }
 
     /// Content's own light motion (the start page, Settings, Bookmarks and History; Project Beautify, the owner's call on
-    /// 19 December 2026): hover, press and things arriving, never anything that runs by itself. The toolbar, tabs and
-    /// sidebar stay still (they ask `reduced`). Nil with Reduce Motion, the Mac's or Ufolio's own.
+    /// 19 December 2026): hover, press and things arriving, never anything that runs by itself. Nil with Reduce Motion,
+    /// the Mac's or Ufolio's own.
     ///
     /// Six icons move on their own spot when you use them, the toolbar's and tabs' too (the owner's call, 19 December 2026):
     /// the bookmark star, Reload, a tab's mute button, Downloads, Copy and The Vault's padlock. Nothing round them moves.

@@ -316,7 +316,7 @@ final class TabBar: NSView {
         }
         let appearing = glass.isHidden
         glass.isHidden = false
-        // Still, as all of Ufolio: the glass slid from tab to tab even though nothing else moves.
+        // The glass glides from tab to tab (straight there with Reduce Motion, mid-drag, or as the row first appears).
         if animated && !appearing && dragging == nil && !Motion.reduced && window != nil {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.28

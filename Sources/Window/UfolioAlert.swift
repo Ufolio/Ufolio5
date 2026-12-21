@@ -172,6 +172,7 @@ final class UfolioAlert: NSObject {
         window.contentView = content
         window.setContentSize(size)
         window.setAccessibilityLabel(messageText)
+        window.alphaValue = 0   // it fades in (a fade isn't movement, so it stays with Reduce Motion)
         if let parent {
             // At its window's own level: above it, it floated over Ufolio's other windows, and other apps'.
             window.level = parent.level
@@ -184,6 +185,11 @@ final class UfolioAlert: NSObject {
         }
         if takingKeyboard { window.makeKeyAndOrderFront(nil) }
         if let first = window.initialFirstResponder { window.makeFirstResponder(first) }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.quick
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = 1
+        }
     }
 
     /// In the middle of the window, a little above centre (where the eye goes), on whole points.

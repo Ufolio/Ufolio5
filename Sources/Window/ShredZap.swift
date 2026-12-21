@@ -53,10 +53,10 @@ private struct ZapScene: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onAppear {
-            withAnimation(nil) { arrived = true }
-            withAnimation(nil) { firing = true }
-            withAnimation(nil) { firing = false }
-            withAnimation(nil) { gone = true }
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { arrived = true }
+            withAnimation(.easeOut(duration: 0.12).delay(0.42)) { firing = true }
+            withAnimation(.easeIn(duration: 0.35).delay(0.75)) { firing = false }
+            withAnimation(.easeIn(duration: 0.4).delay(1.05)) { gone = true }
         }
     }
 }
