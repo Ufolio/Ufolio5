@@ -4,7 +4,7 @@
 # Then push to main; the YouTube test run publishes it to the rules-live branch if it passes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-python3 -I -c 'import json,sys; json.load(open("rules/forcefield.json"))' || { echo "rules/forcefield.json isn't valid JSON"; exit 1; }
+python3 -I -c 'import json,sys; json.load(open("rules/forcefield.json"))' || { echo "rules/forcefield.json isn't valid JSON" >&2; exit 1; }
 TMP="$(mktemp)"; SIG="$(mktemp)"
 trap 'rm -f "$TMP" "$SIG"' EXIT
 printf 'ufolio-forcefield\n' > "$TMP"

@@ -10,7 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="$(cat VERSION)"
+# Spaces and line endings taken out, as release-local.sh reads it: a stray space or CR named the files differently.
+VERSION="$(tr -d '[:space:]' < VERSION)"
 APP_NAME="Ufolio Browser"
 BUILD="build"
 APP="$BUILD/$APP_NAME.app"
@@ -20,7 +21,7 @@ echo "→ Building Ufolio Browser $VERSION"
 mkdir -p "$BUILD"
 
 # Test hooks (benchmarks, the stress and leak tests, the smoothness meter) are only built in when
-# asked for: UFOLIO_TESTS=1 ./scripts/build-app.sh. The app people download carries none of them.
+# asked for, in a quick build: UFOLIO_TESTS=1 ./scripts/build-app.sh --quick. The app people download carries none of them.
 TEST_FLAGS=()
 if [ -n "${UFOLIO_TESTS:-}" ]; then TEST_FLAGS=(-D UFOLIO_TESTS); echo "  with test hooks"; fi
 
@@ -28,6 +29,15 @@ if [ -n "${UFOLIO_TESTS:-}" ]; then TEST_FLAGS=(-D UFOLIO_TESTS); echo "  with t
 ARCHS="x86_64 arm64"
 QUICK=""
 if [ "${1:-}" = "--quick" ]; then ARCHS="$(uname -m)"; QUICK=1; echo "  quick build: $ARCHS only (local testing)"; fi
+# Test hooks only ever go in a quick build: an exported UFOLIO_TESTS put them in release-local.sh's update zip.
+if [ -n "${UFOLIO_TESTS:-}" ] && [ -z "$QUICK" ]; then
+  echo "✗ UFOLIO_TESTS is set: test hooks are only for --quick builds, never for an app people download." >&2; exit 1
+fi
+
+# This version's update files and installer go first: a build that stopped part-way left an earlier build's
+# behind, and release-local.sh --no-build would sign and publish them. Only a full build makes them again.
+rm -f "$BUILD/UfolioBrowser-$VERSION.zip" "$BUILD/UfolioBrowser-$VERSION.zip.sig" \
+      "$BUILD/HushBrowser-$VERSION.zip" "$BUILD/HushBrowser-$VERSION.zip.sig" "$BUILD/UfolioBrowser-$VERSION.dmg"
 
 # Read into a list: a file name with a space no longer breaks the build, and the order is fixed.
 SOURCES=()
@@ -69,6 +79,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 mv "$BUILD/Hush" "$APP/Contents/MacOS/Hush"
 # A test build ("0.50.0-beta.1") gets a plain number as its build version, as macOS expects.
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/${VERSION%%-*}/g" Resources/Info.plist > "$APP/Contents/Info.plist"
+# A quick build is a test copy: the test copies' own ID and name, so it never opens or migrates the real Ufolio's data.
+if [ -n "$QUICK" ]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.danxharvard.hushbrowser.tryforcefield" \
+    -c "Set :CFBundleName Ufolio Force Field" -c "Set :CFBundleDisplayName Ufolio Force Field" "$APP/Contents/Info.plist"
+fi
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp rules/youtube-ads.js "$APP/Contents/Resources/youtube-ads.js"   # YouTube ad blocking (updates itself, signed)
 cp rules/youtube-shield.js "$APP/Contents/Resources/youtube-shield.js"   # YouTube shield (stops ads being planned; updates itself, signed)
@@ -82,20 +97,11 @@ codesign --force --deep --options runtime --entitlements Resources/Ufolio.entitl
 codesign --verify --deep --strict "$APP"
 if [ -z "$QUICK" ]; then lipo "$APP/Contents/MacOS/Hush" -verify_arch x86_64 arm64; fi
 
-# A quick build leaves no update files or installer for this version behind: release-local.sh --no-build
-# would otherwise sign and publish ones from an earlier build.
-if [ -n "$QUICK" ]; then
-  rm -f "$BUILD/UfolioBrowser-$VERSION.zip" "$BUILD/UfolioBrowser-$VERSION.zip.sig" \
-        "$BUILD/HushBrowser-$VERSION.zip" "$BUILD/HushBrowser-$VERSION.zip.sig" "$BUILD/UfolioBrowser-$VERSION.dmg"
-fi
-
 # The zip is what installed copies download when they update themselves.
 # (Never for a quick build: it runs on this Mac's kind of processor only.)
 if [ -z "$QUICK" ]; then
   ZIP="$BUILD/UfolioBrowser-$VERSION.zip"
   OLD_ZIP="$BUILD/HushBrowser-$VERSION.zip"
-  # Old signatures go too: they belong to the previous zip (release-local.sh signs the new one).
-  rm -f "$ZIP" "$OLD_ZIP" "$ZIP.sig" "$OLD_ZIP.sig"
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   # The same file under its old name: copies from before the rename only look for that one.
   # Identical bytes, so one signature covers both.
@@ -103,8 +109,6 @@ if [ -z "$QUICK" ]; then
   echo "✓ $ZIP ($(du -h "$ZIP" | cut -f1)), also as $OLD_ZIP"
 fi
 
-# --no-dmg: an installer left from an earlier build would be published with this one's zip.
-if [ "${1:-}" = "--no-dmg" ]; then rm -f "$BUILD/UfolioBrowser-$VERSION.dmg"; fi
 if [ "${1:-}" != "--no-dmg" ] && [ -z "$QUICK" ]; then
   DMG="$BUILD/UfolioBrowser-$VERSION.dmg"
   bash scripts/make-installer.sh "$APP" "$DMG"

@@ -29,10 +29,10 @@ if [ -n "$PIDS" ]; then kill $PIDS 2>/dev/null || true; sleep 1; fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 mv "$BUILD/Hush-preview" "$APP/Contents/MacOS/Hush"
-sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/${VERSION%%-*}/g" \
-    -e "s/<string>com.danxharvard.hushbrowser<\/string>/<string>com.danxharvard.hushbrowser.preview<\/string>/" \
-    -e "s/<string>Ufolio Browser<\/string>/<string>Ufolio Preview<\/string>/g" \
-    Resources/Info.plist > "$APP/Contents/Info.plist"
+sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/${VERSION%%-*}/g" Resources/Info.plist > "$APP/Contents/Info.plist"
+# Set by key, not by matching text: a reformatted Info.plist would have left the preview with the real Ufolio's ID and data.
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.danxharvard.hushbrowser.preview" \
+  -c "Set :CFBundleName Ufolio Preview" -c "Set :CFBundleDisplayName Ufolio Preview" "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp rules/youtube-ads.js rules/youtube-shield.js rules/forcefield.json "$APP/Contents/Resources/"
 printf 'APPL????' > "$APP/Contents/PkgInfo"

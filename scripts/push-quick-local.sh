@@ -16,13 +16,20 @@ KEY_FILE="$HOME/.hush-update-signing-key"
 
 WORK="$(mktemp -d)"
 # Set before published.json is written: a failed fetch left it in the repo, and release-local.sh then refused.
-trap 'rm -rf "$WORK" published.json' EXIT
+# Its full path: after --push the script is in $WORK/out, where a plain "published.json" missed the repo's copy.
+PUBLISHED="$PWD/published.json"
+trap 'rm -rf "$WORK" "$PUBLISHED"' EXIT
 
 # The published pack, from git (raw.githubusercontent.com is cached for minutes).
-if git ls-remote --exit-code --heads origin live-pack >/dev/null; then
-  git fetch -q --depth 1 origin live-pack && git show FETCH_HEAD:live.json > published.json
-else
+# Only "no such branch" (2) means nothing is published yet: a network failure was taken as version 0.
+LS=0; git ls-remote --exit-code --heads origin live-pack >/dev/null || LS=$?
+if [ "$LS" = 0 ]; then
+  git fetch -q --depth 1 origin live-pack
+  git show FETCH_HEAD:live.json > published.json
+elif [ "$LS" = 2 ]; then
   echo '{"version": 0}' > published.json
+else
+  echo "Couldn't reach GitHub to read the published pack." >&2; exit 1
 fi
 python3 -I scripts/check-live-pack.py
 
