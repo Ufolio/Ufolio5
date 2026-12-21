@@ -28,6 +28,7 @@ enum VaultCrypto {
     /// What's kept on disk beside the sealed contents: the key, locked by your codes and by your
     /// recovery key. Nothing in it can be checked without the slow work above.
     struct Lock: Codable, Equatable {
+        /// 2: the recovery key's half is sealed to a public key made from it (see `recoveryPublic`).
         var version = 1
         var rounds: UInt32
         var salt: Data
@@ -38,6 +39,18 @@ enum VaultCrypto {
         var recoverySalt: Data
         var created: Date
         var changed: Date
+        /// The public half of a key pair made from your recovery key (nil in locks from before): the vault's key can be
+        /// sealed for the recovery key without it. So The Vault gets a new key whenever your codes change and your
+        /// recovery key goes on working, while an old copy of this file and your old codes open nothing new.
+        var recoveryPublic: Data? = nil
+        /// `recoveryPublic` signed with the vault's key: a public half swapped in on disk (someone else's) would have had
+        /// the next new key sealed for them. Without a good one, a new key comes with a new recovery key.
+        var recoveryCheck: Data? = nil
+    }
+
+    /// What `recoveryCheck` must be for this key and public half.
+    static func recoveryCheck(_ publicKey: Data, key: SymmetricKey) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery public".utf8) + publicKey, using: key))
     }
 
     enum Failure: Error, Equatable { case random, derive, seal, open, damaged }
@@ -105,6 +118,36 @@ enum VaultCrypto {
     }
 
     private static let keyLabel = Data("Ufolio The Vault key v1".utf8)
+
+    // MARK: The recovery key's key pair
+
+    private static let recoveryPairLabel = Data("Ufolio The Vault recovery key pair".utf8)
+    private static let recoverySealLabel = Data("Ufolio The Vault recovery v2".utf8)
+
+    /// The key pair a recovery key stands for (the same every time from the same recovery key and salt).
+    static func recoveryPair(_ recovery: Data, salt: Data) -> Curve25519.KeyAgreement.PrivateKey? {
+        let seed = HKDF<SHA512>.deriveKey(inputKeyMaterial: SymmetricKey(data: recovery), salt: salt, info: recoveryPairLabel, outputByteCount: 32)
+        return seed.withUnsafeBytes { try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data($0)) }
+    }
+
+    /// The vault's key sealed for whoever holds the recovery key: a one-off key pair, agreed with the recovery key's
+    /// public half. Its one-off public key, then the sealed key.
+    static func sealForRecovery(_ key: SymmetricKey, to publicKey: Data, salt: Data) throws -> Data {
+        guard let them = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: publicKey) else { throw Failure.seal }
+        let once = Curve25519.KeyAgreement.PrivateKey()
+        guard let shared = try? once.sharedSecretFromKeyAgreement(with: them) else { throw Failure.seal }
+        let lock = shared.hkdfDerivedSymmetricKey(using: SHA512.self, salt: salt,
+                                                  sharedInfo: recoverySealLabel + once.publicKey.rawRepresentation + publicKey, outputByteCount: 32)
+        return once.publicKey.rawRepresentation + (try wrap(key, with: lock))
+    }
+
+    private static func openForRecovery(_ sealed: Data, pair: Curve25519.KeyAgreement.PrivateKey, salt: Data) -> SymmetricKey? {
+        guard sealed.count > 32, let once = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: sealed.prefix(32)),
+              let shared = try? pair.sharedSecretFromKeyAgreement(with: once) else { return nil }
+        let lock = shared.hkdfDerivedSymmetricKey(using: SHA512.self, salt: salt,
+                                                  sharedInfo: recoverySealLabel + once.rawRepresentation + pair.publicKey.rawRepresentation, outputByteCount: 32)
+        return unwrap(Data(sealed.dropFirst(32)), with: lock)
+    }
 
     /// The vault's key, sealed with another key.
     static func wrap(_ key: SymmetricKey, with lock: SymmetricKey) throws -> Data {
@@ -197,18 +240,42 @@ enum VaultCrypto {
         let rounds = rounds ?? calibratedRounds()
         let salt = try random(32), recoverySalt = try random(32)
         let byCodes = try wrap(key, with: try codesKey(pin: pin, password: password, salt: salt, rounds: rounds))
-        let byRecovery = try wrap(key, with: recoveryKey(recovery, salt: recoverySalt))
-        return Lock(rounds: rounds, salt: salt, byCodes: byCodes, byRecovery: byRecovery,
-                    recoverySalt: recoverySalt, created: Date(), changed: Date())
+        guard let pair = recoveryPair(recovery, salt: recoverySalt) else { throw Failure.derive }
+        let publicKey = pair.publicKey.rawRepresentation
+        let byRecovery = try sealForRecovery(key, to: publicKey, salt: recoverySalt)
+        return Lock(version: 2, rounds: rounds, salt: salt, byCodes: byCodes, byRecovery: byRecovery,
+                    recoverySalt: recoverySalt, created: Date(), changed: Date(), recoveryPublic: publicKey,
+                    recoveryCheck: recoveryCheck(publicKey, key: key))
     }
 
-    /// The same lock with new codes (the recovery key stays as it was). Slow: off the main thread.
-    static func relock(_ lock: Lock, key: SymmetricKey, pin: String, password: String) throws -> Lock {
+    /// The same lock for a brand-new vault key: your (new) codes, and the recovery key sealed to its public half, or a
+    /// new recovery key (`recovery`) when there's none yet, or it's being replaced. Slow: off the main thread.
+    static func rekeyed(_ lock: Lock, currentKey: SymmetricKey, newKey: SymmetricKey, pin: String, password: String, newRecovery recovery: Data?) throws -> Lock {
         var new = lock
+        new.version = 2
         new.rounds = max(min(lock.rounds, mostRounds), calibratedRounds())
         new.salt = try random(32)
-        new.byCodes = try wrap(key, with: try codesKey(pin: pin, password: password, salt: new.salt, rounds: new.rounds))
+        new.byCodes = try wrap(newKey, with: try codesKey(pin: pin, password: password, salt: new.salt, rounds: new.rounds))
+        if let recovery {
+            new.recoverySalt = try random(32)
+            guard let pair = recoveryPair(recovery, salt: new.recoverySalt) else { throw Failure.derive }
+            new.recoveryPublic = pair.publicKey.rawRepresentation
+        }
+        // An older lock, or a public half this vault's key didn't sign: a new recovery key is needed.
+        guard let publicKey = new.recoveryPublic,
+              recovery != nil || lock.recoveryCheck == recoveryCheck(publicKey, key: currentKey) else { throw Failure.seal }
+        new.byRecovery = try sealForRecovery(newKey, to: publicKey, salt: new.recoverySalt)
+        new.recoveryCheck = recoveryCheck(publicKey, key: newKey)
         new.changed = Date()
+        return new
+    }
+
+    /// A lock from before, given the recovery key that opened it: its public half, so later new keys can be sealed to it.
+    static func withRecoveryPublic(_ lock: Lock, recovery: Data, key: SymmetricKey) -> Lock {
+        guard let pair = recoveryPair(recovery, salt: lock.recoverySalt) else { return lock }
+        var new = lock
+        new.recoveryPublic = pair.publicKey.rawRepresentation
+        new.recoveryCheck = recoveryCheck(pair.publicKey.rawRepresentation, key: key)
         return new
     }
 
@@ -225,6 +292,9 @@ enum VaultCrypto {
 
     /// The vault's key from a recovery key, or nil if it isn't this vault's.
     static func open(_ lock: Lock, recovery: Data) -> SymmetricKey? {
-        unwrap(lock.byRecovery, with: recoveryKey(recovery, salt: lock.recoverySalt))
+        guard let publicKey = lock.recoveryPublic else { return unwrap(lock.byRecovery, with: recoveryKey(recovery, salt: lock.recoverySalt)) }
+        // The pair must be this recovery key's: a lock given someone else's public half opens for no one's key but theirs.
+        guard let pair = recoveryPair(recovery, salt: lock.recoverySalt), pair.publicKey.rawRepresentation == publicKey else { return nil }
+        return openForRecovery(lock.byRecovery, pair: pair, salt: lock.recoverySalt)
     }
 }

@@ -157,6 +157,125 @@ func registerVaultAttackTests() {
         }
     }
 
+    test("New key: old codes and an old copy of the lock open nothing once the codes change") {
+        try withVault { folder in
+            expect(PasswordVault.save(host: "bank.example", account: "me", password: "s3cret-Pass"), "saved")
+            let docID = UUID()
+            expect(Vault.sealDocument(Data("Passport 123".utf8), id: docID), "a document")
+            let oldLock = try Data(contentsOf: lockFile(folder))
+            let changed = Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: "Brand-New-Pass-42!")
+            expect(changed != nil && changed?.newRecoveryKey == nil, "changed, recovery key kept")
+            expect(PasswordVault.logins().count == 1 && Vault.openDocument(docID) == Data("Passport 123".utf8), "still open, all there")
+            // The attacker's way: the old lock (from a backup) and the old codes, against today's files.
+            let backup = try JSONDecoder().decode(VaultCrypto.Lock.self, from: oldLock)
+            let oldKey = VaultCrypto.open(backup, pin: pin, password: password)
+            expect(oldKey != nil, "the old lock still opens with the old codes (it's a backup)")
+            let sealed = try Data(contentsOf: sealedFile(folder))
+            expect(oldKey.map { (try? VaultCrypto.open(sealed, with: $0)) == nil } ?? false, "but today's contents don't open with that key")
+            let doc = try Data(contentsOf: folder.appendingPathComponent("TheVault.documents").appendingPathComponent(docID.uuidString))
+            expect(oldKey.map { (try? VaultCrypto.open(doc, with: $0)) == nil } ?? false, "nor today's documents")
+            try oldLock.write(to: lockFile(folder))
+            relaunch(folder)
+            expect(Vault.unlock(pin: pin, password: password) && Vault.read().logins.isEmpty && !PasswordVault.save(host: "x.example", account: "x", password: "y"),
+                   "the old lock put back: opens to nothing, saves nothing")
+        }
+    }
+
+    test("New key: the recovery key still works after codes change, and a new one retires the old") {
+        try withVault { folder in
+            Vault.lockNow()
+            relaunch(folder)
+            let recovery = try { () throws -> String in
+                // Set up again to know the recovery key (withVault doesn't keep it).
+                Vault.eraseEverything()
+                return try Vault.setUp(pin: pin, password: password)
+            }()
+            expect(PasswordVault.save(host: "bank.example", account: "me", password: "s3cret-Pass"), "saved")
+            expect(Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password) != nil, "changed")
+            Vault.lockNow()
+            expect(Vault.recover(recoveryKey: recovery, pin: "8888", password: password), "the same recovery key opens it")
+            expect(PasswordVault.logins().count == 1, "all there")
+            let lockBefore = try Data(contentsOf: lockFile(folder))
+            let fresh = Vault.newRecoveryKey(pin: "8888", password: password)
+            expect(fresh != nil, "a new recovery key")
+            Vault.lockNow()
+            expect(!Vault.recover(recoveryKey: recovery, pin: "9999", password: password), "the old one stops")
+            // The old recovery key and the old lock (a backup) against today's files.
+            let old = try JSONDecoder().decode(VaultCrypto.Lock.self, from: lockBefore)
+            let oldKey = VaultCrypto.parseRecoveryKey(recovery).flatMap { VaultCrypto.open(old, recovery: $0) }
+            let sealed = try Data(contentsOf: sealedFile(folder))
+            expect(oldKey != nil && (try? VaultCrypto.open(sealed, with: oldKey!)) == nil, "the old recovery key's key opens nothing of today's")
+            expect(Vault.recover(recoveryKey: fresh ?? "", pin: "9999", password: password) && PasswordVault.logins().count == 1, "the new one works, all there")
+        }
+    }
+
+    test("New key: a recovery half swapped into the lock is never used; a new recovery key comes instead") {
+        try withVault { folder in
+            Vault.lockNow()
+            let attacker = try VaultCrypto.makeRecoveryKey()
+            guard var lock = Vault.readLock(), let pair = VaultCrypto.recoveryPair(attacker.bytes, salt: lock.recoverySalt) else { expect(false, "lock"); return }
+            lock.recoveryPublic = pair.publicKey.rawRepresentation
+            try JSONEncoder().encode(lock).write(to: lockFile(folder))
+            relaunch(folder)
+            expect(Vault.unlock(pin: pin, password: password), "your codes still open it")
+            let changed = Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password)
+            expect(changed?.newRecoveryKey != nil, "a new recovery key given, not the swapped one used")
+            Vault.lockNow()
+            expect(!Vault.recover(recoveryKey: attacker.text, pin: "1111", password: password), "the attacker's recovery key opens nothing")
+            expect(Vault.recover(recoveryKey: changed?.newRecoveryKey ?? "", pin: "1111", password: password), "the new one does")
+        }
+    }
+
+    test("New key: a Vault from before gets a new key and a new recovery key when its codes change") {
+        let folder = fm.temporaryDirectory.appendingPathComponent("vaultattack-\(UUID())", isDirectory: true)
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        Vault.useFolder(folder)
+        defer { Vault.useFolder(nil); try? fm.removeItem(at: folder) }
+        let key = SymmetricKey(size: .bits256)
+        let recovery = try VaultCrypto.makeRecoveryKey()
+        let salt = try VaultCrypto.random(32), recoverySalt = try VaultCrypto.random(32)
+        let old = VaultCrypto.Lock(rounds: 1000, salt: salt, byCodes: try VaultCrypto.wrap(key, with: try VaultCrypto.codesKey(pin: pin, password: password, salt: salt, rounds: 1000)),
+                                   byRecovery: try VaultCrypto.wrap(key, with: VaultCrypto.recoveryKey(recovery.bytes, salt: recoverySalt)),
+                                   recoverySalt: recoverySalt, created: Date(), changed: Date())
+        var contents = Vault.Contents()
+        contents.logins = [Vault.Login(host: "old.example", account: "me", password: "pw", modified: Date())]
+        try VaultCrypto.seal(try JSONEncoder().encode(contents), with: key).write(to: sealedFile(folder))
+        try JSONEncoder().encode(old).write(to: lockFile(folder))
+        relaunch(folder)
+        expect(Vault.unlock(pin: pin, password: password) && PasswordVault.logins().count == 1, "the old Vault opens")
+        let changed = Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password)
+        expect(changed?.newRecoveryKey != nil, "a new recovery key with the new key")
+        Vault.lockNow()
+        expect(!Vault.recover(recoveryKey: recovery.text, pin: "1111", password: password), "the old recovery key opens nothing now")
+        expect(Vault.unlock(pin: "7777", password: password) && PasswordVault.logins().count == 1, "the new codes open it, all there")
+        // An old Vault opened with its recovery key keeps that key, and gets the new kind of lock.
+        Vault.lockNow()
+        expect(Vault.recover(recoveryKey: changed?.newRecoveryKey ?? "", pin: "1212", password: password), "recovered")
+        expect(Vault.readLock()?.recoveryPublic != nil && Vault.readLock()?.version == 2, "the new kind of lock")
+    }
+
+    test("New key: cut short by a crash after the lock was written, it finishes as it opens") {
+        try withVault { folder in
+            expect(PasswordVault.save(host: "bank.example", account: "me", password: "s3cret-Pass"), "saved")
+            let docID = UUID()
+            expect(Vault.sealDocument(Data("doc".utf8), id: docID), "a document")
+            let docURL = folder.appendingPathComponent("TheVault.documents").appendingPathComponent(docID.uuidString)
+            let oldSealed = try Data(contentsOf: sealedFile(folder)), oldDoc = try Data(contentsOf: docURL)
+            expect(Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password) != nil, "changed")
+            Vault.lockNow()
+            // As if it crashed after the new lock: the new copies still beside the old ones.
+            try fm.moveItem(at: sealedFile(folder), to: sealedFile(folder).appendingPathExtension("next"))
+            try fm.moveItem(at: docURL, to: docURL.appendingPathExtension("next"))
+            try oldSealed.write(to: sealedFile(folder))
+            try oldDoc.write(to: docURL)
+            relaunch(folder)
+            expect(Vault.unlock(pin: "7777", password: password), "opens")
+            expect(PasswordVault.logins().count == 1, "the contents finished")
+            expect(Vault.openDocument(docID) == Data("doc".utf8), "the document finished")
+            expect(!fm.fileExists(atPath: sealedFile(folder).appendingPathExtension("next").path), "nothing left beside")
+        }
+    }
+
     test("Break-in: nothing readable anywhere on disk, and only you can read its files") {
         try withVault { folder in
             let secrets = ["Zebra-Password-771", "secret-bank.example", "agent-smith", "Launch codes in the shed"]
@@ -191,7 +310,7 @@ func registerVaultAttackTests() {
             expect(!Vault.reopenFromMemory() && !Vault.canReopenFromMemory, "nothing kept aside")
             expect(Vault.loadedHosts().isEmpty && Vault.loginsKeptForFilling(for: "a.example").isEmpty, "not even the sites")
             expect(Vault.keychainLogins().isEmpty, "nothing from the keychain")
-            expect(!Vault.changeCodes(pin: "0000", password: password, newPIN: "1111", newPassword: password), "codes not changed without the right ones")
+            expect(Vault.changeCodes(pin: "0000", password: password, newPIN: "1111", newPassword: password) == nil, "codes not changed without the right ones")
             for key in [String(repeating: "0", count: 32), String(repeating: "Z", count: 32), String(repeating: "0", count: 31),
                         String(repeating: "0", count: 33), "", "----"] {
                 expect(!Vault.recover(recoveryKey: key, pin: "1111", password: password), "recovery with \(key.count) characters refused")

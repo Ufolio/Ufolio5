@@ -106,7 +106,7 @@ func registerTheVaultTests() {
             Vault.lockNow()
             expect(!Vault.unlock(pin: pin, password: password), "old codes stop working")
             expect(Vault.unlock(pin: "1111", password: newPassword), "new codes work")
-            expect(Vault.changeCodes(pin: "1111", password: newPassword, newPIN: "2222", newPassword: password), "changed")
+            expect(Vault.changeCodes(pin: "1111", password: newPassword, newPIN: "2222", newPassword: password) != nil, "changed")
             expect(Vault.newRecoveryKey(pin: "2222", password: password + "x") == nil, "not without the codes")
             let fresh = Vault.newRecoveryKey(pin: "2222", password: password)
             expect(fresh != nil, "a new recovery key")
@@ -116,7 +116,7 @@ func registerTheVaultTests() {
             expect(!Vault.recover(recoveryKey: recovery, pin: "3333", password: password), "the old recovery key stops working")
             expect(Vault.recover(recoveryKey: fresh ?? "", pin: "3333", password: password), "the new one works")
             Vault.lockNow()   // as if the Mac slept while new codes were being worked out
-            expect(Vault.changeCodes(pin: "3333", password: password, newPIN: "4444", newPassword: password) && Vault.isLocked,
+            expect(Vault.changeCodes(pin: "3333", password: password, newPIN: "4444", newPassword: password) != nil && Vault.isLocked,
                    "codes changed as it locked leave it locked")
         }
     }

@@ -522,7 +522,7 @@ struct ChangeCodesSheet: View {
 
     var body: some View {
         VaultPanel(width: 360) {
-            VaultHeading(title: "Change Codes", subtitle: "Your current code and password, then new ones. Your recovery key stays the same.")
+            VaultHeading(title: "Change Codes", subtitle: "Your current code and password, then new ones. Everything in The Vault is sealed again with a new key.")
             caption("Your current 4-digit code")
             PINBoxes(pin: $pin, focused: $focus, field: .currentPIN, onComplete: { focus = .current }, label: "Current 4-digit code")
             VaultSecureField(title: "Current password", text: $password, focused: $focus, field: .current)
@@ -568,13 +568,17 @@ struct ChangeCodesSheet: View {
         busy = true
         problem = nil
         let (pin, password, newPIN, newPassword) = (pin, password, newPIN, newPassword)
-        AutofillWork.run({ () -> (right: Bool, changed: Bool) in
-            guard Vault.codesAreRight(pin: pin, password: password) else { return (false, false) }
+        AutofillWork.run({ () -> (right: Bool, changed: Vault.ChangedCodes?) in
+            guard Vault.codesAreRight(pin: pin, password: password) else { return (false, nil) }
             return (true, Vault.changeCodes(pin: pin, password: password, newPIN: newPIN, newPassword: newPassword))
         }) { result in
             busy = false
             if let wrong = TheVault.shared.codesTried(right: result.right) { problem = wrong; self.password = ""; return }
-            if result.changed { done() } else { problem = "Your codes couldn’t be changed. Is The Vault still unlocked?" }
+            guard let changed = result.changed else { problem = "Your codes couldn’t be changed. Nothing was changed."; return }
+            done()
+            // A Vault from before new keys came in gets a new recovery key with its new key: the old one opens nothing now.
+            if let key = changed.newRecoveryKey { TheVault.shared.madeRecoveryKey = key }
+            TheVault.shared.changed()
         }
     }
 }
