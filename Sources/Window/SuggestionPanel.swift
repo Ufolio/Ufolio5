@@ -56,10 +56,16 @@ struct SuggestionPreview: Equatable {
     var answer: String?
     /// The address it's for: a picture that arrives late for another row is dropped.
     var url: URL?
+    /// A search: what the engine answers at the top of its page, and its first results (read from the page Head Start
+    /// loaded ahead), shown in place of a picture of the results page.
+    var isSearch = false
+    var webAnswer: String?
+    var results: [PagePeek.Result] = []
 
     static func == (a: Self, b: Self) -> Bool {
         a.title == b.title && a.site == b.site && a.line == b.line && a.summary == b.summary && a.answer == b.answer
-            && a.url == b.url && a.picture === b.picture && a.favicon === b.favicon
+            && a.url == b.url && a.picture === b.picture && a.favicon === b.favicon && a.isSearch == b.isSearch
+            && a.webAnswer == b.webAnswer && a.results == b.results
     }
 }
 
@@ -70,6 +76,8 @@ final class SuggestionPanelModel: ObservableObject {
     @Published var preview = SuggestionPreview()
     var onScope: (SuggestionScope) -> Void = { _ in }
     var onSiteSearch: (URL) -> Void = { _ in }
+    /// A result in the preview clicked: it opens.
+    var onOpen: (URL) -> Void = { _ in }
 }
 
 /// The buttons along the top of the list.
@@ -143,6 +151,8 @@ struct SuggestionPreviewPane: View {
                     .textSelection(.enabled)
                 Text(preview.line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3)
                 Spacer(minLength: 0)
+            } else if preview.isSearch {
+                search(preview)
             } else if !preview.title.isEmpty {
                 picture(preview)
                 HStack(spacing: 6) {
@@ -167,8 +177,54 @@ struct SuggestionPreviewPane: View {
         .background(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous).fill(.primary.opacity(0.04)))
         .overlay(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
         .animation(Motion.contentStill ? nil : .easeOut(duration: 0.15), value: preview.picture != nil)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(preview.answer.map { "Answer: \($0)" } ?? "Preview: \(preview.title)")
+        .animation(Motion.contentStill ? nil : .easeOut(duration: 0.15), value: preview.results)
+        .accessibilityElement(children: preview.isSearch ? .contain : .combine)
+        .accessibilityLabel(preview.answer.map { "Answer: \($0)" } ?? (preview.isSearch ? "Results for \(preview.title)" : "Preview: \(preview.title)"))
+    }
+
+    /// A search: the engine's answer, then its first results, as you type (no clicking through).
+    @ViewBuilder private func search(_ preview: SuggestionPreview) -> some View {
+        HStack(spacing: 6) {
+            if let icon = preview.favicon {
+                Image(nsImage: icon).resizable().frame(width: 14, height: 14)
+                    .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
+            }
+            Text(preview.site).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        if let answer = preview.webAnswer {
+            Text(answer)
+                .font(.system(size: answer.count < 40 ? 20 : 13, weight: answer.count < 40 ? .semibold : .regular))
+                .lineLimit(answer.count < 40 ? 2 : 6)
+                .minimumScaleFactor(0.7)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity)
+        }
+        if preview.results.isEmpty, preview.webAnswer == nil {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Looking…").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .padding(.top, 4)
+        }
+        ForEach(preview.results.prefix(preview.webAnswer == nil ? 3 : 2)) { result in
+            Button { model.onOpen(result.url) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(result.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Color(nsColor: Brand.accent)).lineLimit(1)
+                    Text(result.site).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    if !result.snippet.isEmpty {
+                        Text(result.snippet).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(result.url.absoluteString)
+            .accessibilityLabel("\(result.title), \(result.site)")
+        }
+        Spacer(minLength: 0)
     }
 
     @ViewBuilder private func picture(_ preview: SuggestionPreview) -> some View {

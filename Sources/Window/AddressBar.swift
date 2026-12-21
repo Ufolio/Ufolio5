@@ -247,7 +247,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     /// The window's profile's history, for Top Hits.
     var history: HistoryStore = .shared
     /// The page Head Start has loaded for an address, as a picture with its own description (nil while it isn't).
-    var onPreviewPicture: (URL, @escaping (NSImage?, String) -> Void) -> Void = { _, _ in }
+    var onPreviewPicture: (URL, @escaping @MainActor (PagePeek?) -> Void) -> Void = { _, _ in }
 
     /// The buttons along the top, the preview and the site searches under the list.
     let model = SuggestionPanelModel()
@@ -258,10 +258,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     private var siteSearchHeight: NSLayoutConstraint!
     private static let scopeBarHeight: CGFloat = 34
     private static let siteSearchBarHeight: CGFloat = 32
-    private static let previewPaneWidth: CGFloat = 252
+    private static let previewPaneWidth: CGFloat = 280
     /// The panel is this wide or more to show the preview beside the list.
-    private static let widthWithPreview: CGFloat = 720
-    private static let previewMinHeight: CGFloat = 236
+    private static let widthWithPreview: CGFloat = 700
+    private static let previewMinHeight: CGFloat = 280
     private func searchURL(_ q: String) -> URL {
         return isPrivate ? Prefs.privateSearchURL(for: q) : Prefs.searchURL(for: q)
     }
@@ -335,6 +335,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         panel.contentView = effect
         model.onScope = { [weak self] scope in self?.choose(scope) }
         model.onSiteSearch = { [weak self] url in
+            self?.hide()
+            self?.onPick(url.absoluteString)
+        }
+        model.onOpen = { [weak self] url in
             self?.hide()
             self?.onPick(url.absoluteString)
         }
@@ -623,7 +627,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         guard !items.isEmpty else { hide(); return }
         // At least wide enough to read (the field in the sidebar is narrow).
-        var frame = NSRect(x: rect.minX, y: 0, width: max(rect.width, 520), height: 0)
+        // Wide enough for the preview beside the list where the window allows (answers show there as you type).
+        let roomy = min(Self.widthWithPreview, max(window.frame.width - 24, 520))
+        var frame = NSRect(x: rect.midX - max(rect.width, roomy) / 2, y: 0, width: max(rect.width, roomy), height: 0)
         // Kept on the screen: widened past a field near the screen's right edge (a narrow window there), the end of
         // every suggestion was off the screen.
         if let screen = (window.screen ?? NSScreen.main)?.visibleFrame {
@@ -729,8 +735,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             preview.line = pick.detail
         case .search:
             preview.title = pick.text
-            preview.site = "Search \(engineName)"
-            preview.line = "Return searches for it"
+            preview.site = engineName
+            preview.line = "Return shows every result"
             preview.favicon = Favicons.shared.icon(for: searchURL(pick.text))
             preview.url = searchURL(pick.text)
         case .unlockVault:
@@ -755,17 +761,31 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
                 preview.line = seen.visits == 1 ? "Visited once, \(when)" : "Visited \(seen.visits) times, last \(when)"
             } else if pick.kind == .website { preview.line = "Return goes to this address" }
         }
+        // The same page as before (the list was drawn again): what was read from it stays.
+        let old = model.preview
+        if old.url == preview.url, old.title == preview.title {
+            preview.picture = old.picture
+            preview.summary = old.summary
+            preview.webAnswer = old.webAnswer
+            preview.results = old.results
+        }
+        preview.isSearch = pick.kind == .search
         if model.preview != preview { model.preview = preview }
-        // The picture: asked again as Head Start gets further (it starts loading the row 0.3 seconds after you rest on it).
-        guard let url = preview.url, pick.kind != .vault else { return }
-        for delay in [0.45, 1.2, 2.5] {
+        // What's on the page: asked again as Head Start gets further (it loads a search after a pause in typing, and a row
+        // 0.3 seconds after you rest on it). A search's answer shows without clicking through.
+        guard let url = preview.url, pick.kind != .vault, preview.picture == nil else { return }
+        for delay in [0.45, 1.0, 1.8, 3.0, 4.5] {
             let work = DispatchWorkItem { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.isShown, self.model.preview.url == url, self.model.preview.picture == nil else { return }
-                    self.onPreviewPicture(url) { [weak self] picture, summary in
-                        guard let self, self.model.preview.url == url, let picture else { return }
-                        self.model.preview.picture = picture
-                        if !summary.isEmpty { self.model.preview.summary = summary }
+                    self.onPreviewPicture(url) { [weak self] peek in
+                        guard let self, self.model.preview.url == url, let peek else { return }
+                        var shown = self.model.preview
+                        shown.picture = peek.picture
+                        if !peek.summary.isEmpty { shown.summary = peek.summary }
+                        shown.webAnswer = peek.answer.isEmpty ? nil : peek.answer
+                        shown.results = peek.results
+                        self.model.preview = shown
                     }
                 }
             }
@@ -1009,22 +1029,23 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         return PageRules.same(url, target) || view.url.map { PageRules.same($0, target) } == true
     }
 
-    /// The page loaded ahead for this address as a small picture, with the page's own description of itself, for the
-    /// preview beside the live search results. Nothing until it has drawn (nil while it's loading or for another page).
-    func picture(of target: URL, then done: @escaping @MainActor (NSImage?, String) -> Void) {
-        guard let view, holds(target), isFinished || view.estimatedProgress > 0.6 else { done(nil, ""); return }
+    /// The page loaded ahead for this address, for the preview beside the live search results: a small picture of it,
+    /// its own description of itself and, for a search, the answer at the top and the first few results. Read from the
+    /// page Head Start already has (nothing more is fetched), in a world of Ufolio's own so the page's scripts can't
+    /// answer in its place. Nil until it has drawn, or for another page.
+    func peek(at target: URL, then done: @escaping @MainActor (PagePeek?) -> Void) {
+        guard let view, holds(target), isFinished || view.estimatedProgress > 0.6 else { done(nil); return }
         let shot = WKSnapshotConfiguration()
         shot.snapshotWidth = 480
         shot.afterScreenUpdates = false
         view.takeSnapshot(with: shot) { [weak view] image, _ in
             MainActor.assumeIsolated {
-                guard let view, let image else { done(nil, ""); return }
-                // Read in a world of Ufolio's own: the page's scripts can't answer in its place.
-                let read = "(document.querySelector('meta[name=description]')||document.querySelector('meta[property=\"og:description\"]')||{}).content||''"
-                view.evaluateJavaScript(read, in: nil, in: .defaultClient) { result in
+                guard let view, let image else { done(nil); return }
+                view.evaluateJavaScript(PagePeek.script, in: nil, in: .defaultClient) { result in
                     MainActor.assumeIsolated {
-                        let text = ((try? result.get()) as? String) ?? ""
-                        done(image, String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240)))
+                        var peek = PagePeek.read(((try? result.get()) as? String) ?? "")
+                        peek.picture = image
+                        done(peek)
                     }
                 }
             }

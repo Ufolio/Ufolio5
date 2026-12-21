@@ -50,8 +50,8 @@ extension BrowserWindowController: NSToolbarDelegate {
             if let url { self.preloadAhead(url) } else { self.headStart.discard() }
         }
         suggestions.onPreviewPicture = { [weak self] url, done in
-            guard let self else { done(nil, ""); return }
-            self.headStart.picture(of: url, then: done)
+            guard let self else { done(nil); return }
+            self.headStart.peek(at: url, then: done)
         }
         addressField.setAccessibilityLabel("Address and search")
     }

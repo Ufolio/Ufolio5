@@ -37,3 +37,14 @@ func registerInstantAnswersTests() {
         expect(InstantAnswers.answer("prime time") == nil, "not a place")
     }
 }
+
+func registerPagePeekTests() {
+    test("Search preview: answers and results read from the page") {
+        let json = #"{"answer":" 12,742 km ","summary":"","results":[{"title":"Earth - Wikipedia","url":"https://en.wikipedia.org/wiki/Earth","snippet":"Earth is the third planet"},{"title":"","url":"https://x.test","snippet":""},{"title":"Bad","url":"javascript:alert(1)","snippet":""},{"title":"NASA","url":"https://www.nasa.gov/earth","snippet":"Facts"}]}"#
+        let peek = PagePeek.read(json)
+        expect(peek.answer == "12,742 km", "the answer, trimmed")
+        expect(peek.results.map(\.title) == ["Earth - Wikipedia", "NASA"], "no empty titles, only web addresses")
+        expect(peek.results.last?.site == "nasa.gov", "the site without www")
+        expect(PagePeek.read("not json") == PagePeek(), "nothing from nonsense")
+    }
+}
