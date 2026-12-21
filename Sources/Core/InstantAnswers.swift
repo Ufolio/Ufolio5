@@ -250,7 +250,11 @@ enum InstantAnswers {
         for lead in ["what time is it in ", "what's the time in ", "what’s the time in ", "time in ", "current time in "] where lower.hasPrefix(lead) {
             place = String(lower.dropFirst(lead.count))
         }
-        if place == nil, lower.hasSuffix(" time") { place = String(lower.dropLast(5)) }
+        // Not an everyday phrase that ends a zone's name ("christmas time" was Christmas Island's, and Return copied it
+        // rather than searching).
+        if place == nil, lower.hasSuffix(" time"), !["christmas", "easter", "wake", "midway", "troll"].contains(String(lower.dropLast(5))) {
+            place = String(lower.dropLast(5))
+        }
         guard let place, let (zone, name) = zone(named: place) else { return nil }
         let clock = DateFormatter()
         clock.locale = locale

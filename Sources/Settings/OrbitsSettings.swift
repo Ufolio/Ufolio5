@@ -212,7 +212,8 @@ private struct OrbitEditor: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") { save(orbit); dismiss() }
                     .buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
-                    .disabled(orbit.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    // As OrbitStore.clean reads it: a pasted name of line breaks was let through, and the Orbit was named "Orbit 3".
+                    .disabled(orbit.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(20)

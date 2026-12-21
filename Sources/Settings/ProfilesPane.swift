@@ -165,7 +165,8 @@ private struct ProfileEditor: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") { save(profile); dismiss() }
                     .buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
-                    .disabled(profile.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    // Trimmed as Profiles trims it: a pasted name of only a line break was taken.
+                    .disabled(profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(20)

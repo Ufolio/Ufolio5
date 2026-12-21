@@ -463,9 +463,19 @@ final class LibraryModel: ObservableObject {
         // it back in History).
         clearClosedTabs(name: "Forget \(site)", undo: undo) { $0.clear(site: site) }
         TileIcons.shared.remove(site: site)   // its kept icons told where you'd been
-        StartPageModel.forgetHidden(site: site, in: space)   // and its name in the sites taken out of Suggestions
+        forgetHidden(site: site, undo: undo)   // and its name in the sites taken out of Suggestions
         if historyStore === HistoryStore.shared { PrivacyLog.shared.forget(site: site) }   // the Privacy Report named it
         undo?.setActionName("Forget \(site)")   // a site with no History left Edit › Undo with no name
+    }
+
+    /// Undo puts it back among the sites taken out of Suggestions: it came back to Suggestions after an Undo.
+    private func forgetHidden(site: String, undo: UndoManager?) {
+        let space = space
+        guard StartPageModel.forgetHidden(site: site, in: space) else { return }
+        undo?.registerUndo(withTarget: historyStore) { [weak self, weak undo] store in
+            StartPageModel.hide(site: site, in: space)
+            undo?.registerUndo(withTarget: store) { [weak self, weak undo] _ in self?.forgetHidden(site: site, undo: undo) }   // Redo
+        }
     }
 
     private func forgetPermissions(site: String, undo: UndoManager?) {

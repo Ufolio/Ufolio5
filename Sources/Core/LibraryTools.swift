@@ -181,8 +181,19 @@ enum LinkHealth {
     /// Only https: Ufolio's own requests may not use plain http (App Transport Security covers web pages only), so an
     /// http bookmark's check was refused before the site was asked, and it counted as fine. Not asked: can't tell.
     static func canCheck(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
-              host.contains("."), !AddressInput.isLocal(host), !host.contains(":") else { return false }
+        guard url.scheme?.lowercased() == "https", var host = url.host?.lowercased() else { return false }
+        // With its final dot ("192.168.1.1.", "router.local.") it's the same machine, and a redirect there got past every check.
+        while host.hasSuffix(".") { host.removeLast() }
+        guard host.contains("."), !AddressInput.isLocal(host), !host.contains(":") else { return false }
+        // Numbers written another way ("127.1", "0x7f.0.0.1", "0177.0.0.1") reach the same machine as the usual form, which
+        // the check above can't see: an address of numbers is asked only as the usual four.
+        if let last = host.split(separator: ".").last, last.hasPrefix("0x") || last.allSatisfy({ $0.isASCII && $0.isNumber }) {
+            let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 4, parts.allSatisfy({ part in
+                part.count <= 3 && part.allSatisfy({ $0.isASCII && $0.isNumber }) && (part == "0" || !part.hasPrefix("0"))
+                    && (Int(part).map { $0 <= 255 } ?? false)
+            }) else { return false }
+        }
         return ![".home", ".lan", ".corp", ".internal", ".intranet", ".localdomain", ".home.arpa"].contains { host.hasSuffix($0) }
     }
 

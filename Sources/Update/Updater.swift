@@ -772,7 +772,6 @@ private final class FileDownload: NSObject, URLSessionDownloadDelegate {
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         // Whole-percent steps only, decided here: every network tick went to the main thread to
         // be dropped there, thousands of times a download.
-        guard totalBytesExpectedToWrite > 0 else { return }
         // Size not known (-1) or zero: no percentage. Divided anyway, it gave NaN or infinity, and Int() of that crashed.
         guard totalBytesExpectedToWrite > 0 else { return }
         let progress = max(0, min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
