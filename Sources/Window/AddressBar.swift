@@ -253,6 +253,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     let model = SuggestionPanelModel()
     private var scope: SuggestionScope { model.scope }
     private var previewWidth: NSLayoutConstraint!
+    private weak var siteSearchView: NSView?
+    private weak var previewView: NSView?
     private var siteSearchHeight: NSLayoutConstraint!
     private static let scopeBarHeight: CGFloat = 34
     private static let siteSearchBarHeight: CGFloat = 32
@@ -298,6 +300,13 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let scopeBar = NSHostingView(rootView: SuggestionScopeBar(model: model))
         let preview = NSHostingView(rootView: SuggestionPreviewPane(model: model))
         let siteSearch = NSHostingView(rootView: SuggestionSiteSearchBar(model: model))
+        // Sized by the panel, not by themselves: a hosting view's own height won over the list's, and the site searches
+        // were drawn over the results.
+        scopeBar.sizingOptions = []
+        preview.sizingOptions = []
+        siteSearch.sizingOptions = []
+        siteSearchView = siteSearch
+        previewView = preview
         for view in [scopeBar, preview, siteSearch] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             effect.addSubview(view)
@@ -625,6 +634,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let previewing = frame.width >= Self.widthWithPreview
         previewWidth.constant = previewing ? Self.previewPaneWidth : 0
         siteSearchHeight.constant = showsSiteSearch ? Self.siteSearchBarHeight : 0
+        siteSearchView?.isHidden = !showsSiteSearch
+        previewView?.isHidden = !previewing
         // Measured from the table itself, so the last suggestion is never cut off.
         let listHeight = ceil(table.rect(ofRow: rows.count - 1).maxY)
         var height = Self.scopeBarHeight + listHeight + siteSearchHeight.constant + SuggestionRow.inset * 2

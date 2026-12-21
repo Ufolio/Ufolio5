@@ -76,22 +76,36 @@ final class SuggestionPanelModel: ObservableObject {
 struct SuggestionScopeBar: View {
     @ObservedObject var model: SuggestionPanelModel
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(SuggestionScope.allCases) { scope in
-                Button { model.onScope(scope) } label: {
-                    Label(scope.title, systemImage: scope.symbol).labelStyle(.titleAndIcon)
-                }
-                .buttonStyle(UfolioButtonStyle(prominent: model.scope == scope, size: .small))
-                .accessibilityAddTraits(model.scope == scope ? .isSelected : [])
-            }
-            Spacer(minLength: 0)
-            Text("Tab ⇥ to change")
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
+        // Whole names where they fit: the hint goes first, then the symbols (a narrow field cut "Bookmarks" short).
+        ViewThatFits(in: .horizontal) {
+            row(symbols: true, hint: true)
+            row(symbols: true, hint: false)
+            row(symbols: false, hint: false)
         }
         .padding(.horizontal, 4)
         .frame(maxHeight: .infinity)
+    }
+
+    private func row(symbols: Bool, hint: Bool) -> some View {
+        HStack(spacing: 6) {
+            ForEach(SuggestionScope.allCases) { scope in
+                Button { model.onScope(scope) } label: {
+                    if symbols { Label(scope.title, systemImage: scope.symbol).labelStyle(.titleAndIcon) } else { Text(scope.title) }
+                }
+                .buttonStyle(UfolioButtonStyle(prominent: model.scope == scope, size: .small))
+                .fixedSize()
+                .accessibilityAddTraits(model.scope == scope ? .isSelected : [])
+            }
+            if hint {
+                Spacer(minLength: 8)
+                Text("Tab ⇥ to change")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
