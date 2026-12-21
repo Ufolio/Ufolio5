@@ -147,7 +147,8 @@ extension BrowserWindowController {
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             // Written away from the main thread: a long page's PDF, or a save to a slow or network disk, held every window.
-            DispatchQueue.global(qos: .userInitiated).async {
+            // Counted, so quitting straight after waits for it (it quit mid-write and the file was never there).
+            PendingWrites.run {
                 do {
                     try data.write(to: url, options: .atomic)
                     // Marked as from the web, as a download is: a saved page carries the site's scripts, and opened

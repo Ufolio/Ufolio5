@@ -23,6 +23,9 @@ enum Announcements {
         guard Live.isOn("announcements") else { return }   // PushQuick can hush them all
         guard let window = NSApp.orderedWindows.lazy.compactMap({ $0.windowController as? BrowserWindowController }).first
         else { return }
+        // One standing notice at a time: shown over another, it replaced it at once (an announcement marked seen and
+        // never seen, or an update’s countdown gone). It waits for the next look: the next rules pack, or the next launch.
+        guard !window.notices.hasStanding else { return }
         var seen = UserDefaults.standard.stringArray(forKey: seenKey) ?? []
         let due = LivePack.shared.announcements(version: Updater.shared.currentVersion, beta: Updater.channel == .beta)
         guard let item = due.first(where: { !seen.contains($0.id ?? "") }), let id = item.id,
