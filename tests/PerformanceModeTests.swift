@@ -13,6 +13,10 @@ func registerPerformanceModeTests() {
         expect(PerformanceMode.warp.lightSleepAfter > PerformanceMode.glide.lightSleepAfter, "Glide frees memory sooner")
         expect(PerformanceMode.warp.memoryShare < PerformanceMode.glide.memoryShare, "Warp may use a bigger share")
         expect(PerformanceMode.warp.headStart && !PerformanceMode.glide.headStart, "no preloading in Glide")
+        expect(PerformanceMode.warp.keptInWindow > PerformanceMode.glide.keptInWindow, "Warp keeps more pages ready in the window")
+        for mode in PerformanceMode.allCases {
+            expect(mode.keptInWindow >= 3 && mode.keptInWindow <= mode.keepAwake, "\(mode): no fewer than before, and only awake tabs")
+        }
         expect(PerformanceMode.glide.pausesBackgroundMedia && !PerformanceMode.warp.pausesBackgroundMedia, "Glide pauses background media")
     }
     test("Glide puts background tabs to sleep within 15 minutes, but Never stays never") {

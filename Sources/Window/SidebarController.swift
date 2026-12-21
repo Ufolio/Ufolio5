@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 final class SidebarController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     var onSelect: (TabID) -> Void = { _ in }
+    /// The pointer has rested on a tab's row for a moment (see TabBar.onRest).
+    var onRest: (TabID) -> Void = { _ in }
     var menuFor: (TabID) -> NSMenu? = { _ in nil }
     var onMute: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
@@ -369,6 +371,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         cell.onClose = { [weak self] in self?.onClose($0) }
         cell.onMute = { [weak self] in self?.onMute($0) }
         cell.onSelect = { [weak self] in self?.onSelect($0) }
+        cell.onRest = { [weak self] in self?.onRest($0) }
         cell.menuFor = { [weak self] in self?.menuFor($0) }
         return cell
     }
@@ -658,6 +661,8 @@ final class TabRow: NSTableCellView {
     var menuFor: (TabID) -> NSMenu? = { _ in nil }
     var onMute: (TabID) -> Void = { _ in }
     var onSelect: (TabID) -> Void = { _ in }
+    var onRest: (TabID) -> Void = { _ in }
+    private var resting: Timer?
     /// Shown while the tab plays sound (crossed out when muted): click to mute.
     /// Made the first time it's needed, as the close button is: most rows never show either, and making both for every
     /// row held up the start of a folder's slide.
@@ -816,16 +821,25 @@ final class TabRow: NSTableCellView {
     override func mouseEntered(with event: NSEvent) {
         hovering = true; update()
         (superview as? TabRowView)?.hovering = true
+        resting?.invalidate()
+        if let id, !isSelectedTab {
+            resting = Timer.scheduledTimer(withTimeInterval: TabRest.delay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, self.hovering, self.id == id, !self.isSelectedTab { self.onRest(id) } }
+            }
+        }
     }
     override func mouseExited(with event: NSEvent) {
         hovering = false; update()
         (superview as? TabRowView)?.hovering = false
+        resting?.invalidate()
+        resting = nil
     }
     /// Used again for another tab: a row taken away under the pointer (its tab closed) never heard
     /// the pointer leave, and the next tab drawn in it showed a hover and a close button.
     override func prepareForReuse() {
         super.prepareForReuse()
         hovering = false; update()
+        resting?.invalidate(); resting = nil
     }
     @objc private func closeTab() { if let id { onClose(id) } }
     /// The speaker mutes; a camera or microphone mark brings its tab forward, where it can be stopped.

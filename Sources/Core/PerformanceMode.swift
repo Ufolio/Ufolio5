@@ -58,6 +58,12 @@ enum PerformanceMode: String, CaseIterable, Identifiable {
     var keepAwake: Int {
         switch self { case .warp: 20; case .cruise: 10; case .glide: 4 }
     }
+    /// Pages you were just on kept in the window, hidden, so going back to one is instant (putting a page back into a
+    /// window makes WebKit wait on the main thread for its process to draw, up to a quarter of a second). Each one kept
+    /// hears about every change of the window's state, so not every awake tab: the last few you visited.
+    var keptInWindow: Int {
+        switch self { case .warp: 10; case .cruise: 8; case .glide: 3 }
+    }
     /// Light Sleep: how long a background tab is left alone before it gives back memory.
     var lightSleepAfter: TimeInterval {
         switch self { case .warp: 3600; case .cruise: 1800; case .glide: 600 }

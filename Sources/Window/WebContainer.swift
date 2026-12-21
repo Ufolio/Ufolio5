@@ -419,6 +419,26 @@ final class WebContainer: NSView {
 
     func webView(for id: TabID) -> WKWebView? { webViews[id] }
 
+    /// The pointer is resting on a tab: its page is readied in the main side, so choosing it shows it at once. Not
+    /// in Split View (either side could take it), and nothing for a sleeping tab (it has no page yet).
+    func ready(_ id: TabID) {
+        guard split == nil, id != activeID, let page = webViews[id] else { return }
+        sides[0].ready(page)
+    }
+
+    /// A waking tab's picture over its page, on whichever side shows it.
+    func showStandIn(_ image: NSImage, for id: TabID) {
+        sides.first { !$0.isHidden && $0.tabID == id && $0.webView === webViews[id] }?.showStandIn(image)
+    }
+
+    func dropStandIn(for id: TabID) { for side in sides where side.tabID == id { side.dropStandIn() } }
+
+    /// The Mac is short of memory: pages kept hidden in the window go, but for the last one, for the next five minutes.
+    func keepFewerPages() {
+        SplitSide.leanUntil = Date().addingTimeInterval(300)
+        for side in sides { side.trimKept() }
+    }
+
     func add(_ webView: WKWebView, for id: TabID) { put(webView, for: id) }
 
     private func put(_ webView: WKWebView, for id: TabID) {
@@ -600,12 +620,43 @@ private final class SplitSide: NSView {
 
     /// Pages you were just on stay in the window, hidden, rather than leaving it: putting a page
     /// back into a window makes WebKit wait for its process to draw it again (up to a quarter of a
-    /// second, on the main thread), which was most of the stutter switching tabs. A few at most:
-    /// each page in the window hears about every change of the window's state.
+    /// second, on the main thread), which was most of the stutter switching tabs. As many as the
+    /// performance mode keeps (8 in Cruise), fewer once the Mac is short of memory: each page in the
+    /// window hears about every change of the window's state.
     private var kept: [WKWebView] = []
-    private static let keptLimit = 3
+    /// Short of memory: only the page on screen and one behind it, for five minutes after the Mac last said so.
+    static var leanUntil = Date.distantPast
+    private static var keptLimit: Int { Date() < leanUntil ? 1 : PerformanceMode.current.keptInWindow }
+
+    /// A sleeping tab's picture over its page while it wakes (TabStandIns).
+    private var standIn: StandInView?
+
+    func showStandIn(_ image: NSImage) {
+        standIn?.removeFromSuperview()
+        let view = StandInView()
+        view.image = image
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.imageAlignment = .alignTop
+        view.frame = content.bounds
+        view.autoresizingMask = [.width, .height]
+        content.addSubview(view, positioned: .below, relativeTo: dropHighlight)
+        standIn = view
+    }
+
+    /// The page has drawn: its picture fades away over it (at once with Reduce Motion, or `now`).
+    func dropStandIn(now: Bool = false) {
+        guard let view = standIn else { return }
+        standIn = nil
+        guard !now, !Motion.reduced, window != nil else { view.removeFromSuperview(); return }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            view.animator().alphaValue = 0
+        }, completionHandler: { MainActor.assumeIsolated { view.removeFromSuperview() } })
+    }
 
     func setPage(_ page: WKWebView?) {
+        if page !== webView { dropStandIn(now: true) }   // another tab's page: its picture was never this one's
         if let old = webView, old !== page {
             // Typing must never go to a page you can't see.
             if let window, let responder = window.firstResponder as? NSView, responder === old || responder.isDescendant(of: old) {
@@ -625,6 +676,26 @@ private final class SplitSide: NSView {
             page.isHidden = false
         }
         // Beyond the last few, and any that moved to the other side meanwhile, let go as before.
+        trimKept()
+    }
+
+    /// Gets a page you're about to go to ready (the pointer resting on its tab): it goes into the window now, hidden,
+    /// so the wait for its process happens before the click rather than after it. The last of those kept goes first.
+    func ready(_ page: WKWebView) {
+        guard page !== webView, page.superview == nil || page.superview === content else { return }
+        if page.superview !== content {
+            page.isHidden = true
+            page.autoresizingMask = []
+            page.frame = content.bounds
+            content.addSubview(page, positioned: .below, relativeTo: nil)
+        }
+        kept.removeAll { $0 === page }
+        kept.insert(page, at: 0)
+        trimKept()
+    }
+
+    /// Lets go of the pages kept beyond today's limit (the Mac short of memory, or a leaner mode chosen).
+    func trimKept() {
         kept.removeAll { $0.superview !== content }
         while kept.count > Self.keptLimit, let last = kept.popLast() { last.removeFromSuperview() }
     }

@@ -10,6 +10,8 @@ import AppKit
 @MainActor
 final class TabBar: NSView {
     var onSelect: (TabID) -> Void = { _ in }
+    /// The pointer has rested on a tab for a moment: its page can be got ready, so choosing it shows it at once.
+    var onRest: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
     var onMove: (TabID, Int) -> Void = { _, _ in }
     var onMute: (TabID) -> Void = { _ in }
@@ -200,6 +202,7 @@ final class TabBar: NSView {
     private func makeButton(_ tab: TabState) {
         let b = TabButton(id: tab.id)
         b.onSelect = { [weak self] in self?.onSelect($0) }
+        b.onRest = { [weak self] in self?.onRest($0) }
         b.onClose = { [weak self] in self?.onClose($0) }
         b.onMute = { [weak self] in self?.onMute($0) }
         b.menuFor = { [weak self] in self?.menuFor($0) }
@@ -616,6 +619,7 @@ final class TabButton: NSView {
 
     let id: TabID
     var onSelect: (TabID) -> Void = { _ in }
+    var onRest: (TabID) -> Void = { _ in }
     var onClose: (TabID) -> Void = { _ in }
     var onMute: (TabID) -> Void = { _ in }
     var menuFor: (TabID) -> NSMenu? = { _ in nil }
@@ -907,7 +911,16 @@ final class TabButton: NSView {
         isHovered = on
         updateWash()
         needsLayout = true
+        resting?.invalidate()
+        resting = nil
+        // Resting a moment (not passing over on the way somewhere else): its page is got ready before the click.
+        if on, !isSelected {
+            resting = Timer.scheduledTimer(withTimeInterval: TabRest.delay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, self.isHovered, !self.isSelected { self.onRest(self.id) } }
+            }
+        }
     }
+    private var resting: Timer?
 
     private var pressedInFront = false
     /// Selected as the button goes down, as Safari's tabs; dragging past a few points moves it.
@@ -1106,4 +1119,10 @@ extension NSView {
         group.timingFunction = Motion.glide
         layer.add(group, forKey: "growIn")
     }
+}
+
+/// How long the pointer rests on a tab before its page is got ready: long enough that passing over the row on the
+/// way somewhere else readies nothing, short enough to be done before most clicks land.
+enum TabRest {
+    static let delay: TimeInterval = 0.12
 }

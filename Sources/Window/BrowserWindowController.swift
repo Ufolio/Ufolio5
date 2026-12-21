@@ -46,6 +46,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// page every 30 to 60 seconds) until you've been back to it, as with lightSlept.
     private var sleepDeclined: [TabID: Date] = [:]
     private var pendingScroll: [TabID: (url: URL, y: Double)] = [:]
+    /// Each tab as you last saw it, shown while it wakes from sleep (Project Butter).
+    let standIns = TabStandIns()
+    /// The pages waking under their picture, by tab: the picture goes once that page has drawn.
+    private var underStandIn: [TabID: ObjectIdentifier] = [:]
     /// The last address each page was cleaned to, and when: a server sending you straight back to
     /// the tagged address isn't cleaned again (that would loop), but a later visit is.
     private var lastCleaned: [ObjectIdentifier: (url: URL, at: Date)] = [:]
@@ -509,6 +513,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
 
         setUpSplitView()
         tabBar.onSelect = { [weak self] in self?.clickedTab($0) }
+        tabBar.onRest = { [weak self] in self?.restingOn($0) }
         tabBar.onClose = { [weak self] in self?.closeTabByUser($0) }
         tabBar.onMute = { [weak self] in self?.toggleMute($0) }
         tabBar.menuFor = { [weak self] in self?.tabMenu($0) }
@@ -525,6 +530,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             self.moveShown(id, to: index, among: row.map(\.id))
         }
         sidebar.onSelect = { [weak self] in self?.clickedTab($0) }
+        sidebar.onRest = { [weak self] in self?.restingOn($0) }
         sidebar.onClose = { [weak self] in self?.closeTabByUser($0) }
         sidebar.onMute = { [weak self] in self?.toggleMute($0) }
         sidebar.menuFor = { [weak self] in self?.tabMenu($0) }
@@ -762,7 +768,11 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         // Going from one side of Split View to the other leaves nothing: both stay on screen.
         let pair = tabs.shownSplit
         if let leaving = tabs.selectedID, leaving != id, pair?.contains(id) != true {
-            if let old = container.webView(for: leaving) { leftTab(leaving, old); ElementHider.stopPicking(in: old) }
+            if let old = container.webView(for: leaving) {
+                standIns.capture(leaving, from: old)   // before it's hidden: a picture for if it sleeps
+                leftTab(leaving, old)
+                ElementHider.stopPicking(in: old)
+            }
             if let other = pair?.partner(of: leaving) { wentOutOfSight(other) }   // the other side goes with it
             // And the page floating over it, whatever Settings say: it's in no list, so nothing showed where its sound came from.
             if let g = shownGlance, g.tab != id { webView(for: g.tab)?.pauseAllMediaPlayback(completionHandler: nil) }
@@ -781,6 +791,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                     guard let self, self.tabs.selectedID == id, self.container.webView(for: id) == nil else { return }
                     self.wake(id)
                     self.showPages()
+                    self.coverWhileWaking(id)
                     self.refreshTabUI(id)
                     self.refreshChrome()
                     if let webView = self.container.webView(for: id), self.window?.firstResponder === self.window { self.window?.makeFirstResponder(webView) }
@@ -793,6 +804,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         }
         if let other = tabs.shownSplit?.partner(of: id) { wake(other) }   // never asleep while on screen
         showPages()
+        coverWhileWaking(id)
         reloadTabBar()
         // Shown a moment later, and only if this tab is still the one in front (switching straight on showed it over the next).
         // Split View's other side too: it's on screen, and stayed blank until clicked.
@@ -812,10 +824,54 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         updateCaptureCapsule()
     }
 
+    /// The pointer has rested on a tab: an awake one's page goes into the window ready to show, a sleeping one's picture
+    /// is decoded, so either shows at once when chosen.
+    private func restingOn(_ id: TabID) {
+        if container.webView(for: id) != nil { container.ready(id) } else { standIns.prepare(id) }
+    }
+
+    /// A tab just woken from sleep: its picture shows over the card until the page has drawn, rather than a blank card
+    /// for as long as it loads. Nothing if it wasn't asleep, has no picture, or you've moved on by the time it's decoded.
+    private func coverWhileWaking(_ id: TabID) {
+        guard let page = container.webView(for: id), underStandIn[id] == ObjectIdentifier(page) else { return }
+        standIns.picture(for: id) { [weak self, weak page] image in
+            guard let self, let page, let image, self.underStandIn[id] == ObjectIdentifier(page), self.tabs.isOnScreen(id) else { return }
+            self.container.showStandIn(image, for: id)
+            // However the page fares, the picture never stays long.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak page] in
+                MainActor.assumeIsolated { if let self, let page { self.uncover(id, page) } }
+            }
+        }
+    }
+
+    /// The waking page has drawn (or failed, or it's taking too long): its picture goes.
+    private func uncover(_ id: TabID, _ page: WKWebView) {
+        guard underStandIn[id] == ObjectIdentifier(page) else { return }
+        underStandIn[id] = nil
+        container.dropStandIn(for: id)
+    }
+
+    /// The page has arrived: once it has something on screen (its document read, then two frames drawn), the picture goes.
+    private func uncoverWhenDrawn(_ webView: WKWebView) {
+        guard let id = tabID(of: webView), underStandIn[id] == ObjectIdentifier(webView) else { return }
+        let drawn = """
+            await new Promise(done => {
+              const frames = () => requestAnimationFrame(() => requestAnimationFrame(done));
+              if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', frames, { once: true });
+              else frames();
+            });
+            return true;
+            """
+        webView.callAsyncJavaScript(drawn, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] _ in
+            MainActor.assumeIsolated { if let self, let webView { self.uncover(id, webView) } }
+        }
+    }
+
     /// A sleeping tab's page loads again, where it was.
     func wake(_ id: TabID) {
         guard container.webView(for: id) == nil else { return }
         let webView = makeWebView(for: id, configuration: extensionConfiguration(for: tab(id)?.url))
+        if standIns.has(id) { underStandIn[id] = ObjectIdentifier(webView) }
         if let tab = tabs.tabs.first(where: { $0.id == id }), let url = tab.url {
             if tab.scrollY > 0 { pendingScroll[id] = (url, tab.scrollY) }
             // Its Back and Forward history comes back with it, where there is one; else just the page.
@@ -2074,6 +2130,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The Mac is short of memory: only the last few tabs stay awake (as Ufolio2 did).
     func memoryPressure(critical: Bool) {
         headStart.discard()   // a page loaded ahead is the first thing to go
+        container.keepFewerPages()
+        standIns.forgetAll()
         guard Prefs.bool(Prefs.freeMemoryAutomatically) else { return }
         let rule = TabSleepPolicy.underPressure(critical: critical)
         // The few left awake give back what they can rebuild (they gave nothing until half an hour had gone by).
@@ -2114,6 +2172,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// its pinned page).
     func forgetTab(_ id: TabID) {
         lightSlept[id] = nil; sleepDeclined[id] = nil; pendingScroll[id] = nil; pinnedIconSeen[id] = nil; sleptHistory[id] = nil
+        standIns.forget(id); underStandIn[id] = nil
         // A pinned tab closed while its video floated: its page has gone, so nothing floats (it was still taken for the
         // floating tab, kept awake and its video "brought home" when next clicked).
         if floatingTab == id { floatingTab = nil }
@@ -2345,6 +2404,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
            let latest = latestMainRequest[ObjectIdentifier(webView)], !Self.sameLoad(failing, latest) { return }
         if pickWhenLoaded == ObjectIdentifier(webView) { pickWhenLoaded = nil }   // never popping up on some later load
         provisional.remove(ObjectIdentifier(webView))
+        if let id = tabID(of: webView) { uncover(id, webView) }   // the error page shows, not the old picture
         askedURLs[ObjectIdentifier(webView)] = nil
         restoreShields(webView)
         let wasHistoryMove = historyMoves.remove(ObjectIdentifier(webView)) != nil
@@ -2671,6 +2731,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         committedURLs[ObjectIdentifier(webView)] = webView.url
         askedURLs[ObjectIdentifier(webView)] = nil
         if let id = tabID(of: webView) { blockCounts[id]?.reset() }
+        uncoverWhenDrawn(webView)
         pageArrived(webView)
         // The address was held back while it loaded, and WebKit doesn't say it again: a PDF or text file, with no title to
         // tell us either, left the last address (or none) in the field, and a tab that slept with none was lost.
@@ -2761,6 +2822,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
     /// Hide an Element waiting for it is called off, as when one never arrives (it started on some later load, unasked).
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         if pickWhenLoaded == ObjectIdentifier(webView) { pickWhenLoaded = nil }
+        if let id = tabID(of: webView) { uncover(id, webView) }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
