@@ -40,11 +40,24 @@ final class UpdateGate: ObservableObject {
     private var timer: Timer?
 
     /// Checks a few seconds after launch, then every 6 hours.
+    @MainActor
     func start() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Task { await self.check() } }
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 3_600, repeats: true) { _ in Task { await self.check() } }
         timer?.tolerance = 600
+        // Timers stand still while the Mac sleeps, and don't follow the clock being changed: a deadline slept
+        // through (or now behind the clock) is looked at on waking, or when the clock changes.
+        let look: @Sendable (Notification) -> Void = { _ in
+            Task { @MainActor in
+                if case .warning(let until) = UpdateGate.shared.state { UpdateGate.shared.deadlineReached(until) }
+            }
+        }
+        clockWatches = [
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: look),
+            NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main, using: look),
+        ]
     }
+    private var clockWatches: [NSObjectProtocol] = []
 
     struct Minimum: Decodable {
         let issued: Int        // goes up every time the file changes
@@ -81,7 +94,32 @@ final class UpdateGate: ObservableObject {
             let deadline = minimum.since.addingTimeInterval(Self.gracePeriod)
             next = Date() < deadline ? .warning(until: deadline) : .blocked
         }
-        if next != state { state = next }
+        if next != state { state = next; scheduleDeadline() }
+    }
+
+    /// The banner's deadline passing only turned into the update screen at the next 6-hour check,
+    /// so the banner went on showing a day already past. A one-shot timer at the deadline the
+    /// signed file set does it on time; it is replaced whenever the state changes.
+    private var deadlineTimer: Timer?
+
+    @MainActor
+    private func scheduleDeadline() {
+        deadlineTimer?.invalidate(); deadlineTimer = nil
+        guard case .warning(let until) = state else { return }
+        let timer = Timer(fire: until, interval: 0, repeats: false) { _ in
+            Task { @MainActor in UpdateGate.shared.deadlineReached(until) }
+        }
+        timer.tolerance = 5
+        RunLoop.main.add(timer, forMode: .common)
+        deadlineTimer = timer
+    }
+
+    /// Acts only if the state is still the warning with this same deadline, and it has really passed
+    /// (a timer can fire early after the clock changes): otherwise it waits again.
+    @MainActor
+    private func deadlineReached(_ until: Date) {
+        guard state == .warning(until: until) else { return }
+        if Date() >= until { state = .blocked; deadlineTimer = nil } else { scheduleDeadline() }
     }
 
     /// Downloads and installs the newest version, then restarts Ufolio.

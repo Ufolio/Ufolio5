@@ -79,7 +79,7 @@ enum UBlockCore {
         var i = 0
         // Nesting capped: a list line of thousands of "!" or "(" ran the parser out of stack and Ufolio crashed (any
         // list you add goes through here). Past the cap the condition is false and the rest of the line is dropped.
-        var depth = 0
+        var depth = 0, tooDeep = false
         func or() -> Bool {
             var value = and()
             while i < tokens.count, tokens[i] == "||" { i += 1; let right = and(); value = value || right }
@@ -93,7 +93,7 @@ enum UBlockCore {
         func not() -> Bool {
             depth += 1
             defer { depth -= 1 }
-            guard depth < 64 else { i = tokens.count; return false }
+            guard depth < 64 else { i = tokens.count; tooDeep = true; return false }
             if i < tokens.count, tokens[i] == "!" { i += 1; return !not() }
             if i < tokens.count, tokens[i] == "(" {
                 i += 1
@@ -105,7 +105,10 @@ enum UBlockCore {
             defer { i += 1 }
             return truths.contains(tokens[i])
         }
-        return tokens.isEmpty ? false : or()
+        // False as a whole, as said above: the "!"s around the cut-off one turned its false into true.
+        guard !tokens.isEmpty else { return false }
+        let value = or()
+        return tooDeep ? false : value
     }
 
     // MARK: Scriptlet modules

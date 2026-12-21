@@ -103,9 +103,12 @@ struct SyncPane: View {
                             }
                             // By place, not by value: the same page open twice on another Mac gave two rows one identity.
                             ForEach(Array(device.tabs.enumerated()), id: \.offset) { _, tab in
-                                // A new window if none is open (it did nothing then).
-                                Button(tab.title.isEmpty ? tab.url.absoluteString : tab.title) { LibraryWindow.open(tab.url, newTab: true) }
+                                // A new window if none is open (it did nothing then). Web and file pages only: a synced
+                                // file can name any scheme (javascript:, a custom app's), and it was opened as it came.
+                                let opens = ["http", "https", "file"].contains(tab.url.scheme?.lowercased() ?? "")
+                                Button(tab.title.isEmpty ? tab.url.absoluteString : tab.title) { if opens { LibraryWindow.open(tab.url, newTab: true) } }
                                 .buttonStyle(.link)
+                                .disabled(!opens)
                                 .help(tab.url.absoluteString)
                             }
                             if !device.isThisMac {

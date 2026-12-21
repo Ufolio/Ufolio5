@@ -87,7 +87,8 @@ struct ForceFieldPane: View {
                               symbol: "eraser.fill", color: .teal, isOn: $forgottenNotices)
             }
             Section {
-                Picker(selection: Binding(get: { hagezi }, set: { id in HaGeZi.choose(HaGeZi.levels.first { $0.id == id }) })) {
+                // An id this version doesn't know is no list at all (as HaGeZi.isWanted reads it): None, not a blank picker.
+                Picker(selection: Binding(get: { HaGeZi.levels.contains { $0.id == hagezi } ? hagezi : "none" }, set: { id in HaGeZi.choose(HaGeZi.levels.first { $0.id == id }) })) {
                     Text("None").tag("none")
                     ForEach(HaGeZi.levels, id: \.id) { Text($0.name).tag($0.id) }
                 } label: {
@@ -144,12 +145,20 @@ struct ForceFieldPane: View {
             }
             Section {
                 // With JavaScript off in Privacy & Security no script runs anywhere, so the picker says so.
-                Picker("Scripts", selection: javaScript ? $scripts : .constant(ScriptPolicy.blockAll.rawValue)) {
+                // Each as ShieldSettings.defaults reads it: a value this version doesn't know (synced from a newer one)
+                // left the picker blank.
+                Picker("Scripts", selection: javaScript ? Binding<String>(get: { ScriptPolicy(rawValue: scripts)?.rawValue ?? ScriptPolicy.allow.rawValue },
+                                                                  set: { scripts = $0 })
+                                                        : .constant(ScriptPolicy.blockAll.rawValue)) {
                     ForEach(ScriptPolicy.allCases) { Text($0.label).tag($0.rawValue) }
                 }
                 .disabled(!javaScript)
-                Picker("Fingerprinting protection", selection: $fingerprint) { ForEach(FingerprintLevel.allCases) { Text($0.label).tag($0.rawValue) } }
-                Picker("Cookies", selection: $cookies) { ForEach(CookiePolicy.allCases) { Text($0.label).tag($0.rawValue) } }
+                Picker("Fingerprinting protection", selection: Binding(
+                    get: { FingerprintLevel(rawValue: fingerprint)?.rawValue ?? (Prefs.bool(Prefs.fingerprintProtection) ? FingerprintLevel.strict : .off).rawValue },
+                    set: { fingerprint = $0 })) { ForEach(FingerprintLevel.allCases) { Text($0.label).tag($0.rawValue) } }
+                Picker("Cookies", selection: Binding(
+                    get: { CookiePolicy(rawValue: cookies)?.rawValue ?? (Prefs.bool(Prefs.blockThirdPartyCookies) ? CookiePolicy.blockThirdParty : .allowAll).rawValue },
+                    set: { cookies = $0 })) { ForEach(CookiePolicy.allCases) { Text($0.label).tag($0.rawValue) } }
             } header: {
                 Text("Defaults for every site")
             } footer: {

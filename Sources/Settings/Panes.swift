@@ -89,20 +89,22 @@ struct GeneralPane: View {
                     Button("Show Setup Guide…") { SetupGuide.show() }
                 }
             }
+            // Each picker as the rest of Ufolio reads its setting: a value this version doesn't know (synced from a newer
+            // one) left it blank.
             Section {
-                Picker("Ufolio opens with", selection: $opensWith) {
+                Picker("Ufolio opens with", selection: Binding(get: { opensWith == "lastSession" ? "lastSession" : "newWindow" }, set: { opensWith = $0 })) {
                     Text("A new window").tag("newWindow")
                     Text("All windows from last session").tag("lastSession")
                 }
-                Picker("New windows open with", selection: $newWindowPage) {
+                Picker("New windows open with", selection: Self.page($newWindowPage)) {
                     Text("Start Page").tag("startPage")
                     Text("Homepage").tag("homepage")
                 }
-                Picker("New tabs open with", selection: $newTabPage) {
+                Picker("New tabs open with", selection: Self.page($newTabPage)) {
                     Text("Start Page").tag("startPage")
                     Text("Homepage").tag("homepage")
                 }
-                Picker("Closing the last tab shows", selection: $lastTabPage) {
+                Picker("Closing the last tab shows", selection: Self.page($lastTabPage)) {
                     Text("Start Page").tag("startPage")
                     Text("Homepage").tag("homepage")
                 }
@@ -130,6 +132,11 @@ struct GeneralPane: View {
         .onChange(of: homepage) { _, saved in if !homepageFocused { homepageDraft = saved } }   // changed by Sync
     }
 
+    /// Only "homepage" opens the homepage (BrowserWindowController.newPage): anything else is the Start Page.
+    private static func page(_ setting: Binding<String>) -> Binding<String> {
+        Binding(get: { setting.wrappedValue == "homepage" ? "homepage" : "startPage" }, set: { setting.wrappedValue = $0 })
+    }
+
     private func setHomepage(_ address: String) {
         homepage = address
         homepageDraft = address
@@ -142,6 +149,13 @@ struct GeneralPane: View {
         if homepage != typed { homepage = typed }
         if homepageDraft != typed, !homepageFocused { homepageDraft = typed }
     }
+}
+
+/// The choice closest to `value`, for a picker whose stored setting (synced, or from an older version) isn't one
+/// of its choices: it showed blank. Not a number gives the first choice, infinity the last.
+func nearestChoice(_ value: Double, in choices: [Double]) -> Double {
+    guard value.isFinite else { return value > 0 ? (choices.last ?? value) : (choices.first ?? value) }
+    return choices.min { abs($0 - value) < abs($1 - value) } ?? value
 }
 
 enum DefaultBrowser {
@@ -176,6 +190,7 @@ struct AppearancePane: View {
     @AppStorage(Prefs.reduceMotion) private var reduceMotion = false
     @AppStorage(Prefs.defaultZoom) private var zoom = 1.0
     @AppStorage(Prefs.arrivalSound) private var arrivalSound = true
+    private static let zooms = [0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
 
     var body: some View {
         SettingsPage(pane: .appearance) {
@@ -208,8 +223,9 @@ struct AppearancePane: View {
             }
             Section("Motion and zoom") {
                 SettingToggle(title: "Reduce motion", detail: "Keeps tabs, the sidebar, menus, cards and icons still.", isOn: $reduceMotion)
-                Picker("Page zoom", selection: $zoom) {
-                    ForEach([0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
+                // The nearest choice, as "When to shred" does: a zoom not listed (synced, or 0 for 100%) left the picker blank.
+                Picker("Page zoom", selection: Binding(get: { nearestChoice(zoom > 0 ? zoom : 1, in: Self.zooms) }, set: { zoom = $0 })) {
+                    ForEach(Self.zooms, id: \.self) { Text("\(Int(($0 * 100).rounded()))%").tag($0) }
                 }
             }
             Section("Sound") {
@@ -321,12 +337,16 @@ struct TabsPane: View {
         SettingsPage(pane: .tabs) {
             OrbitsSection(space: AppDelegate.shared?.frontNormalWindow?.space ?? .personal)
             Section {
-                Picker("Open pages in tabs instead of windows", selection: $pagesInTabs) {
+                // As the window reads them: anything but Never or Automatically opens in a tab, and anything but a listed
+                // time closes tabs by hand. An unknown value (synced from a newer version) left these blank.
+                Picker("Open pages in tabs instead of windows", selection: Binding(
+                    get: { ["never", "automatic"].contains(pagesInTabs) ? pagesInTabs : "always" }, set: { pagesInTabs = $0 })) {
                     Text("Never").tag("never")
                     Text("Automatically").tag("automatic")
                     Text("Always").tag("always")
                 }
-                Picker("Close tabs", selection: $autoClose) {
+                Picker("Close tabs", selection: Binding(get: { TabAutoClose.after(autoClose) == nil ? "manually" : autoClose },
+                                                        set: { autoClose = $0 })) {
                     ForEach(TabAutoClose.choices, id: \.tag) { Text($0.title).tag($0.tag) }
                 }
             } footer: {
@@ -532,7 +552,9 @@ struct PerformancePane: View {
             }
             Section {
                 MemoryFigure()
-                Picker("Sleep inactive tabs", selection: $tabSleep) {
+                // The nearest choice: a time not listed (synced from elsewhere) left the picker blank. 0 or less is Never.
+                Picker("Sleep inactive tabs", selection: Binding(get: { tabSleep > 0 ? nearestChoice(tabSleep, in: [5, 15, 30, 60, 120]) : 0 },
+                                                                 set: { tabSleep = $0 })) {
                     Text("Never").tag(0.0)
                     Text("After 5 minutes").tag(5.0)
                     Text("After 15 minutes").tag(15.0)
@@ -544,11 +566,14 @@ struct PerformancePane: View {
                               detail: "Ufolio keeps itself under a memory limit: past it, the background tabs you’ve used least go to sleep.",
                               symbol: "gauge.with.dots.needle.33percent", color: .purple, isOn: $memorySaver)
                 if memorySaver {
-                    Picker("Memory limit", selection: $memoryLimit) {
+                    // Only less than this Mac has: a bigger limit is really all of it, and Memory Saver never acted.
+                    let limits = [1.0, 2, 4, 8, 16].filter { UInt64($0) * 1_073_741_824 < ProcessInfo.processInfo.physicalMemory || $0 == memoryLimit }
+                    // The nearest choice, as MemoryLimit reads it (0 or less is Automatic): a limit not listed (3 GB, synced
+                    // from a bigger Mac) left the picker blank.
+                    Picker("Memory limit", selection: Binding(get: { memoryLimit > 0 && memoryLimit.isFinite && !limits.isEmpty ? nearestChoice(memoryLimit, in: limits) : 0 },
+                                                              set: { memoryLimit = $0 })) {
                         Text("Automatic (\(MemoryLimit.bytes(chosenGB: 0, installed: ProcessInfo.processInfo.physicalMemory, share: effectiveMode.memoryShare).formatted(.byteCount(style: .memory))))").tag(0.0)
-                        // Only less than this Mac has: a bigger limit is really all of it, and Memory Saver never acted.
-                        ForEach([1.0, 2, 4, 8, 16].filter { UInt64($0) * 1_073_741_824 < ProcessInfo.processInfo.physicalMemory || $0 == memoryLimit },
-                                id: \.self) { Text("\(Int($0)) GB").tag($0) }
+                        ForEach(limits, id: \.self) { Text("\(Int($0)) GB").tag($0) }
                     }
                 }
                 SettingToggle(title: "Free up memory automatically",
@@ -908,6 +933,7 @@ struct AdvancedPane: View {
     @AppStorage(Prefs.checkSpellingWhileTyping) private var checkSpelling = true
     @AppStorage(Prefs.correctSpellingAutomatically) private var correctSpelling = false
     @AppStorage(Prefs.escapeKeepsFullScreen) private var escapeKeepsFullScreen = false
+    private static let fontSizes = [9.0, 10, 11, 12, 14, 18, 24]
 
     var body: some View {
         SettingsPage(pane: .advanced) {
@@ -928,8 +954,10 @@ struct AdvancedPane: View {
             Section("Accessibility") {
                 // One row, as Safari has it: the size waits at 9 pt while the switch is off.
                 SettingRow(title: "Never use font sizes smaller than", textIsLabel: true) {
-                    Picker("Smallest font size", selection: Binding(get: { minimumFont > 0 ? minimumFont : 9 }, set: { minimumFont = $0 })) {
-                        ForEach([9.0, 10, 11, 12, 14, 18, 24], id: \.self) { Text("\(Int($0)) pt").tag($0) }
+                    // The nearest choice: a size not listed (13 pt, synced) left the picker blank.
+                    Picker("Smallest font size", selection: Binding(get: { minimumFont > 0 ? nearestChoice(minimumFont, in: Self.fontSizes) : 9 },
+                                                                    set: { minimumFont = $0 })) {
+                        ForEach(Self.fontSizes, id: \.self) { Text("\(Int($0)) pt").tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()

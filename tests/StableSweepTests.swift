@@ -76,4 +76,15 @@ func registerStableSweepTests() {
         expect((try? UpdateReleases.fromAPI(data, beta: false))??.version == "5.0.0", "stable gets 5.0.0")
         expect((try? UpdateReleases.fromAPI(data, beta: true))??.version == "5.0.1-rc.1", "beta gets the rc")
     }
+
+    test("Stable sweep: a saved 'allow every site' default isn't taken") {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("perm-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = SitePermissionStore(file: file)
+        store.defaults[.camera] = .allow
+        store.defaults[.microphone] = .deny
+        let again = SitePermissionStore(file: file)
+        expect(again.defaults[.camera] == nil, "allow for every site dropped")
+        expect(again.defaults[.microphone] == .deny, "deny kept")
+    }
 }

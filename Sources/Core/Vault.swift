@@ -776,6 +776,9 @@ enum Vault {
         try? fm.removeItem(at: copy)
         setUpKnown.withLock { $0 = nil }
         if !inTests.withLock({ $0 }) { UserDefaults.standard.set(true, forKey: setUpMarker) }
+        // What was read the older way while it was erased isn't The Vault's: kept, it was given back as its contents.
+        cache = nil
+        lastHosts = []
         return isSetUp
     }
 
@@ -858,8 +861,9 @@ enum Vault {
             } else {
                 try FileManager.default.moveItem(at: temp, to: file)
             }
-            // The folder too, so the new name is on the disk as well.
-            let dir = open(folder.path, O_RDONLY)
+            // The folder too, so the new name is on the disk as well: the file's own folder (a document's, or an erased
+            // copy's), not always The Vault's.
+            let dir = open(file.deletingLastPathComponent().path, O_RDONLY)
             if dir >= 0 { _ = fcntl(dir, F_FULLFSYNC); close(dir) }
             return true
         } catch {
@@ -1228,8 +1232,6 @@ enum Vault {
         return status == errSecSuccess || status == errSecItemNotFound
     }
 
-    /// Copies deleted in Ufolio before they were removed from the keychain too: removed now, and no longer listed as
-    /// hidden once they're gone. Off the main thread, while open.
     /// Passwords saved before The Vault, in their old file (with its key beside it) or the keychain.
     static var hasOlderStore: Bool {
         FileManager.default.fileExists(atPath: dataFile.path) || !keychainLoginsListed().isEmpty
@@ -1254,6 +1256,8 @@ enum Vault {
         return (moved, keychainLogins(for: nil).count + keychainCards().count)
     }
 
+    /// Copies deleted in Ufolio before they were removed from the keychain too: removed now, and no longer listed as
+    /// hidden once they're gone. Off the main thread, while open.
     static func forgetHiddenInKeychain() {
         guard usesKeychain, !isLocked else { return }
         let hidden = read().hiddenKeychain ?? []
@@ -1355,8 +1359,6 @@ enum Vault {
         }
     }
 
-    /// Sealed files no document in The Vault lists (left by a crash mid-delete) are removed. Only ones over an hour
-    /// old: a document being added has its file written just before it's listed.
     /// Seals every older file again with what it is (once, after the first unlock since contexts came in), then says
     /// so inside The Vault: from then on nothing opens without its context, so an older document copied over another
     /// (or over the contents) is refused.
@@ -1387,6 +1389,8 @@ enum Vault {
         cache = contents
     }
 
+    /// Sealed files no document in The Vault lists (left by a crash mid-delete) are removed. Only ones over an hour
+    /// old: a document being added has its file written just before it's listed.
     static func tidyDocuments() {
         let fm = FileManager.default
         lock.lock()

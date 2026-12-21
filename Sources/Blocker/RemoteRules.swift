@@ -65,7 +65,8 @@ final class RemoteRules {
            let sig = try? String(contentsOf: savedSignature, encoding: .utf8),
            isSigned(data, signature: sig),
            let saved = try? JSONDecoder().decode(Pack.self, from: data),
-           saved.version > (best?.version ?? 0) {
+           // Never below the newest taken (see floor): an older signed copy put in its place came back at launch.
+           saved.version > (best?.version ?? 0), saved.version >= Self.floor {
             best = saved
         }
         if let best { pack = best }
@@ -151,17 +152,29 @@ final class RemoteRules {
     }
 
     /// Rule installs run one at a time, in the order asked for, each reading the pack when its turn comes.
+    /// `finished` counts once only, and WebKit not answering within 5 minutes counts as finished (`gaveUp` runs first):
+    /// one lost answer held every later install, and every rules pack check, until Ufolio quit.
     private var installing = false
     private var queuedInstalls: [() -> Void] = []
-    private func serially(_ work: @escaping (_ finished: @escaping () -> Void) -> Void) {
-        let run = { [weak self] in
+    private func serially(gaveUp: (() -> Void)? = nil, _ work: @escaping (_ finished: @escaping () -> Void) -> Void) {
+        let run: () -> Void = { [weak self] in
             guard let self else { return }
             self.installing = true
-            work { [weak self] in
+            var over = false
+            let finished: () -> Void = { [weak self] in
+                guard !over else { return }
+                over = true
                 guard let self else { return }
                 self.installing = false
                 if !self.queuedInstalls.isEmpty { self.queuedInstalls.removeFirst()() }
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 300) {
+                guard !over else { return }
+                NSLog("Ufolio: WebKit didn't answer a Force Field rules install, so the next one goes ahead")
+                gaveUp?()
+                finished()
+            }
+            work(finished)
         }
         if installing { queuedInstalls.append(run) } else { run() }
     }
@@ -212,19 +225,27 @@ final class RemoteRules {
                 UserDefaults.standard.set(max(next.version, Self.floor), forKey: Self.floorKey)
             }
             handedOn = true
+            // Answered once: by WebKit, or by serially giving up on it (a late answer then mustn't resume the Update
+            // Center's wait a second time).
+            var answered = false
+            let answer: (Bool) -> Void = { [weak self] ok in
+                guard !answered else { return }
+                answered = true
+                self?.checking = false
+                MainActor.assumeIsolated { done(ok) }
+            }
             // In turn with the launch pack's install (see apply): one finishing last won over this one.
-            serially { [weak self] finished in
-                guard let self else { MainActor.assumeIsolated { done(false) }; return finished() }
+            serially(gaveUp: { answer(false) }) { [weak self] finished in
+                guard let self else { answer(false); return finished() }
                 guard let json = Self.ruleJSON(for: next) else {
                     take()
-                    self.checking = false
-                    MainActor.assumeIsolated { done(true) }
+                    answer(true)
                     finished()
                     return self.apply()
                 }
                 let id = "ufolio-remote-\(next.version)"
                 ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
-                    defer { self?.checking = false; MainActor.assumeIsolated { done(ok) }; finished() }
+                    defer { answer(ok); finished() }
                     guard let self else { return }
                     guard ok else {
                         self.lastProblem = "the new rules didn’t compile, so the current ones were kept"

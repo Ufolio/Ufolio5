@@ -453,7 +453,8 @@ enum Sticker {
         var path = Path()
         var i = 0
         var command = "M"
-        func next() -> CGFloat { defer { i += 1 }; return CGFloat(Double(tokens[i]) ?? 0) }
+        // A path cut short (a number missing at the end) reads 0, rather than indexing past the end and crashing.
+        func next() -> CGFloat { defer { i += 1 }; return i < tokens.count ? CGFloat(Double(tokens[i]) ?? 0) : 0 }
         func point() -> CGPoint { let x = next(); return CGPoint(x: x, y: next()) }
         while i < tokens.count {
             if Double(tokens[i]) == nil { command = tokens[i]; i += 1 }

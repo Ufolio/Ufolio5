@@ -338,7 +338,8 @@ private struct SidebarLibraryRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)   // VoiceOver read "image" before every row
-                Text(title.isEmpty ? (url.host ?? url.absoluteString) : title).lineLimit(1)
+                // Without the www., as the window's rows name an untitled page.
+                Text(title.isEmpty ? (url.host?.strippingWWW ?? url.absoluteString) : title).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())

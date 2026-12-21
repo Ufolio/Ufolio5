@@ -192,7 +192,10 @@ final class SitePermissionStore: ObservableObject {
             return out
         }
         var defaultsByKind: [PermissionKind: PermissionAnswer] {
-            Dictionary(uniqueKeysWithValues: defaults.compactMap { key, value in PermissionKind(rawValue: key).map { ($0, value) } })
+            // Never Allow for every site: Settings doesn't offer it, so a file saying so (hand-edited, another build) gave every
+            // site your camera, microphone or location without asking, and the setting read Ask.
+            Dictionary(uniqueKeysWithValues: defaults.compactMap { key, value in
+                value == .allow ? nil : PermissionKind(rawValue: key).map { ($0, value) } })
         }
     }
 

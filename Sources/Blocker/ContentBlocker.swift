@@ -1790,7 +1790,9 @@ enum UserScripts {
                 var el = all[i];
                 if (answered && /onetrust/i.test(el.id)) continue;
                 if (el.hidden || el.getAttribute('aria-hidden') === 'true' || el.style.display === 'none') continue;
-                if (off) { var cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue; }
+                // Also with this script's sheet gone (removed by the page, or never added): then nothing of ours hides the box,
+                // and one the site had put away counted as showing, so the scroll lock was never handed back.
+                var cs = getComputedStyle(el); if (cs.display === 'none' || cs.visibility === 'hidden') continue;
                 if (el.firstElementChild || (el.textContent || '').trim()) return true;
               }
               return false;
