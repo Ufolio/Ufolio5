@@ -765,7 +765,7 @@ struct DownloadsPanel: View {
 }
 
 private struct DownloadsHalo: View, Equatable {
-    var body: some View { CornerStamp { Color.clear.frame(width: 1, height: 1) } }
+    var body: some View { CornerStamp(fadesBefore: SlideOut.rightStampEdges) { Color.clear.frame(width: 1, height: 1) } }
 }
 
 /// A file on its way: its name, how far it has got, and Pause.

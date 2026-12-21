@@ -467,6 +467,10 @@ enum SlideOut {
         .map { (v: Int) -> Color in
             Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255)
         }
+    /// Where a right-hand card's (Force Field's, Downloads') edges fall across its corner stamp: the card's 14 of margin
+    /// against the stamp's own offsets. Its halo fades out before them, as Bookmarks and History's does on the left,
+    /// so no card cuts its glow off, in a curve or square.
+    static let rightStampEdges: (trailing: CGFloat, top: CGFloat) = (238 / 320, 38 / 250)
     static var aurora: AngularGradient { AngularGradient(colors: colours, center: .center, angle: .degrees(-90)) }
 }
 
@@ -479,7 +483,7 @@ private struct CornerSaucer: View, Equatable {
     @Environment(\.colorScheme) private var scheme
     static func == (a: Self, b: Self) -> Bool { a.on == b.on }
     var body: some View {
-        CornerStamp(lit: on, glow: 1.6) {
+        CornerStamp(lit: on, glow: 1.6, fadesBefore: SlideOut.rightStampEdges) {
             if let picture = scheme == .light ? EmbossedSaucer.light : on ? EmbossedSaucer.darkLit : EmbossedSaucer.dark {
                 Image(decorative: picture, scale: 1).resizable().interpolation(.high)
                     .frame(width: 124, height: 124).offset(x: -18, y: 0)   // in the head, clear of the card's edge and the counts
@@ -496,36 +500,53 @@ struct CornerStamp<Art: View>: View {
     var lit = true
     /// How strong the halo is when lit, against the usual.
     var glow = 1.0
+    /// Where the card's side and top edges fall across the stamp (fractions of its 320 × 250): the halo fades out
+    /// before them, so no card cuts it off, in a curve or square, and left and right look alike. Nil: it runs on.
+    var fadesBefore: (trailing: CGFloat, top: CGFloat)? = nil
     @ViewBuilder let art: () -> Art
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let dark = scheme == .dark
         ZStack {
+            // Room for the halo's blur on every side; the halo (not the art) fades out at the edge.
             Circle()
                 .fill(SlideOut.aurora)
                 .frame(width: 140, height: 140)
                 .blur(radius: 34)
                 .saturation(lit ? 1.2 : 0)
                 .opacity(lit ? (dark ? 0.42 : 0.3) * glow : 0.12)
-                .offset(x: 6, y: -6)
+                .offset(x: 6 + 28, y: -6 - 8)
+                .frame(width: 320, height: 250)
+                .mask(RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.75),
+                                             .init(color: .clear, location: 1)],
+                                     center: UnitPoint(x: 0.6, y: 0.36), startRadius: 0, endRadius: 160))
+                .mask(edgeFade(across: true))
+                .mask(edgeFade(across: false))
             art()
                 .shadow(color: .black.opacity(dark ? 0.5 : 0.16), radius: 5, y: 3)
                 .opacity(lit ? 1 : 0.6)
                 .rotationEffect(.degrees(-10))
+                .offset(x: 28, y: -8)
         }
-        .offset(x: 28, y: -8)
-        // Room for the halo's blur on every side; the halo (not the art) fades out at the edge.
         .frame(width: 320, height: 250)
-        .mask(RadialGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.75),
-                                     .init(color: .clear, location: 1)],
-                             center: UnitPoint(x: 0.6, y: 0.36), startRadius: 0, endRadius: 160))
         // Drawn into one picture: the blur, the three greys and the mask weren't redrawn as separate layers on
         // every change around them.
         .drawingGroup()
         .offset(x: 96, y: -52)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// Solid, or (with `fadesBefore`) fading to nothing at the card's edge: across, its page side; else its top.
+    private func edgeFade(across: Bool) -> LinearGradient {
+        guard let edges = fadesBefore else { return LinearGradient(colors: [.black], startPoint: .leading, endPoint: .trailing) }
+        if across {
+            return LinearGradient(stops: [.init(color: .black, location: max(0, edges.trailing - 0.2)), .init(color: .clear, location: edges.trailing)],
+                                  startPoint: .leading, endPoint: .trailing)
+        }
+        return LinearGradient(stops: [.init(color: .clear, location: edges.top), .init(color: .black, location: min(1, edges.top + 0.14))],
+                              startPoint: .top, endPoint: .bottom)
     }
 }
 

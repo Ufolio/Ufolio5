@@ -123,7 +123,9 @@ struct SidebarLibraryView: View {
         .padding(.trailing, 110)   // the emblem's side
         .background(alignment: .topTrailing) {
             // Up a little and smaller than Force Field's saucer: this heading is shorter, and the search sits under it.
-            CornerStamp {
+            // The card's page side and top fall at 242 of the stamp's 320 across and 74 of its 250 down (its offsets
+            // below and in CornerStamp, less the card's 14 and 16 of margin): the glow fades out before both.
+            CornerStamp(fadesBefore: (trailing: 242 / 320, top: 74 / 250)) {
                 // Brushed silver, bright at the top: crisp on the glass, as Force Field's saucer.
                 Image(systemName: Self.emblem(shown))
                     .font(.system(size: 60, weight: .medium))
