@@ -88,6 +88,9 @@ final class Reminders: ObservableObject {
         change(id) { $0.remind = tomorrow ?? now.addingTimeInterval(86_400) }
     }
 
+    /// Not seen after all (its notice was replaced by another at once): said again as soon as there's room.
+    func sayAgain(_ id: UUID, now: Date = Date()) { change(id) { if !$0.done { $0.remind = now } } }
+
     /// Those whose day is past go. Days are put to this time zone first: kept as a moment, 4 January set in London was
     /// 3 January in New York, said a day early and dropped on the day itself.
     func tidy(now: Date = Date(), calendar: Calendar = .current) {

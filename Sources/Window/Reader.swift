@@ -369,6 +369,7 @@ extension BrowserWindowController {
             if let page = self.webView(for: id) { self.userLoad(page, link) }
         }
         readers[id] = reader
+        if isFinding { findBar?.forgetFound() }   // the page's matches aren't the article's
         reader.alphaValue = 0
         container.setOverlay(reader, forTab: id)
         Motion.animate(Motion.quick) { reader.animator().alphaValue = 1 }
@@ -376,6 +377,7 @@ extension BrowserWindowController {
 
     func closeReader(_ id: TabID) {
         guard let reader = readers.removeValue(forKey: id) else { return }
+        if isFinding, tabs.selectedID == id { findBar?.forgetFound() }   // the article's matches aren't the page's
         let page = webView(for: id)
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = Motion.reduced ? 0 : Motion.quick
@@ -407,9 +409,11 @@ extension BrowserWindowController {
         let title = page.title.flatMap { $0.isEmpty || PageError.isShowing(page) ? nil : $0 } ?? (url.host ?? url.absoluteString)
         // Only a line's worth comes across: a page's description of megabytes was sent whole, then trimmed on the main thread.
         let about = "((document.querySelector('meta[name=description]')||document.querySelector('meta[property=\"og:description\"]')||{}).content||'').slice(0, 2000)"
-        page.evaluateJavaScript(about, in: nil, in: .defaultClient) { [weak self, weak page] result in
-            // Moved on meanwhile (a link clicked at once): not the next page's summary with this one's address.
-            let summary = page.flatMap { self?.shownURL($0) } == url ? (try? result.get()) as? String : nil
+        // Saved once: with the page's summary, or without it if the page is too busy to answer (⇧⌘D did nothing at all).
+        var saved = false
+        let save: (String?) -> Void = { [weak self] summary in
+            guard !saved else { return }
+            saved = true
             let again = Save4Later.shared.contains(url)
             Save4Later.shared.add(url, title: title, summary: summary)
             self?.notices.show(.feature("save4later", symbol: "tray.and.arrow.down.fill",
@@ -417,6 +421,11 @@ extension BrowserWindowController {
                                         detail: again ? "Moved back to the top, unread. Find it in Bookmarks › Show Save4Later."
                                                       : "Find it in Bookmarks › Show Save4Later whenever you’re ready to read it."))
         }
+        page.evaluateJavaScript(about, in: nil, in: .defaultClient) { [weak self, weak page] result in
+            // Moved on meanwhile (a link clicked at once): not the next page's summary with this one's address.
+            save(page.flatMap { self?.shownURL($0) } == url ? (try? result.get()) as? String : nil)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { MainActor.assumeIsolated { save(nil) } }
     }
 
     /// The page's right-click menu, from WebKit with what's under the pointer: Add Link to Save4Later and Add Image to

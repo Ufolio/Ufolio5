@@ -477,7 +477,7 @@ extension BrowserWindowController {
         focusAddressField()
     }
     @objc func closeCurrentTab(_ sender: Any?) { if shownGlance != nil { closeGlance() } else if let id = tabs.selectedID { closeTabByUser(id) } else { window?.close() } }
-    @objc func openLocation(_ sender: Any?) { focusAddressField(); askedForFavourites() }
+    @objc func openLocation(_ sender: Any?) { focusAddressField(keepTyping: true); askedForFavourites() }
     @objc func nextTab(_ sender: Any?) { selectTab(offset: 1) }
     @objc func previousTab(_ sender: Any?) { selectTab(offset: -1) }
     @objc func selectTabByNumber(_ sender: NSMenuItem) { selectTab(number: sender.tag) }

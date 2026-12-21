@@ -16,6 +16,8 @@ final class WindowNotices {
             let notice: Notice
             let buttons: [NoticeButton]
             let onDismiss: () -> Void
+            /// Another passing notice took its place before it could be read.
+            var onReplaced: () -> Void = {}
         }
         @Published var shown: Entry?
         /// Goes up each time the card arrives from nothing: while anything is shown it's one card,
@@ -85,8 +87,11 @@ final class WindowNotices {
 
     /// Shows `notice` with its `buttons`. `onDismiss` runs if it's closed with its ×.
     /// A passing notice stays as long as it takes to read, or `stays` if it asks for a time.
-    func show(_ notice: Notice, buttons: [NoticeButton] = [], standing isStanding: Bool = false, stays: TimeInterval? = nil, onDismiss: @escaping () -> Void = {}) {
-        let entry = Model.Entry(notice: notice, buttons: buttons, onDismiss: onDismiss)
+    func show(_ notice: Notice, buttons: [NoticeButton] = [], standing isStanding: Bool = false, stays: TimeInterval? = nil,
+              onDismiss: @escaping () -> Void = {}, onReplaced: @escaping () -> Void = {}) {
+        let entry = Model.Entry(notice: notice, buttons: buttons, onDismiss: onDismiss, onReplaced: onReplaced)
+        // The passing notice up now gives way to another: told, so a reminder isn't lost unread.
+        if !isStanding, let old = passing, old.notice.id != notice.id { old.onReplaced() }
         let again = !isStanding && model.shown?.notice.id == notice.id
         // The same standing notice shown again (the install countdown, each second): not read out again each time.
         let sameStanding = isStanding && standing?.notice.id == notice.id

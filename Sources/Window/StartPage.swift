@@ -140,11 +140,22 @@ final class StartPageModel: ObservableObject {
     }
     /// A site forgotten (Library › Forget This Site): its name goes from the sites taken out of Suggestions too (it
     /// stayed in the preferences file for good).
-    static func forgetHidden(site: String, in space: ProfileSpace) {
+    /// True if it was there (so Undo knows to put it back).
+    @discardableResult
+    static func forgetHidden(site: String, in space: ProfileSpace) -> Bool {
         let key = hiddenKey(space)
-        guard var hidden = UserDefaults.standard.stringArray(forKey: key), hidden.contains(site) else { return }
+        guard var hidden = UserDefaults.standard.stringArray(forKey: key), hidden.contains(site) else { return false }
         hidden.removeAll { $0 == site }
         UserDefaults.standard.set(hidden, forKey: key)
+        return true
+    }
+    /// Undo of Forget This Site: taken out of Suggestions again, as it was.
+    static func hide(site: String, in space: ProfileSpace) {
+        let key = hiddenKey(space)
+        var hidden = UserDefaults.standard.stringArray(forKey: key) ?? []
+        guard !hidden.contains(site) else { return }
+        hidden.append(site)
+        UserDefaults.standard.set(hidden.sorted(), forKey: key)
     }
     /// Not shown under Carry On again; its pages stay in History.
     func hide(_ trip: HistoryTrip) {

@@ -718,7 +718,10 @@ struct DownloadsPanel: View {
             DownloadsHalo().equatable()
         }
         .overlay(alignment: .topTrailing) {
-            DownloadSaucerArt(progress: coming.isEmpty ? 0 : CGFloat(center.progress(in: data).progress ?? 0))
+            let progress = coming.isEmpty ? 0 : CGFloat(center.progress(in: data).progress ?? 0)
+            DownloadSaucerArt(progress: progress)
+                // It's Animatable so the file glides: without an animation it stepped down, and snapped back at the end.
+                .animation(Motion.reduced ? nil : .smooth(duration: 0.3), value: progress)
                 .frame(width: 94, height: 80)
                 .opacity(coming.isEmpty ? 0.75 : 1)
                 .offset(x: -4, y: 2)
