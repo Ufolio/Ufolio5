@@ -520,7 +520,7 @@ struct ChangeCodesSheet: View {
 
     var body: some View {
         VaultPanel(width: 360) {
-            VaultHeading(title: "CHANGE CODES", subtitle: "Your current code and password, then new ones. Your recovery key stays the same.")
+            VaultHeading(title: "Change Codes", subtitle: "Your current code and password, then new ones. Your recovery key stays the same.")
             caption("Your current 4-digit code")
             PINBoxes(pin: $pin, focused: $focus, field: .currentPIN, onComplete: { focus = .current }, label: "Current 4-digit code")
             VaultSecureField(title: "Current password", text: $password, focused: $focus, field: .current)
@@ -579,7 +579,7 @@ struct NewRecoveryKeySheet: View {
 
     var body: some View {
         VaultPanel(width: 380) {
-            VaultHeading(title: "NEW RECOVERY KEY", subtitle: "Your old recovery key no longer works. Write this one down and keep it somewhere safe. It won’t be shown again.")
+            VaultHeading(title: "New Recovery Key", subtitle: "Your old recovery key no longer works. Write this one down and keep it somewhere safe. It won’t be shown again.")
             Text(key)
                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
                 .multilineTextAlignment(.center)

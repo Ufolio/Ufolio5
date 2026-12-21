@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 /// The Vault's own window (Window › The Vault, ⌥⌘V), the same size as Settings. Shut, it's the
-/// vault door with the boxes for your code and password in the middle; unlocked, the door swings
-/// open onto everything inside.
+/// door: a dial with Ufolio's saucer on it, over the boxes for your code and password; unlocked, the
+/// dial turns, its saucer lights up, and it lifts away to everything inside.
 @MainActor
 enum VaultWindow {
     private static var controller: NSWindowController?
@@ -24,7 +24,7 @@ enum VaultWindow {
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.title = "The Vault"
-            window.appearance = NSAppearance(named: .darkAqua)   // a steel door, whatever the Mac's appearance
+            window.appearance = NSAppearance(named: .darkAqua)   // the start page's night, whatever the Mac's appearance
             window.backgroundColor = .black
             window.isRestorable = false
             window.minSize = NSSize(width: 700, height: 520)
@@ -79,10 +79,12 @@ struct VaultRoot: View {
     /// The door has swung out of the way (only once it's open and the recovery key's been seen).
     @State private var doorAway = TheVault.shared.state == .open && TheVault.shared.shownRecoveryKey == nil
     @State private var wheel: Double = 0
+    /// How far the door has lifted away, 0 to 1.
     @State private var swing: Double = 0
     @State private var doorFade: Double = 1
 
-    private var reduceMotion: Bool { Motion.reduced }
+    /// Content's light motion (the dial turning, the door lifting away): still with Reduce Motion.
+    private var reduceMotion: Bool { Motion.contentStill }
 
     var body: some View {
         ZStack {
@@ -94,7 +96,8 @@ struct VaultRoot: View {
             }
             if !doorAway {
                 DoorScene(wheel: wheel)
-                    .rotation3DEffect(.degrees(swing), axis: (x: 0, y: 1, z: 0), anchor: .leading, perspective: 0.45)
+                    .scaleEffect(1 + 0.03 * swing)
+                    .offset(y: -28 * swing)
                     .opacity(doorFade)
                     .transition(.opacity)
             }
@@ -108,9 +111,9 @@ struct VaultRoot: View {
             if key == nil, vault.state == .open { openDoor() }
         }
         .onChange(of: vault.busy) { _, busy in
-            // The wheel turns while the key is worked out: something's happening, and it isn't stuck.
+            // The dial turns a little as the key is worked out: something's happening, and it isn't stuck.
             guard busy, !reduceMotion else { return }
-            withAnimation(nil) { wheel -= 50 }
+            withAnimation(Motion.contentSpring) { wheel -= 50 }
         }
     }
 
@@ -121,16 +124,16 @@ struct VaultRoot: View {
             finishOpening()
             return
         }
-        // The wheel spins the bolts back, then the door swings open on its hinge.
-        withAnimation(nil) { wheel += 270 }
+        // The dial turns home as its saucer lights up, then the door lifts away onto what's inside.
+        withAnimation(.smooth(duration: 0.45)) { wheel += 110 }
         // Locked again mid-swing (the Mac slept, Lock was chosen): the door stays shut and in sight. It was swung
         // away regardless, leaving an empty hallway with no door to unlock until the window was closed.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             guard vault.state == .open else { wheel = 0; return }
-            withAnimation(nil) { swing = -88; doorFade = 0 }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            withAnimation(.easeIn(duration: 0.3)) { swing = 1; doorFade = 0 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 guard vault.state == .open else { wheel = 0; swing = 0; doorFade = 1; return }
-                doorAway = true
+                withAnimation(.easeOut(duration: 0.25)) { doorAway = true }
                 swing = 0; doorFade = 1
                 finishOpening()
             }
@@ -152,42 +155,43 @@ struct VaultRoot: View {
     }
 }
 
-/// The door with its panel and the stamp in the corner.
+/// The dial, the headline and the panel below it, with what keeps it shut along the foot. The dial is as big as
+/// the window has room for over the panel (whichever panel is up), and goes in a window too short for it.
 private struct DoorScene: View {
     let wheel: Double
     private var vault: TheVault { TheVault.shared }
+    @State private var panelHeight: CGFloat = 300
 
     var body: some View {
-        ZStack {
-            VaultDoorArt(wheel: wheel, light: light)
-                .padding(.top, 34)
-                .padding(.bottom, 30)
-            Group {
-                // The recovery key only while it's open: locked for being left alone, the key that opens it stayed
-                // on the door for whoever came by next. It's shown again once you've unlocked.
-                if vault.state == .notSetUp || (vault.shownRecoveryKey != nil && vault.state == .open) {
-                    SetUpPanel()
-                } else {
-                    UnlockPanel()
+        GeometryReader { geo in
+            // Room for the title bar, the headline, the gaps and the stamp along the foot.
+            let room = geo.size.height - panelHeight - 190
+            let dial = min(150, room)
+            VStack(spacing: 16) {
+                if dial >= 72 { VaultDoorArt(wheel: wheel, light: light, size: dial) }
+                GuideHeadline(pieces: [("The ", false), ("Vault", true)])
+                Group {
+                    // The recovery key only while it's open: locked for being left alone, the key that opens it stayed
+                    // on the door for whoever came by next. It's shown again once you've unlocked.
+                    if vault.state == .notSetUp || (vault.shownRecoveryKey != nil && vault.state == .open) {
+                        SetUpPanel()
+                    } else {
+                        UnlockPanel()
+                    }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
             }
-            .padding(.top, 34)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .padding(.top, 14)
         }
-        .overlay(alignment: .bottomLeading) {
-            // What keeps it shut, stamped in the corner.
-            VStack(alignment: .leading, spacing: 2) {
-                Text("ENCRYPTION")
-                    .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-                    .tracking(1.5)
-                    .foregroundStyle(VaultLight.idle.color.opacity(0.7))
-                Text(VaultCrypto.summary)
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .textSelection(.enabled)
-            }
-            .padding(14)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Encryption: AES-256-GCM and ChaCha20-Poly1305, keys from PBKDF2-HMAC-SHA512 with a million rounds")
+        .overlay(alignment: .bottom) {
+            // What keeps it shut, quietly along the foot.
+            Text(VaultCrypto.summary)
+                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.35))
+                .textSelection(.enabled)
+                .padding(.bottom, 14)
+                .accessibilityLabel("Encryption: AES-256-GCM and ChaCha20-Poly1305, keys from PBKDF2-HMAC-SHA512 with a million rounds")
         }
     }
 
@@ -216,7 +220,7 @@ private struct UnlockPanel: View {
                     .transition(.opacity)
             } else {
                 VaultPanel {
-                    VaultHeading(title: "THE VAULT", subtitle: "Enter your code and password.")
+                    VaultHeading(title: nil, subtitle: "Enter your code and password.")
                     PINBoxes(pin: $pin, focused: $focus, onComplete: { focus = .password })
                     VaultSecureField(title: "Password", text: $password, focused: $focus, field: .password, onSubmit: unlock)
                     status
@@ -300,10 +304,10 @@ private struct UnlockPanel: View {
             } else {
                 password = ""
                 focus = .password
-                guard !Motion.reduced else { return }
-                withAnimation(nil) { shake = 9 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    withAnimation(nil) { shake = 0 }
+                guard !Motion.contentStill else { return }
+                withAnimation(.linear(duration: 0.06)) { shake = 9 }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.3)) { shake = 0 }
                 }
             }
         }
@@ -324,7 +328,7 @@ private struct RecoverPanel: View {
 
     var body: some View {
         VaultPanel(width: 340) {
-            VaultHeading(title: "RECOVERY", subtitle: "Enter the recovery key you were given when you set up The Vault, then choose a new code and password.")
+            VaultHeading(title: "Recovery", subtitle: "Enter the recovery key you were given when you set up The Vault, then choose a new code and password.")
             TextField("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX", text: $recovery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5, design: .monospaced))
@@ -434,7 +438,7 @@ private struct SetUpPanel: View {
 
     private var welcome: some View {
         VaultPanel(width: 330) {
-            VaultHeading(title: "THE VAULT", subtitle: "One place for everything you keep safe: passwords, cards, bank details, addresses, PINs and notes.")
+            VaultHeading(title: nil, subtitle: "One place for everything you keep safe: passwords, cards, bank details, addresses, PINs and notes.")
             VStack(alignment: .leading, spacing: 7) {
                 bullet("key.fill", "Your saved passwords and cards move in.")
                 bullet("lock.fill", "Only your 4-digit code and your password open it.")
@@ -460,7 +464,7 @@ private struct SetUpPanel: View {
 
     private var codes: some View {
         VaultPanel(width: 330) {
-            VaultHeading(title: "CHOOSE YOUR CODES", subtitle: nil)
+            VaultHeading(title: "Choose Your Codes", subtitle: nil)
             Text("A 4-digit code").font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
             PINBoxes(pin: $pin, focused: $focus, onComplete: { focus = .confirmPIN })
             Text("The same code again").font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
@@ -505,7 +509,7 @@ private struct SetUpPanel: View {
 
     private func recoveryStep(_ key: String) -> some View {
         VaultPanel(width: 360) {
-            VaultHeading(title: "YOUR RECOVERY KEY", subtitle: "If you ever forget your code or password, this is the only way back in. Write it down and keep it somewhere safe, away from your Mac. It won’t be shown again.")
+            VaultHeading(title: "Your Recovery Key", subtitle: "If you ever forget your code or password, this is the only way back in. Write it down and keep it somewhere safe, away from your Mac. It won’t be shown again.")
             Text(key)
                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white)

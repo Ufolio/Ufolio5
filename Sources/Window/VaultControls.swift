@@ -37,9 +37,9 @@ struct PINBoxes: View {
                 ForEach(0..<4, id: \.self) { i in
                     let filled = i < pin.count
                     let current = focused.wrappedValue == field && i == min(pin.count, 3) && !(pin.count == 4)
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.white.opacity(0.06))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                        .overlay(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
                             .strokeBorder(current ? accent : Color.white.opacity(0.18), lineWidth: current ? 1.5 : 1))
                         .overlay(Circle().fill(Color.white).frame(width: 10, height: 10).opacity(filled ? 1 : 0).scaleEffect(filled ? 1 : 0.3))
                         .frame(width: 44, height: 50)
@@ -128,37 +128,37 @@ struct PasswordChecklist: View {
     }
 }
 
-/// The glass panel in the middle of the door that the boxes sit on.
+/// The panel under the door's dial that the boxes sit on: the start page's glass, as the setup guide's cards.
 struct VaultPanel<Content: View>: View {
-    var width: CGFloat = 300
+    var width: CGFloat = 320
     @ViewBuilder let content: Content
     var body: some View {
         VStack(spacing: 12) { content }
             .padding(20)
             .frame(width: width)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.black.opacity(0.78)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(LinearGradient(colors: [VaultLight.idle.color.opacity(0.45), Color.white.opacity(0.08)],
-                                             startPoint: .top, endPoint: .bottom), lineWidth: 1))
-            .shadow(color: .black.opacity(0.7), radius: 18, y: 8)
+            .modifier(StartGlass(radius: Design.Radius.tile))
             .environment(\.colorScheme, .dark)
     }
 }
 
-/// The small heading at the top of the panel.
+/// The top of a panel: its title, as the slide-outs' are, and what it's for. The door's own needs no title (the
+/// headline above it says The Vault).
 struct VaultHeading: View {
-    let title: String
+    let title: String?
     let subtitle: String?
     var body: some View {
         VStack(spacing: 4) {
-            Text(title)
-                .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                .tracking(2.5)
-                .foregroundStyle(VaultLight.idle.color)
+            if let title {
+                Text(title)
+                    .font(.system(size: 20, weight: .bold))
+                    .tracking(-0.4)
+                    .foregroundStyle(.white)
+                    .accessibilityAddTraits(.isHeader)
+            }
             if let subtitle {
                 Text(subtitle)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.65))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

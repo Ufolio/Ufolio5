@@ -38,7 +38,7 @@ final class WindowNotices {
         widest?.constant = -(roomOnLeft + roomOnRight + Design.Space.l * 2)
     }
     /// The bar's widest; it's only as wide as its words and buttons.
-    private static let width: CGFloat = 580
+    private static let width: CGFloat = 620   // a little bigger, to read at a glance (580 read as small)
     private var host: NoticeHost<AnyView>?
     /// The card is gliding away: it no longer takes clicks, and a new notice brings it straight back.
     private var leaving = false
@@ -384,16 +384,16 @@ private struct NoticeCard: View {
     let onClose: () -> Void
 
     @State private var hovering = false
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 18, style: .continuous) }
     private var first: Int? { buttons.firstIndex(where: \.prominent) ?? buttons.indices.first }
 
     var body: some View {
         content
             .id(notice.id)   // another notice's words cross-fade in the same bar
             .transition(.opacity)
-            .padding(.leading, Design.Space.m)
-            .padding(.trailing, Design.Space.s)
-            .padding(.vertical, Design.Space.s)
+            .padding(.leading, Design.Space.l)
+            .padding(.trailing, Design.Space.m)
+            .padding(.vertical, Design.Space.m)
             .modifier(NoticeGlass(shape: shape, hovering: hovering))
             .animation(Motion.hover, value: hovering)
             .animation(Motion.smooth, value: notice.id)
@@ -417,10 +417,10 @@ private struct NoticeCard: View {
     private var content: some View {
         HStack(spacing: Design.Space.m) {
             NoticeArt(kind: notice.kind)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(notice.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 if !notice.detail.isEmpty {
-                    Text(notice.detail).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+                    Text(notice.detail).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -433,7 +433,7 @@ private struct NoticeCard: View {
                     .help(buttons[first].help ?? "")
                     .padding(.leading, Design.Space.s)
             }
-            HStack(spacing: 2) {
+            HStack(spacing: Design.Space.xxs) {
                 if buttons.count > 1 {
                     Menu {
                         ForEach(buttons.indices.filter { $0 != first }, id: \.self) { i in
@@ -454,9 +454,9 @@ private struct NoticeCard: View {
 
     private func glyph(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(.secondary)
-            .frame(width: 28, height: 28)
+            .frame(width: 30, height: 30)
             .contentShape(Rectangle())
     }
 }
@@ -466,7 +466,7 @@ private struct NoticeCard: View {
 /// update. The saucer and the alien bob gently once as it arrives (still with Reduce Motion).
 private struct NoticeArt: View {
     let kind: Notice.Kind
-    private let side: CGFloat = 34
+    private let side: CGFloat = 40
     @State private var arrived = false
 
     var body: some View {

@@ -682,8 +682,10 @@ private struct GuidePreview: View {
 
 /// A page's headline, as the website's: heavy white fading a little towards its foot, tracked in, with its green
 /// words in the frosted green "Ufolio" has on the site.
-private struct GuideHeadline: View {
+/// Also the Vault door's headline.
+struct GuideHeadline: View {
     let pieces: [(String, Bool)]
+    init(pieces: [(String, Bool)]) { self.pieces = pieces }
     /// The start page's greeting's.
     private let size: CGFloat = 32
 
