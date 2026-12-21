@@ -595,7 +595,15 @@ final class UfolioSync: ObservableObject {
             check.updated = nil
             let comparable = try SyncEngine.encoder.encode(check)
             var before = unchanged
-            let existing = try? Data(contentsOf: target)
+            // Read whole only when there's nothing to compare with; otherwise just its first bytes, to see it's sealed
+            // (the whole file, megabytes with history, was read back before every write).
+            let existing: Data?
+            if before == nil { existing = try? Data(contentsOf: target) } else {
+                existing = (try? FileHandle(forReadingFrom: target)).flatMap { (handle: FileHandle) -> Data? in
+                    defer { try? handle.close() }
+                    return try? handle.read(upToCount: SyncLock.magic.count)
+                }
+            }
             if before == nil, let existing, let data = SyncLock.open(existing, with: key),
                var there = try? SyncEngine.decoder.decode(SyncFile.self, from: data) {
                 there.updated = nil

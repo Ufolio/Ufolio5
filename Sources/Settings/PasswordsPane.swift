@@ -287,7 +287,9 @@ struct PasswordsPane: View {
             HStack(spacing: 8) {
                 SidebarSearchField(text: $search)
                 Button("Add Password…") { editing = .new }
-                Button("Lock", action: lock)
+                // Asks again on Unlock: the minute's grace from the last Touch ID let Unlock… straight after Lock show
+                // every password without asking.
+                Button("Lock") { UserAuth.lock(); lock() }
             }
             // Filtered once a redraw (it was twice: every saved password lowercased and searched again for each).
             let shown = filtered

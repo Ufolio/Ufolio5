@@ -1031,8 +1031,13 @@ enum Vault {
         if let cache { lastHosts = cache.logins.map(\.host) }
         return lastHosts
     }
-    /// The sites in the vault when last asked (only touched while holding `lock`'s try above).
-    nonisolated(unsafe) private static var lastHosts: [String] = []
+    /// The sites in the vault when last asked. Behind a lock of its own: `loadedHosts` reads it on the main thread while
+    /// `lock` is held elsewhere, and an array read while another thread replaced it could crash.
+    private static var lastHosts: [String] {
+        get { hostsSnapshot.withLock { $0 } }
+        set { hostsSnapshot.withLock { $0 = newValue } }
+    }
+    private static let hostsSnapshot = OSAllocatedUnfairLock<[String]>(initialState: [])
 
     private static func loadLocked() -> Contents {
         if isSetUp { return loadSealedLocked() }

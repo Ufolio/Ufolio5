@@ -480,8 +480,9 @@ final class ExtensionStore: ObservableObject {
         // it was only measured once unpacked, by which time it could have filled the disk.
         // Read from the totals line, the listing's last: the first match could be an entry named "1 bytes uncompressed".
         let totals = details.output.split(whereSeparator: \.isNewline).last { $0.contains(" bytes uncompressed") } ?? ""
+        // A total too big for an Int (a zip64 entry claiming exabytes) is too large too: read as nil, it skipped the check.
         if let match = totals.range(of: #"[0-9]+ bytes uncompressed"#, options: .regularExpression),
-           let unpacked = Int(totals[match].prefix { $0.isNumber }), unpacked > 500_000_000 {
+           (Int(totals[match].prefix { $0.isNumber }) ?? .max) > 500_000_000 {
             throw ExtensionError("This extension is too large to add.")
         }
         let unzip = try await ProcessRunner.run("/usr/bin/ditto", ["-x", "-k", zipFile.path, temp.path])

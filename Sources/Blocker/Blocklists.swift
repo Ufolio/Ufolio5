@@ -65,7 +65,7 @@ enum HaGeZi {
         UserDefaults.standard.set(on, forKey: popupKey)
         let blocker = ContentBlocker.shared
         if on {
-            if !blocker.lists.contains(where: { $0.sourceURL == popupAds.url }) { blocker.importFromWeb(popupAds.url, name: "HaGeZi Pop-Up Ads") }
+            if !blocker.lists.contains(where: { $0.sourceURL == popupAds.url }) { blocker.importFromWeb(popupAds.url, name: "HaGeZi \(popupAds.name)") }   // "Pop-up", as the switch says it
         } else {
             // Switched off while still waiting to download: taken out of the queue too. It used to be
             // downloaded and built anyway, only to be removed once it was done.
