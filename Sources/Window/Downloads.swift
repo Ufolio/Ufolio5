@@ -355,7 +355,8 @@ final class DownloadItem: ObservableObject, Identifiable {
         var values = URLResourceValues()
         values.quarantineProperties = properties
         do { try url.setResourceValues(values) }
-        catch { NSLog("Ufolio: a download couldn't be marked as from the web: \(error.localizedDescription)") }
+        // The code only: the description names the file, and this may be a private window's.
+        catch { NSLog("Ufolio: a download couldn't be marked as from the web (error %ld)", (error as NSError).code) }
     }
 
     func failed(_ error: any Error, resumeData: Data?) {

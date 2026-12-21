@@ -719,7 +719,9 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
             : "The password\(who) on \(host) has changed. Update your saved password?"
         alert.addButton(withTitle: existing == nil ? "Save Password" : "Update Password")
         alert.addButton(withTitle: "Not Now").keyEquivalent = "\u{1b}"
-        if existing == nil { alert.addButton(withTitle: "Never for This Website") }
+        // Not from a private window: the list is kept on disk, and named the site after the window had gone.
+        let isPrivate = pages.object(forKey: webView)?.isPrivate ?? true
+        if existing == nil, !isPrivate { alert.addButton(withTitle: "Never for This Website") }
         if let icon = Favicons.shared.icon(for: webView.url) { alert.icon = icon }
         alert.beginSheetModal(for: window) { [weak self, weak webView] response in
             MainActor.assumeIsolated {
@@ -750,7 +752,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
                             self?.couldNotSave("password", in: webView)
                         }, save)
                     } else { save() }
-                case .alertThirdButtonReturn:
+                case .alertThirdButtonReturn where !isPrivate:
                     PasswordVault.neverSave = PasswordVault.neverSave + [host]
                 default:
                     break

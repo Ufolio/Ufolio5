@@ -236,6 +236,8 @@ final class WindowNotices {
         guard let host, let layer = host.layer else { return }
         // Caught mid-fade on its way out: it fades back from there, not from nothing (it blinked).
         let from: Float = leaving ? (layer.presentation()?.opacity ?? 0) : 0
+        // And rises from where it had got down to (it dropped to the bottom at once, then sprang back up).
+        let lowered = leaving ? (layer.presentation()?.value(forKeyPath: "transform.translation.y") as? CGFloat) : nil
         leaving = false
         container?.layoutSubtreeIfNeeded()   // laid out first, so its first frame is already the card
         layer.removeAllAnimations()
@@ -247,12 +249,12 @@ final class WindowNotices {
         slide.mass = 1
         slide.stiffness = 240
         slide.damping = 24
-        slide.fromValue = below
+        slide.fromValue = lowered ?? below
         slide.toValue = 0
         slide.isAdditive = true
         slide.duration = slide.settlingDuration
         layer.add(slide, forKey: "noticeSlide")
-        layer.add(Self.fade(from: 0, to: 1, duration: 0.18), forKey: "noticeFade")
+        layer.add(Self.fade(from: from, to: 1, duration: 0.18), forKey: "noticeFade")
     }
 
     /// The card glides back out the way it came, quicker than it arrived, then goes.

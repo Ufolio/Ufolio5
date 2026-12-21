@@ -138,6 +138,14 @@ final class StartPageModel: ObservableObject {
         UserDefaults.standard.removeObject(forKey: hiddenKey(space))
         UserDefaults.standard.removeObject(forKey: hiddenKey(space) + ".trips")
     }
+    /// A site forgotten (Library › Forget This Site): its name goes from the sites taken out of Suggestions too (it
+    /// stayed in the preferences file for good).
+    static func forgetHidden(site: String, in space: ProfileSpace) {
+        let key = hiddenKey(space)
+        guard var hidden = UserDefaults.standard.stringArray(forKey: key), hidden.contains(site) else { return }
+        hidden.removeAll { $0 == site }
+        UserDefaults.standard.set(hidden, forKey: key)
+    }
     /// Not shown under Carry On again; its pages stay in History.
     func hide(_ trip: HistoryTrip) {
         hiddenTrips.insert(trip.subject)
@@ -519,7 +527,12 @@ struct SiteTile: View {
                 model.onRest(nil)
             }
         }
-        .onDisappear { resting?.cancel() }
+        // Gone from under the pointer (removed from Favourites, the panel closing): no "left" ever came, and the page it
+        // had loaded ahead was kept.
+        .onDisappear {
+            resting?.cancel()
+            if hovering { hovering = false; model.onRest(nil) }
+        }
         .animation(Motion.contentSpring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
@@ -598,7 +611,12 @@ private struct SuggestionCard: View {
                 model.onRest(nil)
             }
         }
-        .onDisappear { resting?.cancel() }
+        // Gone from under the pointer (removed from Favourites, the panel closing): no "left" ever came, and the page it
+        // had loaded ahead was kept.
+        .onDisappear {
+            resting?.cancel()
+            if hovering { hovering = false; model.onRest(nil) }
+        }
         .animation(Motion.contentSpring, value: hovering)
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
@@ -717,7 +735,9 @@ private struct UFODaySky: View {
 
     /// Once a day, and not at all with Reduce Motion.
     private func fly() {
-        let today = Date().formatted(.iso8601.year().month().day())
+        // The Mac's own day (as UFODay.isToday): by UTC's it flew again partway through the day.
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        let today = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
         let forced = TestHooks.value("UFOLIO_UFO_DAY") == "1"
         guard !still, forced || UserDefaults.standard.string(forKey: Self.flightKey) != today else { return }
         UserDefaults.standard.set(today, forKey: Self.flightKey)

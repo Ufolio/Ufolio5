@@ -267,7 +267,9 @@ enum DialogGuard {
     /// A web view closed. Its boxes go with it, answered no (a box left up from a tab you'd closed, the way out of a
     /// page that keeps asking, stayed over the next tab, and a sign-in or a prompt there seemed to be that tab's).
     static func forget(_ webView: WKWebView) {
-        for alert in boxes.removeValue(forKey: ObjectIdentifier(webView)) ?? [] {
+        // Those waiting first: the one up, answered first, put the next one up for a moment before it went too.
+        let all = boxes.removeValue(forKey: ObjectIdentifier(webView)) ?? []
+        for alert in all.filter({ !$0.isUp }) + all.filter(\.isUp) {
             alert.suppressionButton?.state = .off   // not a choice made for some later page
             alert.cancel()
         }

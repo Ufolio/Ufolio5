@@ -89,6 +89,10 @@ struct SiteArtwork: View {
             }
         }
         .animation(Motion.contentSmooth, value: arrived)
+        // Fetched from the site (not read from disk): nothing else tells this tile, as its parent passes the same url.
+        .onReceive(NotificationCenter.default.publisher(for: TileIcons.arrived)) { note in
+            if note.object as? String == TileIcons.host(url) { arrived += 1 }
+        }
     }
 }
 

@@ -10,7 +10,7 @@ import WebKit
 @MainActor
 final class TabStandIns {
     /// Each picture with the address of the page it shows: a tab that has gone elsewhere since shows no picture.
-    private var pictures: [TabID: (data: Data, url: URL)] = [:]
+    private var pictures: [TabID: (data: Data, url: URL, size: CGSize)] = [:]
     /// Pictures being made: one at a time per tab (holding ⌃Tab queued dozens).
     private var making: Set<TabID> = []
     /// Most recent first.
@@ -19,6 +19,8 @@ final class TabStandIns {
     /// Whether a tab is still open: a picture that finishes after its tab closed isn't kept.
     var isOpen: (TabID) -> Bool = { _ in false }
     private static let work = DispatchQueue(label: "Ufolio.TabStandIns", qos: .utility)
+    /// Reading one back, for a tab you've chosen: not queued behind pictures being made (it arrived after the page).
+    private static let reading = DispatchQueue(label: "Ufolio.TabStandIns.read", qos: .userInitiated, attributes: .concurrent)
 
     /// The tab you're leaving: a picture of it as it is now. Nothing for a page still loading or not drawn yet (the
     /// picture would be a blank or half-drawn page), nor in Glide, which saves the work.
@@ -36,12 +38,13 @@ final class TabStandIns {
                 guard let self else { return }
                 guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { self.making.remove(id); return }
                 let picture = SendableImage(cg)
+                let size = webView.bounds.size
                 Self.work.async {
                     let data = Self.jpeg(picture.image)
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
                             self.making.remove(id)
-                            if let data { self.keep(data, url: url, for: id) }
+                            if let data { self.keep(data, url: url, size: size, for: id) }
                         }
                     }
                 }
@@ -76,9 +79,10 @@ final class TabStandIns {
             done(prepared.image)
             return
         }
-        guard let data = pictures[id]?.data else { done(nil); return }
-        Self.work.async {
-            let image = Self.decoded(data)
+        guard let kept = pictures[id] else { done(nil); return }
+        let data = kept.data, size = kept.size
+        Self.reading.async {
+            let image = Self.decoded(data, size: size)
             DispatchQueue.main.async { MainActor.assumeIsolated { done(image?.image) } }
         }
     }
@@ -96,10 +100,10 @@ final class TabStandIns {
         order = []
     }
 
-    private func keep(_ data: Data, url: URL, for id: TabID) {
+    private func keep(_ data: Data, url: URL, size: CGSize, for id: TabID) {
         guard isOpen(id) else { return }   // closed while its picture was being made: nothing kept for it
         if prepared?.id == id { prepared = nil }   // an older picture
-        pictures[id] = (data, url)
+        pictures[id] = (data, url, size)
         order.removeAll { $0 == id }
         order.insert(id, at: 0)
         while order.count > Self.limit, let last = order.popLast() {
@@ -116,11 +120,12 @@ final class TabStandIns {
     }
 
     /// Decoded now, here, so drawing it on the main thread costs nothing.
-    nonisolated private static func decoded(_ data: Data) -> SendableNSImage? {
+    /// `size`: the page's in points, as it was taken.
+    nonisolated private static func decoded(_ data: Data, size: CGSize) -> SendableNSImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let cg = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
         else { return nil }
-        return SendableNSImage(NSImage(cgImage: cg, size: .zero))
+        return SendableNSImage(NSImage(cgImage: cg, size: size))
     }
 }
 
@@ -140,7 +145,9 @@ private struct SendableNSImage: @unchecked Sendable {
 /// the page, still drawing or at its top, had there). Not there for VoiceOver.
 final class StandInView: NSImageView {
     var onTouch: () -> Void = {}
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    /// Fading away: the page beneath has drawn and takes clicks again.
+    var isLeaving = false
+    override func hitTest(_ point: NSPoint) -> NSView? { !isLeaving && frame.contains(point) ? self : nil }
     override func mouseDown(with event: NSEvent) { onTouch() }
     override func rightMouseDown(with event: NSEvent) { onTouch() }
     override func otherMouseDown(with event: NSEvent) { onTouch() }
