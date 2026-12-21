@@ -1,5 +1,19 @@
 # Changelog
 
+## 5.0.0-beta.24
+
+The last beta before Ufolio's first stable release.
+
+- SMOOTHER: Ufolio moves again: tabs glide, the sidebar and slide-outs slide, and menus, notices and alerts arrive and leave, all still with Reduce Motion. Switching tabs is instant more often: recent tabs stay ready, resting on a tab readies it, and a sleeping tab shows its page while it wakes. Icons, History scoring and window saves have moved off the main thread, so new tabs, Settings and the start page no longer hitch
+- SAFER: dozens of ways a page, a download, an extension or another Mac could be used against you are shut. Extensions can't open javascript: or file: addresses, a crafted extension can't skip the size check, Tidy Up can't be pointed at your router, a cut-off Mac can't rejoin Sync if a new pairing code fails to save, and Settings' Lock button really locks your passwords. Fingerprint protection can't be switched off by the page it's guarding, and downloads are marked as from the internet from their first byte
+- AUTOFILL: sign-in boxes with ordinary black text are offered and filled again
+- VIDEO: YouTube gets VP9 on Macs that decode it in hardware, for 1440p and 4K
+- STEADIER: an update download of unknown size, two copies of Ufolio started together and a Mac with no sound output no longer cause trouble. Quitting waits for a page you've just saved. Old Force Field rules packs can't come back
+- LIGHTER: 12 memory leaks fixed, and Sync no longer reads its whole file before every save
+- LOOKS: the glow behind each slide-out card's emblem fades softly before the card's edges, left and right alike
+- LINKS TO APPS: "Launch meeting" links for Zoom, Teams and Webex offer to open the app instead of doing nothing
+- FIXES: more than 290 faults found and fixed in six line-by-line reviews of every file
+
 ## 5.0.0-beta.23
 
 - LIVE SEARCH: a taller, plain address bar, and a wider results panel. Sums, unit conversions and the time anywhere are answered as you type (Return copies the answer), and a search shows the engine's answer and its top results beside the list, without opening the page. Tab cycles through All, Tabs, History, Bookmarks and The Vault
