@@ -122,9 +122,10 @@ extension BrowserWindowController: NSToolbarDelegate {
                 holder.addSubview(starButton)
                 captureCapsule.removeFromSuperview()
                 holder.addSubview(captureCapsule)
-                let glass = NSGlassEffectView()
-                glass.contentView = holder
-                glass.cornerRadius = Design.Radius.control(Design.Size.addressHeight)
+                // A plain capsule, not a pane of glass: the glass's own shadow and lip showed as a halo round the
+                // taller field.
+                let glass = AddressCapsule()
+                glass.setContent(holder)
                 NSLayoutConstraint.activate([
                     securityIcon.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 14),
                     securityIcon.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
@@ -479,19 +480,25 @@ extension BrowserWindowController {
     @objc func selectTabByNumber(_ sender: NSMenuItem) { selectTab(number: sender.tag) }
 }
 
-/// The capsule behind the sidebar's address field: Liquid Glass on macOS 26, the system's field
-/// fill on 15. Softly rounded at whatever height the sidebar gives it, like the toolbar's.
+/// The capsule behind the address field, in the toolbar and in the sidebar: the system's quiet field fill, softly
+/// rounded at whatever height it's given. No glass of its own (its shadow and lip showed as a halo round the field).
 final class AddressCapsule: NSView {
     private var content: NSView?
     private var radius: CGFloat { Design.Radius.control(bounds.height) }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        updateFill()
+    }
+    required init?(coder: NSCoder) { fatalError() }
     override func layout() {
         super.layout()
-        if #available(macOS 26.0, *), let glass = subviews.first as? NSGlassEffectView { glass.cornerRadius = radius }
-        else { layer?.cornerRadius = radius }
+        layer?.cornerRadius = radius
     }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        if #unavailable(macOS 26.0) { updateFill() }
+        updateFill()
     }
     private func updateFill() {
         effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor }
@@ -499,23 +506,11 @@ final class AddressCapsule: NSView {
     func setContent(_ view: NSView) {
         content?.removeFromSuperview()
         content = view
-        let host: NSView
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = radius
-            glass.contentView = view
-            host = glass
-        } else {
-            wantsLayer = true
-            layer?.cornerRadius = radius
-            layer?.cornerCurve = .continuous
-            updateFill()
-            host = view
-        }
         subviews.forEach { $0.removeFromSuperview() }
-        host.frame = bounds
-        host.autoresizingMask = [.width, .height]
-        addSubview(host)
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        addSubview(view)
     }
 }
 
