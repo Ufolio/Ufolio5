@@ -92,13 +92,14 @@ if [ -z "$NO_BUILD" ]; then
   python3 -c "import dmgbuild" 2>/dev/null \
     || fail "dmgbuild isn't installed, so the installer would be the plain one: pip3 install --user dmgbuild"
   step "Building with the macOS $SDK_VERSION SDK (this takes a while)"
-  bash scripts/build-app.sh
+  # The app and zip first; the installer (dmgbuild, whose code runs as you) only after the zip is signed and hashed.
+  bash scripts/build-app.sh --no-dmg
 else
   step "Not building: using what's in build/"
 fi
 
 MISSING=()
-for f in "$DMG" "$ZIP" "$OLD_ZIP"; do [ -f "$f" ] || MISSING+=("$f"); done
+for f in "$ZIP" "$OLD_ZIP"; do [ -f "$f" ] || MISSING+=("$f"); done
 if [ "${#MISSING[@]}" -gt 0 ]; then
   if [ -n "$DRY_RUN" ] && [ -n "$NO_BUILD" ]; then
     echo "✓ Checks passed. No build in build/ (missing ${MISSING[*]}), so the dry run stops before signing."
@@ -117,6 +118,19 @@ HUSH_UPDATE_KEY="$(tr -d '[:space:]' < "$KEY_FILE")" swift scripts/sign-update.s
 # HushBrowser-<version>.zip is the same file under its old name (for copies from before the rename).
 cmp -s "$ZIP" "$OLD_ZIP" || fail "$ZIP and $OLD_ZIP differ; they must be the same file."
 cp "$ZIP.sig" "$OLD_ZIP.sig"
+ZIP_SHA="$(shasum -a 256 "$ZIP" | cut -d' ' -f1)"
+
+# MARK: The installer, made after signing (and the zip checked unchanged by it)
+
+if [ -z "$NO_BUILD" ] || [ ! -f "$DMG" ]; then
+  step "Making the installer"
+  INSTALL_DIR="$(mktemp -d)"
+  ditto -x -k "$ZIP" "$INSTALL_DIR"
+  bash scripts/make-installer.sh "$INSTALL_DIR/Ufolio Browser.app" "$DMG"
+  rm -rf "$INSTALL_DIR"
+fi
+[ "$(shasum -a 256 "$ZIP" | cut -d' ' -f1)" = "$ZIP_SHA" ] || fail "The update zip changed while the installer was made. Nothing was published."
+cmp -s "$ZIP" "$OLD_ZIP" || fail "$OLD_ZIP changed while the installer was made. Nothing was published."
 
 # MARK: Check the signature as installed copies will (Sources/Core/Signing.swift's public key)
 

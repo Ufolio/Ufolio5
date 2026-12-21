@@ -162,8 +162,12 @@ enum OneTimeCodes {
             let plain = (PasswordVault.withoutPort(name) ?? name).lowercased()
             return plain.hasPrefix("www.") ? String(plain.dropFirst(4)) : plain
         }
-        let wanted = bare(host)
+        // The port has to match, as for passwords: another server on a different port of the same name was offered
+        // (and filled) your code.
+        func port(_ name: String) -> String { PasswordVault.withoutPort(name) != nil ? name.lastIndex(of: ":").map { String(name[$0...]) } ?? "" : "" }
+        let wanted = bare(host), wantedPort = port(host)
         return all().filter { code in
+            guard port(code.host) == wantedPort else { return false }
             let saved = bare(code.host)
             // The site itself and a name on it (a.com and login.a.com), either way round.
             return saved == wanted || (wanted.hasSuffix("." + saved) && Domains.site(wanted) == saved)

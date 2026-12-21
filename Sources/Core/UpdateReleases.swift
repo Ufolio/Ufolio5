@@ -64,6 +64,6 @@ enum UpdateReleases {
         }
         return Found(version: version, asset: zip, signature: sig, digest: digest,
                      notes: (json["body"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                     page: (json["html_url"] as? String).flatMap(URL.init(string:)))
+                     page: (json["html_url"] as? String).flatMap(URL.init(string:)).flatMap { Signing.isOwnPage($0) ? $0 : nil })
     }
 }

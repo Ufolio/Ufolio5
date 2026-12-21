@@ -298,6 +298,9 @@ enum UBlockCore {
                         site = FilterConverter.asciiHost(site)
                         if negated { negative.insert(site) } else { positive.append(site) }
                     }
+                    // Never a whole ending ("com", "co.uk", "github.io"): one line in a list ran a scriptlet on every site
+                    // under it, every sign-in page included.
+                    if !exception { positive.removeAll { !$0.contains(".") || Domains.twoPartSuffixes.contains($0) || Domains.threePartSuffixes.contains($0) } }
                     for site in positive {
                         // No exception to an exception: an exception's "~" sites are left out.
                         if exception { bySite[site, default: []].append("-" + key) }

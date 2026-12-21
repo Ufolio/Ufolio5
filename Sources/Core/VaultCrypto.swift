@@ -92,9 +92,20 @@ enum VaultCrypto {
         Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery mac".utf8) + byRecovery + publicKey + salt, using: auth))
     }
 
-    /// What `recoveryCheck` must be for this key and public half.
-    static func recoveryCheck(_ publicKey: Data, key: SymmetricKey) -> Data {
-        Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery public".utf8) + publicKey, using: key))
+    /// What `recoveryCheck` must be for this key, public half and salt (the salt too: changed on disk, the codes still
+    /// worked, and the next new key was sealed for a recovery key that could never open it again).
+    /// A lock's recovery check from before the salt was in it, made the new way (only with its key, after the codes).
+    static func withSaltInRecoveryCheck(_ lock: Lock, key: SymmetricKey) -> Lock? {
+        guard let publicKey = lock.recoveryPublic, let check = lock.recoveryCheck,
+              sameBytes(check, Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery public".utf8) + publicKey, using: key)))
+        else { return nil }
+        var new = lock
+        new.recoveryCheck = recoveryCheck(publicKey, salt: lock.recoverySalt, key: key)
+        return new
+    }
+
+    static func recoveryCheck(_ publicKey: Data, salt: Data, key: SymmetricKey) -> Data {
+        Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery public 2".utf8) + publicKey + salt, using: key))
     }
 
     enum Failure: Error, Equatable { case random, derive, seal, open, damaged }
@@ -238,10 +249,11 @@ enum VaultCrypto {
     }
 
     /// Files sealed before contexts came in open without one (the next new key seals them again with theirs).
-    static func open(_ sealed: Data, with key: SymmetricKey, context: String? = nil) throws -> Data {
+    /// `legacy` false once everything has been sealed again with its context (no older file then opens as another).
+    static func open(_ sealed: Data, with key: SymmetricKey, context: String? = nil, legacy: Bool = true) throws -> Data {
         guard sealed.count > magic.count, sealed.prefix(magic.count) == magic else { throw Failure.damaged }
         let keys = layers(key)
-        for aad in [magic + Data((context ?? "").utf8)] + (context == nil ? [] : [magic]) {
+        for aad in [magic + Data((context ?? "").utf8)] + (context == nil || !legacy ? [] : [magic]) {
             if let outerBox = try? AES.GCM.SealedBox(combined: sealed.dropFirst(magic.count)),
                let inner = try? AES.GCM.open(outerBox, using: keys.outer, authenticating: aad),
                let innerBox = try? ChaChaPoly.SealedBox(combined: inner),
@@ -302,7 +314,7 @@ enum VaultCrypto {
         let auth = recoveryAuthKey(recovery, salt: recoverySalt)
         return Lock(version: 2, rounds: rounds, salt: salt, byCodes: byCodes, byRecovery: byRecovery,
                     recoverySalt: recoverySalt, created: Date(), changed: Date(), recoveryPublic: publicKey,
-                    recoveryCheck: recoveryCheck(publicKey, key: key), keyCheck: keyCheck(key),
+                    recoveryCheck: recoveryCheck(publicKey, salt: recoverySalt, key: key), keyCheck: keyCheck(key),
                     recoveryAuth: try wrap(auth, with: key),
                     recoveryMAC: recoveryMAC(auth, byRecovery: byRecovery, publicKey: publicKey, salt: recoverySalt))
     }
@@ -324,13 +336,13 @@ enum VaultCrypto {
         } else {
             // An older lock, or a public half or recovery part this vault's key didn't vouch for: a new recovery key is needed.
             guard let publicKey = new.recoveryPublic, let check = lock.recoveryCheck,
-                  sameBytes(check, recoveryCheck(publicKey, key: currentKey)),
+                  sameBytes(check, recoveryCheck(publicKey, salt: lock.recoverySalt, key: currentKey)),
                   let sealedAuth = lock.recoveryAuth, let kept = unwrap(sealedAuth, with: currentKey) else { throw Failure.seal }
             auth = kept
         }
         guard let publicKey = new.recoveryPublic else { throw Failure.seal }
         new.byRecovery = try sealForRecovery(newKey, to: publicKey, salt: new.recoverySalt)
-        new.recoveryCheck = recoveryCheck(publicKey, key: newKey)
+        new.recoveryCheck = recoveryCheck(publicKey, salt: new.recoverySalt, key: newKey)
         new.keyCheck = keyCheck(newKey)
         new.recoveryAuth = try wrap(auth, with: newKey)
         new.recoveryMAC = recoveryMAC(auth, byRecovery: new.byRecovery, publicKey: publicKey, salt: new.recoverySalt)
@@ -343,7 +355,7 @@ enum VaultCrypto {
         guard let pair = recoveryPair(recovery, salt: lock.recoverySalt) else { return lock }
         var new = lock
         new.recoveryPublic = pair.publicKey.rawRepresentation
-        new.recoveryCheck = recoveryCheck(pair.publicKey.rawRepresentation, key: key)
+        new.recoveryCheck = recoveryCheck(pair.publicKey.rawRepresentation, salt: lock.recoverySalt, key: key)
         new.keyCheck = keyCheck(key)
         let auth = recoveryAuthKey(recovery, salt: lock.recoverySalt)
         new.recoveryAuth = try? wrap(auth, with: key)

@@ -420,7 +420,8 @@ func registerVaultFeaturesTests() {
             expect(Vault.isLocked && Vault.canReopenFromMemory, "locked, key kept aside")
             expect(Vault.read().logins.isEmpty, "nothing readable while locked")
             expect(Vault.loginsKeptForFilling(for: "a.com").map(\.account) == ["me"], "usernames listed for AutoFill")
-            expect(Vault.reopenFromMemory() && !Vault.isLocked && Vault.read().logins.first?.password == "pw", "reopened")
+            // Open only to read the fill: still locked to everything else (Round 2).
+            expect(Vault.reopenFromMemory() && Vault.isLocked && Vault.canRead && Vault.read().logins.first?.password == "pw", "reopened for the fill")
             Vault.lockNow()
             expect(!Vault.canReopenFromMemory && Vault.loginsKeptForFilling(for: "a.com").isEmpty && !Vault.reopenFromMemory(), "a full lock drops it")
             expect(!Vault.isRememberedOnThisMac && !Vault.rememberOnThisMac(pin: pin, password: password), "tests never touch the keychain")

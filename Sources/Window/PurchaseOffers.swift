@@ -84,7 +84,7 @@ extension BrowserWindowController {
         case .receipt(let receipt):
             guard Prefs.bool(Prefs.offerReceipts), Self.offered.insert("receipt \(site) \(receipt.order ?? url.path)").inserted,
                   // One you've kept, its page opened again another day.
-                  !Reminders.shared.items.contains(where: { $0.kind == .returns && $0.link == url }) else { return }
+                  !Reminders.shared.items.contains(where: { $0.kind == .returns && $0.link == Reminders.plainLink(url) }) else { return }
             let total = receipt.total.map { ", \($0)" } ?? ""
             notices.show(.feature("receipt", symbol: "bag.fill", title: "Keep this receipt?",
                                   detail: "\(receipt.shop)\(total). Kept in The Vault, with the last day to return it."),

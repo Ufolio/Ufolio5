@@ -50,7 +50,9 @@ enum VaultWindow {
     static func endSheets() {
         guard let window = controller?.window else { return }
         func end(_ parent: NSWindow) {
-            while let sheet = parent.attachedSheet {
+            var left = 8   // a sheet that doesn't come off at once would have kept this going for ever
+        while left > 0, let sheet = parent.attachedSheet {
+                left -= 1
                 end(sheet)
                 parent.endSheet(sheet, returnCode: .abort)
                 sheet.orderOut(nil)
@@ -384,7 +386,7 @@ private struct RecoverPanel: View {
             .delete("Erase The Vault?", "Without your code and password or your recovery key, nothing in The Vault can ever be opened, by anyone. Erasing it removes everything in it for good, and you can set up a new, empty Vault.",
                     button: "Erase Everything") {
                 // The Mac's password or Touch ID first: anyone at the Mac could erase it with two clicks.
-                UserAuth.confirm("erase The Vault") { ok in if ok { MainActor.assumeIsolated { TheVault.shared.eraseEverything() } } }
+                UserAuth.confirm("erase The Vault", for: .erase) { ok in if ok { MainActor.assumeIsolated { TheVault.shared.eraseEverything() } } }
             }
         }
     }
@@ -476,11 +478,22 @@ private struct SetUpPanel: View {
                 .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
                 .keyboardShortcut(.defaultAction)
             // Kept aside for a week after erasing, still sealed: put back, it opens with the codes it had.
-            if let erased = TheVault.shared.erasedOn {
-                Button("Restore The Vault Erased \(erased.formatted(date: .abbreviated, time: .shortened))") { TheVault.shared.restoreErased() }
+            let erased = TheVault.shared.erasedCopies
+            if erased.count == 1, let only = erased.first {
+                Button("Restore The Vault Erased \(only.on.formatted(date: .abbreviated, time: .shortened))") { TheVault.shared.restoreErased(only.url) }
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.55))
+            } else if erased.count > 1 {
+                Menu("Restore an Erased Vault") {
+                    ForEach(erased, id: \.url) { copy in
+                        Button("Erased \(copy.on.formatted(date: .abbreviated, time: .shortened))") { TheVault.shared.restoreErased(copy.url) }
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.55))
             }
         }
     }

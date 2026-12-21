@@ -238,7 +238,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
                     }
                     let passkey = found[max(0, min(picker?.selectedTag() ?? 0, found.count - 1))]
                     // The Vault locked with the box still up (you stepped away): whoever pressed Sign In was signed in.
-                    guard !Vault.isLocked else { reply(["error": "NotAllowedError"]); return }
+                    guard Vault.canRead else { reply(["error": "NotAllowedError"]); return }
                     guard let assertion = try? PasskeyAuthenticator.assert(with: passkey, origin: request.origin, rpID: request.rpID,
                                                                           challenge: challenge, verified: verified) else {
                         reply(["error": "NotAllowedError"]); return

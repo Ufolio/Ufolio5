@@ -767,7 +767,8 @@ struct VaultImportSheet: View {
             if imported, let file {
                 // Only said when it's so: passwords left behind (no website, notes, a newer password with no date) went to
                 // the Bin with the one file that had them.
-                let left = (plan?.skipped ?? 0) + (plan?.leftOut ?? 0)
+                // Newer passwords you chose not to use are still only in the file too.
+                let left = (plan?.skipped ?? 0) + (plan?.leftOut ?? 0) + (replacing ? 0 : plan?.conflicts.count ?? 0)
                 Text(left == 0
                      ? "Everything’s in The Vault. The export you imported from still holds every password unencrypted. Move it to the Bin?"
                      : "Your passwords are in The Vault, but \(left == 1 ? "1 entry has" : "\(left) entries have") something that’s still only in the export. Check it before moving it to the Bin: it holds every password unencrypted.")
@@ -805,9 +806,12 @@ struct VaultImportSheet: View {
                         // Each named, and kept as saved unless you say: a file can't quietly swap a password for its own.
                         Toggle("Use the newer password from the file for \(plan.conflicts.count == 1 ? "this one" : "these \(plan.conflicts.count)"):", isOn: $replacing)
                             .toggleStyle(.checkbox).font(.system(size: 12))
-                        Text(plan.conflicts.prefix(8).map { "\($0.saved.host) (\($0.saved.account.isEmpty ? "no username" : $0.saved.account))" }.joined(separator: ", ")
-                             + (plan.conflicts.count > 8 ? " and \(plan.conflicts.count - 8) more" : ""))
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        // Every one named (ticked, those past the first few were replaced unseen).
+                        ScrollView {
+                            Text(plan.conflicts.map { "\($0.saved.host) (\($0.saved.account.isEmpty ? "no username" : $0.saved.account))" }.joined(separator: "\n"))
+                                .font(.system(size: 11.5)).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 90)
                     }
                     if plan.skipped > 0 { Text("\(plan.skipped) skipped (app sign-ins, or no website or password).").font(.system(size: 12)).foregroundStyle(.secondary) }
                     if plan.leftOut > 0 {
@@ -857,6 +861,7 @@ struct VaultImportSheet: View {
         panel.allowedContentTypes = [.commaSeparatedText, .json, UTType(filenameExtension: "1pux") ?? .data, .plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         file = url
+        replacing = false   // asked again for each file
         problem = nil
         // The last file's plan goes while this one is read: Import stayed on it, under the new file's name, and
         // brought in the file you'd chosen against.

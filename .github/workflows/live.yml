@@ -19,6 +19,8 @@ concurrency:
 
 jobs:
   publish:
+    # From main only: run by hand on any branch, that branch's own signer ran with the key.
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 15
     steps:

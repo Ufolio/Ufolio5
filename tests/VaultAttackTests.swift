@@ -477,6 +477,140 @@ func registerVaultAttackTests() {
         expect(PasswordGenerator.make(following: rules).count >= 6, "6 or more")
     }
 
+    test("Round 2: reopened from the kept key, The Vault is open only to read one fill") {
+        try withVault { _ in
+            expect(PasswordVault.save(host: "bank.example", account: "me", password: "s3cret-Pass"), "saved")
+            expect(Vault.update { $0.unlockPeriod = "hour" }, "an hour, chosen inside")
+            Vault.lockNow(keepForFilling: true)
+            expect(Vault.reopenFromMemory(), "reopened for a fill")
+            expect(Vault.isLocked && Vault.canRead, "locked to everything, readable for the fill")
+            expect(Vault.read().logins.count == 1, "the fill can read its password")
+            expect(!Vault.update { $0.unlockPeriod = "day" }, "nothing can be saved")
+            expect(VaultUnlockPeriod.current == .away, "and no longer time applies")
+            Vault.endFill()
+            expect(!Vault.canRead, "shut again")
+            expect(Vault.unlock(pin: pin, password: password) && VaultUnlockPeriod.current != .day, "the day was never kept")
+        }
+    }
+
+    test("Round 2: an edited recovery salt is caught, never quietly sealed for a key that can't open it") {
+        try withVault { folder in
+            Vault.lockNow()
+            relaunch(folder)
+            Vault.eraseEverything()
+            let recovery = try Vault.setUp(pin: pin, password: password)
+            var lock = try JSONDecoder().decode(VaultCrypto.Lock.self, from: Data(contentsOf: lockFile(folder)))
+            let realSalt = lock.recoverySalt
+            lock.recoverySalt = Data(repeating: 7, count: 32)
+            try JSONEncoder().encode(lock).write(to: lockFile(folder))
+            relaunch(folder)
+            expect(Vault.unlock(pin: pin, password: password), "the codes still open it")
+            _ = realSalt
+            let changed = Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password)
+            expect(changed?.newRecoveryKey != nil, "caught: a new recovery key is made and shown, not one quietly broken")
+            expect(!Vault.recover(recoveryKey: recovery, pin: "8888", password: password), "the old one is no longer offered as working")
+            expect(changed?.newRecoveryKey.map { Vault.recover(recoveryKey: $0, pin: "8888", password: password) } == true, "the new one works")
+        }
+    }
+
+    test("Round 2: a lock with its key check taken out opens nothing the quick ways, until the codes put it back") {
+        try withVault { folder in
+            var lock = try JSONDecoder().decode(VaultCrypto.Lock.self, from: Data(contentsOf: lockFile(folder)))
+            lock.keyCheck = nil
+            try JSONEncoder().encode(lock).write(to: lockFile(folder))
+            Vault.lockNow(keepForFilling: true)
+            expect(!Vault.reopenFromMemory(), "the kept key isn't taken on trust")
+            Vault.lockNow()
+            relaunch(folder)
+            expect(Vault.unlock(pin: pin, password: password), "the codes open it")
+            let after = try JSONDecoder().decode(VaultCrypto.Lock.self, from: Data(contentsOf: lockFile(folder)))
+            expect(after.keyCheck != nil, "and put the check back")
+        }
+    }
+
+    test("Round 2: a new-key copy that can't be read just now is kept, not thrown away") {
+        try withVault { folder in
+            expect(PasswordVault.save(host: "bank.example", account: "me", password: "s3cret-Pass"), "saved")
+            let oldSealed = try Data(contentsOf: sealedFile(folder))
+            expect(Vault.changeCodes(pin: pin, password: password, newPIN: "7777", newPassword: password) != nil, "changed")
+            Vault.lockNow()
+            let next = sealedFile(folder).appendingPathExtension("next")
+            try fm.moveItem(at: sealedFile(folder), to: next)
+            try oldSealed.write(to: sealedFile(folder))
+            try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: next.path)
+            relaunch(folder)
+            _ = Vault.unlock(pin: "7777", password: password)
+            expect(fm.fileExists(atPath: next.path), "kept while unreadable")
+            Vault.lockNow()
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: next.path)
+            relaunch(folder)
+            expect(Vault.unlock(pin: "7777", password: password) && PasswordVault.logins().count == 1, "settled once it could be read")
+        }
+    }
+
+    test("Round 2: erase and restore keep the wrong tries; passwords saved since stop a restore") {
+        try withVault { _ in
+            Vault.eraseEverything()
+            Vault.keepTries(5, until: 99)
+            let copy = Vault.erasedCopies()[0]
+            expect(Vault.keptTries(copy).guesses == 5 && Vault.keptTries(copy).until == 99, "kept with the copy")
+            expect(PasswordVault.save(host: "new.example", account: "me", password: "Another-pass-1"), "saved the old way since")
+            expect(!Vault.restoreErased(copy) && !Vault.isSetUp, "not put back over them")
+            Vault.purgeErasedCopies()
+        }
+    }
+
+    test("Round 2: setting up never takes a longer time to stay open from the settings") {
+        try withVault { folder in
+            UserDefaults.standard.set("day", forKey: Prefs.vaultUnlockPeriod)
+            defer { UserDefaults.standard.removeObject(forKey: Prefs.vaultUnlockPeriod) }
+            Vault.lockNow()
+            relaunch(folder)
+            Vault.eraseEverything()
+            _ = try Vault.setUp(pin: pin, password: password)
+            expect(Vault.sealedUnlockPeriod == nil && VaultUnlockPeriod.current == .away, "until you step away")
+            Vault.purgeErasedCopies()
+        }
+    }
+
+    test("Round 2: once everything is sealed with what it is, an older file without it doesn't open") {
+        let key = SymmetricKey(size: .bits256)
+        let old = try VaultCrypto.seal(Data("old".utf8), with: key)
+        expect((try? VaultCrypto.open(old, with: key, context: "document x")) != nil, "before: still opens")
+        expect((try? VaultCrypto.open(old, with: key, context: "document x", legacy: false)) == nil, "after: refused")
+        try withVault { _ in
+            Vault.sealContextsEverywhere()
+            expect(Vault.read().contextsEverywhere == true, "marked inside The Vault")
+        }
+    }
+
+    test("Round 2: links and hard links are never written through, and only real folders count as erased copies") {
+        try withVault { folder in
+            let outside = folder.appendingPathComponent("outside.txt")
+            try Data("keep me".utf8).write(to: outside)
+            let docs = folder.appendingPathComponent("TheVault.documents")
+            try fm.createDirectory(at: docs, withIntermediateDirectories: true)
+            let id = UUID()
+            try fm.linkItem(at: outside, to: docs.appendingPathComponent(id.uuidString))
+            Vault.destroyDocument(id)
+            Thread.sleep(forTimeInterval: 0.3)
+            expect((try? Data(contentsOf: outside)) == Data("keep me".utf8), "a hard link's other name is untouched")
+            let elsewhere = folder.appendingPathComponent("elsewhere", isDirectory: true)
+            try fm.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: folder.appendingPathComponent("Erased Vault 2000-01-01"), withDestinationURL: elsewhere)
+            expect(Vault.erasedCopies().isEmpty, "a link isn't an erased copy")
+        }
+    }
+
+    test("Round 2: two-factor codes stay on their own port") {
+        try withVault { _ in
+            let code = try OneTimeCodes.parse("JBSWY3DPEHPK3PXP", host: "a.com", account: "me")
+            expect(OneTimeCodes.save(code), "saved")
+            expect(OneTimeCodes.codes(for: "a.com:8443").isEmpty, "not on another port")
+            expect(OneTimeCodes.codes(for: "a.com").count == 1, "on its own")
+        }
+    }
+
 }
 
 /// The results of tries made at once.

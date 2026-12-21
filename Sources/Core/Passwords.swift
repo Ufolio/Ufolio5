@@ -7,7 +7,9 @@ import Security
 /// saved login or card follows Settings › Passwords (by default it never asks: save a password
 /// once and it simply fills). Seeing or copying your passwords in Settings always asks.
 enum UserAuth {
-    enum Purpose { case fill, reveal }
+    /// `erase`: erasing or putting back The Vault, asked every time (a Mac password typed a minute ago for something
+    /// else let a passer-by erase it).
+    enum Purpose { case fill, reveal, erase }
 
     /// Settings › Passwords › "Ask for Touch ID or your Mac password before filling". The raw
     /// values are Ufolio2's, kept in `Prefs.passwordFillLock`.

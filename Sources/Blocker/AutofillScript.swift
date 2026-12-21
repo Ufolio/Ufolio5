@@ -23,6 +23,26 @@ enum AutofillScript {
       // and read what lands in it; such boxes are never filled without you.
       // A floating label laid over the field is fine; a box covering the whole field isn't.
       function clear(c) { return !c || c === 'transparent' || /rgba?\([^)]*,\s*0(\.0+)?\s*\)$/.test(c) || /\/\s*0(\.0+)?\s*\)$/.test(c); }
+      // Painted over by something clicks pass through (pointer-events: none): the middle-of-the-box test can't see it,
+      // as clicks and that test both go straight through, and the password filled into a box you couldn't see.
+      // Counted: anything not part of the box, later in the page or raised above it, solid enough to hide it.
+      function paintedOver(el) {
+        var r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        var all = document.body ? document.body.getElementsByTagName('*') : [];
+        for (var i = 0, n = Math.min(all.length, 4000); i < n; i++) {
+          var o = all[i];
+          if (o === el || o.contains(el) || el.contains(o) || (el.labels && Array.prototype.indexOf.call(el.labels, o) >= 0)) continue;
+          var b = o.getBoundingClientRect();
+          if (x < b.left || x > b.right || y < b.top || y > b.bottom) continue;
+          var cs = getComputedStyle(o);
+          if (cs.pointerEvents !== 'none' || cs.visibility !== 'visible' || parseFloat(cs.opacity) < 0.3) continue;
+          var later = el.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING;
+          var raised = cs.position !== 'static' && parseInt(cs.zIndex, 10) > 0;
+          if (!later && !raised) continue;
+          if (!clear(cs.backgroundColor) || cs.backgroundImage !== 'none' || /^(IMG|SVG|CANVAS|VIDEO|IFRAME)$/i.test(o.tagName)) return true;
+        }
+        return false;
+      }
       function inView(el) { var r = el.getBoundingClientRect(); return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth; }
       function smaller(a, b) { return a.width * a.height < b.width * b.height * 0.8; }
       // Only a drop shadow is let through (some sites put one round a whole form).
@@ -309,12 +329,23 @@ enum AutofillScript {
       // Only your own typing (or Ufolio's own fill, `putting`): a script setting a password box and firing
       // "input" itself made Ufolio offer to replace your saved password with the script's.
       var putting = false;
+      // Typed means keys pressed (or a paste) in that box: a page's own document.execCommand('insertText') also gives
+      // a trusted "input", and planted the page's password in a box you never saw as yours to save.
+      function keyed(e) {
+        var t = e.target;
+        if (!e.isTrusted || !(t instanceof HTMLInputElement) || t.type !== 'password') return;
+        if (e.type === 'paste' || e.type === 'compositionend' || (e.key && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete'))) t.__ufolioKeyed = true;
+      }
+      document.addEventListener('keydown', keyed, true);
+      document.addEventListener('paste', keyed, true);
+      document.addEventListener('compositionend', keyed, true);
       function remember(e) {
         if (!e.isTrusted && !putting) return;
         var t = e.target;
         if (!(t instanceof HTMLInputElement) || t.type !== 'password' || !t.value) return;
+        if (!putting && !t.__ufolioKeyed) return;
         t.__ufolioYours = t.value;   // what you typed (kept in Ufolio's own world: the page can't see or set it)
-        typed.pw = t.value; typed.user = userNear(t); typed.href = location.href;
+        typed.pw = t.value; typed.user = userNear(t); typed.href = location.href; typed.el = t;
         // Only watched from the moment a password is typed until it's offered (no timer otherwise).
         if (!watch) watch = setInterval(check, 700);
       }
@@ -322,6 +353,9 @@ enum AutofillScript {
       document.addEventListener('change', remember, true);
       function flush() {
         if (!typed.pw) return;
+        // Still what was typed (or filled) in that box: never a value set some other way since.
+        var el = typed.el;
+        if (!el || (typed.pw !== el.__ufolioYours && typed.pw !== el.__ufolioFilled)) { typed.pw = ''; return; }
         var key = typed.user + '\u0000' + typed.pw;
         if (key !== lastSent) {
           lastSent = key;
@@ -372,7 +406,7 @@ enum AutofillScript {
         // Checked again now: a box made invisible and slid under your click afterwards isn't filled.
         if (h.user && h.userWaiting && document.contains(h.user) && !h.user.value && !h.user.disabled && !h.user.readOnly &&
             onScreen(h.user) && inView(h.user)) put(h.user, h.username, true);
-        if (!h.el || !h.password || !document.contains(h.el) || h.el.value || h.el.disabled || h.el.readOnly || !onScreen(h.el) || !inView(h.el)) return;
+        if (!h.el || !h.password || !document.contains(h.el) || h.el.value || h.el.disabled || h.el.readOnly || !onScreen(h.el) || !inView(h.el) || paintedOver(h.el)) return;
         if (!h.any && !sameName(nameIn(h.el), h.username)) return;   // you've typed another username: not this one's password
         put(h.el, h.password, true);
         if (target === h.el) lastOffered = h.el;   // just filled: no suggestions over it

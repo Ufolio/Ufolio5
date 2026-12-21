@@ -58,7 +58,7 @@ enum VaultImport {
             var parts: [String] = []
             func add(_ n: Int, _ one: String, _ many: String) { if n > 0 { parts.append("\(n) \(n == 1 ? one : many)") } }
             add(logins.count, "password", "passwords")
-            add(conflicts.count, "updated password", "updated passwords")
+            add(conflicts.count, "password that differs from what’s saved", "passwords that differ from what’s saved")
             add(cards.count, "card", "cards")
             add(codes.count, "two-factor code", "two-factor codes")
             add(items.count, "note", "notes")
@@ -256,7 +256,7 @@ enum VaultImport {
         }
         while let c = next() {
             // No more than any real export has: a file of millions of tiny rows took gigabytes while the sheet waited.
-            if rows.count >= 200_000 || row.count > 200 { break }
+            if rows.count >= 200_000 { break }
             if quoted {
                 if c == "\"" {
                     if let after = next() {
@@ -267,7 +267,7 @@ enum VaultImport {
             }
             switch c {
             case "\"" where field.isEmpty: quoted = true
-            case ",": row.append(field); field = ""
+            case ",": if row.count < 200 { row.append(field) }; field = ""   // fields past any real export's are dropped
             case "\n", "\r\n", "\r":
                 row.append(field); field = ""
                 rows.append(row); row = []
@@ -287,7 +287,8 @@ enum VaultImport {
         }
         guard let entries = object["items"] as? [[String: Any]] else { throw Problem.noPasswords }
         var plan = Plan(source: .bitwardenJSON)
-        for entry in entries {
+        // As many as any real export: a file of a million tiny items made a million and saved them.
+        for entry in entries.prefix(200_000) {
             let name = entry["name"] as? String ?? ""
             let notes = entry["notes"] as? String ?? ""
             // Your own fields on an entry (type 1 is hidden, 3 only points at another): brought in with notes and

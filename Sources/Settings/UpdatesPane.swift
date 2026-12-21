@@ -82,8 +82,7 @@ struct UpdatesPane: View {
         let readable = parsed.transformingAttributes(\.link) { link in
             // And to GitHub only: the notes are shown before the update's signature is checked, so anyone who could
             // publish a release could put a link in Ufolio's own Settings ("re-verify your Vault at…").
-            let host = link.value?.host?.lowercased() ?? ""
-            if let url = link.value, url.scheme?.lowercased() != "https" || !(host == "github.com" || host.hasSuffix(".github.com")) { link.value = nil }
+            if let url = link.value, !Signing.isOwnPage(url) { link.value = nil }
         }
         lastReadable = (notes, readable)
         return readable

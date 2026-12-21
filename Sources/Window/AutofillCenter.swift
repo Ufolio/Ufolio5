@@ -32,7 +32,7 @@ extension UserAuth {
                 }
             case .always: if let last = [lastFill, lastSuccess].compactMap({ $0 }).max(), within(60, of: last) { completion(true); return }
             }
-        } else if let last = lastSuccess, within(60, of: last) {
+        } else if purpose == .reveal, let last = lastSuccess, within(60, of: last) {
             completion(true)
             return
         }
@@ -50,7 +50,7 @@ extension UserAuth {
                     unlockedThisSession = true
                     // Touch ID to fill a password on a site doesn't also open every password in Settings for a
                     // minute: only asking to see or copy one does.
-                    if purpose == .fill { lastFill = Date() } else { lastSuccess = Date() }
+                    if purpose == .fill { lastFill = Date() } else if purpose == .reveal { lastSuccess = Date() }
                 }
                 completion(ok)
             }
@@ -402,7 +402,8 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler {
             }
         }
         // The Vault is locked: one row, to open it; once it is, the suggestions come up here again.
-        if Vault.isLocked, ["login", "card", "contact", "onetimecode"].contains(kind) {
+        // (Reopened just for a fill: this box's own suggestions, once.)
+        if Vault.isLocked, !(Vault.canRead && TheVault.shared.fillCredit > 0), ["login", "card", "contact", "onetimecode"].contains(kind) {
             let wanted = ((kind == "login" || kind == "onetimecode") && Prefs.bool(Prefs.autofillPasswords)) || (kind == "card" && Prefs.bool(Prefs.autofillCards))
                 || (kind == "contact" && Prefs.bool(Prefs.autofillContact))
             guard wanted else { return }

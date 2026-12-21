@@ -50,7 +50,7 @@ enum ResetUfolio {
             guard response == .alertFirstButtonReturn else { return }
             // Erasing The Vault takes the Mac's password or Touch ID too: two clicks from anyone at the Mac erased it.
             guard passwords, Vault.isSetUp else { perform(ResetPlan.items(includingPasswords: passwords)); return }
-            UserAuth.confirm("erase The Vault and reset Ufolio") { ok in
+            UserAuth.confirm("erase The Vault and reset Ufolio", for: .erase) { ok in
                 if ok { MainActor.assumeIsolated { perform(ResetPlan.items(includingPasswords: passwords)) } }
             }
         }
@@ -103,6 +103,8 @@ enum ResetUfolio {
         // The Vault: everything in it goes, its door too (set it up again afterwards).
         if Vault.isSetUp {
             TheVault.shared.eraseEverything()
+            // "Can't be undone": no copy kept aside either, as erasing from The Vault's own door does.
+            Vault.destroyErasedCopies()
             EmailAliases.forgetAll()   // kept outside The Vault, so not erased with it
             return true
         }

@@ -208,7 +208,8 @@ final class UBlockOrigin: ObservableObject {
         return URLSession(configuration: config)
     }()
 
-    /// uBlock's newest release, if it has been out three days or more (time for a bad one to be found and pulled).
+    /// The commit of uBlock's newest release, if that commit is three days old or more (time for a bad one to be found and
+    /// pulled), fetched by its hash: a tag moved onto new code kept its release's old date.
     private nonisolated static func settledRelease() async throws -> String? {
         let text = try await download(URL(string: "https://api.github.com/repos/gorhill/uBlock/releases/latest")!, limit: 500_000)
         guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
@@ -217,7 +218,15 @@ final class UBlockOrigin: ObservableObject {
               let published = (json["published_at"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) else {
             throw UBlockError("uBlock’s latest release couldn’t be read.")
         }
-        return Date().timeIntervalSince(published) >= 3 * 24 * 3600 ? tag : nil
+        guard Date().timeIntervalSince(published) >= 3 * 24 * 3600 else { return nil }
+        let info = try await download(URL(string: "https://api.github.com/repos/gorhill/uBlock/commits/\(tag)")!, limit: 2_000_000)
+        guard let commit = try? JSONSerialization.jsonObject(with: Data(info.utf8)) as? [String: Any],
+              let sha = commit["sha"] as? String, sha.range(of: #"^[0-9a-f]{40}$"#, options: .regularExpression) != nil,
+              let dates = (commit["commit"] as? [String: Any]),
+              let committed = ((dates["committer"] as? [String: Any])?["date"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) else {
+            throw UBlockError("uBlock’s release couldn’t be read.")
+        }
+        return Date().timeIntervalSince(committed) >= 3 * 24 * 3600 ? sha : nil
     }
 
     private nonisolated static func download(_ url: URL, limit: Int) async throws -> String {
@@ -239,8 +248,8 @@ final class UBlockOrigin: ObservableObject {
         // From uBlock's latest release, once it has been out three days, never its work in progress: whatever was on
         // its master branch ran in every page its lists name, before the page's own scripts, able to read a password
         // AutoFill had just put in.
-        guard let tag = try await Self.settledRelease() else { return false }
-        let base = URL(string: "https://raw.githubusercontent.com/gorhill/uBlock/\(tag)/src/js/")!
+        guard let commit = try await Self.settledRelease() else { return false }
+        let base = URL(string: "https://raw.githubusercontent.com/gorhill/uBlock/\(commit)/src/js/")!
         var modules: [String: String] = [:]
         var queue = ["resources/scriptlets.js"]
         while let path = queue.popLast() {

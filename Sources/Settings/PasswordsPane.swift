@@ -43,14 +43,16 @@ struct PasswordsPane: View {
     /// then stayed open all day, through the screen locking, from your next unlock. A shorter time needs no asking.
     private var unlockPeriod: Binding<String> {
         Binding(get: { vaultUnlock }, set: { new in
-            let longer = (VaultUnlockPeriod(rawValue: new)?.duration ?? 0) > (VaultUnlockPeriod(rawValue: vaultUnlock)?.duration ?? 0)
+            // Either way it's kept inside The Vault, so it has to be open (opened properly, not just to fill): a shorter
+            // time chosen while it was locked was never kept there, and a longer one in the settings then counted.
+            guard !Vault.isSetUp || TheVault.shared.state == .open else { problem = "Unlock The Vault first to change this."; return }
+            // Compared with the time that applies now (after an update, the settings could say longer than that).
+            let longer = (VaultUnlockPeriod(rawValue: new)?.duration ?? 0) > (VaultUnlockPeriod.current.duration ?? 0)
             guard longer else {
                 vaultUnlock = new
                 AutofillWork.run({ Vault.update { $0.unlockPeriod = new } }) { _ in }
                 return
             }
-            // Longer is kept inside The Vault too, so it has to be open (and you're asked first).
-            guard !Vault.isLocked else { problem = "Unlock The Vault first to keep it open for longer."; return }
             confirm("keep The Vault unlocked for longer") {
                 AutofillWork.run({ Vault.update { $0.unlockPeriod = new } }) { saved in
                     if saved { vaultUnlock = new } else { problem = "That couldn’t be saved in The Vault." }

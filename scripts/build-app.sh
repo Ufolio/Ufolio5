@@ -89,27 +89,7 @@ fi
 
 if [ "${1:-}" != "--no-dmg" ] && [ -z "$QUICK" ]; then
   DMG="$BUILD/UfolioBrowser-$VERSION.dmg"
-  rm -f "$DMG"
-  if python3 -c "import dmgbuild" 2>/dev/null; then
-    # The styled installer: drag Ufolio onto Applications over a custom background.
-    echo "  making installer window"
-    ART="$BUILD/dmg-art"
-    swift scripts/make-dmg-background.swift "$ART" >/dev/null
-    tiffutil -cathidpicheck "$ART/background.png" "$ART/background@2x.png" -out "$ART/background.tiff" 2>/dev/null
-    # (Through make-dmg.py: it adds the bookmark the macOS 26 Finder needs to show the picture.)
-    python3 scripts/make-dmg.py scripts/dmg-settings.py "$APP_NAME" "$DMG" \
-      app="$APP" background="$ART/background.tiff" >/dev/null
-  else
-    # Plain fallback when dmgbuild isn't installed (pip3 install dmgbuild).
-    echo "  making plain installer disk image (install dmgbuild for the styled one)"
-    STAGE="$BUILD/dmg"
-    rm -rf "$STAGE"
-    mkdir -p "$STAGE"
-    cp -R "$APP" "$STAGE/"
-    ln -s /Applications "$STAGE/Applications"
-    hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$STAGE" -fs HFS+ -format UDZO "$DMG"
-    rm -rf "$STAGE"
-  fi
+  bash scripts/make-installer.sh "$APP" "$DMG"
   echo "✓ $DMG ($(du -h "$DMG" | cut -f1))"
 fi
 echo "✓ $APP"
