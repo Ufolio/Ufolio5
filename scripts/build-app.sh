@@ -29,11 +29,15 @@ ARCHS="x86_64 arm64"
 QUICK=""
 if [ "${1:-}" = "--quick" ]; then ARCHS="$(uname -m)"; QUICK=1; echo "  quick build: $ARCHS only (local testing)"; fi
 
+# Read into a list: a file name with a space no longer breaks the build, and the order is fixed.
+SOURCES=()
+while IFS= read -r f; do SOURCES+=("$f"); done < <(find Sources -name "*.swift" | sort)
+
 for ARCH in $ARCHS; do
   echo "  compiling for $ARCH"
   # -dead_strip: code nothing calls is left out of the app.
   swiftc -O -parse-as-library -sdk "$SDK" -target "$ARCH-apple-macos15.0" ${TEST_FLAGS[@]+"${TEST_FLAGS[@]}"} \
-    -Xlinker -dead_strip $(find Sources -name "*.swift") -o "$BUILD/Hush-$ARCH"
+    -Xlinker -dead_strip "${SOURCES[@]}" -o "$BUILD/Hush-$ARCH"
 done
 if [ -n "$QUICK" ]; then cp "$BUILD/Hush-$ARCHS" "$BUILD/Hush"
 else lipo -create "$BUILD/Hush-x86_64" "$BUILD/Hush-arm64" -output "$BUILD/Hush"; fi
@@ -42,6 +46,8 @@ else lipo -create "$BUILD/Hush-x86_64" "$BUILD/Hush-arm64" -output "$BUILD/Hush"
 cp "$BUILD/Hush" "$BUILD/Hush-symbols"
 strip -x "$BUILD/Hush"
 
+# Only when missing: on a fresh checkout file dates are arbitrary, and a date check remade the tracked icon mid-release.
+# After changing a master picture, delete Resources/AppIcon.icns so it is made again.
 if [ ! -f Resources/AppIcon.icns ]; then
   # Made from the icon's masters: AppIcon-1024.png (from AppIcon.svg) and the small sizes.
   echo "  making app icon"
@@ -72,14 +78,24 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 # Free "ad-hoc" signature: needed for Apple Silicon Macs to open the app at all.
 # The hardened runtime: nothing else can be loaded into Ufolio or attach to it (The Vault's key is in its memory).
 codesign --force --deep --options runtime --entitlements Resources/Ufolio.entitlements --sign - "$APP"
-codesign --verify --deep "$APP"
+# --strict, as the updater's rollback checks it; a release must hold both processors.
+codesign --verify --deep --strict "$APP"
+if [ -z "$QUICK" ]; then lipo "$APP/Contents/MacOS/Hush" -verify_arch x86_64 arm64; fi
+
+# A quick build leaves no update files or installer for this version behind: release-local.sh --no-build
+# would otherwise sign and publish ones from an earlier build.
+if [ -n "$QUICK" ]; then
+  rm -f "$BUILD/UfolioBrowser-$VERSION.zip" "$BUILD/UfolioBrowser-$VERSION.zip.sig" \
+        "$BUILD/HushBrowser-$VERSION.zip" "$BUILD/HushBrowser-$VERSION.zip.sig" "$BUILD/UfolioBrowser-$VERSION.dmg"
+fi
 
 # The zip is what installed copies download when they update themselves.
 # (Never for a quick build: it runs on this Mac's kind of processor only.)
 if [ -z "$QUICK" ]; then
   ZIP="$BUILD/UfolioBrowser-$VERSION.zip"
   OLD_ZIP="$BUILD/HushBrowser-$VERSION.zip"
-  rm -f "$ZIP" "$OLD_ZIP"
+  # Old signatures go too: they belong to the previous zip (release-local.sh signs the new one).
+  rm -f "$ZIP" "$OLD_ZIP" "$ZIP.sig" "$OLD_ZIP.sig"
   ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
   # The same file under its old name: copies from before the rename only look for that one.
   # Identical bytes, so one signature covers both.
@@ -87,6 +103,8 @@ if [ -z "$QUICK" ]; then
   echo "✓ $ZIP ($(du -h "$ZIP" | cut -f1)), also as $OLD_ZIP"
 fi
 
+# --no-dmg: an installer left from an earlier build would be published with this one's zip.
+if [ "${1:-}" = "--no-dmg" ]; then rm -f "$BUILD/UfolioBrowser-$VERSION.dmg"; fi
 if [ "${1:-}" != "--no-dmg" ] && [ -z "$QUICK" ]; then
   DMG="$BUILD/UfolioBrowser-$VERSION.dmg"
   bash scripts/make-installer.sh "$APP" "$DMG"

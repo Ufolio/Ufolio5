@@ -8,7 +8,9 @@ DMG="$2"
 APP_NAME="$(basename "$APP" .app)"
 WORK="$(dirname "$DMG")"
 rm -f "$DMG"
-if python3 -c "import dmgbuild" 2>/dev/null; then
+# Checked from / so nothing in the current folder can be imported in its place. (Not -I: that also hides a
+# `pip3 install --user` dmgbuild, and the installer would quietly be the plain one.)
+if (cd / && python3 -c "import dmgbuild") 2>/dev/null; then
   # The styled installer: drag Ufolio onto Applications over a custom background.
   echo "  making installer window"
   ART="$WORK/dmg-art"
@@ -19,7 +21,8 @@ if python3 -c "import dmgbuild" 2>/dev/null; then
     app="$APP" background="$ART/background.tiff" >/dev/null
 else
   # Plain fallback when dmgbuild isn't installed (pip3 install dmgbuild).
-  echo "  making plain installer disk image (install dmgbuild for the styled one)"
+  # Said clearly: a plain build-app.sh used to make the plain one without a warning that stood out.
+  echo "  ⚠ dmgbuild isn't installed: making the PLAIN installer, not the styled one (pip3 install --user dmgbuild)" >&2
   STAGE="$WORK/dmg"
   rm -rf "$STAGE"
   mkdir -p "$STAGE"

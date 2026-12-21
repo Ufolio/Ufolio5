@@ -5,9 +5,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 -I -c 'import json,sys; json.load(open("rules/forcefield.json"))' || { echo "rules/forcefield.json isn't valid JSON"; exit 1; }
-TMP="$(mktemp)"
-trap 'rm -f "$TMP"' EXIT
+TMP="$(mktemp)"; SIG="$(mktemp)"
+trap 'rm -f "$TMP" "$SIG"' EXIT
 printf 'ufolio-forcefield\n' > "$TMP"
 cat rules/forcefield.json >> "$TMP"
-HUSH_UPDATE_KEY="$(cat ~/.hush-update-signing-key)" swift scripts/sign-update.swift "$TMP" > rules/forcefield.json.sig
+# Signed into a temporary file first: a missing or bad key used to leave an empty .sig in place of the good one.
+HUSH_UPDATE_KEY="$(cat ~/.hush-update-signing-key)" swift scripts/sign-update.swift "$TMP" > "$SIG"
+[ -s "$SIG" ] || { echo "Signing produced an empty signature; rules/forcefield.json.sig is unchanged" >&2; exit 1; }
+chmod 644 "$SIG"; mv "$SIG" rules/forcefield.json.sig
 echo "Signed rules/forcefield.json (version $(python3 -I -c 'import json; print(json.load(open("rules/forcefield.json"))["version"])'))"

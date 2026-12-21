@@ -16,11 +16,16 @@ VERSION="$(cat VERSION)"
 mkdir -p "$BUILD"
 
 echo "→ Building Ufolio Preview"
+# Read into a list: a file name with a space no longer breaks the build, and the order is fixed.
+SOURCES=()
+while IFS= read -r f; do SOURCES+=("$f"); done < <(find Sources -name "*.swift" | sort)
 swiftc -Onone -j "$(sysctl -n hw.ncpu)" -parse-as-library -sdk "$SDK" -target "$(uname -m)-apple-macos15.0" -D UFOLIO_TESTS \
-  $(find Sources -name "*.swift") -o "$BUILD/Hush-preview"
+  "${SOURCES[@]}" -o "$BUILD/Hush-preview"
 
 # The one already open closes first, so the new build is what opens.
-pkill -f "$APP/Contents/MacOS/Hush" 2>/dev/null && sleep 1 || true
+# Matched as plain text (pkill -f read the path as a pattern), and only this checkout's copy.
+PIDS="$(pgrep -lf "MacOS/Hush" | grep -F "$(pwd -P)/$APP/Contents/MacOS/Hush" | cut -d' ' -f1 || true)"
+if [ -n "$PIDS" ]; then kill $PIDS 2>/dev/null || true; sleep 1; fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 mv "$BUILD/Hush-preview" "$APP/Contents/MacOS/Hush"
@@ -31,7 +36,8 @@ sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/${VERSION%%-*}/g" \
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp rules/youtube-ads.js rules/youtube-shield.js rules/forcefield.json "$APP/Contents/Resources/"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
-codesign --force --deep --sign - "$APP"
+# Signed as the release is (hardened runtime and its entitlements), so Contacts, camera and the Vault behave the same.
+codesign --force --deep --options runtime --entitlements Resources/Ufolio.entitlements --sign - "$APP"
 
 open -g "$APP"
 echo "✓ $APP (open in the background)"

@@ -20,13 +20,16 @@ codesign --force --deep --sign - "$APP" 2>/dev/null
 OUT="$PWD/build/scroll-result.txt"; rm -f "$OUT"
 # Started directly (not with open, which didn't pass the arguments through to a fresh copy).
 UFOLIO_SCROLL_VARIANT="$VARIANT" "$APP/Contents/MacOS/Hush" --measure-scroll "$URL" "$OUT" >/dev/null 2>&1 &
+PID=$!
+# Stopped at the end if it hasn't quit by itself (it was left running).
+trap 'kill "$PID" 2>/dev/null || true' EXIT
 sleep 6   # page loaded and scrolling
 SAMPLES=$(top -l 19 -s 1 -stats pid,command,cpu | awk '
   /^Processes:/ { n++ }
   n > 1 && $2 == "WindowServer" { ws += $3 }
   n > 1 && $2 ~ /^com.apple.WebKi/ { wc += $NF }   # every WebKit process: pages, GPU, network
   n > 1 && $2 == "Hush" { hush += $3 }
-  END { s = n - 1; printf "%.1f %.1f %.1f", ws / s, wc / s, hush / s }')
+  END { s = n - 1; if (s < 1) s = 1; printf "%.1f %.1f %.1f", ws / s, wc / s, hush / s }')
 read -r WS WC HUSH <<< "$SAMPLES"
 for _ in $(seq 30); do [ -f "$OUT" ] && break; sleep 1; done
 FRAMES=0; MISSED=0; WORST=0

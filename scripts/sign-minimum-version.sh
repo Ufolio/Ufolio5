@@ -9,11 +9,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 FILE="${1:-rules/minimum-version.json}"
-python3 -c "import json,sys; d=json.load(open('$FILE')); [d[k] for k in ('issued','stable','beta','since')]" \
+# The path is passed as an argument, never pasted into the code (an apostrophe in it broke it or ran as code).
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); [d[k] for k in ("issued","stable","beta","since")]' "$FILE" \
   || { echo "minimum-version.json needs issued, stable, beta and since" >&2; exit 1; }
-TMP="$(mktemp)"
-trap 'rm -f "$TMP"' EXIT
+TMP="$(mktemp)"; SIG="$(mktemp)"
+trap 'rm -f "$TMP" "$SIG"' EXIT
 printf 'ufolio-minimum-version\n' > "$TMP"
 cat "$FILE" >> "$TMP"
-HUSH_UPDATE_KEY="$(cat ~/.hush-update-signing-key)" swift scripts/sign-update.swift "$TMP" > "$FILE.sig"
+# Signed into a temporary file first: a missing or bad key used to leave an empty .sig in place of the good one.
+HUSH_UPDATE_KEY="$(cat ~/.hush-update-signing-key)" swift scripts/sign-update.swift "$TMP" > "$SIG"
+[ -s "$SIG" ] || { echo "Signing produced an empty signature; $FILE.sig is unchanged" >&2; exit 1; }
+chmod 644 "$SIG"; mv "$SIG" "$FILE.sig"
 echo "Signed $FILE"

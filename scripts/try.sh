@@ -1,5 +1,6 @@
 #!/bin/bash
-# A test copy for this Mac, fast: ./scripts/try.sh builds and opens build/try/Ufolio Browser.app.
+# A test copy for this Mac, fast: ./scripts/try.sh builds and opens build/try/Ufolio Force Field.app.
+# It has its own bundle ID and name (as test-copy.sh's), so it never uses or migrates your real Ufolio's data.
 #
 # Only the files that changed since the last try are compiled again (the first try compiles them all), and without
 # optimisation, so a small change is ready in well under a minute. It runs a little slower than a real build: for
@@ -15,7 +16,9 @@ cd "$(dirname "$0")/.."
 VERSION="$(cat VERSION)"
 TRY="build/try"
 OBJ="$TRY/obj"
-APP="$TRY/Ufolio Browser.app"
+APP="$TRY/Ufolio Force Field.app"
+# The copy from before it had its own ID (it shared the real Ufolio's settings, Vault and history).
+rm -rf "$TRY/Ufolio Browser.app"
 SDK="$(xcrun --show-sdk-path)"
 mkdir -p "$OBJ"
 # Its own temporary folder: the system one can be cleared or unreachable mid-build.
@@ -62,16 +65,24 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TRY/Hush" "$APP/Contents/MacOS/Hush"
 sed -e "s/__VERSION__/$VERSION/g" -e "s/__BUILD__/${VERSION%%-*}/g" Resources/Info.plist > "$APP/Contents/Info.plist"
+# Its own ID: with the real one it shared the installed Ufolio's data, or handed itself over to it and quit.
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.danxharvard.hushbrowser.tryforcefield" \
+  -c "Set :CFBundleName Ufolio Force Field" -c "Set :CFBundleDisplayName Ufolio Force Field" "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp rules/youtube-ads.js rules/youtube-shield.js rules/forcefield.json "$APP/Contents/Resources/"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
-codesign --force --deep --options runtime --entitlements Resources/Ufolio.entitlements --sign - "$APP" 2>/dev/null
+codesign --force --deep --options runtime --entitlements Resources/Ufolio.entitlements --sign - "$APP"   # errors shown: a failed signing stopped the script silently
 echo "✓ $APP"
 
 if [ "${1:-}" != "--no-open" ]; then
   # A test copy still open would be handed the new one's window (a second Ufolio passes everything to the first
-  # and quits): test copies from build/ are quit first. The Ufolio in Applications is never touched.
-  for pid in $(pgrep -f "$PWD/build/.*Ufolio Browser.app/Contents/MacOS/Hush" || true); do kill "$pid" 2>/dev/null || true; done
-  for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -f "$PWD/build/.*Ufolio Browser.app/Contents/MacOS/Hush" >/dev/null || break; sleep 0.5; done
+  # and quits): this checkout's copies with the same ID (this one and test-copy.sh's) are quit first. The Ufolio
+  # in Applications is never touched. Paths are matched as plain text: pgrep -f read $PWD as a pattern.
+  copies() {
+    pgrep -lf "MacOS/Hush" | grep -F -e "$(pwd -P)/$APP/Contents/MacOS/Hush" -e "$(pwd -P)/build/Ufolio Test.app/Contents/MacOS/Hush" \
+      | cut -d' ' -f1 || true
+  }
+  for pid in $(copies); do kill "$pid" 2>/dev/null || true; done
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -n "$(copies)" ] || break; sleep 0.5; done
   open -n "$APP"
 fi

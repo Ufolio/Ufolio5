@@ -15,7 +15,8 @@ KEY_FILE="$HOME/.hush-update-signing-key"
 [ -f "$KEY_FILE" ] || { echo "No signing key at $KEY_FILE." >&2; exit 1; }
 
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+# Set before published.json is written: a failed fetch left it in the repo, and release-local.sh then refused.
+trap 'rm -rf "$WORK" published.json' EXIT
 
 # The published pack, from git (raw.githubusercontent.com is cached for minutes).
 if git ls-remote --exit-code --heads origin live-pack >/dev/null; then
@@ -23,7 +24,6 @@ if git ls-remote --exit-code --heads origin live-pack >/dev/null; then
 else
   echo '{"version": 0}' > published.json
 fi
-trap 'rm -rf "$WORK" published.json' EXIT
 python3 -I scripts/check-live-pack.py
 
 mkdir -p "$WORK/out"

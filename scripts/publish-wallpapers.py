@@ -41,6 +41,11 @@ def main():
                       if f.lower().endswith((".jpg", ".jpeg", ".png")) and os.path.isfile(os.path.join(FOLDER, f)))
     if not pictures:
         sys.exit("No pictures in wallpapers/.")
+    # a.jpg and a.png would share one id and one thumbnail.
+    stems = [os.path.splitext(f)[0].lower() for f in pictures]
+    twice = sorted({s for s in stems if stems.count(s) > 1})
+    if twice:
+        sys.exit(f"Two pictures share a name ({', '.join(twice)}): rename one.")
     entries = []
     for name in pictures:
         path = os.path.join(FOLDER, name)
@@ -64,19 +69,23 @@ def main():
     old = json.load(open(MANIFEST)).get("version", 0) if os.path.exists(MANIFEST) else 0
     today = int(datetime.date.today().strftime("%Y%m%d")) * 100
     version = max(old + 1, today + 1)
-    with open(MANIFEST, "w") as f:
-        json.dump({"version": version, "wallpapers": entries}, f, indent=2)
-        f.write("\n")
+    # Signed before anything is written: a failed signing left a new list beside the old signature.
+    manifest = (json.dumps({"version": version, "wallpapers": entries}, indent=2) + "\n").encode()
     # Signed exactly as Ufolio checks it: "ufolio-wallpapers\n" + the file.
     key = open(os.path.expanduser("~/.hush-update-signing-key")).read().strip()
     with tempfile.NamedTemporaryFile(delete=False) as tmp:
-        tmp.write(b"ufolio-wallpapers\n" + open(MANIFEST, "rb").read())
+        tmp.write(b"ufolio-wallpapers\n" + manifest)
     try:
         sig = subprocess.run(["swift", os.path.join(ROOT, "scripts", "sign-update.swift"), tmp.name],
                              check=True, capture_output=True, text=True, env={**os.environ, "HUSH_UPDATE_KEY": key}).stdout
     finally:
         os.unlink(tmp.name)
-    open(MANIFEST + ".sig", "w").write(sig)
+    if not sig.strip():
+        sys.exit("Signing produced an empty signature: rules/wallpapers.json is unchanged.")
+    with open(MANIFEST, "wb") as f:
+        f.write(manifest)
+    with open(MANIFEST + ".sig", "w") as f:
+        f.write(sig)
     print(f"Signed rules/wallpapers.json (version {version}, {len(entries)} wallpapers). Commit and push to publish.")
 
 
