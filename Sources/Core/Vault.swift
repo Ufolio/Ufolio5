@@ -42,6 +42,8 @@ enum Vault {
     }
 
     private static let lock = NSLock()
+    /// When your codes last opened it (nil once it locks): for the offer just after, which needn't ask for them again.
+    nonisolated(unsafe) private static var codesTypedAt: Date?
     private static var cache: Contents?
     /// Set by tests only: the vault's files go in this folder instead, and the keychain is left alone.
     private static var testFolder: URL? { didSet { inTests.withLock { $0 = testFolder != nil } } }
@@ -70,7 +72,10 @@ enum Vault {
     static var isSetUp: Bool {
         setUpKnown.withLock { known in
             if let known { return known }
-            let found = FileManager.default.fileExists(atPath: lockFile.path)
+            // The sealed contents count too: with only the lock deleted, Ufolio thought The Vault had never been set up,
+            // saved new passwords the old way (opened by a key on disk, no codes needed), and setting up again wrote over
+            // everything sealed.
+            let found = FileManager.default.fileExists(atPath: lockFile.path) || FileManager.default.fileExists(atPath: sealedFile.path)
             known = found
             return found
         }
@@ -155,6 +160,7 @@ enum Vault {
         openKey = key
         fillKey = nil
         cache = nil
+        codesTypedAt = Date()
         return true
     }
 
@@ -164,6 +170,10 @@ enum Vault {
     static func lockNow(keepForFilling: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         guard isSetUp else { return }
+        codesTypedAt = nil
+        // Kept aside for an hour at most from when it was first kept (locking again doesn't stretch it): kept for ever,
+        // the Mac's password alone reopened The Vault days later.
+        if keepForFilling, openKey != nil, fillKey == nil { fillKeptUntil.withLock { $0 = Date().addingTimeInterval(fillKeptFor) } }
         fillKey = keepForFilling ? (openKey ?? fillKey) : nil
         // Read now if it hadn't been yet: only the cache was used, so a Vault opened but never read left AutoFill's
         // list empty while locked.
@@ -184,24 +194,33 @@ enum Vault {
     //   only your fingerprint (on this Mac, with these fingers enrolled) releases it.
 
     /// The key kept aside when The Vault locked for being left alone (memory only).
-    private static var fillKey: SymmetricKey? { didSet { hasFillKey.withLock { $0 = fillKey != nil } } }
-    private static let hasFillKey = OSAllocatedUnfairLock(initialState: false)
+    private static var fillKey: SymmetricKey? { didSet { if fillKey == nil { fillKeptUntil.withLock { $0 = nil } } } }
+    /// When the key kept aside goes (nil: none kept). Readable without waiting for `lock`.
+    private static let fillKeptUntil = OSAllocatedUnfairLock<Date?>(initialState: nil)
+    /// How long the key is kept aside after The Vault locks itself.
+    static let fillKeptFor: TimeInterval = 60 * 60
+    private static var fillKeyLive: Bool { fillKeptUntil.withLock { ($0 ?? .distantPast) > Date() } }
     /// The sites and usernames saved, kept with it (never passwords), so AutoFill can list them.
     nonisolated(unsafe) private static var fillLogins: [SavedLogin] = []
 
     /// Whether The Vault can be reopened for filling without your codes, and how.
-    static var canReopenFromMemory: Bool { hasFillKey.withLock { $0 } }
+    static var canReopenFromMemory: Bool { fillKeyLive }
 
     /// Your saved sites and usernames while The Vault is locked for being left alone (empty otherwise).
     static func loginsKeptForFilling(for host: String) -> [SavedLogin] {
         lock.lock(); defer { lock.unlock() }
+        guard fillKeyLive else { return [] }
         return fillLogins.filter { $0.host == host }
     }
 
     /// Reopens with the key kept aside. Only after the Mac has checked it's you.
     static func reopenFromMemory() -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let fillKey else { return false }
+        guard let fillKey, fillKeyLive else {
+            fillKey = nil
+            fillLogins = []
+            return false
+        }
         openKey = fillKey
         cache = nil
         return true
@@ -237,8 +256,12 @@ enum Vault {
     private static let rememberedKnown = OSAllocatedUnfairLock<Bool?>(initialState: nil)
 
     /// Keeps the key in the keychain (while The Vault is open).
-    static func rememberOnThisMac() -> Bool {
-        guard usesKeychain, isSetUp else { return false }
+    /// Your codes are asked for again: anyone at a Mac left with The Vault open could make the Mac's password open it
+    /// for good with one click. Slow: off the main thread.
+    /// (Just after you typed them to open it, as AutoFill offers this, they aren't asked again.)
+    static func rememberOnThisMac(pin: String, password: String) -> Bool {
+        let justTyped = lock.withLock { codesTypedAt.map { -$0.timeIntervalSinceNow < 120 } ?? false } && pin.isEmpty
+        guard usesKeychain, isSetUp, justTyped || codesAreRight(pin: pin, password: password) else { return false }
         lock.lock()
         let key = openKey
         lock.unlock()
@@ -363,8 +386,12 @@ enum Vault {
         let wrapping = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(), sharedInfo: Data("Ufolio Touch ID".utf8), outputByteCount: 32)
         guard var raw = try? VaultCrypto.open(seal.sealedKey, with: wrapping), raw.count == 32 else { return .noLongerValid }
         defer { raw.resetBytes(in: 0..<raw.count) }   // the key's bytes aren't left in freed memory, as VaultCrypto's aren't
+        let key = SymmetricKey(data: raw)
+        // Checked before it's used, as the remembered key is: a TheVault.touchid planted beside a sealed file moved away
+        // opened an empty Vault with someone else's key, and everything saved after went into it.
+        guard let sealed = try? Data(contentsOf: sealedFile), (try? VaultCrypto.open(sealed, with: key)) != nil else { return .refused }
         lock.lock(); defer { lock.unlock() }
-        openKey = SymmetricKey(data: raw)
+        openKey = key
         cache = nil
         return .opened
     }
@@ -402,8 +429,20 @@ enum Vault {
         return writeDurably(data, to: lockFile)
     }
 
-    /// A new recovery key (the old one stops working), while The Vault is unlocked.
-    static func newRecoveryKey() -> String? {
+    /// Whether these are The Vault's codes now. Slow: off the main thread.
+    static func codesAreRight(pin: String, password: String) -> Bool {
+        guard let saved = readLock(), let key = VaultCrypto.open(saved, pin: pin, password: password) else { return false }
+        lock.lock(); defer { lock.unlock() }
+        // The codes of this Vault, open now: not an older lock's.
+        guard let open = openKey else { return true }
+        return open.withUnsafeBytes { Data($0) } == key.withUnsafeBytes { Data($0) }
+    }
+
+    /// A new recovery key (the old one stops working), while The Vault is unlocked, given your codes: anyone at a Mac
+    /// left with it open could make a key of their own, open it with new codes whenever they liked, and yours stopped
+    /// working. Slow: off the main thread.
+    static func newRecoveryKey(pin: String, password: String) -> String? {
+        guard codesAreRight(pin: pin, password: password) else { return nil }
         lock.lock(); defer { lock.unlock() }
         guard let key = openKey, var saved = readLock(), let recovery = try? VaultCrypto.makeRecoveryKey(),
               let salt = try? VaultCrypto.random(32),
@@ -482,8 +521,10 @@ enum Vault {
     private static func loadSealedLocked() -> Contents {
         if let cache { return cache }
         guard let key = openKey else { return Contents() }
+        // Setting up always writes it, so it's gone only if something took it: shown empty, and nothing is saved (into a
+        // fresh one, under whatever key opened it) until it's put back or The Vault is erased.
         guard FileManager.default.fileExists(atPath: sealedFile.path) else {
-            cache = Contents()
+            NSLog("Ufolio: The Vault’s sealed file is missing; nothing is saved until it’s back")
             return Contents()
         }
         guard let sealed = try? Data(contentsOf: sealedFile),

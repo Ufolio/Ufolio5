@@ -22,6 +22,8 @@ enum AutofillScript {
       // A page, or a tracker running on it, can add a tiny, see-through or off-screen login box
       // and read what lands in it; such boxes are never filled without you.
       // A floating label laid over the field is fine; a box covering the whole field isn't.
+      function clear(c) { return !c || c === 'transparent' || /rgba?\([^)]*,\s*0(\.0+)?\s*\)$/.test(c) || /\/\s*0(\.0+)?\s*\)$/.test(c); }
+      function inView(el) { var r = el.getBoundingClientRect(); return r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth; }
       function smaller(a, b) { return a.width * a.height < b.width * b.height * 0.8; }
       function onScreen(el) {
         var r = el.getBoundingClientRect();
@@ -31,6 +33,12 @@ enum AutofillScript {
             !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) return false;
         var cs = getComputedStyle(el);
         if (parseFloat(cs.opacity) < 0.1 || cs.visibility !== 'visible' || cs.clipPath && cs.clipPath !== 'none') return false;
+        // Nor a box whose writing can't be seen: see-through text, the box itself see-through and borderless round it.
+        if (clear(cs.color) || clear(cs.webkitTextFillColor || cs.color)) return false;
+        // Or a box with nothing to show where it is: no fill, no edge, no shadow, and no words in it.
+        if (clear(cs.backgroundColor) && cs.backgroundImage === 'none' && cs.boxShadow === 'none' && !el.placeholder &&
+            !['Top', 'Right', 'Bottom', 'Left'].some(function (side) { return parseFloat(cs['border' + side + 'Width']) > 0 && !clear(cs['border' + side + 'Color']) && cs['border' + side + 'Style'] !== 'none'; }) &&
+            !(parseFloat(cs.outlineWidth) > 0 && cs.outlineStyle !== 'none' && !clear(cs.outlineColor))) return false;
         // Nor faded out by what it's in: each faint (0.3 inside 0.3) passed on its own, and the box was all but invisible.
         var seen = 1;
         for (var up = el.parentElement, n = 0; up && n < 40; up = up.parentElement, n++) {
@@ -318,26 +326,31 @@ enum AutofillScript {
       // holds the username and a button, and a "Sign in" can be a link or a div acting as a button.
       var held = null, lastTab = 0;
       var CONTROLS = 'input, select, textarea, button, a, [role=button], [type=submit]';
+      // Only ever a sign-in form's own few controls. A box put straight on the page made the whole page its form, so
+      // your first click on any link handed its password to the script that put it there; and a form round a whole
+      // page (some sites have one) did the same. Then only the boxes themselves release it.
+      function small(c) { return c && c.querySelectorAll(CONTROLS).length <= 14; }
       function heldScope(pw, user) {
-        if (pw.form) return pw.form;
+        if (pw.form) return small(pw.form) ? pw.form : null;
         var top = document.body || document.documentElement;
         for (var c = pw.parentElement; c && c !== top; c = c.parentElement) {
-          if ((!user || c.contains(user)) && c.querySelector('button, a, [role=button], [type=submit]')) return c;
+          if ((!user || c.contains(user)) && c.querySelector('button, a, [role=button], [type=submit]')) return small(c) ? c : null;
         }
-        return top;
+        return null;
       }
       function heldFor(t) {
         if (!held || !t || !t.closest) return false;
         if (t === held.el || t === held.user) return true;
+        if (!held.scope) return false;
         var c = t.closest(CONTROLS);
         if (!c) return false;
-        return held.scope.contains(c) || !!(held.el.form && c.form === held.el.form);
+        return held.scope.contains(c);
       }
       function release(target) {
         var h = held;
         held = null;
         // Checked again now: a box made invisible and slid under your click afterwards isn't filled.
-        if (!h || !document.contains(h.el) || h.el.value || h.el.disabled || h.el.readOnly || !onScreen(h.el)) return;
+        if (!h || !document.contains(h.el) || h.el.value || h.el.disabled || h.el.readOnly || !onScreen(h.el) || !inView(h.el)) return;
         if (!h.any && !sameName(nameIn(h.el), h.username)) return;   // you've typed another username: not this one's password
         put(h.el, h.password, true);
         if (target === h.el) lastOffered = h.el;   // just filled: no suggestions over it

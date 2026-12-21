@@ -117,6 +117,7 @@ final class TheVault {
     /// Tries your codes. Wrong ones make the next try wait, longer each time from the fifth.
     func unlock(pin: String, password: String, done: @escaping @MainActor (Bool) -> Void = { _ in }) {
         guard !busy, state == .locked else { return }
+        settleWait()
         if let wait = secondsToWait {
             problem = "Too many wrong tries. Try again in \(Self.describe(wait))."
             done(false)
@@ -165,6 +166,29 @@ final class TheVault {
                 done(ok)
             }
         }
+    }
+
+    /// A wait set further off than any wait ever is (the clock was put back) becomes an hour from now, rather than none:
+    /// putting the clock back a little skipped the wait altogether.
+    private func settleWait() {
+        guard let waitUntil, waitUntil.timeIntervalSinceNow > 3600 else { return }
+        self.waitUntil = Date().addingTimeInterval(3600)
+        UserDefaults.standard.set(self.waitUntil!.timeIntervalSince1970, forKey: Self.waitKey)
+    }
+
+    /// Codes checked inside The Vault (making a recovery key, changing codes) count as tries too: they were a way to
+    /// guess without ever waiting. The message to show, or nil if it can be tried now.
+    func codesTried(right: Bool) -> String? {
+        if right { return nil }
+        let shown = problem
+        wrong()
+        defer { problem = shown }
+        return problem
+    }
+    /// Why codes can't be tried just now inside The Vault (nil: they can).
+    var waitBeforeTrying: String? {
+        settleWait()
+        return secondsToWait.map { "Too many wrong tries. Try again in \(Self.describe($0))." }
     }
 
     /// The lock's file damaged or not readable: right codes were called wrong, and then made to wait.
@@ -275,11 +299,18 @@ final class TheVault {
             return
         }
         quickWaiting = [waiting]
+        let before = locks
         // How the prompt ended: opened, refused (each waiting one cancels), or on to The Vault's own codes.
         let finish: @MainActor (_ opened: Bool, _ toCodes: Bool) -> Void = { [weak self] opened, toCodes in
             guard let self else { return }
             let waiters = self.quickWaiting ?? []
             self.quickWaiting = nil
+            // Locked again (the Mac slept, Lock was chosen) while the prompt was up: it stays shut, as with your codes.
+            if opened, self.locks != before {
+                Vault.lockNow()
+                waiters.forEach { $0.cancel() }
+                return
+            }
             if opened {
                 if self.state != .open { self.opened() }
                 waiters.forEach { $0.go() }
@@ -356,8 +387,8 @@ final class TheVault {
     }
 
     /// Keeps The Vault's key in the login keychain (while open), or forgets it.
-    func setRemembered(_ on: Bool) async -> Bool {
-        let ok = on ? (state == .open ? await Task.detached { Vault.rememberOnThisMac() }.value : false)
+    func setRemembered(_ on: Bool, pin: String = "", password: String = "") async -> Bool {
+        let ok = on ? (state == .open ? await Task.detached { Vault.rememberOnThisMac(pin: pin, password: password) }.value : false)
                     : { Vault.forgetOnThisMac(); return true }()
         revision += 1
         return ok
@@ -395,7 +426,8 @@ final class TheVault {
         _ = revision
         guard state == .locked else { return nil }
         if Vault.touchIDIsOn { return "Unlock with Touch ID" }
-        if Vault.canReopenFromMemory || Vault.isRememberedOnThisMac { return "Unlock with Mac Password" }
+        // Only when you chose it: the key kept aside for AutoFill fills a password; it doesn't open the door.
+        if Vault.isRememberedOnThisMac { return "Unlock with Mac Password" }
         return nil
     }
 
@@ -437,11 +469,11 @@ final class TheVault {
     private var unlockedAt = Date()
 
     private func watchForAway() {
-        // Asleep or the screen locked: The Vault locks, but AutoFill may reopen it after the Mac
-        // checks it's you (Touch ID or its password), rather than asking for your codes again.
-        // Not when you chose to keep it open for a set time: that's what it's for (Settings warns).
+        // Asleep or the screen locked: The Vault locks fully, as Settings says. (It kept its key aside, and anyone who
+        // knew the Mac's password could open everything in it, days later, without your codes.) Touch ID still opens it,
+        // if you turned that on. Not when you chose to keep it open for a set time: that's what it's for (Settings warns).
         let lockNow: @Sendable (Notification) -> Void = { _ in
-            Task { @MainActor in if VaultUnlockPeriod.current.locksWithMac { TheVault.shared.lock(keepForFilling: true) } }
+            Task { @MainActor in if VaultUnlockPeriod.current.locksWithMac { TheVault.shared.lock() } }
         }
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: lockNow)

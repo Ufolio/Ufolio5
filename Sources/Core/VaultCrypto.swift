@@ -216,7 +216,9 @@ enum VaultCrypto {
     static func open(_ lock: Lock, pin: String, password: String) -> SymmetricKey? {
         // One changed on disk to ask for four billion rounds took over an hour a try, the door's wheel turning all the
         // while and no other try allowed. (Recovery gives it new codes with no more than `mostRounds`.)
-        guard lock.rounds <= mostRounds,
+        // Only a real 4-digit code, and no nul in the password: PBKDF2's HMAC pads its key with nuls, so a code box given
+        // "4821\0" + the password, and an empty password box, made the very same key as the right codes.
+        guard lock.rounds <= mostRounds, isValidPIN(pin), !password.contains("\u{0}"),
               let codes = try? codesKey(pin: pin, password: password, salt: lock.salt, rounds: lock.rounds) else { return nil }
         return unwrap(lock.byCodes, with: codes)
     }

@@ -134,7 +134,9 @@ struct VaultFieldRow: View {
                 Text(display)
                     .font(.system(size: 13.5, design: secret && shown ? .monospaced : .default))
                     .foregroundStyle(currentValue?.isEmpty ?? false ? .white.opacity(0.3) : .white)
-                    .textSelection(.enabled)
+                    // A secret is copied only with its button (kept off other devices, cleared again): selected and ⌘C'd,
+                    // it went to your iPhone's clipboard too and stayed there.
+                    .modifier(SelectableText(on: !secret))
                     .lineLimit(secret ? 1 : 4)
                     .truncationMode(.middle)
             }
@@ -562,12 +564,81 @@ struct ChangeCodesSheet: View {
 
     private func go() {
         guard ready else { return }
+        if let wait = TheVault.shared.waitBeforeTrying { problem = wait; return }
         busy = true
         problem = nil
         let (pin, password, newPIN, newPassword) = (pin, password, newPIN, newPassword)
-        AutofillWork.run({ Vault.changeCodes(pin: pin, password: password, newPIN: newPIN, newPassword: newPassword) }) { ok in
+        AutofillWork.run({ () -> (right: Bool, changed: Bool) in
+            guard Vault.codesAreRight(pin: pin, password: password) else { return (false, false) }
+            return (true, Vault.changeCodes(pin: pin, password: password, newPIN: newPIN, newPassword: newPassword))
+        }) { result in
             busy = false
-            if ok { done() } else { problem = "Your current code or password isn’t right."; self.password = "" }
+            if let wrong = TheVault.shared.codesTried(right: result.right) { problem = wrong; self.password = ""; return }
+            if result.changed { done() } else { problem = "Your codes couldn’t be changed. Is The Vault still unlocked?" }
+        }
+    }
+}
+
+/// Your code and password again, before anything that lets someone into The Vault later without them: a new recovery
+/// key, or the Mac's password instead. (Only the Mac's own password was asked, so anyone who knew it, at a Mac left
+/// with The Vault open, could make a recovery key of their own and set codes you didn't know.) Wrong ones count as tries.
+struct ConfirmCodesSheet: View {
+    enum Purpose: String, Identifiable {
+        case newRecoveryKey, remember
+        var id: String { rawValue }
+    }
+    let purpose: Purpose
+    let done: () -> Void
+    @State private var pin = ""
+    @State private var password = ""
+    @State private var busy = false
+    @State private var problem: String?
+    @FocusState private var focus: VaultField?
+
+    var body: some View {
+        VaultPanel(width: 340) {
+            VaultHeading(title: purpose == .newRecoveryKey ? "New Recovery Key" : "Use Mac Password",
+                         subtitle: purpose == .newRecoveryKey ? "Enter your code and password to make a new recovery key."
+                                                              : "Enter your code and password to let your Mac’s password open The Vault instead.")
+            PINBoxes(pin: $pin, focused: $focus, field: .currentPIN, onComplete: { focus = .current }, label: "Your 4-digit code")
+            VaultSecureField(title: "Password", text: $password, focused: $focus, field: .current, onSubmit: go)
+            if let problem { Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color).multilineTextAlignment(.center) }
+            HStack {
+                Button("Cancel", action: done).buttonStyle(UfolioButtonStyle(size: .large, dark: true)).keyboardShortcut(.cancelAction).disabled(busy)
+                Button(busy ? "Checking…" : "Continue", action: go)
+                    .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
+                    .disabled(!VaultCrypto.isValidPIN(pin) || password.isEmpty || busy)
+            }
+        }
+        .padding(20)
+        .background(Color.black)
+        .onAppear { focus = .currentPIN }
+    }
+
+    private func go() {
+        guard VaultCrypto.isValidPIN(pin), !password.isEmpty, !busy else { return }
+        let vault = TheVault.shared
+        if let wait = vault.waitBeforeTrying { problem = wait; return }
+        busy = true
+        problem = nil
+        let (pin, password, purpose) = (pin, password, purpose)
+        AutofillWork.run({ () -> (right: Bool, key: String?) in
+            guard Vault.codesAreRight(pin: pin, password: password) else { return (false, nil) }
+            return (true, purpose == .newRecoveryKey ? Vault.newRecoveryKey(pin: pin, password: password) : nil)
+        }) { result in
+            busy = false
+            if let wrong = vault.codesTried(right: result.right) { problem = wrong; self.password = ""; return }
+            switch purpose {
+            case .newRecoveryKey:
+                guard let key = result.key else { problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?"; return }
+                done()
+                vault.madeRecoveryKey = key
+            case .remember:
+                Task {
+                    if await vault.setRemembered(true, pin: pin, password: password) { done() }
+                    else { problem = "The Vault’s key couldn’t be kept in your login keychain, so your code is still needed." }
+                }
+            }
         }
     }
 }
@@ -583,7 +654,6 @@ struct NewRecoveryKeySheet: View {
             Text(key)
                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
                 .multilineTextAlignment(.center)
-                .textSelection(.enabled)
                 .padding(10)
                 .frame(maxWidth: .infinity)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.07)))
@@ -598,5 +668,13 @@ struct NewRecoveryKeySheet: View {
         }
         .padding(20)
         .background(Color.black)
+    }
+}
+
+/// Text you can select, or not (secrets: copied only through VaultClipboard).
+struct SelectableText: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.textSelection(.enabled) } else { content.textSelection(.disabled) }
     }
 }

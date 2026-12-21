@@ -514,7 +514,6 @@ private struct SetUpPanel: View {
                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
-                .textSelection(.enabled)
                 .padding(.vertical, 10).padding(.horizontal, 8)
                 .frame(maxWidth: .infinity)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.07)))

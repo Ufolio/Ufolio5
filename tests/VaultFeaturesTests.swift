@@ -421,7 +421,7 @@ func registerVaultFeaturesTests() {
             expect(Vault.reopenFromMemory() && !Vault.isLocked && Vault.read().logins.first?.password == "pw", "reopened")
             Vault.lockNow()
             expect(!Vault.canReopenFromMemory && Vault.loginsKeptForFilling(for: "a.com").isEmpty && !Vault.reopenFromMemory(), "a full lock drops it")
-            expect(!Vault.isRememberedOnThisMac && !Vault.rememberOnThisMac(), "tests never touch the keychain")
+            expect(!Vault.isRememberedOnThisMac && !Vault.rememberOnThisMac(pin: pin, password: password), "tests never touch the keychain")
         }
     }
 }

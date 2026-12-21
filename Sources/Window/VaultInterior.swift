@@ -17,6 +17,8 @@ struct VaultInterior: View {
     @State private var editing: VaultEditTarget?
     @State private var changingCodes = false
     @State private var confirmingNewKey = false
+    /// Your codes asked for again first, for what lets someone into The Vault later.
+    @State private var codesFor: ConfirmCodesSheet.Purpose?
     /// A tool picked under the kinds (Password Health, Two-Factor Codes…): it takes the list and detail space.
     @State private var tool: VaultTool?
     @State private var importing = false
@@ -80,8 +82,9 @@ struct VaultInterior: View {
         .ask($confirmingNewKey) {
             Ask(title: "Make a New Recovery Key?",
                 message: "Your current recovery key will stop working. Keep the new one somewhere safe.", symbol: "key.fill",
-                answers: [.init(title: "Make New Key") { makeNewRecoveryKey() }])
+                answers: [.init(title: "Make New Key") { codesFor = .newRecoveryKey }])
         }
+        .sheet(item: $codesFor) { purpose in ConfirmCodesSheet(purpose: purpose) { codesFor = nil } }
         .sheet(item: Binding(get: { vault.madeRecoveryKey.map(IdentifiedString.init) }, set: { vault.madeRecoveryKey = $0?.value })) { key in
             NewRecoveryKeySheet(key: key.value) { vault.madeRecoveryKey = nil }
         }
@@ -94,27 +97,6 @@ struct VaultInterior: View {
                 Button("Lock") { vault.lock() }.keyboardShortcut("l")
             }
             .opacity(0).accessibilityHidden(true)
-        }
-    }
-
-    /// The Mac checks it's you first (Touch ID or its password): anyone at a Mac left with The Vault open (for a day, now
-    /// that it can be) could make a key of their own with one click, opening it later whatever your codes, and yours
-    /// stopped working.
-    private func makeNewRecoveryKey() {
-        let model = model
-        let context = LAContext()
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "make a new recovery key for The Vault") { ok, error in
-            let code = (error as? LAError)?.code
-            let cancelled = code == .userCancel || code == .appCancel || code == .systemCancel
-            Task { @MainActor in
-                guard ok else {
-                    if !cancelled { model.problem = "Your Mac couldn’t check it’s you, so no new recovery key was made." }
-                    return
-                }
-                AutofillWork.run({ Vault.newRecoveryKey() }) { key in
-                    if let key { TheVault.shared.madeRecoveryKey = key } else { model.problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?" }
-                }
-            }
         }
     }
 
@@ -204,6 +186,7 @@ struct VaultInterior: View {
                     if !Vault.touchIDPossible || Vault.isRememberedOnThisMac {
                         Toggle("Use Mac Password Instead of Code", isOn: Binding(get: { _ = vault.revision; return Vault.isRememberedOnThisMac },
                                                                                  set: { on in Task {
+                                                                                     if on { codesFor = .remember; return }
                                                                                      if await !vault.setRemembered(on) { model.problem = "The Vault’s key couldn’t be kept in your login keychain, so your code is still needed." }
                                                                                  } }))
                     }
