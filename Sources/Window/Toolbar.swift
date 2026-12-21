@@ -36,6 +36,7 @@ extension BrowserWindowController: NSToolbarDelegate {
         window?.toolbar = toolbar
 
         addressField.bezelStyle = .roundedBezel
+        addressField.font = .systemFont(ofSize: Design.Size.addressFont)
         addressField.lineBreakMode = .byTruncatingTail
         addressField.usesSingleLineMode = true
         addressField.cell?.isScrollable = true
@@ -47,6 +48,10 @@ extension BrowserWindowController: NSToolbarDelegate {
         suggestions.onPreload = { [weak self] url in
             guard let self else { return }
             if let url { self.preloadAhead(url) } else { self.headStart.discard() }
+        }
+        suggestions.onPreviewPicture = { [weak self] url, done in
+            guard let self else { done(nil, ""); return }
+            self.headStart.picture(of: url, then: done)
         }
         addressField.setAccessibilityLabel("Address and search")
     }
@@ -123,7 +128,7 @@ extension BrowserWindowController: NSToolbarDelegate {
                 NSLayoutConstraint.activate([
                     securityIcon.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 14),
                     securityIcon.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
-                    securityIcon.widthAnchor.constraint(equalToConstant: 14),
+                    securityIcon.widthAnchor.constraint(equalToConstant: 15),
                     addressField.leadingAnchor.constraint(equalTo: securityIcon.trailingAnchor, constant: 6),
                     addressField.trailingAnchor.constraint(equalTo: captureCapsule.leadingAnchor, constant: -4),
                     captureCapsule.trailingAnchor.constraint(equalTo: starButton.leadingAnchor, constant: -2),

@@ -5,16 +5,30 @@ import AppKit
 enum SuggestionRow {
     /// A section's name: never picked.
     case heading(String)
+    /// The first suggestion, large: what Return does (an answer, an address, a search).
+    case top(Int)
     /// The suggestion at this place in the list.
     case pick(Int)
 
+    /// The suggestion a row shows (nil: a heading).
+    var item: Int? {
+        switch self {
+        case .heading: nil
+        case .top(let i), .pick(let i): i
+        }
+    }
+
     /// The list in sections. The first suggestion stands alone at the top; an address's "search for it instead" comes
-    /// straight after it, under no heading.
-    static func rows(for items: [Suggestion], query: String, engine: String) -> [SuggestionRow] {
+    /// straight after it, under no heading. Looking in one place only (`scope`), every row is alike under that place's name.
+    static func rows(for items: [Suggestion], query: String, engine: String, scope: String? = nil) -> [SuggestionRow] {
+        if let scope {
+            return items.isEmpty ? [] : [.heading(scope)] + items.indices.map { .pick($0) }
+        }
         var rows: [SuggestionRow] = []
         var section = ""
         for (i, item) in items.enumerated() {
-            let name = i == 0 || (item.kind == .search && item.text == query) ? ""
+            if i == 0 { rows.append(.top(0)); continue }
+            let name = item.kind == .search && item.text == query ? ""
                 : item.isPage ? "Your tabs and pages" : "\(engine) suggestions"
             if name != section, !name.isEmpty { rows.append(.heading(name)) }
             section = name
@@ -26,8 +40,8 @@ enum SuggestionRow {
     var height: CGFloat {
         switch self {
         case .heading: 26
-        case .pick(0): 52
-        case .pick: 32
+        case .top: 52
+        case .pick: 34
         }
     }
     /// Between rows.

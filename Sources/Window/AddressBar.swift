@@ -183,7 +183,7 @@ final class AddressField: NSTextField {
 
 /// One line in the suggestions list.
 struct Suggestion: Equatable {
-    enum Kind { case website, search, history, bookmark, openTab }
+    enum Kind { case website, search, history, bookmark, openTab, answer, vault, unlockVault }
     let kind: Kind
     /// What it opens (an address or a search).
     let text: String
@@ -191,6 +191,8 @@ struct Suggestion: Equatable {
     var title: String = ""
     /// An open tab: the tab "Switch to tab" brings forward, instead of opening `text`.
     var tab: OpenTabRef? = nil
+    /// Under the title: an answer's sum, a saved login's account.
+    var detail: String = ""
 
     /// A page from this Mac (history, a bookmark, an open tab).
     init(page: LocalPage) {
@@ -203,10 +205,15 @@ struct Suggestion: Equatable {
         title = page.title
         tab = page.tab
     }
-    init(kind: Kind, text: String, title: String = "") {
+    init(kind: Kind, text: String, title: String = "", detail: String = "") {
         self.kind = kind
         self.text = text
         self.title = title
+        self.detail = detail
+    }
+    /// An answer worked out on this Mac: `text` is what Return copies.
+    init(answer: InstantAnswer) {
+        self.init(kind: .answer, text: answer.copy, title: answer.answer, detail: answer.detail)
     }
     /// A page rather than a search: shown as its title, then its site.
     var isPage: Bool { kind == .history || kind == .bookmark || kind == .openTab }
@@ -238,6 +245,20 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     var isPrivate = false
     /// The window's profile's history, for Top Hits.
     var history: HistoryStore = .shared
+    /// The page Head Start has loaded for an address, as a picture with its own description (nil while it isn't).
+    var onPreviewPicture: (URL, @escaping (NSImage?, String) -> Void) -> Void = { _, _ in }
+
+    /// The buttons along the top, the preview and the site searches under the list.
+    let model = SuggestionPanelModel()
+    private var scope: SuggestionScope { model.scope }
+    private var previewWidth: NSLayoutConstraint!
+    private var siteSearchHeight: NSLayoutConstraint!
+    private static let scopeBarHeight: CGFloat = 34
+    private static let siteSearchBarHeight: CGFloat = 32
+    private static let previewPaneWidth: CGFloat = 252
+    /// The panel is this wide or more to show the preview beside the list.
+    private static let widthWithPreview: CGFloat = 720
+    private static let previewMinHeight: CGFloat = 236
     private func searchURL(_ q: String) -> URL {
         return isPrivate ? Prefs.privateSearchURL(for: q) : Prefs.searchURL(for: q)
     }
@@ -273,24 +294,59 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         scroll.hasVerticalScroller = false
         scroll.translatesAutoresizingMaskIntoConstraints = false
         effect.addSubview(scroll)
+        let scopeBar = NSHostingView(rootView: SuggestionScopeBar(model: model))
+        let preview = NSHostingView(rootView: SuggestionPreviewPane(model: model))
+        let siteSearch = NSHostingView(rootView: SuggestionSiteSearchBar(model: model))
+        for view in [scopeBar, preview, siteSearch] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            effect.addSubview(view)
+        }
+        let inset = SuggestionRow.inset
+        previewWidth = preview.widthAnchor.constraint(equalToConstant: 0)
+        siteSearchHeight = siteSearch.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: SuggestionRow.inset),
-            scroll.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -SuggestionRow.inset),
-            scroll.topAnchor.constraint(equalTo: effect.topAnchor, constant: SuggestionRow.inset),
-            scroll.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -SuggestionRow.inset),
+            scopeBar.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
+            scopeBar.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
+            scopeBar.topAnchor.constraint(equalTo: effect.topAnchor, constant: inset),
+            scopeBar.heightAnchor.constraint(equalToConstant: Self.scopeBarHeight),
+            scroll.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: inset),
+            scroll.trailingAnchor.constraint(equalTo: preview.leadingAnchor, constant: -inset),
+            scroll.topAnchor.constraint(equalTo: scopeBar.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: siteSearch.topAnchor),
+            preview.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -inset),
+            preview.topAnchor.constraint(equalTo: scopeBar.bottomAnchor, constant: 2),
+            preview.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -inset),
+            previewWidth,
+            siteSearch.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            siteSearch.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            siteSearch.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -inset),
+            siteSearchHeight,
         ])
         panel.contentView = effect
+        model.onScope = { [weak self] scope in self?.choose(scope) }
+        model.onSiteSearch = { [weak self] url in
+            self?.hide()
+            self?.onPick(url.absoluteString)
+        }
+    }
+
+    /// Looks in one place only, or everywhere again; what's typed is looked up afresh there.
+    private func choose(_ new: SuggestionScope) {
+        guard new != model.scope else { return }
+        model.scope = new
+        table.deselectAll(nil)
+        if !typed.isEmpty { update(typed) }
     }
 
     var selected: Suggestion? { item(at: table.selectedRow).map { items[$0] } }
 
     /// The suggestion a row of the table shows (nil: a heading, or no row).
     private func item(at row: Int) -> Int? {
-        guard rows.indices.contains(row), case .pick(let i) = rows[row] else { return nil }
-        return i
+        guard rows.indices.contains(row) else { return nil }
+        return rows[row].item
     }
     private func row(of item: Int) -> Int? {
-        rows.firstIndex { if case .pick(item) = $0 { true } else { false } }
+        rows.firstIndex { $0.item == item }
     }
 
     // MARK: Typing
@@ -307,9 +363,13 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         // held everything up.
         guard !q.isEmpty, q.utf8.count <= 2000 else { hide(); onPreload(nil); return }
         query = q
+        model.query = q
+        guard scope == .all else { lookIn(scope, for: q, raw: raw); return }
         let looksLikeAddress = AddressInput.isAddress(q)
         var local = [Suggestion(kind: .search, text: q)]
         if looksLikeAddress { local.insert(Suggestion(kind: .website, text: q), at: 0) }
+        // A sum, a conversion or the time somewhere: answered here first (worked out on this Mac).
+        if !looksLikeAddress, let answer = InstantAnswers.answer(q) { local.insert(Suggestion(answer: answer), at: 0) }
         // Not the typed words again in other capitals ("apple" under "Apple"): the remote list leaves those out too.
         let earlier = items.filter { $0.kind == .search && $0.text.lowercased().hasPrefix(q.lowercased()) && $0.text.lowercased() != q.lowercased() }
         let pastBefore = items.filter { $0.isPage && ($0.title.lowercased().contains(q.lowercased()) || $0.text.lowercased().contains(q.lowercased())) }
@@ -336,6 +396,38 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         }
     }
 
+    /// One place only (the buttons along the top): more of what's there, and nothing from the search engine.
+    private func lookIn(_ scope: SuggestionScope, for q: String, raw: String) {
+        fetch = Task { [weak self] in
+            guard let self else { return }
+            var found: [Suggestion] = []
+            switch scope {
+            case .all: return
+            case .tabs:
+                found = LocalSuggestions.openTabs(q, in: self.openTabs(besides: self.owner)).prefix(10)
+                    .map { Suggestion(page: LocalPage(source: .openTab, url: $0.url, title: $0.title, tab: $0.tab)) }
+            case .bookmarks:
+                found = LocalSuggestions.bookmarks(q, in: (self.owner?.space.bookmarks ?? .shared).items).prefix(10).map(Suggestion.init(page:))
+            case .history:
+                found = await self.history.search(q, limit: 10).map { Suggestion(page: LocalPage(source: .history, url: $0.url, title: $0.title)) }
+            case .vault:
+                if TheVault.shared.isOpen {
+                    let lower = q.lowercased()
+                    let logins = await withCheckedContinuation { (done: CheckedContinuation<[Vault.Login], Never>) in
+                        AutofillWork.run({ Vault.read().logins }) { done.resume(returning: $0) }
+                    }
+                    found = logins.filter { $0.host.lowercased().contains(lower) || $0.account.lowercased().contains(lower) }.prefix(10)
+                        .map { Suggestion(kind: .vault, text: "https://" + $0.host, title: $0.host, detail: $0.account) }
+                } else if Vault.isSetUp {
+                    found = [Suggestion(kind: .unlockVault, text: q, title: "Unlock The Vault to Search It", detail: "Your saved logins, by site and username")]
+                }
+            }
+            guard !Task.isCancelled, self.typed == raw, self.scope == scope else { return }
+            if found.isEmpty { found = [Suggestion(kind: .search, text: q)] }   // nothing there: the search is still one Return away
+            self.show(found)
+        }
+    }
+
     /// How many of the search engine's suggestions to show: fewer under your own pages, so the list stays short.
     private static func searches(beside pages: [Suggestion]) -> Int { pages.isEmpty ? 7 : 5 }
 
@@ -344,9 +436,19 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         switch command {
         case #selector(NSResponder.insertNewline(_:)):
             // "Switch to tab": the tab comes forward instead of the page opening again. A search row searches: it was
-            // opened as an address, so "readme.md" chosen as a search went to https://readme.md.
-            guard isShown, let pick = selected, pick.tab != nil || pick.kind == .search else { return false }
+            // opened as an address, so "readme.md" chosen as a search went to https://readme.md. With nothing picked,
+            // an answer at the top is copied, and in one place only (a scope) the first row opens.
+            guard isShown else { return false }
+            let first = items.first.flatMap { $0.kind == .answer || scope != .all ? $0 : nil }
+            guard let pick = selected ?? first,
+                  pick.tab != nil || [.search, .answer, .vault, .unlockVault].contains(pick.kind) || selected == nil else { return false }
             open(pick)
+        // Tab moves on to the next place to look (Shift-Tab back), as the buttons along the top do.
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+            guard isShown else { return false }
+            let all = SuggestionScope.allCases
+            let step = command == #selector(NSResponder.insertTab(_:)) ? 1 : all.count - 1
+            choose(all[((all.firstIndex(of: scope) ?? 0) + step) % all.count])
         // With no list up, the keys are the field's own (to the start or end of the address).
         case #selector(NSResponder.moveDown(_:)): guard isShown, !items.isEmpty else { return false }; move(1)
         case #selector(NSResponder.moveUp(_:)): guard isShown, !items.isEmpty else { return false }; move(-1)
@@ -411,6 +513,25 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     /// opens as typed.
     private func open(_ pick: Suggestion) {
         if let ref = pick.tab, switchTo(ref) { return }
+        switch pick.kind {
+        case .answer:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(pick.text, forType: .string)
+            hide()
+            onPreload(nil)
+            owner?.notices.show(.feature("answerCopied", symbol: "doc.on.doc", title: "Copied \(pick.title)", detail: "Paste it anywhere."))
+            return
+        case .unlockVault:
+            hide()
+            let raw = typed
+            TheVault.shared.whenOpen(reason: "search The Vault") { [weak self] in
+                guard let self, let field = self.field, field.currentEditor() != nil else { return }
+                self.model.scope = .vault
+                self.update(raw)
+            }
+            return
+        default: break
+        }
         hide()
         onPick(pick.kind == .search ? searchURL(pick.text).absoluteString : pick.text)
     }
@@ -474,10 +595,12 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         // Only as many as fit between the field and the foot of the screen: the last ones go first.
         let room = rect.minY - 6 - ((window.screen ?? NSScreen.main)?.visibleFrame.minY ?? 0) - 8
         var list = list
-        var laid = SuggestionRow.rows(for: list, query: query, engine: engineName)
-        while list.count > 1, laid.reduce(SuggestionRow.inset * 2, { $0 + $1.height + SuggestionRow.spacing }) > room {
+        let scopeName = scope == .all ? nil : scope.title
+        let chrome = Self.scopeBarHeight + (showsSiteSearch ? Self.siteSearchBarHeight : 0)
+        var laid = SuggestionRow.rows(for: list, query: query, engine: engineName, scope: scopeName)
+        while list.count > 1, laid.reduce(SuggestionRow.inset * 2 + chrome, { $0 + $1.height + SuggestionRow.spacing }) > room {
             list.removeLast()
-            laid = SuggestionRow.rows(for: list, query: query, engine: engineName)
+            laid = SuggestionRow.rows(for: list, query: query, engine: engineName, scope: scopeName)
         }
         // The same list again (typing often gives one): the rows stay as they are.
         if list != items || !isShown {
@@ -489,16 +612,24 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             if let picked, let i = items.firstIndex(of: picked), let row = row(of: i) { table.selectRowIndexes([row], byExtendingSelection: false) }
         }
         guard !items.isEmpty else { hide(); return }
-        // Measured from the table itself, so the last suggestion is never cut off.
-        let height = ceil(table.rect(ofRow: rows.count - 1).maxY) + SuggestionRow.inset * 2
         // At least wide enough to read (the field in the sidebar is narrow).
-        var frame = NSRect(x: rect.minX, y: rect.minY - height - 6, width: max(rect.width, 460), height: height)
+        var frame = NSRect(x: rect.minX, y: 0, width: max(rect.width, 520), height: 0)
         // Kept on the screen: widened past a field near the screen's right edge (a narrow window there), the end of
         // every suggestion was off the screen.
         if let screen = (window.screen ?? NSScreen.main)?.visibleFrame {
             frame.size.width = min(frame.width, screen.width - 8)
             frame.origin.x = max(screen.minX + 4, min(frame.minX, screen.maxX - frame.width - 4))
         }
+        // The preview beside the list, when the panel is wide enough for both (as under the toolbar's field).
+        let previewing = frame.width >= Self.widthWithPreview
+        previewWidth.constant = previewing ? Self.previewPaneWidth : 0
+        siteSearchHeight.constant = showsSiteSearch ? Self.siteSearchBarHeight : 0
+        // Measured from the table itself, so the last suggestion is never cut off.
+        let listHeight = ceil(table.rect(ofRow: rows.count - 1).maxY)
+        var height = Self.scopeBarHeight + listHeight + siteSearchHeight.constant + SuggestionRow.inset * 2
+        if previewing { height = min(max(height, Self.previewMinHeight), max(room, height)) }
+        frame.size.height = height
+        frame.origin.y = rect.minY - height - 6
         if panel.frame != frame {
             panel.setFrame(frame, display: false)
             panel.contentView?.layoutSubtreeIfNeeded()
@@ -512,6 +643,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
         let appearing = !isShown
         isShown = true
         refreshHighlights()
+        updatePreview()
         closing += 1   // a fade-out still running mustn't put it away now
         if appearing { panel.contentView?.layoutSubtreeIfNeeded(); panel.displayIfNeeded() }   // drawn before it moves, not during
         panel.orderFront(nil)
@@ -539,6 +671,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     func hide() {
         fetch?.cancel()
         preloadWork?.cancel()
+        previewWork.forEach { $0.cancel() }
+        previewWork = []
+        if model.scope != .all { model.scope = .all }   // the next time you type, everywhere again
         let wasShown = isShown
         isShown = false   // first: the highlight stays on the row you picked as the list fades
         table.deselectAll(nil)
@@ -557,15 +692,86 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { item(at: row) != nil }
-    func tableViewSelectionDidChange(_ notification: Notification) { refreshHighlights() }
+    func tableViewSelectionDidChange(_ notification: Notification) { refreshHighlights(); updatePreview() }
+
+    /// Searching Wikipedia or YouTube straight away, under everything (not for an address, nor in one place only).
+    private var showsSiteSearch: Bool { scope == .all && !AddressInput.isAddress(query) && !query.contains("://") }
+
+    // MARK: Preview
+
+    private var previewWork: [DispatchWorkItem] = []
+
+    /// The preview shows the row Return would open; its picture comes once Head Start has the page loaded.
+    private func updatePreview() {
+        previewWork.forEach { $0.cancel() }
+        previewWork = []
+        guard previewWidth.constant > 0, let i = item(at: litRow), items.indices.contains(i) else {
+            if model.preview != SuggestionPreview() { model.preview = SuggestionPreview() }
+            return
+        }
+        let pick = items[i]
+        var preview = SuggestionPreview()
+        switch pick.kind {
+        case .answer:
+            preview.answer = pick.title
+            preview.line = pick.detail
+        case .search:
+            preview.title = pick.text
+            preview.site = "Search \(engineName)"
+            preview.line = "Return searches for it"
+            preview.favicon = Favicons.shared.icon(for: searchURL(pick.text))
+            preview.url = searchURL(pick.text)
+        case .unlockVault:
+            preview.title = pick.title
+            preview.line = pick.detail
+        case .vault:
+            preview.title = pick.title
+            preview.site = pick.detail
+            preview.line = "Saved in The Vault"
+            preview.url = URL(string: pick.text)
+            preview.favicon = Favicons.shared.icon(for: preview.url)
+        default:
+            let url = pick.kind == .website ? AddressInput.resolve(pick.text, search: searchURL) : URL(string: pick.text)
+            let title = BrowserWindowController.plainTitle(pick.title)
+            preview.url = url
+            preview.site = url?.host?.strippingWWW ?? pick.text
+            preview.title = title.isEmpty ? preview.site : title
+            preview.favicon = Favicons.shared.icon(for: url) ?? Favicons.placeholder
+            if pick.kind == .openTab { preview.line = "Open in another tab · Return switches to it" }
+            else if let url, let seen = history.entries[url.absoluteString], seen.visits > 0 {
+                let when = RelativeDateTimeFormatter().localizedString(for: seen.lastVisit, relativeTo: Date())
+                preview.line = seen.visits == 1 ? "Visited once, \(when)" : "Visited \(seen.visits) times, last \(when)"
+            } else if pick.kind == .website { preview.line = "Return goes to this address" }
+        }
+        if model.preview != preview { model.preview = preview }
+        // The picture: asked again as Head Start gets further (it starts loading the row 0.3 seconds after you rest on it).
+        guard let url = preview.url, pick.kind != .vault else { return }
+        for delay in [0.45, 1.2, 2.5] {
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.isShown, self.model.preview.url == url, self.model.preview.picture == nil else { return }
+                    self.onPreviewPicture(url) { [weak self] picture, summary in
+                        guard let self, self.model.preview.url == url, let picture else { return }
+                        self.model.preview.picture = picture
+                        if !summary.isEmpty { self.model.preview.summary = summary }
+                    }
+                }
+            }
+            previewWork.append(work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
 
     private static func symbol(_ name: String) -> NSImage { NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? NSImage() }
     private static let searchIcon = symbol("magnifyingglass")
     private static let bookmarkMark = symbol("star")
     private static let historyMark = symbol("clock")
+    private static let answerIcon = symbol("equal.circle")
+    private static let vaultIcon = symbol("lock")
+    private static let vaultMark = symbol("key")
 
-    /// The row Return opens: the one picked, else the first.
-    private var litRow: Int { table.selectedRow >= 0 ? table.selectedRow : 0 }
+    /// The row Return opens: the one picked, or else the first suggestion (under a heading, when looking in one place).
+    private var litRow: Int { table.selectedRow >= 0 ? table.selectedRow : rows.firstIndex { $0.item != nil } ?? 0 }
 
     private func hover(_ row: Int) {
         let row = item(at: row) == nil ? -1 : row
@@ -600,9 +806,9 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             let cell = tableView.makeView(withIdentifier: SuggestionHeadingCell.id, owner: nil) as? SuggestionHeadingCell ?? SuggestionHeadingCell()
             cell.show(name)
             return cell
-        case .pick(0):
+        case .top(let i):
             let cell = tableView.makeView(withIdentifier: SuggestionTopCell.id, owner: nil) as? SuggestionTopCell ?? SuggestionTopCell()
-            fill(cell, with: items[0])
+            fill(cell, with: items[i])
             cell.takesReturn = row == litRow
             return cell
         case .pick(let i):
@@ -616,7 +822,13 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
 
     /// The first row: the address or the search Return opens.
     private func fill(_ cell: SuggestionTopCell, with item: Suggestion) {
-        if item.kind == .website {
+        if item.kind == .answer {
+            cell.show(item.title, detail: item.detail + "  ·  Return copies it", image: Self.answerIcon)
+            cell.setAccessibilityLabel("\(item.detail) \(item.title). Return copies it.")
+        } else if item.kind == .unlockVault {
+            cell.show(item.title, detail: item.detail, image: Self.vaultIcon)
+            cell.setAccessibilityLabel(item.title)
+        } else if item.kind == .website {
             let site = AddressInput.resolve(item.text, search: searchURL)
             cell.show(item.text, detail: "Go to this address", image: Favicons.shared.icon(for: site) ?? Favicons.placeholder)
             cell.setAccessibilityLabel("Go to \(item.text)")
@@ -627,6 +839,15 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     private func fill(_ cell: SuggestionCell, with item: Suggestion) {
+        if item.kind == .vault || item.kind == .unlockVault {
+            let url = URL(string: item.text)
+            let name = item.title
+            cell.show(name, strong: name.range(of: query, options: .caseInsensitive).map { NSRange($0, in: name) },
+                      image: item.kind == .vault ? Favicons.shared.icon(for: url) ?? Favicons.placeholder : Self.vaultIcon,
+                      detail: item.detail, mark: Self.vaultMark)
+            cell.setAccessibilityLabel(item.kind == .vault ? "Saved login: \(item.title), \(item.detail)" : item.title)
+            return
+        }
         guard item.isPage else {
             // What you've typed in grey, so what each suggestion adds stands out.
             let typed = item.text.range(of: query, options: [.caseInsensitive, .anchored])
@@ -774,6 +995,28 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     func holds(_ target: URL) -> Bool {
         guard let view, let url else { return false }
         return PageRules.same(url, target) || view.url.map { PageRules.same($0, target) } == true
+    }
+
+    /// The page loaded ahead for this address as a small picture, with the page's own description of itself, for the
+    /// preview beside the live search results. Nothing until it has drawn (nil while it's loading or for another page).
+    func picture(of target: URL, then done: @escaping @MainActor (NSImage?, String) -> Void) {
+        guard let view, holds(target), isFinished || view.estimatedProgress > 0.6 else { done(nil, ""); return }
+        let shot = WKSnapshotConfiguration()
+        shot.snapshotWidth = 480
+        shot.afterScreenUpdates = false
+        view.takeSnapshot(with: shot) { [weak view] image, _ in
+            MainActor.assumeIsolated {
+                guard let view, let image else { done(nil, ""); return }
+                // Read in a world of Ufolio's own: the page's scripts can't answer in its place.
+                let read = "(document.querySelector('meta[name=description]')||document.querySelector('meta[property=\"og:description\"]')||{}).content||''"
+                view.evaluateJavaScript(read, in: nil, in: .defaultClient) { result in
+                    MainActor.assumeIsolated {
+                        let text = ((try? result.get()) as? String) ?? ""
+                        done(image, String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(240)))
+                    }
+                }
+            }
+        }
     }
 
     /// The page loaded ahead for this address, handed over to take `tab`'s place (it's no longer Head Start's): loaded
