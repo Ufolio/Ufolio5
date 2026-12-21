@@ -83,7 +83,7 @@ final class StartPageModel: ObservableObject {
             if !trips.isEmpty { trips = [] }
             return
         }
-        let entries = Array(space.history.entries.values)
+        let history = space.history.entries   // the dictionary, not its values: copying 10,000 of them cost a frame as ⌘T's tab grew in
         // Sites are grouped as a whole (accounts.google.com is Google), so a favourite's other
         // addresses don't come back as more tiles for it, and one site gets one tile.
         let hiddenNow = hiddenTrips, carriesOn = carriesOn
@@ -91,11 +91,12 @@ final class StartPageModel: ObservableObject {
         suggesting?.cancel()
         suggesting = Task { [weak self] in
             let (found, going) = await Task.detached(priority: .userInitiated) {
-                (HistoryEntry.mostVisitedSites(entries, limit: 6, site: { Domains.site(TileIcons.host($0)) }, excluding: taken)
+                let entries = Array(history.values)
+                return (HistoryEntry.mostVisitedSites(entries, limit: 6, site: { Domains.site(TileIcons.host($0)) }, excluding: taken)
                     .map { page, last in
                         let host = TileIcons.host(page.url)
                         return Site(id: Domains.site(host), title: Self.named(page.title, or: host), url: page.url, lastVisit: last)
-                    }, carriesOn ? HistoryTrip.unfinished(in: entries, limit: 3, hidden: hiddenNow) : [])
+                    }, carriesOn ? HistoryTrip.unfinished(in: entries, limit: CarryOnSection.mostEver, hidden: hiddenNow) : [])
             }.value
             guard let self, !Task.isCancelled else { return }
             if frequent != found { frequent = found }
@@ -187,18 +188,21 @@ struct StartPageView: View {
     @State private var footWidth: CGFloat?
 
     /// The whole page on one screen, never a scroll: the fullest arrangement that fits the window, letting go of the
-    /// least needed first (a second row of Favourites beside Suggestions, then Suggestions, then Carry On), centred in the window.
+    /// least needed first (Carry On's second row, a second row of Favourites beside Suggestions, then Suggestions, then
+    /// Carry On), centred in the window. Up to 12 Favourites (two rows of six) and 6 to carry on with (two rows of three).
     var body: some View {
         GeometryReader { geo in
             let width = min(860, max(0, geo.size.width - 96))
             ViewThatFits(in: .vertical) {
-                page(width, favouriteRows: 2, suggestions: true, carryOn: true, spacing: Self.roomy)
-                page(width, favouriteRows: 1, suggestions: true, carryOn: true, spacing: Self.roomy)
-                page(width, favouriteRows: 1, suggestions: true, carryOn: true)
-                page(width, favouriteRows: 2, suggestions: false, carryOn: true, spacing: Self.roomy)
-                page(width, favouriteRows: 1, suggestions: false, carryOn: true, spacing: Self.roomy)
-                page(width, favouriteRows: 1, suggestions: false, carryOn: true)
-                page(width, favouriteRows: 1, suggestions: false, carryOn: false)
+                page(width, favouriteRows: 2, suggestions: true, carryOn: 2, spacing: Self.roomy)
+                page(width, favouriteRows: 2, suggestions: true, carryOn: 1, spacing: Self.roomy)
+                page(width, favouriteRows: 1, suggestions: true, carryOn: 1, spacing: Self.roomy)
+                page(width, favouriteRows: 1, suggestions: true, carryOn: 1)
+                page(width, favouriteRows: 2, suggestions: false, carryOn: 2, spacing: Self.roomy)
+                page(width, favouriteRows: 2, suggestions: false, carryOn: 1, spacing: Self.roomy)
+                page(width, favouriteRows: 1, suggestions: false, carryOn: 1, spacing: Self.roomy)
+                page(width, favouriteRows: 1, suggestions: false, carryOn: 1)
+                page(width, favouriteRows: 1, suggestions: false, carryOn: 0)
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .overlay(alignment: .bottom) { foot.frame(width: footWidth ?? min(width, 620)).padding(.bottom, 18).riseIn(3, arrived) }
@@ -220,20 +224,23 @@ struct StartPageView: View {
     /// Favourites: as many tiles as fit across, in one or two rows.
     /// A column is as wide as the icon, so the first and last line up with the headings and cards; names spread into the gaps.
     private static let tile: CGFloat = SiteTile.icon, tileGap: CGFloat = 38
+    /// Six to a row, so two rows hold 12.
+    private static let favouritesAcross = 6
     /// Between sections: more where the window has the height, never at the cost of a section.
     private static let roomy: CGFloat = 38, snug: CGFloat = 22
     /// Suggestions: as many cards as fit across, one row.
     private static let card: CGFloat = 158, cardGap: CGFloat = 16
 
-    private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, carryOn: Bool, spacing: CGFloat = snug) -> some View {
+    /// `carryOn`: rows of Carry On cards (none, one or two).
+    private func page(_ width: CGFloat, favouriteRows: Int, suggestions: Bool, carryOn: Int, spacing: CGFloat = snug) -> some View {
         let tiles = max(1, Int((width + Self.tileGap) / (Self.tile + Self.tileGap)))
         let cards = max(1, Int((width + Self.cardGap) / (Self.card + Self.cardGap)))
         // The page is as wide as what it shows, centred in the window (as Safari's), so the
         // header, the headings and the tiles all line up, however few Favourites there are.
-        let across = min(tiles, max(1, model.favourites.count))
+        let across = min(tiles, Self.favouritesAcross, max(1, model.favourites.count))
         // With no Favourites yet, Suggestions fill the page whether chosen or not.
         let suggests = suggestions && (showsSuggestions || (showsFavourites && model.favourites.isEmpty))
-        let carriesOn = carryOn && showsCarryOn && (!model.trips.isEmpty || !closed.tabs.isEmpty)
+        let carriesOn = carryOn > 0 && showsCarryOn && (!model.trips.isEmpty || !closed.tabs.isEmpty)
         let shownCards = suggests ? min(cards, model.frequent.count) : 0
         let column = min(width, max(showsFavourites ? Self.span(across, Self.tile, Self.tileGap) : 0, Self.span(shownCards, Self.card, Self.cardGap),
                                     carriesOn || (showsFavourites && model.favourites.isEmpty) ? 620 : 0))
@@ -253,7 +260,7 @@ struct StartPageView: View {
                 .riseIn(1, arrived)
             }
             if carriesOn {
-                CarryOnSection(model: model, closed: closed).riseIn(2, arrived)
+                CarryOnSection(model: model, closed: closed, most: CarryOnSection.across * carryOn).riseIn(2, arrived)
             }
             if suggests, !model.frequent.isEmpty {
                 StartSection(title: "Suggestions") {
@@ -379,16 +386,19 @@ private struct CarryOnSection: View {
     @ObservedObject var model: StartPageModel
     /// The list shown: the window's own.
     @ObservedObject var closed: RecentlyClosed
-    private static let most = 3
+    /// How many it shows: a row of three, or two rows (six) where the window has the height.
+    var most = 3
+    static let across = 3
+    nonisolated static let mostEver = 6
 
     var body: some View {
-        let trips = Array(model.trips.prefix(Self.most))
+        let trips = Array(model.trips.prefix(most))
         // Not a closed tab that's already one of a trip's pages.
         let inTrips = Set(trips.flatMap { $0.entries.map(\.id) })
-        let tabs = closed.tabs.filter { !inTrips.contains($0.id) }.prefix(Self.most - trips.count)
+        let tabs = closed.tabs.filter { !inTrips.contains($0.id) }.prefix(most - trips.count)
         if !trips.isEmpty || !tabs.isEmpty {
             StartSection(title: "Carry On") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: max(2, trips.count + tabs.count)), spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: min(Self.across, max(2, trips.count + tabs.count))), spacing: 12) {
                     ForEach(trips) { trip in
                         CarryOnCard(url: trip.entries[0].url, title: trip.name, pages: trip.entries.count, date: trip.latest, model: model) {
                             model.onOpenAll(trip.openable)

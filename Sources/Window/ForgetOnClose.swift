@@ -154,7 +154,16 @@ enum ForgetOnClose {
                 }
             }
         }
-        watches.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in look() })
+        // Every write to settings anywhere says so: only the one switch is read (a bool) before anything more is looked at.
+        var global = Prefs.bool(Prefs.forgetOnClose)
+        watches.append(NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let now = Prefs.bool(Prefs.forgetOnClose)
+                guard now != global else { return }
+                global = now
+                look()
+            }
+        })
         shieldWatch = ShieldSettings.shared.objectWillChange.sink { _ in look() }
     }
 

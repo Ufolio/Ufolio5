@@ -61,6 +61,8 @@ final class WindowNotices {
     private var passing: Model.Entry?
     /// A passing notice is up: another would take its place at once.
     var isPassing: Bool { passing != nil }
+    /// A standing notice is up (an update, an announcement): another standing one would replace it.
+    var hasStanding: Bool { standing != nil }
     /// The notice last read out to VoiceOver, and when, in any window.
     private static var lastTold: (id: String, at: Date)?
 

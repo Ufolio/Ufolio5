@@ -295,12 +295,11 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     /// A folder opened or closed: its tabs slide out from under it, or back in, and the rows below make room. False: nothing
     /// was done, as it's another change (or Reduce Motion is on), and the list is to be drawn afresh.
     private func glideFolders(from old: [Row]) -> Bool {
-        guard !Motion.contentStill, table.window != nil, table.numberOfRows == old.count else { return false }
+        guard !Motion.contentStill, table.window != nil, table.numberOfRows == old.count, !old.isEmpty else { return false }
         func open(_ rows: [Row]) -> [UUID: Bool] {
             rows.reduce(into: [:]) { if case .folder(let folder, _) = $1 { $0[folder.id] = folder.isOpen } }
         }
         let before = open(old), after = open(rows)
-        guard before != after, Set(before.keys) == Set(after.keys) else { return false }
         var gone = IndexSet(), come = IndexSet()
         for change in rows.map(\.key).difference(from: old.map(\.key)) {
             switch change {
@@ -308,6 +307,11 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
             case .insert(let i, _, _): come.insert(i)
             }
         }
+        // A folder opened or closed; or, as the top bar's do, a few tabs opened (⌘T) or closed (⌘W), the rest making
+        // room (rows appeared and vanished at once, everything below jumping). Not a move, nor a bigger change.
+        let folding = before != after && Set(before.keys) == Set(after.keys)
+        let fewTabs = before == after && (gone.isEmpty != come.isEmpty) && gone.count + come.count <= 4
+        guard folding || fewTabs else { return false }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Motion.standard
             context.timingFunction = Motion.glide

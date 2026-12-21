@@ -330,6 +330,20 @@ final class WebContainer: NSView {
     /// keeps its heavy relayout for the end rather than doing it for every step. The sides are laid out once a frame
     /// (AppKit gathers the steps), not once per mouse event: a trackpad sends twice as many as the screen shows, and
     /// each laid both pages out again, so the drag stuttered on busy pages.
+    /// The pages on screen, told a live resize is under way while `changes` animate (the sidebar sliding): each frame
+    /// re-laid the whole page out, so the slide stuttered on a busy one and the page reflowed all the way.
+    func resizingPages(_ duration: TimeInterval, _ changes: @escaping () -> Void) {
+        guard !Motion.reduced else { changes(); return }
+        let pages = sides.compactMap(\.webView).filter { !$0.inLiveResize }
+        pages.forEach { $0.viewWillStartLiveResize() }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.allowsImplicitAnimation = true
+            changes()
+        }, completionHandler: { MainActor.assumeIsolated { pages.forEach { $0.viewDidEndLiveResize() } } })
+    }
+
     private func dragDivider(to x: CGFloat, done: Bool) {
         let room = frameView.bounds.width - Self.dividerWidth
         if room > 0 {
@@ -941,7 +955,19 @@ final class WindowFrost: NSVisualEffectView {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let colour = siteColor?.withAlphaComponent(WebsiteColor.strength)
             ?? (tint ?? NSColor(white: Self.shade(dark: dark).white, alpha: 1)).withAlphaComponent(Self.veilStrength(dark: dark))
-        veil.layer?.backgroundColor = colour.cgColor
+        guard let layer = veil.layer else { return }
+        // A cross-fade, as the tab's glass glides (it changed in one frame, the whole window's tint at once). Not while
+        // it isn't on screen, nor with Reduce Motion.
+        if !Motion.contentStill, window?.isVisible == true, let from = layer.presentation()?.backgroundColor ?? layer.backgroundColor,
+           !CFEqual(from, colour.cgColor) {
+            let fade = CABasicAnimation(keyPath: "backgroundColor")
+            fade.fromValue = from
+            fade.toValue = colour.cgColor
+            fade.duration = 0.28
+            fade.timingFunction = Motion.glide
+            layer.add(fade, forKey: "tint")
+        }
+        layer.backgroundColor = colour.cgColor
     }
     private let veil = PassThroughView()
 
