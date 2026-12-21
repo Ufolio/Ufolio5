@@ -1,6 +1,6 @@
 # dmgbuild settings for the Ufolio installer window: a clean, toolbar-free window with the
 # Ufolio icon on the left, the Applications folder on the right and an arrow between them.
-# Used by scripts/build-app.sh:  dmgbuild -s scripts/dmg-settings.py -D app=... -D background=... "Ufolio Browser" out.dmg
+# Used by scripts/make-installer.sh, through scripts/make-dmg.py (with app=... and background=... as its defines).
 import os.path
 
 app = defines["app"]  # noqa: F821 (provided by dmgbuild)

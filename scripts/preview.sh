@@ -12,7 +12,8 @@ cd "$(dirname "$0")/.."
 BUILD="build"
 APP="$BUILD/Ufolio Preview.app"
 SDK="$(xcrun --show-sdk-path)"
-VERSION="$(cat VERSION)"
+# Spaces and line endings taken out, as build-app.sh reads it (a stray CR went into the copy's version).
+VERSION="$(tr -d '[:space:]' < VERSION)"
 mkdir -p "$BUILD"
 
 echo "→ Building Ufolio Preview"
