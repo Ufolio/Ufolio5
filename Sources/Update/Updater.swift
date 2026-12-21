@@ -208,7 +208,9 @@ final class Updater: ObservableObject {
                 let status = http?.statusCode ?? 0
                 if status == 403 || status == 429 {
                     let reset = http?.value(forHTTPHeaderField: "x-ratelimit-reset").flatMap(Double.init)
-                    apiPausedUntil = reset.map { Date(timeIntervalSince1970: $0) } ?? Date().addingTimeInterval(3600)
+                    // At most two hours away: a reset far in the future (or a clock set back) paused GitHub checks indefinitely.
+                    let latest = Date().addingTimeInterval(7200)
+                    apiPausedUntil = min(reset.map { Date(timeIntervalSince1970: $0) } ?? Date().addingTimeInterval(3600), latest)
                 } else {
                     // Only a real answer counts as checked: an error 500 said "Last checked just now".
                     guard status == 200 || status == 404 else { throw UpdateError("GitHub didn’t answer properly (error \(status)).") }
@@ -771,7 +773,9 @@ private final class FileDownload: NSObject, URLSessionDownloadDelegate {
         // Whole-percent steps only, decided here: every network tick went to the main thread to
         // be dropped there, thousands of times a download.
         guard totalBytesExpectedToWrite > 0 else { return }
-        let progress = min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite))
+        // Size not known (-1) or zero: no percentage. Divided anyway, it gave NaN or infinity, and Int() of that crashed.
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let progress = max(0, min(1, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
         guard Int(progress * 100) != step else { return }
         step = Int(progress * 100)
         onProgress(progress)

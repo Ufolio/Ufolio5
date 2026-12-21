@@ -1360,11 +1360,13 @@ private struct HistoryList: View {
         .contextMenu {
             // Only a website: pages opened from files on this Mac are grouped by their address, and "Open file:///…" went
             // to https://file:///…, a page that doesn't exist.
+            // Forget too: a file's group is named by its whole address, which matched no page, so it did nothing but
+            // leave an Undo named "Forget file:///…".
             if group.entries.first?.url.host?.isEmpty == false {
                 Button("Open \(group.site)") { if let url = URL(string: "https://\(group.site)") { LibraryWindow.open(url, newTab: true, in: model.space.id) } }
                 Divider()
+                Button("Forget This Site", role: .destructive) { model.forgetSite(group.site, undo: undo) }
             }
-            Button("Forget This Site", role: .destructive) { model.forgetSite(group.site, undo: undo) }
         }
     }
 
@@ -1384,7 +1386,8 @@ private struct HistoryList: View {
         Button(ids.count > 1 ? "Copy Addresses" : "Copy Address") { copyAddresses(urls(ids)) }
         Divider()
         Button("Delete", role: .destructive) { delete(ids) }
-        if let host = urls(ids).first?.host, Set(urls(ids).compactMap { $0.host.map(Domains.site) }).count == 1 {
+        // A website's only: an empty host read "Forget " and went after every page with no site.
+        if let host = urls(ids).first?.host, !host.isEmpty, Set(urls(ids).compactMap { $0.host.map(Domains.site) }).count == 1 {
             Button("Forget \(Domains.site(host))", role: .destructive) { model.forgetSite(host, undo: undo) }
         }
     }

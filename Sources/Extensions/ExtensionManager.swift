@@ -284,7 +284,12 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
     func webExtensionController(_ controller: WKWebExtensionController, openNewTabUsing configuration: WKWebExtension.TabConfiguration,
                                 for extensionContext: WKWebExtensionContext,
                                 completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void) {
-        let url = configuration.url.flatMap { Self.allowedToOpen($0) ? $0 : nil }
+        // A javascript: or file: address is refused, as tabs.update does: it got a blank tab and was told it had worked.
+        if let address = configuration.url, !Self.allowedToOpen(address) {
+            completionHandler(nil, ExtensionError("That address can’t be opened by an extension."))
+            return
+        }
+        let url = configuration.url
         // No window open: one opens with it (the extension was told nothing, and no tab came).
         // The window it asked for, while it's still open: a tab for another window opened in the front one.
         let asked = configuration.window as? BrowserWindowController
@@ -308,6 +313,11 @@ final class ExtensionManager: NSObject, ObservableObject, WKWebExtensionControll
             return
         }
         let urls = configuration.tabURLs.filter(Self.allowedToOpen).prefix(20)
+        // Only javascript: or file: addresses asked for: refused like a tab's, not an empty window said to have worked.
+        if urls.isEmpty && !configuration.tabURLs.isEmpty {
+            completionHandler(nil, ExtensionError("That address can’t be opened by an extension."))
+            return
+        }
         let window = AppDelegate.shared?.openWindow(urls.isEmpty ? [nil] : Array(urls))
         completionHandler(window, nil)
     }

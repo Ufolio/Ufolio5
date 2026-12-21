@@ -1337,7 +1337,12 @@ enum Vault {
         let url = documentsFolder.appendingPathComponent(id.uuidString)
         let context = documentContext(id.uuidString)
         // Read and opened outside the lock, as sealing is.
-        let legacy = lock.withLock { (cache ?? loadSealedLocked()).contextsEverywhere != true }
+        // Only while that key is still the open one: locked meanwhile, the empty contents read as "no contexts yet", and
+        // the document opened without its context (after a new key, the old one opens nothing anyway).
+        guard let legacy = lock.withLock({ () -> Bool? in
+            guard let now = openKey, !fillOnly, VaultCrypto.sameKey(now, key) else { return nil }
+            return (cache ?? loadSealedLocked()).contextsEverywhere != true
+        }) else { return nil }
         if isRegularFile(url), let sealed = try? Data(contentsOf: url), let open = try? VaultCrypto.open(sealed, with: key, context: context, legacy: legacy) { return open }
         // A new key cut short by a crash: its copy is finished first.
         guard FileManager.default.fileExists(atPath: nextFile(url).path) else { return nil }

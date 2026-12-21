@@ -119,7 +119,8 @@ final class UpdateGate: ObservableObject {
     @MainActor
     private func deadlineReached(_ until: Date) {
         guard state == .warning(until: until) else { return }
-        if Date() >= until { state = .blocked; deadlineTimer = nil } else { scheduleDeadline() }
+        // Invalidated, not only let go: reached on waking or a clock change, the timer was still waiting to fire.
+        if Date() >= until { state = .blocked; deadlineTimer?.invalidate(); deadlineTimer = nil } else { scheduleDeadline() }
     }
 
     /// Downloads and installs the newest version, then restarts Ufolio.

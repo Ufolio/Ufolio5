@@ -47,7 +47,8 @@ enum SyncLock {
         (try? String(contentsOf: codeFile, encoding: .utf8)).flatMap { normalized($0) }
     }
 
-    private static func save(_ code: String, to file: URL = codeFile) {
+    @discardableResult
+    private static func save(_ code: String, to file: URL = codeFile) -> Bool {
         writePrivately(Data(code.utf8), to: file)
     }
 
@@ -235,8 +236,8 @@ enum SyncLock {
         guard ((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) <= 65_536 else { return false }
         guard let code = normalized(typed), let data = try? Data(contentsOf: file),
               let pairing = try? JSONDecoder().decode(Pairing.self, from: data), opens(pairing, with: code) != nil else { return false }
-        save(code)
-        return true
+        // Not kept (a full disk, say): it said paired, and the next round asked for the code again.
+        return save(code)
     }
 
     // MARK: Starting over
@@ -264,7 +265,9 @@ enum SyncLock {
         }
         // The old pairing goes from here too: this Mac is starting afresh, not waiting for its old pairing back.
         try? FileManager.default.removeItem(at: lastGoodFile(for: codeFile))
-        save(newCode(), to: codeFile)
+        // The new code not kept: the old one went on, sealed into the new pairing, and every Mac you meant to unpair
+        // could still join. With none, the next round makes a new code (and keeps it) before any pairing.
+        if !save(newCode(), to: codeFile) { try? FileManager.default.removeItem(at: codeFile) }
     }
 
     // MARK: Files

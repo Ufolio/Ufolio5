@@ -128,6 +128,11 @@ final class TabList {
         // still puts the new one first.
         if let previous = selectedID, previous != id, !(shownSplit.map { $0.contains(previous) && $0.contains(id) } ?? false) {
             update(previous) { $0.lastSelected = max($0.lastSelected, now.addingTimeInterval(-0.001)) }
+            // A Glance open over it was being read too: its clock stayed at when it opened, so it was slept (or closed)
+            // as unseen as soon as you went to another tab.
+            if let open = glance, open.over == previous, open.tab != id {
+                update(open.tab) { $0.lastSelected = max($0.lastSelected, now.addingTimeInterval(-0.001)) }
+            }
         }
         // Leaving the split: the other side goes out of sight now too, so its idle clock starts
         // now (not when it was last the selected side).

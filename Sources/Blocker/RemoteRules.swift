@@ -68,6 +68,8 @@ final class RemoteRules {
            // Never below the newest taken (see floor): an older signed copy put in its place came back at launch.
            saved.version > (best?.version ?? 0), saved.version >= Self.floor {
             best = saved
+            // Recorded now too: a pack taken before the floor existed left it at 0, so an older signed copy could still replace it.
+            if saved.version > Self.floor { UserDefaults.standard.set(saved.version, forKey: Self.floorKey) }
         }
         if let best { pack = best }
     }
@@ -128,10 +130,14 @@ final class RemoteRules {
                 if changed || had { ContentBlocker.shared.refresh() }
                 return finished()
             }
-            let id = "ufolio-remote-\(self.pack.version)"
+            let version = self.pack.version
+            let id = "ufolio-remote-\(version)"
             ContentBlocker.shared.installRemoteRules(json: json, identifier: id) { [weak self] ok in
                 defer { finished() }
                 guard let self else { return }
+                // A late answer (after serially gave up on it) for a pack since replaced: it set aside the newer saved
+                // pack's files and went back to the built-in one.
+                guard self.pack.version == version else { return }
                 if ok { self.ruleListID = id; return }
                 // The saved pack won't compile here (a newer WebKit can refuse a rule an older one took): it's set aside,
                 // so the next launch starts from the pack built into Ufolio instead of failing the same way every time.
@@ -235,7 +241,8 @@ final class RemoteRules {
                 MainActor.assumeIsolated { done(ok) }
             }
             // In turn with the launch pack's install (see apply): one finishing last won over this one.
-            serially(gaveUp: { answer(false) }) { [weak self] finished in
+            // Said in the Update Center too: a give-up showed as "Checked".
+            serially(gaveUp: { [weak self] in self?.lastProblem = "the new rules took too long to set up, so they’ll be tried again"; answer(false) }) { [weak self] finished in
                 guard let self else { answer(false); return finished() }
                 guard let json = Self.ruleJSON(for: next) else {
                     take()
@@ -251,6 +258,8 @@ final class RemoteRules {
                         self.lastProblem = "the new rules didn’t compile, so the current ones were kept"
                         return NSLog("Ufolio: a Force Field rules update didn't compile, so the current rules were kept")
                     }
+                    // A late answer (after a give-up) while a newer pack was taken meanwhile: it put the older one back.
+                    guard next.version > self.pack.version else { return }
                     take()
                     self.ruleListID = id
                 }

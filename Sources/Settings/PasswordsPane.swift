@@ -38,6 +38,9 @@ struct PasswordsPane: View {
     @State private var problem: String?
     /// The Vault set up: passwords and cards live there, behind its own door, not in this pane.
     @State private var vaultSetUp = Vault.isSetUp
+    /// Bumped when a picked time isn't kept (not unlocked, Touch ID cancelled, not saved): the two pickers are drawn
+    /// again showing the setting in use (they were left reading the choice refused, as History's did).
+    @State private var pickerRedraw = 0
 
     /// Keeping The Vault open longer asks first: anyone at the Mac could set it to a day while it was locked, and it
     /// then stayed open all day, through the screen locking, from your next unlock. A shorter time needs no asking.
@@ -46,7 +49,7 @@ struct PasswordsPane: View {
         Binding(get: { VaultUnlockPeriod(rawValue: vaultUnlock)?.rawValue ?? VaultUnlockPeriod.away.rawValue }, set: { new in
             // Either way it's kept inside The Vault, so it has to be open (opened properly, not just to fill): a shorter
             // time chosen while it was locked was never kept there, and a longer one in the settings then counted.
-            guard !Vault.isSetUp || TheVault.shared.state == .open else { problem = "Unlock The Vault first to change this."; return }
+            guard !Vault.isSetUp || TheVault.shared.state == .open else { problem = "Unlock The Vault first to change this."; pickerRedraw += 1; return }
             // Compared with the time that applies now (after an update, the settings could say longer than that).
             let longer = (VaultUnlockPeriod(rawValue: new)?.duration ?? 0) > (VaultUnlockPeriod.current.duration ?? 0)
             guard longer else {
@@ -56,7 +59,7 @@ struct PasswordsPane: View {
             }
             confirm("keep The Vault unlocked for longer") {
                 AutofillWork.run({ Vault.update { $0.unlockPeriod = new } }) { saved in
-                    if saved { vaultUnlock = new } else { problem = "That couldn’t be saved in The Vault." }
+                    if saved { vaultUnlock = new } else { problem = "That couldn’t be saved in The Vault."; pickerRedraw += 1 }
                 }
             }
         })
@@ -106,6 +109,7 @@ struct PasswordsPane: View {
                     Picker("Keep The Vault unlocked", selection: unlockPeriod) {
                         ForEach(VaultUnlockPeriod.allCases) { Text($0.label).tag($0.rawValue) }
                     }
+                    .id(pickerRedraw)
                 } footer: {
                     if let period = VaultUnlockPeriod(rawValue: vaultUnlock), period.duration != nil {
                         Label {
@@ -171,6 +175,7 @@ struct PasswordsPane: View {
                 Picker("Ask for Touch ID or your Mac password before filling", selection: fillLockChoice) {
                     ForEach(UserAuth.FillLock.allCases) { Text($0.label).tag($0.rawValue) }
                 }
+                .id(pickerRedraw)
             } header: {
                 Text("Security")
             } footer: {
@@ -305,7 +310,7 @@ struct PasswordsPane: View {
         asking = true
         UserAuth.confirm(reason) { ok in
             asking = false
-            if ok { then() }
+            if ok { then() } else { pickerRedraw += 1 }   // a picker's refused choice isn't left showing
         }
     }
 
