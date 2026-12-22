@@ -338,18 +338,32 @@ enum Vault {
         forgetOnThisMac()
         let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
                                    kSecAttrAccount as String: rememberAccount, kSecAttrLabel as String: "Ufolio – The Vault",
+                                   kSecAttrComment as String: rememberedBy,
                                    kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
                                    kSecValueData as String: key.withUnsafeBytes { Data($0) }]
         let added = SecItemAdd(item as CFDictionary, nil) == errSecSuccess
-        rememberedKnown.withLock { $0 = added }
+        // Not added: looked for again, as the one from before may still be there (macOS can refuse to remove it).
+        rememberedKnown.withLock { $0 = added ? true : nil }
         return added
+    }
+
+    /// The version that saved the key, kept beside it (readable without asking). macOS lets only the very copy that saved
+    /// an item read it without asking, and each update is another app to it.
+    private static let rememberedBy = "Ufolio \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")"
+    private static var rememberedByThisVersion: Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
+                                    kSecAttrAccount as String: rememberAccount, kSecReturnAttributes as String: true]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return false }
+        return (result as? [String: Any])?[kSecAttrComment as String] as? String == rememberedBy
     }
 
     static func forgetOnThisMac() {
         guard usesKeychain else { return }
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
-                       kSecAttrAccount as String: rememberAccount] as CFDictionary)
-        rememberedKnown.withLock { $0 = false }
+        let status = SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
+                                    kSecAttrAccount as String: rememberAccount] as CFDictionary)
+        // Refused: it's still there, so it isn't said to be gone.
+        rememberedKnown.withLock { $0 = status == errSecSuccess || status == errSecItemNotFound ? false : nil }
     }
 
     /// Opens with the remembered key. Only after the Mac has checked it's you. Slow (the keychain
@@ -376,6 +390,9 @@ enum Vault {
         openKey = key
         cache = nil
         lock.unlock()
+        // Saved by the version before an update: macOS asked for the Mac's password itself, straight after Ufolio had, and
+        // did at every unlock from then on. Saved again by this version (the key just checked), it asks only the once.
+        if !rememberedByThisVersion { _ = storeRemembered(key) }
         return true
     }
 
