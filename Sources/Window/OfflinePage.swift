@@ -23,7 +23,7 @@ enum OfflinePage {
     h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 6px; }
     p { color: #6e6e73; line-height: 1.45; margin: 0 0 18px; }
     .row { display: flex; gap: 10px; justify-content: center; }
-    button, .button { font: inherit; font-weight: 500; padding: 6px 16px; border-radius: 6px; border: 0; cursor: default;
+    button, .button { font: inherit; font-weight: 500; padding: 6px 16px; border-radius: 9px; border: 0; cursor: default;
                       display: inline-block; text-decoration: none; }
     button:active, .button:active { transform: scale(0.97); }
     .go { color: #fff; background: #1d1d1f; }

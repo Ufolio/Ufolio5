@@ -314,7 +314,7 @@ private final class AlertDim: NSView {
 @MainActor
 private enum AlertContent {
     static let violet = NSColor(srgbRed: 0.55, green: 0.42, blue: 1.0, alpha: 1)
-    static let radius: CGFloat = 24
+    static let radius = Design.Radius.panel
     static let inset: CGFloat = 20
 
     /// The glass, with the heading, text, fields and buttons on it.

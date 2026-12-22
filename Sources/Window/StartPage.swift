@@ -465,7 +465,7 @@ private struct CarryOnCard: View {
             }
             .padding(.horizontal, 14)
             .frame(height: 58)
-            .modifier(StartCard(lit: hovering))
+            .modifier(StartGlass(radius: Design.Radius.tile, lit: hovering))
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
@@ -569,7 +569,7 @@ struct SiteTile: View {
     }
 }
 
-/// A suggestion from your history: a quiet card with the site's icon, name,
+/// A suggestion from your history: a quiet glass card with the site's icon, name,
 /// address and when you were last there.
 private struct SuggestionCard: View {
     let site: StartPageModel.Site
@@ -604,8 +604,8 @@ private struct SuggestionCard: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 144, alignment: .top)
-            // Neutral, like the page's other cards: each was filled with its site's colour, and a row of them outshone everything.
-            .modifier(StartCard(lit: hovering))
+            // Glass like the page's other cards: each was filled with its site's colour, and a row of them outshone everything.
+            .modifier(StartGlass(radius: Design.Radius.tile, lit: hovering))
             // Lifted on hover rather than enlarged (scaling made its text go soft).
             .shadow(color: .black.opacity(hovering ? 0.26 : 0.16), radius: hovering ? 10 : 4, y: hovering ? 6 : 2)
             .offset(y: hovering && !Motion.contentStill ? -2 : 0)
@@ -657,15 +657,25 @@ private struct SuggestionCard: View {
     }
 }
 
-// MARK: Cards
+// MARK: Glass
 
-/// A card over the wallpaper: flat, and nearly solid so the saucers don't run through its words. (Each was a pane of
-/// Liquid Glass, a dozen of them made afresh with every new tab.)
-struct StartCard: ViewModifier {
-    var radius: CGFloat = Design.Radius.tile
+/// A pane of Liquid Glass over the wallpaper on macOS 26 (Project Beautify: one glass everywhere); flat frosted glass
+/// on 15.
+struct StartGlass: ViewModifier {
+    var radius: CGFloat = Design.Radius.panel
     var lit = false
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: radius, style: .continuous) }
     func body(content: Content) -> some View {
-        content.modifier(FlatCard(radius: radius, lit: lit, ground: Color(white: 0.07).opacity(0.94)))
+        if #available(macOS 26.0, *) {
+            // Clear glass: the regular kind frosts over the saucers behind it.
+            content.background(shape.fill(Color.white.opacity(lit ? 0.10 : 0.06)))
+                .glassEffect(.clear, in: shape).modifier(LitEdge(shape: shape, lit: lit))
+        } else {
+            content
+                .background(shape.fill(Color.white.opacity(lit ? 0.10 : 0.06)))
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+        }
     }
 }
 

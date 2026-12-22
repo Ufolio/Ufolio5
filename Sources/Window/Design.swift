@@ -9,17 +9,23 @@ import SwiftUI
 @MainActor
 enum Design {
     enum Radius {
-        /// A control this tall (the address field, buttons, choice rows): softly rounded corners,
-        /// as macOS's own chips and fields, not round ends.
-        static func control(_ height: CGFloat) -> CGFloat { min(height / 2, (height * 0.28).rounded()) }
+        /// Ufolio's one corner (the owner's call, 22 December 2026): the address field and the sheet under it, tabs, rows,
+        /// cards, menus, notices and boxes alike. Buttons and other short things
+        /// take what suits their height (`control`): 8 at 24 points, 9 at 28. Only these differ: site icons are
+        /// artwork, the page and its slide-outs follow the window's own curve, and Settings has its own.
+        static let standard: CGFloat = 10
+        /// A control this tall: the one corner, or less when it's too short to carry it.
+        static func control(_ height: CGFloat) -> CGFloat { min(standard, (height * 0.32).rounded()) }
         /// A tab, a sidebar row, a list row's highlight.
-        static let item: CGFloat = 10
+        static let item = standard
         /// A small card or pop-up list.
-        static let card: CGFloat = 12
-        /// A card in a grid: a suggestion, a bookmark, a Settings pane.
-        static let tile: CGFloat = 16
-        /// A wide pane of glass over the wallpaper (the start page's).
-        static let panel: CGFloat = 20
+        static let card = standard
+        /// A card in a grid: a suggestion, a bookmark.
+        static let tile = standard
+        /// Settings' cards, search box and pictures (the owner's call the same day: "too curved").
+        static let settings: CGFloat = 10
+        /// A wide pane of glass, or one floating over the page: the sheet under the address field, notices, boxes.
+        static let panel = standard
         /// A site's icon, clipped so square icons sit softly beside text.
         static let favicon: CGFloat = 3
     }
@@ -231,16 +237,13 @@ struct FlatCard: ViewModifier {
     var lit = false
     /// A colour washed over it (Settings' readings).
     var tint: Color? = nil
-    /// What's under the wash. Nearly solid over a picture (the start page's saucers), which would show through the words.
-    var ground: Color = .clear
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .background {
-                shape.fill(ground)
-                    .overlay(shape.fill(LinearGradient(colors: [.white.opacity(lit ? 0.16 : 0.10), .white.opacity(lit ? 0.09 : 0.045)],
-                                                       startPoint: .top, endPoint: .bottom)))
+                shape.fill(LinearGradient(colors: [.white.opacity(lit ? 0.16 : 0.10), .white.opacity(lit ? 0.09 : 0.045)],
+                                          startPoint: .top, endPoint: .bottom))
                     .overlay(shape.fill((tint ?? .clear).opacity(lit ? 0.14 : 0.08)))
             }
             .modifier(LitEdge(shape: shape, lit: lit))

@@ -617,7 +617,7 @@ private final class SplitSide: NSView {
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
         dropHighlight.wantsLayer = true
-        dropHighlight.layer?.cornerRadius = 6
+        dropHighlight.layer?.cornerRadius = Design.Radius.item
         dropHighlight.layer?.cornerCurve = .continuous
         dropHighlight.layer?.borderWidth = 2.5
         dropHighlight.alphaValue = 0
@@ -851,7 +851,7 @@ private final class SplitSideControls: NSVisualEffectView {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.height / 2
+        layer?.cornerRadius = Design.Radius.control(bounds.height)
         swap.frame = NSRect(x: 3, y: 3, width: Self.button, height: Self.button)
         close.frame = swap.frame.offsetBy(dx: Self.button, dy: 0)
     }

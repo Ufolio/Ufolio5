@@ -649,7 +649,7 @@ private struct VaultRow: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 46)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
             .fill(selected ? Color.white.opacity(0.13) : hovering ? Color.white.opacity(0.05) : .clear))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }

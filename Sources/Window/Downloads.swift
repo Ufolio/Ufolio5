@@ -817,7 +817,7 @@ private struct DownloadRow: View {
             actions
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)).animation(Motion.contentHover, value: hovering))
+        .background(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0)).animation(Motion.contentHover, value: hovering))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onAppear(perform: refresh)   // each time the panel opens, so a file moved since is noticed

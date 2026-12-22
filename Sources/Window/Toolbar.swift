@@ -174,6 +174,7 @@ extension BrowserWindowController: NSToolbarDelegate {
             }
             suggestions.anchor = shape
             item.view = shape
+            item.isBordered = false   // no glass of the toolbar's own: its pill showed round the field's softer corners
             item.label = "Address"
             item.visibilityPriority = .high
             shape.widthAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true

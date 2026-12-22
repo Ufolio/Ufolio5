@@ -8,7 +8,7 @@ import SwiftUI
 enum ButtonLook {
     static let small: CGFloat = 24, regular: CGFloat = 28, large: CGFloat = 34
 
-    nonisolated static func radius(_ height: CGFloat) -> CGFloat { (height * 0.2).rounded() }
+    nonisolated static func radius(_ height: CGFloat) -> CGFloat { min(10, (height * 0.32).rounded()) }   // Design.Radius.control: Core is built without Window
     static func padding(_ height: CGFloat) -> CGFloat { height >= large ? 16 : height >= regular ? 12 : 9 }
     static func fontSize(_ height: CGFloat) -> CGFloat { height >= regular ? 13 : 12 }
     /// How strong the text colour's wash is behind a plain button.

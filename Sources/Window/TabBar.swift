@@ -57,7 +57,7 @@ final class TabBar: NSView {
     static let height: CGFloat = 38
     static let tabHeight: CGFloat = 28
     /// The selected tab's corners (and the hover wash's): a button's, not a pill's.
-    static let tabCorner: CGFloat = 8
+    static let tabCorner = Design.Radius.item
     private static let pinnedWidth: CGFloat = 46, spacing: CGFloat = 2, leadingInset: CGFloat = 10
 
     override init(frame: NSRect) {

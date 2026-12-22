@@ -25,7 +25,7 @@ struct VaultDetail: View {
                     Spacer()
                 }
                 VStack(spacing: 0) { rows }
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
+                    .background(RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous).fill(Color.white.opacity(0.05)))
                 if case .item(let item) = entry, !item.notes.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -37,7 +37,7 @@ struct VaultDetail: View {
                         Text(item.notes).font(.system(size: 13)).textSelection(.disabled)   // copied with Copy (cleared on lock), not ⌘C
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.05)))
+                            .background(RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous).fill(Color.white.opacity(0.05)))
                     }
                 }
                 HStack {
@@ -695,7 +695,7 @@ struct NewRecoveryKeySheet: View {
                 .multilineTextAlignment(.center)
                 .padding(10)
                 .frame(maxWidth: .infinity)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.07)))
+                .background(RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous).fill(Color.white.opacity(0.07)))
                 // Read a character at a time, as at setup (VoiceOver read it as one long word).
                 .accessibilityLabel("Recovery key: \(key.map { String($0) }.joined(separator: " "))")
             HStack {

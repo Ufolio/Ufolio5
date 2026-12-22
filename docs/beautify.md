@@ -11,11 +11,11 @@ brief's pure Liquid Glass.
 - Glass: what floats for a moment and there's one of. Menus (`GlideMenu`), the Favourites dropdown, notices, Ufolio's boxes
   (`UfolioAlert`), the permission bar, Reader's controls, the update card, and the toolbar's own buttons (the system's). Also,
   by the owner's choice the same day: the selected tab (`TabPill`, and a selected pinned tile), one touch of it in the row, and
-  the setup guide's cards (`GuideGlass`).
+  the cards on the start page, in the setup guide and on The Vault's door (`StartGlass`).
 - Flat: what's on screen while you browse, what scrolls, and what comes in numbers. Every tab and pinned tile but
-  the selected one, the start page's cards (`StartCard`), Settings Home's search, readings and cards (`FlatCard`), the Library's
+  the selected one, Settings Home's search, readings and cards (`FlatCard`), the Library's
   search field, and the slide-outs over a page (`CardBody`, solid in the window's own shade).
-- Never glass on glass, never a grid or list of it, never a pane of it over a live page. A new card takes `FlatCard`.
+- Never glass on glass, never a grid or list of it (the start page's cards aside), never a pane of it over a live page. A new card takes `FlatCard`.
 - The Settings window is still one sheet of glass, the owner's design; nothing on it is glass as well.
 
 ## Rules
@@ -37,13 +37,15 @@ brief's pure Liquid Glass.
   `GlideMenu`; right-click menus and pickers are the Mac's own, which open as macOS opens them.
 - Six icons move where they are when used: the bookmark star, Reload, a tab's mute, Downloads (the saucer, then a tick), Copy and
   The Vault's padlock. Nothing round them moves; at once with Reduce Motion. No more without the owner's say.
+- A seventh, by the owner's call on 22 December 2026: the Updates icon in Settings (`UpdateArrow`), its arrow dropping through
+  the disc every few seconds while an update waits. The only one that plays by itself, and only while Settings is in front.
 - Controls are neutral (the owner's call, 19 December 2026): fills are graphite (`Brand.accent`), words and the outline round
   what's chosen are the text colour (`Brand.ink`). Green is for the brand and for "on" or "safe": the alien, the website's
   headlines, the shield, and switches (`.switchTint()`). "Use your Mac's accent colour" overrides all of it. Never tint
   plain glass with `Brand.ink`: it fills the glass, so a button came out solid black in Light.
 - One button (the owner's call, 19 December 2026), outside the toolbar: `UfolioButtonStyle` in SwiftUI (every window's default,
-  through `brandTint()`), `UfolioButton` in AppKit, the same in Ufolio's web pages. Corners a fifth of the height (6 at 28, 7 at
-  34), never round ends; three heights (24, 28, 34); plain, main (the accent) and red. No button style of a window's own. Links,
+  through `brandTint()`), `UfolioButton` in AppKit, the same in Ufolio's web pages. Corners as
+  everything else its height (8 at 24, 9 at 28, 10 at 34), never round ends; three heights (24, 28, 34); plain, main (the accent) and red. No button style of a window's own. Links,
   list rows and bare symbols stay as they are.
 - Questions and messages are Ufolio's own box: `UfolioAlert`, or `.ask` in SwiftUI. Never SwiftUI's `.alert` or
   `.confirmationDialog`, whose buttons are the Mac's. (The offer to go back a version, in `Rollback`, stays the Mac's on purpose.)
@@ -52,6 +54,9 @@ brief's pure Liquid Glass.
   and in the tab strip. Ufolio's own web pages ask for smooth text; websites get it from Settings (Smooth text on websites, on
   unless turned off); the app's own text is smoothed by macOS, as the Mac is set.
 - Cards and tiles on dark or coloured ground take `Design.Radius.tile` and `LitEdge`.
+- One corner, 10 points (`Design.Radius.standard`, the owner's call, 22 December 2026): the address field and the sheet under it,
+  tabs, rows, cards, menus, notices, boxes. Buttons and other short things take
+  `Design.Radius.control` of their height. Apart: site icons are artwork, the page and slide-outs follow the window's curve (10 there was tried, and the owner turned it down), Settings has `Design.Radius.settings`.
 
 ## Survey (19 December 2026)
 

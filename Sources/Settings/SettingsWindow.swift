@@ -429,7 +429,7 @@ private struct SettingsTabs: View {
                 .padding(.vertical, 5)
                 .padding(.horizontal, 3)
                 .modifier(SelectedGlass(selected: model.home))
-                .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(TabHover())
         .accessibilityLabel("Home")
@@ -441,7 +441,9 @@ private struct SettingsTabs: View {
     private func tab(_ title: String, symbol: String, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Image(systemName: symbol)
+                Group {
+                    if symbol == SettingsPane.updates.symbol { UpdateArrow(size: 20, weight: .medium) } else { Image(systemName: symbol) }
+                }
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(selected ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.secondary))
                     .frame(height: 22)
@@ -454,7 +456,7 @@ private struct SettingsTabs: View {
             .padding(.vertical, 5)
             .padding(.horizontal, 3)
             .modifier(SelectedGlass(selected: selected))
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(TabHover())
         .accessibilityAddTraits(selected ? [.isSelected] : [])
@@ -465,7 +467,7 @@ private struct SettingsTabs: View {
     private struct SelectedGlass: ViewModifier {
         let selected: Bool
         func body(content: Content) -> some View {
-            let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
             content
                 .background(selected ? Color.white.opacity(0.1) : .clear, in: shape)
                 .overlay(shape.strokeBorder(Color.white.opacity(selected ? 0.12 : 0), lineWidth: 0.5))
@@ -481,7 +483,7 @@ private struct SettingsTabs: View {
             var body: some View {
                 configuration.label
                     .background(hovering || configuration.isPressed ? Color.primary.opacity(configuration.isPressed ? 0.1 : 0.04) : .clear,
-                                in: RoundedRectangle(cornerRadius: 11, style: .continuous))   // the chosen tab's own corners
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))   // the chosen tab's own corners
                     .animation(Motion.contentHover, value: hovering)
                     .onHover { hovering = $0 }
             }
@@ -599,7 +601,7 @@ private struct SettingsHome: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .modifier(FlatCard(lit: searching))
+        .modifier(FlatCard(radius: Design.Radius.settings, lit: searching))
     }
 
     private var readings: some View {
@@ -744,8 +746,8 @@ private struct Reading: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 13)
             .padding(.vertical, 10)
-            .modifier(FlatCard(lit: hovering, tint: tint))
-            .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
+            .modifier(FlatCard(radius: Design.Radius.settings, lit: hovering, tint: tint))
+            .contentShape(RoundedRectangle(cornerRadius: Design.Radius.settings, style: .continuous))
         }
         .buttonStyle(.press)
         .onHover { hovering = $0 }
@@ -763,7 +765,7 @@ private struct PaneCard: View {
     @State private var hovering = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Design.Radius.settings, style: .continuous)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(pane.title).font(.system(size: 14.5, weight: .semibold)).tracking(-0.25)
@@ -776,7 +778,7 @@ private struct PaneCard: View {
             .background(alignment: .topTrailing) { CardStamp(symbol: pane.symbol, tint: pane.color, lit: hovering) }
             // Not clipped: the words and the symbol sit well inside the corners, and a clip is one more mask to draw for
             // every card at every step of a scroll.
-            .modifier(FlatCard(lit: hovering))
+            .modifier(FlatCard(radius: Design.Radius.settings, lit: hovering))
             .contentShape(shape)
         }
         .buttonStyle(.press)
@@ -797,10 +799,13 @@ private struct CardStamp: View {
     var lit = false
 
     var body: some View {
-        Image(systemName: symbol)
-            .resizable()
-            .scaledToFit()
-            .fontWeight(.semibold)
+        Group {
+            if symbol == SettingsPane.updates.symbol {
+                UpdateArrow(size: 30)
+            } else {
+                Image(systemName: symbol).resizable().scaledToFit().fontWeight(.semibold)
+            }
+        }
             .frame(width: 30, height: 30)
             .foregroundStyle(LinearGradient(colors: [tint.mix(with: .white, by: lit ? 0.4 : 0.3), tint],
                                             startPoint: .top, endPoint: .bottom))
@@ -866,7 +871,9 @@ struct IconTile: View {
     var size: CGFloat = 22
 
     var body: some View {
-        Image(systemName: symbol)
+        Group {
+            if symbol == SettingsPane.updates.symbol { UpdateArrow(size: size * 0.62) } else { Image(systemName: symbol) }
+        }
             .font(.system(size: size * 0.52, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
@@ -1011,7 +1018,7 @@ struct ChoiceCard: View {
     var points: [String] = []
     let selected: Bool
     let action: () -> Void
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Design.Radius.settings, style: .continuous) }
 
     var body: some View {
         Button(action: action) {
