@@ -1,20 +1,20 @@
 import Foundation
 import os
 
-/// A throwaway email address for signing up to a site, made with mail.tm's free service
-/// (https://api.mail.tm). The site never learns your real address, so it can't spam it, sell it or
+/// A throwaway email address for signing up to a site, made with Guerrilla Mail's free service
+/// (https://www.guerrillamail.com). The site never learns your real address, so it can't spam it, sell it or
 /// link you to other sites, and a breach of the site leaks only an address you'll never use again.
 ///
-/// mail.tm addresses are real inboxes, not forwarders: the confirmation emails sites send arrive
-/// there, and Ufolio shows them in Throwaway Email (the ⋯ menu). Throwaway: kept in memory only, nothing to do with
+/// These are real inboxes, not forwarders: the confirmation emails sites send arrive there, are kept for an hour, and
+/// Ufolio shows them in Throwaway Email (the ⋯ menu). Throwaway: kept in memory only, nothing to do with
 /// The Vault or the keychain (whose password prompt came up each time), and gone when Ufolio quits.
 struct EmailAlias: Codable, Identifiable, Hashable {
     var id = UUID()
+    /// What the site is given: Guerrilla Mail's scrambled alias for the inbox.
     var address: String
-    /// The inbox's own password at mail.tm (random, made by Ufolio).
-    var password: String
-    /// mail.tm's id for the inbox, to delete it later.
-    var remoteID: String
+    /// The inbox's own name (random, made by Ufolio). Never shown or given out: it has no password, so anyone who knows
+    /// the name can open the inbox.
+    var inbox: String
     /// The site it was made for.
     var host: String
     var created = Date()
@@ -34,17 +34,23 @@ struct AliasMessage: Identifiable, Hashable {
 
 enum EmailAliases {
     enum Problem: Error, Equatable {
-        /// mail.tm turned the request down: too many at once (it allows a few a second), or it's busy.
+        /// Guerrilla Mail turned the request down: too many at once, or it's busy.
         case busy
-        /// The inbox is gone (mail.tm removes ones left unused for a long while).
+        /// The email is gone (Guerrilla Mail keeps each for an hour).
         case gone
         case unavailable(String)
     }
 
-    static let server = URL(string: "https://api.mail.tm")!
-    /// No cookies, no cache: mail.tm learns only what each request says. One for every request (a new one each time
-    /// was never let go).
-    private static let session = URLSession(configuration: .ephemeral)
+    static let server = URL(string: "https://api.guerrillamail.com/ajax.php")!
+    /// No cookies, no cache: Guerrilla Mail learns only what each request says, and one address isn't tied to the next by
+    /// a cookie. One for every request (a new one each time was never let go).
+    private static let session: URLSession = {
+        let plain = URLSessionConfiguration.ephemeral
+        plain.httpCookieStorage = nil
+        plain.httpShouldSetCookies = false
+        plain.urlCache = nil
+        return URLSession(configuration: plain)
+    }()
 
     /// Sends a request and gives back the status and body. Real requests by default; tests replace it.
     nonisolated(unsafe) static var send: (URLRequest) async throws -> (Int, Data) = { request in
@@ -52,56 +58,39 @@ enum EmailAliases {
         return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
     }
 
-    // MARK: mail.tm's API
+    // MARK: Guerrilla Mail's API (https://www.guerrillamail.com/GuerrillaMailAPI.html)
 
-    /// Makes a new inbox for `host`: picks one of mail.tm's domains, a random name on it, and a
-    /// strong random password. Nothing about you or the site goes to mail.tm.
+    /// Makes a new inbox for `host`, with a random name. Nothing about you or the site goes to Guerrilla Mail (its
+    /// documentation asks for your IP address and browser too: it answers without them, and they aren't sent).
     static func create(for host: String) async throws -> EmailAlias {
-        let domains = try await call("GET", "domains")
-        guard let list = members(domains).first(where: { ($0["isActive"] as? Bool ?? true) && !($0["isPrivate"] as? Bool ?? false) }),
-              let domain = list["domain"] as? String else { throw Problem.unavailable("mail.tm has no addresses to give out just now.") }
-        let password = PasswordGenerator.make()
-        // mail.tm turns some names down (taken, or on its own block list): a few tries, each a new name.
-        for _ in 0..<4 {
-            let address = "\(randomName())@\(domain)"
-            do {
-                let account = try await call("POST", "accounts", body: ["address": address, "password": password])
-                guard let remoteID = account["id"] as? String else { throw Problem.unavailable("mail.tm didn’t make the address.") }
-                return EmailAlias(address: (account["address"] as? String) ?? address, password: password, remoteID: remoteID, host: Domains.site(host))
-            } catch Problem.unavailable(let why) {
-                // Even the last try ends in Ufolio's own words below, not mail.tm's.
-                NSLog("Ufolio: mail.tm turned an address down (\(why)); trying another")
-            }
-        }
-        throw Problem.unavailable("Couldn’t make an address just now. Try again.")
+        let inbox = randomName()
+        let (alias, token) = try await open(inbox)
+        let made = EmailAlias(address: alias, inbox: inbox, host: Domains.site(host))
+        tokens.withLock { $0[made.id] = token }
+        return made
     }
 
     /// The emails in the inbox, newest first.
     static func messages(for alias: EmailAlias) async throws -> [AliasMessage] {
-        let token = try await signIn(alias)
-        let page = try await call("GET", "messages", token: token)
-        // With and without fractions of a second: a date with them read as nil, and the mail showed as "just now".
-        let formatter = ISO8601DateFormatter()
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = { (text: String) in formatter.date(from: text) ?? fractional.date(from: text) }
-        return members(page).compactMap { m in
-            guard let id = m["id"] as? String else { return nil }
-            let from = m["from"] as? [String: Any]
-            return AliasMessage(id: id, from: from?["address"] as? String ?? "", fromName: from?["name"] as? String ?? "",
-                                subject: m["subject"] as? String ?? "", intro: m["intro"] as? String ?? "",
-                                received: (m["createdAt"] as? String).flatMap(date) ?? Date(),
-                                seen: m["seen"] as? Bool ?? false)
+        try await list(for: alias).compactMap { m -> AliasMessage? in
+            guard let id = text(m["mail_id"]), let from = m["mail_from"] as? String else { return nil }
+            // Its own welcome, which says the inbox's real name.
+            if from.lowercased() == "no-reply@guerrillamail.com" { return nil }
+            let sent = text(m["mail_timestamp"]).flatMap(Double.init) ?? 0
+            // Its subject and first lines come with their characters coded ("&#039;").
+            return AliasMessage(id: id, from: from, fromName: "", subject: BookmarkImport.decode(m["mail_subject"] as? String ?? ""),
+                                intro: BookmarkImport.decode(m["mail_excerpt"] as? String ?? ""),
+                                received: sent > 0 ? Date(timeIntervalSince1970: sent) : Date(), seen: text(m["mail_read"]) == "1")
         }.sorted { $0.received > $1.received }
     }
 
-    /// One email's text (the plain version, which is what a confirmation code or link needs).
+    /// One email's text (its words, which is what a confirmation code or link needs).
     static func body(of message: AliasMessage, in alias: EmailAlias) async throws -> String {
-        let token = try await signIn(alias)
-        let full = try await call("GET", "messages/\(message.id)", token: token)
-        // As much as an HTML email is read (plainText): a plain one of megabytes was laid out whole in the panel.
-        if let text = full["text"] as? String, !text.isEmpty { return String(text.prefix(400_000)) }
-        return plainText(fromHTML: (full["html"] as? [String])?.joined(separator: "\n") ?? "")
+        let full = try await inSession(alias) { token in
+            try await call("fetch_email", ["email_id": message.id], token: token) as? [String: Any]   // "false" when it hasn't it
+        }
+        guard let full else { throw Problem.gone }
+        return plainText(fromHTML: full["mail_body"] as? String ?? "")
     }
 
     /// The link to confirm or verify the address, if the email has one (shown as a button: opening it
@@ -215,10 +204,17 @@ enum EmailAliases {
         return nil
     }
 
-    /// Deletes the inbox at mail.tm (and everything in it).
+    /// Deletes the emails in the inbox at Guerrilla Mail, and has it forget the address. (There's no deleting the address
+    /// itself: later emails to it are dropped after an hour, in an inbox whose name nobody was given.)
     static func deleteRemote(_ alias: EmailAlias) async throws {
-        let token = try await signIn(alias)
-        _ = try await call("DELETE", "accounts/\(alias.remoteID)", token: token)
+        // It lists 20 at a time: a few rounds, or an inbox filling up as it's emptied would go on for good.
+        for _ in 0..<10 {
+            let ids = Set(try await list(for: alias).compactMap { text($0["mail_id"]) })
+            if ids.isEmpty { break }
+            let named = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ("email_ids[\($0.offset)]", $0.element) })
+            _ = try await inSession(alias) { token in try await call("del_email", named, token: token) }
+        }
+        _ = try await inSession(alias) { token in try await call("forget_me", ["email_addr": alias.inbox], token: token) }
     }
 
     /// The most likely confirmation code in an email: 4 to 8 digits standing on their own, nearest to
@@ -251,40 +247,62 @@ enum EmailAliases {
     private static let codePattern = try! NSRegularExpression(pattern: "(?:(?<![\\d£$€.,:/-])|(?<=\\b[A-Z]{1,2}-)|(?<=[A-Za-z]:))\\d{4,8}(?![\\d,:/-]|\\.\\d|%)")
     private static let codeKeywords = try! NSRegularExpression(pattern: "code|verif|confirm|one.?time|otp|pin", options: .caseInsensitive)
 
-    private static func signIn(_ alias: EmailAlias) async throws -> String {
-        let answer = try await call("POST", "token", body: ["address": alias.address, "password": alias.password])
-        guard let token = answer["token"] as? String else { throw Problem.gone }
-        return token
+    /// Each address's session at Guerrilla Mail: it ends after about 18 minutes unused, and is then opened again by name.
+    private static let tokens = OSAllocatedUnfairLock<[UUID: String]>(initialState: [:])
+
+    /// Opens an inbox by name in a session of its own, so no two addresses are ever in one: its alias and the session.
+    private static func open(_ inbox: String) async throws -> (alias: String, token: String) {
+        guard let answer = try await call("set_email_user", ["email_user": inbox, "lang": "en"]) as? [String: Any],
+              let token = answer["sid_token"] as? String, !token.isEmpty,
+              let alias = answer["alias"] as? String, !alias.isEmpty,
+              let parts = (answer["email_addr"] as? String)?.split(separator: "@"), parts.count == 2,
+              parts[0].lowercased() == inbox else { throw Problem.unavailable("Guerrilla Mail didn’t make the address. Try again.") }
+        return ("\(alias)@\(parts[1])", token)
     }
 
-    @discardableResult
-    private static func call(_ method: String, _ path: String, body: [String: Any]? = nil, token: String? = nil) async throws -> [String: Any] {
-        var request = URLRequest(url: server.appendingPathComponent(path))
-        request.httpMethod = method
-        request.timeoutInterval = 20
-        request.setValue("application/ld+json", forHTTPHeaderField: "Accept")
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    /// Does something in the address's session, once more in a fresh one if it had ended (`work` gives nil).
+    private static func inSession<T>(_ alias: EmailAlias, _ work: (String) async throws -> T?) async throws -> T? {
+        if let token = tokens.withLock({ $0[alias.id] }), let done = try await work(token) { return done }
+        let token = try await open(alias.inbox).token
+        tokens.withLock { $0[alias.id] = token }
+        return try await work(token)
+    }
+
+    /// The newest emails (20 at most), as Guerrilla Mail lists them.
+    private static func list(for alias: EmailAlias) async throws -> [[String: Any]] {
+        let found = try await inSession(alias) { token -> [[String: Any]]? in
+            // Another inbox's list, should a session ever be given a new address, is never shown as this one's.
+            guard let page = try await call("get_email_list", ["offset": "0"], token: token) as? [String: Any],
+                  let owner = (page["email"] as? String)?.split(separator: "@").first, owner.lowercased() == alias.inbox else { return nil }
+            return page["list"] as? [[String: Any]] ?? []
         }
-        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        guard let found else { throw Problem.unavailable("Guerrilla Mail couldn’t open this inbox just now. Try again.") }
+        return found
+    }
+
+    /// A number or a word, as either comes ("mail_id":1 or "1").
+    private static func text(_ value: Any?) -> String? { (value as? String) ?? (value as? NSNumber)?.stringValue }
+
+    private static func call(_ function: String, _ values: [String: String], token: String? = nil) async throws -> Any? {
+        // In the body, not the address: the session and the inbox's name are its only keys.
+        var values = values
+        values["f"] = function
+        if let token { values["sid_token"] = token }
+        let safe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._")
+        var request = URLRequest(url: server)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(values.map { key, value in
+            "\(key.addingPercentEncoding(withAllowedCharacters: safe) ?? "")=\(value.addingPercentEncoding(withAllowedCharacters: safe) ?? "")"
+        }.joined(separator: "&").utf8)
         let (status, data) = try await send(request)
         switch status {
         case 200...299: break
-        case 401, 404: throw Problem.gone
-        case 429: throw Problem.busy
-        default:
-            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            let detail = object?["hydra:description"] as? String ?? object?["detail"] as? String ?? object?["message"] as? String
-            throw Problem.unavailable(detail ?? "mail.tm answered \(status).")
+        case 429, 503: throw Problem.busy
+        default: throw Problem.unavailable("Guerrilla Mail isn’t answering properly just now (\(status)). Try again later.")
         }
-        if data.isEmpty { return [:] }
-        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-    }
-
-    /// A list from mail.tm: "hydra:member" in its JSON-LD answers.
-    private static func members(_ object: [String: Any]) -> [[String: Any]] {
-        object["hydra:member"] as? [[String: Any]] ?? object["member"] as? [[String: Any]] ?? []
+        return try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
     }
 
     /// Twelve random lowercase letters and digits: nothing that says who you are or which site it's for.
@@ -311,15 +329,17 @@ enum EmailAliases {
         return alias
     }
 
-    /// Deletes the inbox at mail.tm and forgets it. If mail.tm already removed it, it's forgotten anyway.
+    /// Deletes its emails at Guerrilla Mail and forgets it.
     static func remove(_ alias: EmailAlias) async throws {
-        do { try await deleteRemote(alias) } catch Problem.gone {}
+        try await deleteRemote(alias)
+        tokens.withLock { $0[alias.id] = nil }
         AliasStore.change { $0.removeAll { $0.id == alias.id } }
         announce()
     }
 
-    /// Forgets every address on this Mac (Reset Ufolio); their inboxes stay at mail.tm until it removes them.
+    /// Forgets every address on this Mac (Reset Ufolio); their emails go from Guerrilla Mail within the hour.
     static func forgetAll() {
+        tokens.withLock { $0.removeAll() }
         AliasStore.change { $0.removeAll() }
         announce()
     }

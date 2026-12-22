@@ -645,7 +645,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
         switch error as? EmailAliases.Problem {
         case .busy?: return "The throwaway email service is busy. Try again in a few seconds."
         case .unavailable(let why)?: return why
-        case .gone?: return "This address no longer exists at mail.tm. It may have been removed after a long time unused."
+        case .gone?: return "That email has gone. Guerrilla Mail keeps each one for an hour."
         case nil: return "Couldn’t reach the throwaway email service. Check your connection and try again."
         }
     }
