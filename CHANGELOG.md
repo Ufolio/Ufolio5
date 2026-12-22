@@ -1,5 +1,17 @@
 # Changelog
 
+## 5.0.0-beta.25
+
+- THE VAULT: after an update, unlocking with your Mac's password asks for it once, not twice, from the second unlock on. A right recovery key is never called wrong because the disk was full, documents show one by one as they're added, and an erased Vault can always be put back from its week's copy
+- THROWAWAY EMAIL: now uses Guerrilla Mail, as mail.tm had no addresses to give out. Sites get a scrambled address, and each email is kept for an hour
+- SAFER: a page can't borrow the address, padlock, icon or permissions of a site it's only on its way to, and AutoFill never fills a page that arrived while Touch ID was up
+- LOOKS: Liquid Glass is now an accent, on menus, notices, the selected tab, the start page and the setup guide, with flat cards in Settings and the slide-outs. Corners match across Ufolio, and the search box loses its double outline
+- TABS: sleeping, copied and moved tabs no longer come back blank, and keep your place while they load. Names are no longer cut short when there's room for them
+- SYNC AND HISTORY: a Mac with the wrong date no longer loses history or undoes your bookmark changes, and Clear History clears what Sync kept too
+- FORCE FIELD: cookie banners, hidden elements and your own style sheet work on stricter sites, videos start with one click, and a stray line in a filter list can't block everything
+- UPDATES: an update that fails to install says why and puts the version you had back. The icon in Settings plays a small download animation when there's a new version
+- FIXES: more than 150 faults found and fixed in three more reviews of every file
+
 ## 5.0.0-beta.24
 
 The last beta before Ufolio's first stable release.
