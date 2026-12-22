@@ -124,7 +124,8 @@ struct ThrowawayEmailPanel: View {
                 VStack(spacing: 6) {
                     Image(systemName: "tray").font(.system(size: 24)).foregroundStyle(.tertiary)
                     Text(checking ? "Checking…" : "No email yet").font(.headline)
-                    Text("Emails sent to this address show here, and are kept for an hour.").font(.caption).foregroundStyle(.secondary)
+                    Text("Emails sent to this address show here by themselves, and are kept for an hour. They can take a few minutes to arrive.")
+                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .padding(16).frame(maxWidth: .infinity).guardCard()
             } else {
@@ -138,7 +139,7 @@ struct ThrowawayEmailPanel: View {
                                     Spacer()
                                     Text(Self.ago(m.received)).font(.caption2).foregroundStyle(.tertiary)
                                 }
-                                Text(Self.plain(m.subject)).font(.callout).lineLimit(1)
+                                Text(Self.subject(m)).font(.callout).lineLimit(1)
                                 Text(Self.plain(m.intro)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -165,7 +166,7 @@ struct ThrowawayEmailPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             Button { opened = nil; problem = nil } label: { Label("Inbox", systemImage: "chevron.left") }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
-            Text(Self.plain(m.subject)).font(.headline).fixedSize(horizontal: false, vertical: true)
+            Text(Self.subject(m)).font(.headline).fixedSize(horizontal: false, vertical: true)
             Text("From \(Self.plain(m.fromName.isEmpty ? m.from : "\(m.fromName) <\(m.from)>"))").font(.caption).foregroundStyle(.secondary)
             if let code = found.code {
                 Button { VaultClipboard.copy(code) } label: { Label("Copy Code \(code)", systemImage: "doc.on.doc").frame(maxWidth: .infinity) }
@@ -179,6 +180,12 @@ struct ThrowawayEmailPanel: View {
                 .font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12).guardCard()
         }
+    }
+
+    /// An email sent without a subject says so, as Mail does (its line was blank).
+    private static func subject(_ m: AliasMessage) -> String {
+        let subject = plain(m.subject).trimmingCharacters(in: .whitespaces)
+        return subject.isEmpty ? "No subject" : subject
     }
 
     /// A sender's name, address or subject without the marks that turn text round, or control characters: an email
