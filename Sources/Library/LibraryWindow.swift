@@ -137,9 +137,10 @@ enum LibraryWindow {
 @MainActor
 final class LibraryModel: ObservableObject {
     enum Place: Hashable {
-        case favourites, folder(String), history, recentlyClosed
+        case overview, favourites, folder(String), history, recentlyClosed
         var title: String {
             switch self {
+            case .overview: "Overview"
             case .favourites: "Favourites"
             case .folder(let name): name
             case .history: "History"
@@ -147,9 +148,10 @@ final class LibraryModel: ObservableObject {
             }
         }
         var isBookmarks: Bool { if case .favourites = self { true } else if case .folder = self { true } else { false } }
-        /// Its tile, in the sidebar and above its list (the same colours as Settings › Sync).
+        /// Its symbol in the sidebar (the same colours as Settings › Sync).
         var symbol: String {
             switch self {
+            case .overview: "square.grid.2x2.fill"
             case .favourites: "star.fill"
             case .folder: "folder.fill"
             case .history: "clock.fill"
@@ -158,6 +160,7 @@ final class LibraryModel: ObservableObject {
         }
         var color: Color {
             switch self {
+            case .overview: .primary
             case .favourites: .yellow
             case .folder: .blue
             case .history: .orange
@@ -201,7 +204,11 @@ final class LibraryModel: ObservableObject {
     struct Day: Identifiable {
         var id: String { title }
         var title: String
+        /// "Today", "Mon", "3 Dec": its name on the Overview's row of days.
+        var short: String
         var entries: [HistoryEntry]
+        /// Its pages as the timeline draws them (the window's; the slide-out has `trips`).
+        var rows: [HistoryRow] = []
         /// The same pages by site, grouped with the sort (off the main thread), not each time
         /// the list redraws.
         var sites: [HistoryGroup]
@@ -238,6 +245,8 @@ final class LibraryModel: ObservableObject {
     /// Counts refreshes, so a slow History sort that's been overtaken is dropped.
     private var generation = 0
     @Published private(set) var folders: [String] = []
+    /// How many bookmarks each folder has, and Favourites ("" here), for the sidebar.
+    @Published private(set) var counts: [String: Int] = [:]
     private var watch: Set<AnyCancellable> = []
     private var pending: DispatchWorkItem?
     /// Whether the window showing this is open. Shut, every page you visited re-filtered and re-sorted
@@ -264,19 +273,20 @@ final class LibraryModel: ObservableObject {
             guard let self else { return }
             // Showing History or closed tabs, a bookmark change needs only the sidebar's folders: it
             // re-sorted all of History each time.
-            if self.place.isBookmarks { self.refreshSoon(0.05) }
+            // (The Overview's search looks through bookmarks too.)
+            if self.place.isBookmarks || (self.place == .overview && !self.searchIsEmpty) { self.refreshSoon(0.05) }
             // Once it has changed, and only while it shows (it's read afresh as it opens) and when the folders did change:
             // put away, every bookmark added from a browser window redrew this window's sidebar unseen.
             else {
                 DispatchQueue.main.async {
                     guard self.isShowing() else { return }
-                    let now = self.bookmarkStore.folders
-                    if self.folders != now { self.folders = now }
+                    self.refreshFolders()
+                    if self.place == .overview, self.searchIsEmpty { self.bookmarks = self.bookmarkStore.favourites }
                 }
             }
         }.store(in: &watch)
         historyStore.entriesChanged.sink { [weak self] _ in
-            MainActor.assumeIsolated { if self?.place == .history { self?.refreshSoon(0.5) } }
+            MainActor.assumeIsolated { if self?.showsHistory == true { self?.refreshSoon(0.5) } }
         }.store(in: &watch)
         // Left open past midnight (or on a trip to another time zone), yesterday's pages stayed under "Today" until the
         // next page was visited.
@@ -284,8 +294,19 @@ final class LibraryModel: ObservableObject {
             .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                MainActor.assumeIsolated { if self?.place == .history { self?.refreshSoon() } }
+                MainActor.assumeIsolated { if self?.showsHistory == true { self?.refreshSoon() } }
             }.store(in: &watch)
+    }
+
+    private var showsHistory: Bool { place == .history || place == .overview }
+
+    /// Each set only when it differs: set every time, each page you visit with this open redrew the sidebar for nothing.
+    private func refreshFolders() {
+        let now = bookmarkStore.folders
+        if folders != now { folders = now }
+        var tally: [String: Int] = [:]
+        for mark in bookmarkStore.items { tally[BookmarkStore.isFavouritesFolder(mark.folder) ? "" : mark.folder ?? "", default: 0] += 1 }
+        if counts != tally { counts = tally }
     }
 
     private func refreshSoon(_ delay: Double = 0.15) {
@@ -298,10 +319,7 @@ final class LibraryModel: ObservableObject {
 
     func refresh() {
         let store = bookmarkStore
-        // Each list set only when it differs: set every time, each History change (every page you visit, with this
-        // open) redrew the sidebar and the bookmark list for nothing.
-        let nowFolders = store.folders
-        if folders != nowFolders { folders = nowFolders }
+        refreshFolders()
         // The folder shown went (undone, or removed by Sync): back to Favourites rather than an
         // empty list for a folder the sidebar no longer has.
         if case .folder(let name) = place, !folders.contains(name) { place = .favourites; return }
@@ -321,17 +339,21 @@ final class LibraryModel: ObservableObject {
         case .recentlyClosed:
             if !bookmarks.isEmpty { bookmarks = [] }
             if !days.isEmpty { days = [] }
-        case .history:
+        case .history, .overview:
             // Filtering, sorting and grouping up to tens of thousands of pages happens off the
             // main thread, so typing in the search field never stutters.
-            if !bookmarks.isEmpty { bookmarks = [] }
+            if place == .overview {
+                // Favourites along the top, or every bookmark a search finds.
+                bookmarks = q.isEmpty ? store.favourites : store.items.filter { matches($0.title, $0.url) }
+            } else if !bookmarks.isEmpty { bookmarks = [] }
             if !sortingHistory { sortingHistory = true }
-            let entries = historyStore.entries, since = span.start ?? .distantPast, ticket = generation, cap = HistoryStore.maxEntries
+            let entries = historyStore.entries, since = place == .overview ? .distantPast : span.start ?? .distantPast, ticket = generation, cap = HistoryStore.maxEntries
             // The glance shows only with no search: every key typed in the search went through all of History for it
             // again, and asked for the Privacy Report on the main thread.
             // Only where it shows: the window's History over All Time (the slide-out has none, and each page visited with
             // it open went through all of History for a glance nobody saw).
-            let wantsGlance = q.isEmpty && !groupsTrips && span == .all, trips = groupsTrips && q.isEmpty
+            let wantsGlance = place == .history && q.isEmpty && !groupsTrips && span == .all, trips = groupsTrips && q.isEmpty
+            let timeline = !groupsTrips
             let trackers = wantsGlance && historyStore === HistoryStore.shared ? PrivacyLog.shared.report().trackers : 0
             Task { [weak self] in
                 let sorted = await Task.detached(priority: .userInitiated) {
@@ -340,7 +362,7 @@ final class LibraryModel: ObservableObject {
                         glance = Self.glance(of: entries.values)
                         glance?.trackers = trackers
                     }
-                    let days = Self.days(of: entries, since: since, query: q, cap: cap, trips: trips)
+                    let days = Self.days(of: entries, since: since, query: q, cap: cap, trips: trips, timeline: timeline)
                     return (days: days, glance: glance, ids: Set(days.days.lazy.flatMap { $0.entries.map(\.id) }))
                 }.value
                 guard let self, self.generation == ticket else { return }
@@ -361,7 +383,7 @@ final class LibraryModel: ObservableObject {
     /// History since a date matching a search, newest first, grouped by day (at most `cap` pages, as
     /// many as History keeps: at 5,000 the rest of a full History was missing, and the count with it),
     /// and how many pages matched in all.
-    nonisolated private static func days(of entries: [String: HistoryEntry], since: Date, query q: String, cap: Int, trips: Bool) -> (days: [Day], total: Int) {
+    nonisolated private static func days(of entries: [String: HistoryEntry], since: Date, query q: String, cap: Int, trips: Bool, timeline: Bool) -> (days: [Day], total: Int) {
         let list = entries.values.filter { $0.lastVisit >= since && matches($0.title, $0.url, q) }.sorted { $0.lastVisit > $1.lastVisit }
         let calendar = Calendar.current
         var grouped: [(Date, [HistoryEntry])] = []
@@ -370,7 +392,9 @@ final class LibraryModel: ObservableObject {
             if grouped.last?.0 == day { grouped[grouped.count - 1].1.append(entry) } else { grouped.append((day, [entry])) }
         }
         return (grouped.enumerated().map { i, day in
-            Day(title: dayTitle(day.0), entries: day.1, sites: HistoryGroup.bySite(day.1),
+            Day(title: dayTitle(day.0), short: shortTitle(day.0), entries: day.1,
+                rows: timeline ? HistoryRow.rows(of: HistorySitting.sittings(in: day.1, today: calendar.isDateInToday(day.0))) : [],
+                sites: HistoryGroup.bySite(day.1),
                 trips: trips && i < listedDays ? HistoryTrip.trips(in: day.1.prefix(listedPages)) : [])
         }, list.count)
     }
@@ -397,6 +421,14 @@ final class LibraryModel: ObservableObject {
         glance.topSites = sites.sorted { $0.value.visits != $1.value.visits ? $0.value.visits > $1.value.visits : $0.key < $1.key }
             .prefix(5).map(\.value.page)
         return glance
+    }
+
+    /// A weekday's name for the past week only: last Monday and the one before were both "Mon".
+    nonisolated private static func shortTitle(_ day: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(day) { return "Today" }
+        let ago = calendar.dateComponents([.day], from: day, to: calendar.startOfDay(for: Date())).day ?? 0
+        return ago > 0 && ago < 7 ? day.formatted(.dateTime.weekday(.abbreviated)) : day.formatted(.dateTime.day().month(.abbreviated))
     }
 
     nonisolated private static func dayTitle(_ day: Date) -> String {
@@ -537,6 +569,7 @@ struct LibraryRoot: View {
             Group {
                 switch model.place {
                 case .history: HistoryList(model: model)
+                case .overview: HistoryList(model: model, overview: true)
                 case .recentlyClosed: RecentlyClosedList(model: model, closed: model.closedStore)
                 case .favourites, .folder: BookmarkList(model: model)
                 }
@@ -577,15 +610,28 @@ struct LibraryRoot: View {
             && !model.folders.contains(name)   // renaming onto another folder's name quietly merged the two
     }
 
+    private var searchPrompt: String {
+        switch model.place {
+        case .overview: "Search Everything"
+        case .favourites, .folder: "Search Bookmarks"
+        case .recentlyClosed: "Search Closed Tabs"
+        case .history: "Search History"
+        }
+    }
+
     private var sidebar: some View {
         VStack(spacing: 6) {
-            LibrarySearchField(text: $model.search, prompt: model.place.isBookmarks ? "Search Bookmarks" : model.place == .recentlyClosed ? "Search Closed Tabs" : "Search History",
-                               focused: $searchFocused)
+            LibrarySearchField(text: $model.search, prompt: searchPrompt, focused: $searchFocused)
                 .padding(.horizontal, 10)
                 .padding(.top, 6)
             List(selection: Binding(get: { model.place }, set: { if let p = $0 { model.place = p } })) {
+                placeRow(.overview)
+                placeRow(.history)
+                ClosedRow(closed: model.closedStore) { placeRow(.recentlyClosed, count: $0) }
+                    .tag(LibraryModel.Place.recentlyClosed)
+                    .listRowBackground(picked(.recentlyClosed))
                 Section {
-                    placeRow(.favourites)
+                    placeRow(.favourites, count: model.counts[""] ?? 0)
                         .dropDestination(for: String.self) { ids, _ in
                             // Only bookmarks: other text dropped here left an Undo that did nothing.
                             let moving = Set(ids.compactMap(UUID.init(uuidString:)))
@@ -594,7 +640,7 @@ struct LibraryRoot: View {
                             return true
                         }
                     ForEach(model.folders.filter { !BookmarkStore.isFavouritesFolder($0) }, id: \.self) { folder in
-                        placeRow(.folder(folder))
+                        placeRow(.folder(folder), count: model.counts[folder] ?? 0)
                             .contextMenu {
                                 Button("Rename…") { folderName = folder; renaming = folder }
                                 Button("Delete Folder", role: .destructive) {
@@ -622,21 +668,44 @@ struct LibraryRoot: View {
                         .accessibilityLabel("New Folder")
                     }
                 }
-                Section("Browsing") {
-                    placeRow(.history)
-                    placeRow(.recentlyClosed)
-                }
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            .background { QuietSelection() }
             BlockedBadge()
         }
     }
 
-    private func placeRow(_ place: LibraryModel.Place) -> some View {
-        Label { Text(place.title) } icon: { IconTile(symbol: place.symbol, color: place.color, size: 22) }
-            .tag(place)
+    private func placeRow(_ place: LibraryModel.Place, count: Int = 0) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: place.symbol).font(.system(size: 14)).foregroundStyle(place.color).frame(width: 20)
+                .accessibilityHidden(true)
+            Text(place.title).lineLimit(1)
+            Spacer(minLength: 4)
+            if count > 0 { Text(count.formatted()).font(.system(size: 11.5)).monospacedDigit().foregroundStyle(.secondary) }
+        }
+        .frame(height: 24)
+        .environment(\.backgroundProminence, .standard)
+        .tag(place)
+        .listRowBackground(picked(place))
     }
+
+    /// The place you're in, lit as the selected tab is, rather than the list's blue bar.
+    @ViewBuilder private func picked(_ place: LibraryModel.Place) -> some View {
+        if model.place == place {
+            let shape = RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
+            shape.fill(.primary.opacity(0.12)).modifier(LitEdge(shape: shape, lit: true)).padding(.horizontal, 10)
+        } else {
+            Color.clear
+        }
+    }
+}
+
+/// Recently Closed's row, which counts as tabs close without redrawing the rest of the sidebar.
+private struct ClosedRow<Row: View>: View {
+    @ObservedObject var closed: RecentlyClosed
+    let row: (Int) -> Row
+    var body: some View { row(closed.tabs.count) }
 }
 
 /// Force Field's running total at the foot of the sidebar: what Ufolio has kept off your pages.
@@ -648,7 +717,8 @@ private struct BlockedBadge: View {
     var body: some View {
         Button { SettingsWindow.show(.forceField) } label: {
             HStack(spacing: 10) {
-                IconTile(symbol: SettingsPane.forceField.symbol, color: SettingsPane.forceField.color, size: 28)
+                Image(systemName: SettingsPane.forceField.symbol).font(.system(size: 20)).foregroundStyle(SettingsPane.forceField.color.gradient)
+                    .frame(width: 26).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(stats.total.formatted())
                         .font(.headline).monospacedDigit()
@@ -673,28 +743,26 @@ private struct BlockedBadge: View {
     }
 }
 
-/// The top of each list: its tile, its name, how many there are, and its buttons.
+/// The top of each list: its name, how many there are, and its buttons.
 private struct LibraryHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
-    let symbol: String
-    let color: Color
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            IconTile(symbol: symbol, color: color, size: 36)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.title2.weight(.bold)).lineLimit(1)
-                Text(subtitle).font(.callout).foregroundStyle(.secondary).contentTransition(.numericText())
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4)
+                if !subtitle.isEmpty { Text(subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary).contentTransition(.numericText()) }
             }
+            .lineLimit(1)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 12)
             HStack(spacing: 8) { trailing }
         }
-        .padding(.horizontal, 16)   // the list's own inset, so the tile lines up with the icons below
-        .padding(.top, 3)   // its middle level with the sidebar's search field
+        .padding(.horizontal, LibraryLayout.edge)
+        .padding(.top, 5)   // its middle level with the sidebar's search field
         .padding(.bottom, 10)
     }
 }
@@ -717,7 +785,7 @@ private extension View {
 }
 
 /// A page's row: its icon, its title, and its address without the https://www.
-private struct PageRow: View {
+struct PageRow: View {
     let title: String
     let url: URL
     var trailing: String? = nil
@@ -773,17 +841,8 @@ private struct BookmarkList: View {
     @ObservedObject var model: LibraryModel
     @State private var editing: Bookmark?
     @State private var preview: URL?
-    @State private var tidying = false
-    @State private var message: String?
-    @State private var arcResult: ArcImporter.Message?
     @AppStorage("library.bookmarksGrid") private var grid = false
     @Environment(\.undoManager) private var undo
-    /// The other browsers' bookmark files there are to import, looked for as the list appears: looked for in the ⋯
-    /// menu itself, that was four file checks on the main thread at every redraw (each key typed in the search,
-    /// each click on a row).
-    @State private var importSources: [(browser: String, file: URL)] = []
-    @State private var canImportArc = false
-
     var body: some View {
         Group {
             if model.bookmarks.isEmpty {
@@ -824,9 +883,7 @@ private struct BookmarkList: View {
         }
         .libraryBar {
             LibraryHeader(title: model.searchIsEmpty ? model.place.title : "Search Results",
-                          subtitle: count(model.bookmarks.count, "bookmark", "bookmarks"),
-                          symbol: model.searchIsEmpty ? model.place.symbol : "magnifyingglass",
-                          color: model.searchIsEmpty ? model.place.color : .gray) {
+                          subtitle: count(model.bookmarks.count, "bookmark", "bookmarks")) {
                 Picker("View", selection: $grid) {
                     Image(systemName: "list.bullet").accessibilityLabel("List").tag(false)
                     Image(systemName: "square.grid.2x2").accessibilityLabel("Grid").tag(true)
@@ -835,58 +892,11 @@ private struct BookmarkList: View {
                 .labelsHidden()
                 .fixedSize()
                 .help("Show as a list or as cards")
-                moreMenu
+                BookmarkMenu(model: model)
             }
-        }
-        .onAppear {
-            importSources = BookmarkImport.chromeLikeFiles
-            canImportArc = FileManager.default.isReadableFile(atPath: ArcSidebar.file.path)
         }
         .sheet(item: $editing) { mark in EditBookmark(bookmark: mark, model: model) }
         .sheet(item: $preview) { url in PagePreview(url: url, profile: model.space.id) }
-        .sheet(isPresented: $tidying) { TidyUp(model: model) }
-        .ask(about: $message) { Ask(title: $0) }
-        .ask(about: $arcResult) { Ask(title: $0.title, message: $0.detail) }
-    }
-
-    private var moreMenu: some View {
-        Menu {
-            Button("Open All in New Tabs") { LibraryWindow.open(all: model.bookmarks.map(\.url), in: model.space.id) }
-                .disabled(model.bookmarks.isEmpty)
-            Divider()
-            ForEach(importSources, id: \.browser) { source in
-                Button("Import from \(source.browser)") {
-                    // Read off the main thread, as a bookmarks file is: a big Chrome file held the whole app up.
-                    let file = source.file, browser = source.browser
-                    Task {
-                        let list = await Task.detached(priority: .userInitiated) { () -> [ImportedBookmark]? in
-                            guard let data = try? Data(contentsOf: file) else { return nil }
-                            return BookmarkImport.chrome(data)
-                        }.value
-                        guard let list else { message = "Ufolio couldn’t read \(browser)’s bookmarks."; return }
-                        imported(list, from: browser)
-                    }
-                }
-            }
-            if canImportArc {
-                Button("Import from Arc…") {
-                    // Its heading and its detail, as File › Import from Arc… shows them (only the detail showed).
-                    arcResult = ArcImporter.run(space: model.space, undo: undo)
-                }
-            }
-            Button("Import Bookmarks File…") { importFile() }
-            Button("Export Bookmarks…") { exportFile() }
-            Divider()
-            Button("Tidy Up…") { tidying = true }
-        } label: {
-            Image(systemName: "ellipsis").foregroundStyle(.primary)   // not the accent colour
-        }
-        .menuStyle(.button)
-        .buttonStyle(UfolioButtonStyle())   // a button like its neighbours
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("Import, Export and Tidy Up")
-        .accessibilityLabel("More")
     }
 
     /// The bookmarks as cards in their sites' own colours. Dragging to reorder is the list's job.
@@ -906,41 +916,6 @@ private struct BookmarkList: View {
             }
             .padding(16)
         }
-    }
-
-    private func imported(_ list: [ImportedBookmark], from source: String) {
-        // Nothing read at all (a file that isn't a bookmarks file, or an empty one): said so, not "you have them all".
-        guard !list.isEmpty else { message = "Ufolio didn’t find any bookmarks to import from \(source)."; return }
-        var added = 0
-        model.changeBookmarks("Import Bookmarks", undo: undo) { added = model.bookmarkStore.importing(list) }
-        message = added == 0 ? "You have all of \(source)’s bookmarks already."
-                             : "Added \(count(added, "bookmark", "bookmarks")) from \(source)."
-    }
-
-    /// The bookmarks file any browser exports: Safari (File › Export › Bookmarks), Firefox and more.
-    private func importFile() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.html]
-        panel.message = "Choose a bookmarks file exported from Safari, Firefox or another browser."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        // Read off the main thread: a big file held the whole app up while it was read.
-        Task {
-            let list = await Task.detached(priority: .userInitiated) { () -> [ImportedBookmark]? in
-                guard let text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else { return nil }
-                return BookmarkImport.html(text)
-            }.value
-            guard let list else { message = "Ufolio couldn’t read that file."; return }
-            imported(list, from: url.deletingPathExtension().lastPathComponent)
-        }
-    }
-
-    private func exportFile() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.html]
-        panel.nameFieldStringValue = "Ufolio Bookmarks.html"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try BookmarkExport.html(model.bookmarkStore.items, folders: model.bookmarkStore.folders).write(to: url, atomically: true, encoding: .utf8) }
-        catch { message = "Ufolio couldn’t save the file." }
     }
 
     private func marks(_ ids: Set<UUID>) -> [Bookmark] { model.bookmarks.filter { ids.contains($0.id) } }
@@ -979,6 +954,102 @@ private struct BookmarkList: View {
             Divider()
             Button("Delete", role: .destructive) { delete(ids) }
         }
+    }
+}
+
+/// The ⋯ beside your bookmarks: opening them all, bringing them in and taking them out, and Tidy Up.
+private struct BookmarkMenu: View {
+    @ObservedObject var model: LibraryModel
+    @State private var tidying = false
+    @State private var message: String?
+    @State private var arcResult: ArcImporter.Message?
+    @Environment(\.undoManager) private var undo
+    /// The other browsers' bookmark files there are to import, looked for as the list appears: looked for in the ⋯
+    /// menu itself, that was four file checks on the main thread at every redraw (each key typed in the search,
+    /// each click on a row).
+    @State private var importSources: [(browser: String, file: URL)] = []
+    @State private var canImportArc = false
+
+    var body: some View {
+        Menu {
+            Button("Open All in New Tabs") { LibraryWindow.open(all: model.bookmarks.map(\.url), in: model.space.id) }
+                .disabled(model.bookmarks.isEmpty)
+            Divider()
+            ForEach(importSources, id: \.browser) { source in
+                Button("Import from \(source.browser)") {
+                    // Read off the main thread, as a bookmarks file is: a big Chrome file held the whole app up.
+                    let file = source.file, browser = source.browser
+                    Task {
+                        let list = await Task.detached(priority: .userInitiated) { () -> [ImportedBookmark]? in
+                            guard let data = try? Data(contentsOf: file) else { return nil }
+                            return BookmarkImport.chrome(data)
+                        }.value
+                        guard let list else { message = "Ufolio couldn’t read \(browser)’s bookmarks."; return }
+                        imported(list, from: browser)
+                    }
+                }
+            }
+            if canImportArc {
+                Button("Import from Arc…") {
+                    // Its heading and its detail, as File › Import from Arc… shows them (only the detail showed).
+                    arcResult = ArcImporter.run(space: model.space, undo: undo)
+                }
+            }
+            Button("Import Bookmarks File…") { importFile() }
+            Button("Export Bookmarks…") { exportFile() }
+            Divider()
+            Button("Tidy Up…") { tidying = true }
+        } label: {
+            Image(systemName: "ellipsis").foregroundStyle(.primary)   // not the accent colour
+        }
+        .menuStyle(.button)
+        .buttonStyle(UfolioButtonStyle())   // a button like its neighbours
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Import, Export and Tidy Up")
+        .accessibilityLabel("More")
+        .onAppear {
+            importSources = BookmarkImport.chromeLikeFiles
+            canImportArc = FileManager.default.isReadableFile(atPath: ArcSidebar.file.path)
+        }
+        .sheet(isPresented: $tidying) { TidyUp(model: model) }
+        .ask(about: $message) { Ask(title: $0) }
+        .ask(about: $arcResult) { Ask(title: $0.title, message: $0.detail) }
+    }
+
+    private func imported(_ list: [ImportedBookmark], from source: String) {
+        // Nothing read at all (a file that isn't a bookmarks file, or an empty one): said so, not "you have them all".
+        guard !list.isEmpty else { message = "Ufolio didn’t find any bookmarks to import from \(source)."; return }
+        var added = 0
+        model.changeBookmarks("Import Bookmarks", undo: undo) { added = model.bookmarkStore.importing(list) }
+        message = added == 0 ? "You have all of \(source)’s bookmarks already."
+                             : "Added \(count(added, "bookmark", "bookmarks")) from \(source)."
+    }
+
+    /// The bookmarks file any browser exports: Safari (File › Export › Bookmarks), Firefox and more.
+    private func importFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.html]
+        panel.message = "Choose a bookmarks file exported from Safari, Firefox or another browser."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        // Read off the main thread: a big file held the whole app up while it was read.
+        Task {
+            let list = await Task.detached(priority: .userInitiated) { () -> [ImportedBookmark]? in
+                guard let text = (try? String(contentsOf: url, encoding: .utf8)) ?? (try? String(contentsOf: url, encoding: .isoLatin1)) else { return nil }
+                return BookmarkImport.html(text)
+            }.value
+            guard let list else { message = "Ufolio couldn’t read that file."; return }
+            imported(list, from: url.deletingPathExtension().lastPathComponent)
+        }
+    }
+
+    private func exportFile() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.html]
+        panel.nameFieldStringValue = "Ufolio Bookmarks.html"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try BookmarkExport.html(model.bookmarkStore.items, folders: model.bookmarkStore.folders).write(to: url, atomically: true, encoding: .utf8) }
+        catch { message = "Ufolio couldn’t save the file." }
     }
 }
 
@@ -1224,20 +1295,27 @@ private enum LinkChecker {
 
 // MARK: History
 
+/// History by the day, down a timeline; and the Overview, which is a day of it under your Favourites.
 private struct HistoryList: View {
     @ObservedObject var model: LibraryModel
+    var overview = false
+    /// The day the Overview shows, by its title: the latest until you choose one.
+    @State private var pickedDay: String?
+    @State private var addingFavourite = false
+    @State private var newAddress = ""
     @AppStorage("library.historyBySite") private var bySite = false
     @State private var preview: URL?
     @Environment(\.undoManager) private var undo
 
     var body: some View {
         Group {
-            if model.days.isEmpty && model.sortingHistory {
+            if model.days.isEmpty && model.sortingHistory && !overview {
                 Color.clear   // a moment: History is being sorted
-            } else if model.days.isEmpty {
-                if !model.searchIsEmpty {
-                    ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Try another word."))
-                } else if model.span != .all {
+            } else if !model.searchIsEmpty && model.days.isEmpty && model.bookmarks.isEmpty {
+                if model.sortingHistory { Color.clear }
+                else { ContentUnavailableView("No Results", systemImage: "magnifyingglass", description: Text("Try another word.")) }
+            } else if model.days.isEmpty && !overview {
+                if model.span != .all {
                     ContentUnavailableView {
                         Label("Nothing \(model.span == .today ? "Today" : "in the \(model.span.title)")", systemImage: "clock")
                     } description: {
@@ -1250,27 +1328,11 @@ private struct HistoryList: View {
                 }
             } else {
                 List(selection: $model.historySelection) {
-                    if model.searchIsEmpty && model.span == .all {
-                        Section { GlanceCards(glance: model.glance, profile: model.space.id) }
-                            .listRowSeparator(.hidden)
-                            .selectionDisabled()
-                    }
-                    ForEach(model.days) { day in
-                        Section(day.title) {
-                            if bySite {
-                                ForEach(day.sites) { group in
-                                    DisclosureGroup {
-                                        ForEach(group.entries) { pageRow($0) }
-                                    } label: {
-                                        siteRow(group)
-                                    }
-                                }
-                            } else {
-                                ForEach(day.entries) { pageRow($0) }
-                            }
-                        }
-                    }
+                    if overview && model.searchIsEmpty { overviewRows } else { allRows }
                 }
+                .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, 1)
+                .background { QuietSelection() }
                 .scrollContentBackground(.hidden)
                 .contextMenu(forSelectionType: String.self) { ids in
                     if !ids.isEmpty { menu(for: ids) }
@@ -1283,10 +1345,19 @@ private struct HistoryList: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .libraryBar {
+            if overview {
+                LibraryHeader(title: model.searchIsEmpty ? "Favourites" : "Search Results", subtitle: "") {
+                    if model.searchIsEmpty {
+                        Button { newAddress = ""; addingFavourite = true } label: { Image(systemName: "plus") }
+                            .buttonStyle(UfolioButtonStyle())
+                            .help("Add a Favourite")
+                            .accessibilityLabel("Add a Favourite")
+                        BookmarkMenu(model: model)
+                    }
+                }
+            } else {
             LibraryHeader(title: model.searchIsEmpty ? "History" : "Search Results",
-                          subtitle: count(model.days.isEmpty ? 0 : model.historyTotal, "page", "pages"),
-                          symbol: model.searchIsEmpty ? LibraryModel.Place.history.symbol : "magnifyingglass",
-                          color: model.searchIsEmpty ? LibraryModel.Place.history.color : .gray) {
+                          subtitle: count(model.days.isEmpty ? 0 : model.historyTotal, "page", "pages")) {
                 Picker("Show", selection: $bySite) {
                     Text("Pages").tag(false)
                     Text("Sites").tag(true)
@@ -1316,6 +1387,19 @@ private struct HistoryList: View {
                         .fixedSize()
                 }
             }
+            }
+        }
+        .ask($addingFavourite) {
+            Ask(title: "Add a Favourite", symbol: "star.fill",
+                field: .init(placeholder: "Address", text: $newAddress, valid: { Self.address($0) != nil }),
+                answers: [.init(title: "Add") {
+                    guard let url = Self.address(newAddress) else { return }
+                    // Named by History if you've been there, else by its site.
+                    let known = model.historyStore.entries[url.absoluteString]?.title ?? ""
+                    model.changeBookmarks("Add to Favourites", undo: undo) {
+                        model.bookmarkStore.addFavourite(url: url, title: known.isEmpty ? (url.host?.strippingWWW ?? url.absoluteString) : known)
+                    }
+                }])
         }
         .sheet(item: $preview) { url in PagePreview(url: url, profile: model.space.id) }
         .ask($model.clearingHistory) {
@@ -1346,6 +1430,109 @@ private struct HistoryList: View {
                 ])
         }
     }
+
+    private static func address(_ text: String) -> URL? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return AddressInput.isAddress(text) ? AddressInput.resolve(text, search: Prefs.searchURL(for:)) : nil
+    }
+
+    private static func tag(_ mark: Bookmark) -> String { "\u{0}bookmark " + mark.id.uuidString }
+
+    // MARK: The rows
+
+    @ViewBuilder private var overviewRows: some View {
+        still(FavouritesShelf(marks: model.bookmarks) { mark in
+            LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: NSEvent.modifierFlags.contains(.command)), in: model.space.id)
+        } menu: { mark in
+            Button("Open") { LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: false), in: model.space.id) }
+            Button("Open in New Tab") { LibraryWindow.open(mark.url, newTab: true, in: model.space.id) }
+            Button("Quick Look") { preview = mark.url }
+            Divider()
+            Button("Copy Address") { copyAddresses([mark.url]) }
+            Divider()
+            Button("Delete", role: .destructive) {
+                model.changeBookmarks("Delete Bookmark", undo: undo) { model.bookmarkStore.remove(ids: [mark.id]) }
+            }
+        }
+        .padding(.horizontal, LibraryLayout.edge)
+        .padding(.bottom, 14))
+        if let day = model.days.first(where: { $0.id == pickedDay }) ?? model.days.first {
+            still(DayPicker(days: model.days, shown: day) { picked in
+                model.historySelection = []   // a page picked on the day before was deleted unseen
+                pickedDay = picked.id == model.days.first?.id ? nil : picked.id
+            } showAll: {
+                model.span = .all
+                model.place = .history
+            }
+            .padding(.horizontal, LibraryLayout.edge)
+            .padding(.bottom, 10))
+            timeline(day.rows)
+        } else if !model.sortingHistory {
+            still(ContentUnavailableView("No History", systemImage: "clock", description: Text("Pages you visit appear here."))
+                .frame(maxWidth: .infinity).padding(.vertical, 40))
+        }
+    }
+
+    @ViewBuilder private var allRows: some View {
+        if !overview && model.searchIsEmpty && model.span == .all {
+            still(GlanceCards(glance: model.glance, profile: model.space.id).padding(.horizontal, LibraryLayout.edge))
+        }
+        if overview && !model.bookmarks.isEmpty {
+            still(HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Bookmarks").font(.system(size: 18, weight: .bold)).tracking(-0.3)
+                Text(model.bookmarks.count.formatted()).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, LibraryLayout.edge).padding(.bottom, 10))
+            let first = model.bookmarks.first?.id, last = model.bookmarks.last?.id
+            ForEach(model.bookmarks) { mark in
+                bare(FoundBookmark(mark: mark, first: mark.id == first, last: mark.id == last,
+                                   selected: model.historySelection.contains(Self.tag(mark))))
+                    .tag(Self.tag(mark))
+            }
+            still(Color.clear.frame(height: 14))
+        }
+        ForEach(model.days) { day in
+            still(TimelineRow(row: .day(day.title, pages: day.entries.count)))
+            if bySite && !overview {
+                ForEach(day.sites) { group in
+                    DisclosureGroup {
+                        ForEach(group.entries) { entry in
+                            pageRow(entry)
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Group { if model.historySelection.contains(entry.id) { PickedRow().padding(.horizontal, LibraryLayout.edge - 8) } })
+                        }
+                    } label: {
+                        siteRow(group)
+                    }
+                    .padding(.horizontal, LibraryLayout.edge - 8)
+                    .listRowSeparator(.hidden)
+                }
+            } else {
+                timeline(day.rows)
+            }
+        }
+    }
+
+    private func timeline(_ rows: [HistoryRow]) -> some View {
+        ForEach(rows) { row in
+            let page = if case .page = row { true } else { false }
+            bare(TimelineRow(row: row, selected: page && model.historySelection.contains(row.id)))
+                .selectionDisabled(!page)
+        }
+    }
+
+    /// Edge to edge, with nothing of the list's own drawn.
+    private func bare(_ row: some View) -> some View {
+        row.frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.backgroundProminence, .standard)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
+    /// One that isn't a page, so can't be picked.
+    private func still(_ row: some View) -> some View { bare(row).selectionDisabled() }
 
     private func pageRow(_ entry: HistoryEntry) -> some View {
         PageRow(title: entry.title, url: entry.url, trailing: entry.lastVisit.formatted(date: .omitted, time: .shortened)).tag(entry.id)
@@ -1395,21 +1582,26 @@ private struct HistoryList: View {
         Button(ids.count > 1 ? "Open in New Tabs" : "Open in New Tab") { LibraryWindow.open(all: urls(ids), in: model.space.id) }
         if ids.count == 1, let url = urls(ids).first { Button("Quick Look") { preview = url } }
         Divider()
-        Button("Add to Favourites") {
+        if !listed(ids).isEmpty { Button("Add to Favourites") {
             model.changeBookmarks("Add to Favourites", undo: undo) {
                 // Newest first, as listed (a Set has no order: they landed on the Favourites bar every which way).
                 let entries = listed(ids).compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }
                 // An untitled page by its site's name, as listed (it was a Favourite with no name).
                 for e in entries { model.bookmarkStore.addFavourite(url: e.url, title: e.title.isEmpty ? (e.url.host?.strippingWWW ?? e.url.absoluteString) : e.title) }
             }
-        }
+        } }
         Button(ids.count > 1 ? "Copy Addresses" : "Copy Address") { copyAddresses(urls(ids)) }
         Divider()
         Button("Delete", role: .destructive) { delete(ids) }
         // A website's only: an empty host read "Forget " and went after every page with no site.
-        if let host = urls(ids).first?.host, !host.isEmpty, Set(urls(ids).compactMap { $0.host.map(Domains.site) }).count == 1 {
+        if marks(ids).isEmpty, let host = urls(ids).first?.host, !host.isEmpty, Set(urls(ids).compactMap { $0.host.map(Domains.site) }).count == 1 {
             Button("Forget \(Domains.site(host))", role: .destructive) { model.forgetSite(host, undo: undo) }
         }
+    }
+
+    /// The bookmarks among them, in the Overview's search.
+    private func marks(_ ids: Set<String>) -> [Bookmark] {
+        overview && !model.searchIsEmpty ? model.bookmarks.filter { ids.contains(Self.tag($0)) } : []
     }
 
     /// Only pages listed now: a selection hidden by a search or a shorter span was deleted, opened,
@@ -1425,13 +1617,17 @@ private struct HistoryList: View {
     }
 
     private func delete(_ ids: Set<String>) {
+        let found = Set(marks(ids).map(\.id))
+        if !found.isEmpty {
+            model.changeBookmarks(found.count == 1 ? "Delete Bookmark" : "Delete Bookmarks", undo: undo) { model.bookmarkStore.remove(ids: found) }
+        }
         let ids = listed(ids)
         model.removeHistory(ids, name: ids.count == 1 ? "Delete Page" : "Delete Pages", undo: undo)
     }
 
     /// Newest first, as listed (a Set has no order: several pages opened in tabs every which way).
     private func urls(_ ids: Set<String>) -> [URL] {
-        listed(ids).compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }.map(\.url)
+        marks(ids).map(\.url) + listed(ids).compactMap { model.historyStore.entries[$0] }.sorted { $0.lastVisit > $1.lastVisit }.map(\.url)
     }
 }
 
@@ -1580,9 +1776,7 @@ private struct RecentlyClosedList: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .libraryBar {
-            LibraryHeader(title: model.searchIsEmpty ? "Recently Closed" : "Search Results", subtitle: count(shown.count, "tab", "tabs"),
-                          symbol: model.searchIsEmpty ? LibraryModel.Place.recentlyClosed.symbol : "magnifyingglass",
-                          color: model.searchIsEmpty ? LibraryModel.Place.recentlyClosed.color : .gray) {
+            LibraryHeader(title: model.searchIsEmpty ? "Recently Closed" : "Search Results", subtitle: count(shown.count, "tab", "tabs")) {
                 Button("Reopen All") { reopen(shown) }
                     .buttonStyle(UfolioButtonStyle(prominent: true))
                     .disabled(shown.isEmpty)

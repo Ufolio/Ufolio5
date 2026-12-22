@@ -64,7 +64,7 @@ struct SidebarLibraryView: View {
             } else {
                 Button {
                     close()
-                    LibraryWindow.show(model.place == .history ? .history : .favourites, space: model.space)
+                    LibraryWindow.show(model.place == .history ? .history : .overview, space: model.space)
                 } label: {
                     Label(model.place == .history ? "Show All History" : "Show All Bookmarks",
                           systemImage: model.place == .history ? "clock" : "book")

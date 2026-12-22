@@ -585,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             other.window?.close()
         }
     }
-    @objc func showAllBookmarks(_ sender: Any?) { LibraryWindow.show(.favourites) }
+    @objc func showAllBookmarks(_ sender: Any?) { LibraryWindow.show(.overview) }
     /// A new window is in the front window's profile (Personal when Profiles is off).
     @objc func newWindow(_ sender: Any?) {
         let profile = Prefs.bool(Prefs.profilesEnabled) ? (frontWindow?.space.id ?? Profiles.personalID) : Profiles.personalID
