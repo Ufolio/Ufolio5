@@ -591,7 +591,7 @@ private struct StatTile: View {
 
 extension View {
     /// The panel's groups (Force Field's and Sync's): flat frosted glass, never Liquid Glass.
-    func guardCard(radius: CGFloat = 14) -> some View { modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: radius, style: .continuous))) }
+    func guardCard(radius: CGFloat = 10) -> some View { modifier(PanelGlass(shape: RoundedRectangle(cornerRadius: radius, style: .continuous))) }
 }
 
 /// Flat frosted glass: a pale, even wash over the frost behind it and an even hairline round it (no light catching

@@ -400,7 +400,7 @@ private struct NoticeCard: View {
     let onClose: () -> Void
 
     @State private var hovering = false
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 18, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Design.Radius.panel, style: .continuous) }
     private var first: Int? { buttons.firstIndex(where: \.prominent) ?? buttons.indices.first }
 
     var body: some View {

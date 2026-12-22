@@ -57,8 +57,8 @@ final class GlideMenu: NSObject {
 
     private static let inset: CGFloat = 5
     private static let radius = Design.Radius.card
-    /// The highlight's corners, running parallel to the menu's own.
-    static let rowRadius = radius - inset
+    /// The highlight's corners: the one corner at its height, as a button's.
+    static let rowRadius = Design.Radius.control(GlideRow.height)
 
     private func open(below anchorRect: NSRect, in window: NSWindow) {
         owner = window

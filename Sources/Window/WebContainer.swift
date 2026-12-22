@@ -617,7 +617,7 @@ private final class SplitSide: NSView {
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
         dropHighlight.wantsLayer = true
-        dropHighlight.layer?.cornerRadius = 6
+        dropHighlight.layer?.cornerRadius = Design.Radius.item
         dropHighlight.layer?.cornerCurve = .continuous
         dropHighlight.layer?.borderWidth = 2.5
         dropHighlight.alphaValue = 0
@@ -851,7 +851,7 @@ private final class SplitSideControls: NSVisualEffectView {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = bounds.height / 2
+        layer?.cornerRadius = Design.Radius.control(bounds.height)
         swap.frame = NSRect(x: 3, y: 3, width: Self.button, height: Self.button)
         close.frame = swap.frame.offsetBy(dx: Self.button, dy: 0)
     }
@@ -920,7 +920,7 @@ final class WindowFrost: NSVisualEffectView {
     /// The frost's own shade, and how much the full-screen material hides by itself: its blur under a wash of this shade
     /// (read from its layers on macOS 26: 50% in the dark, 48% in the light). A veil of the same shade makes up the rest.
     /// The sidebar's material was 80% and 84%, too solid to thin, so it can't be used for either.
-    private static func shade(dark: Bool) -> (white: CGFloat, hides: CGFloat) { dark ? (0.157, 0.50) : (0.965, 0.48) }
+    static func shade(dark: Bool) -> (white: CGFloat, hides: CGFloat) { dark ? (0.157, 0.50) : (0.965, 0.48) }
     private static func veilStrength(dark: Bool) -> CGFloat { 1 - (1 - cover) / (1 - shade(dark: dark).hides) }
 
     private let tint: NSColor?

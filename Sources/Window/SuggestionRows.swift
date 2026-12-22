@@ -46,8 +46,10 @@ enum SuggestionRow {
     }
     /// Between rows.
     static let spacing: CGFloat = 2
-    /// Round the list, inside the panel. The panel's corner less this is a row's corner, so the two run parallel.
+    /// Round the list, inside the panel.
     static let inset: CGFloat = 6
+    /// The highlight's corners: the panel's own, and the preview card's beside it.
+    static let corner = Design.Radius.item
 }
 
 /// The list, saying which row the pointer moves over (-1: none). Told by the pointer moving, not by a row coming up under
@@ -76,7 +78,7 @@ final class SuggestionPanelView: NSVisualEffectView {
         material = .menu
         state = .active
         wantsLayer = true
-        layer?.cornerRadius = Design.Radius.item + SuggestionRow.inset
+        layer?.cornerRadius = Design.Radius.panel
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.borderWidth = 0.5
@@ -110,7 +112,7 @@ final class SuggestionRowView: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {
         guard lit || hovering else { return }
         Design.fill(lit ? .selected : .hover).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: Design.Radius.item, yRadius: Design.Radius.item).fill()
+        NSBezierPath(roundedRect: bounds, xRadius: SuggestionRow.corner, yRadius: SuggestionRow.corner).fill()
     }
 }
 

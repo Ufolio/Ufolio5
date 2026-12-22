@@ -175,7 +175,7 @@ private struct PermissionBarCard: View {
     /// A page can't time the bar under your click: the buttons wait this long before they listen.
     @State private var shownAt = ProcessInfo.processInfo.systemUptime   // not the clock: set back, it left the buttons dead
     private static let clickGuard: TimeInterval = 0.4
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Design.Radius.panel, style: .continuous) }
     private var denied: Bool { !request.systemDenied.isEmpty }
 
     var body: some View {

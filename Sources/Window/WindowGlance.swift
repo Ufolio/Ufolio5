@@ -126,7 +126,7 @@ final class GlanceView: NSView {
     private let open = HoverIconButton(symbol: "arrow.up.left.and.arrow.down.right", label: "Open as Tab", pointSize: 11.5, weight: .semibold)
     private(set) weak var page: WKWebView?
     private var loading: NSKeyValueObservation?
-    private static let barHeight: CGFloat = 42, radius: CGFloat = 14
+    private static let barHeight: CGFloat = 42, radius = Design.Radius.panel
 
     override init(frame: NSRect) {
         super.init(frame: frame)

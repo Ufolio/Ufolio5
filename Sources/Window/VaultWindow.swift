@@ -364,8 +364,8 @@ private struct RecoverPanel: View {
                 .autocorrectionDisabled()
                 .padding(.horizontal, 10)
                 .frame(height: 34)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.07)))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.white.opacity(0.16)))
+                .background(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous).fill(Color.white.opacity(0.07)))
+                .overlay(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous).strokeBorder(Color.white.opacity(0.16)))
                 .accessibilityLabel("Recovery key")
             Text("New 4-digit code").font(.system(size: 11)).foregroundStyle(.white.opacity(0.6))
             PINBoxes(pin: $pin, focused: $focus, field: .newPIN, onComplete: { focus = .confirmPIN }, label: "New 4-digit code")
@@ -580,7 +580,7 @@ private struct SetUpPanel: View {
                 .multilineTextAlignment(.center)
                 .padding(.vertical, 10).padding(.horizontal, 8)
                 .frame(maxWidth: .infinity)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.07)))
+                .background(RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous).fill(Color.white.opacity(0.07)))
                 .accessibilityLabel("Recovery key: \(key.map { String($0) }.joined(separator: " "))")
             HStack {
                 Button(copied ? "Copied" : "Copy") { VaultClipboard.copy(key); copied = true }

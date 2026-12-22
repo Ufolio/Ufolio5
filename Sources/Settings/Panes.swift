@@ -696,7 +696,7 @@ private struct OptimiserHealth: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous))
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: Design.Radius.settings, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

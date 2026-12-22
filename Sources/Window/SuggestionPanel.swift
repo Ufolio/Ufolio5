@@ -231,7 +231,7 @@ struct SuggestionPreviewPane: View {
     }
 
     @ViewBuilder private func picture(_ preview: SuggestionPreview) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
         ZStack {
             shape.fill(.primary.opacity(0.05))
             if let picture = preview.picture {

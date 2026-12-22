@@ -160,7 +160,7 @@ final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
 
 struct FavouritesDropdownView: View {
     @ObservedObject var model: StartPageModel
-    static let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+    static let shape = RoundedRectangle(cornerRadius: Design.Radius.panel, style: .continuous)
     static let tile: CGFloat = 92, gap: CGFloat = 14, padding: CGFloat = 34, across = 8
     /// Rows of Favourites, and whether Frequently Visited comes under them: less where there isn't the height.
     var rows = 3

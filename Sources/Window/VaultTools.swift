@@ -98,9 +98,9 @@ private struct ToolCard<Content: View>: View {
         content
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous)
                 .fill(selected ? Color.white.opacity(0.11) : Color.white.opacity(0.045)))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous).strokeBorder(Color.white.opacity(0.06)))
     }
 }
 
@@ -625,7 +625,7 @@ private struct VaultDocumentsView: View {
         }
         .overlay {
             if dropping {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(VaultTool.documents.tint, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                RoundedRectangle(cornerRadius: Design.Radius.card, style: .continuous).strokeBorder(VaultTool.documents.tint, style: StrokeStyle(lineWidth: 2, dash: [6]))
                     .padding(8).allowsHitTesting(false)
             }
         }

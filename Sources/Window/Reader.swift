@@ -290,7 +290,7 @@ private struct ReaderControls: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 38)
-        .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: 19, style: .continuous)))   // a capsule: glass on 26
+        .modifier(GlassSurface(shape: RoundedRectangle(cornerRadius: Design.Radius.panel, style: .continuous)))
         .frostShadow(0.14, radius: 10, y: 3)
     }
 
