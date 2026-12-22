@@ -498,32 +498,32 @@ private struct SettingsHome: View {
     @ObservedObject private var updates = UpdateCenter.shared
     @ObservedObject private var ublock = UBlockOrigin.shared
 
-    private let columns = [GridItem(.adaptive(minimum: 200), spacing: 12)]
-
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                searchField.padding(.top, 20)
-                let query = model.search.trimmingCharacters(in: .whitespaces)
-                if query.isEmpty {
-                    readings.padding(.top, 12)
-                    ForEach(SettingsPane.groups, id: \.self) { group in
-                        Text(group.isEmpty ? "Everyday" : group)
-                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
-                            .padding(.top, 24).padding(.bottom, 8).padding(.leading, 2)
-                            .accessibilityAddTraits(.isHeader)
-                        grid(SettingsPane.allCases.filter { $0.group == group })
-                    }
-                } else {
-                    let found = SettingsPane.allCases.filter { $0.matches(query) }
-                    if found.isEmpty {
-                        Text("No settings match “\(query)”.").foregroundStyle(.secondary).padding(.top, 24)
+            OneGlass {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    searchField.padding(.top, 20)
+                    let query = model.search.trimmingCharacters(in: .whitespaces)
+                    if query.isEmpty {
+                        readings.padding(.top, 12)
+                        ForEach(SettingsPane.groups, id: \.self) { group in
+                            Text(group.isEmpty ? "Everyday" : group)
+                                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
+                                .padding(.top, 24).padding(.bottom, 8).padding(.leading, 2)
+                                .accessibilityAddTraits(.isHeader)
+                            grid(SettingsPane.allCases.filter { $0.group == group })
+                        }
                     } else {
-                        grid(found).padding(.top, 18)
+                        let found = SettingsPane.allCases.filter { $0.matches(query) }
+                        if found.isEmpty {
+                            Text("No settings match “\(query)”.").foregroundStyle(.secondary).padding(.top, 24)
+                        } else {
+                            grid(found).padding(.top, 18)
+                        }
                     }
+                    footer.padding(.top, 30)
                 }
-                footer.padding(.top, 30)
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 24)
@@ -568,6 +568,9 @@ private struct SettingsHome: View {
             UfolioLogoTile(size: 104)   // the app icon, as the setup guide and start page have it; grey with Force Field off
                 .saturation(BlockingMode(rawValue: mode) == .off ? 0 : 1)
                 .opacity(BlockingMode(rawValue: mode) == .off ? 0.6 : 1)
+                // Drawn into one picture, with room for its shadows: its two soft shadows were made again as it scrolled.
+                .padding(48).drawingGroup().padding(-48)
+                .allowsHitTesting(false)
                 .padding(.trailing, 10)
                 .accessibilityHidden(true)
         }
@@ -617,7 +620,7 @@ private struct SettingsHome: View {
     }
 
     private func grid(_ panes: [SettingsPane]) -> some View {
-        LazyVGrid(columns: columns, spacing: 12) {
+        CardGrid {
             ForEach(panes) { pane in PaneCard(pane: pane) { model.open(pane) } }
         }
     }
@@ -694,6 +697,55 @@ private struct LiquidGlass<S: InsettableShape>: ViewModifier {
     }
 }
 
+/// The home page's glass (its search, readings and cards) drawn as one on macOS 26. Each of the 19 pieces blurred what's
+/// behind it by itself at every step of a scroll; no other pane has any. No spacing: the pieces never melt together.
+private struct OneGlass<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        if #available(macOS 26.0, *) { GlassEffectContainer(spacing: 0) { content } } else { content }
+    }
+}
+
+/// The home page's cards: as many equal columns as fit at 200 points or more, 12 apart, as an adaptive LazyVGrid sets
+/// them. Every card is made as Home opens: a lazy grid made each row, glass and all, as it scrolled into view.
+private struct CardGrid: Layout {
+    private let minimum: CGFloat = 200, gap: CGFloat = 12
+
+    private func columns(in width: CGFloat) -> (count: Int, width: CGFloat) {
+        let count = max(1, Int((width + gap) / (minimum + gap)))
+        return (count, max(0, (width - gap * CGFloat(count - 1)) / CGFloat(count)))
+    }
+
+    /// Each row's height: its tallest card's.
+    private func rows(_ subviews: Subviews, count: Int, width: CGFloat) -> [CGFloat] {
+        stride(from: 0, to: subviews.count, by: count).map { first in
+            subviews[first..<min(first + count, subviews.count)]
+                .map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // No width given (or an endless one): three columns.
+        let width = proposal.width.flatMap { $0 < 10_000 ? $0 : nil } ?? (minimum * 3 + gap * 2)
+        let column = columns(in: width)
+        let heights = rows(subviews, count: column.count, width: column.width)
+        return CGSize(width: width, height: heights.reduce(0, +) + gap * CGFloat(max(0, heights.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let column = columns(in: bounds.width)
+        var y = bounds.minY
+        for (row, height) in rows(subviews, count: column.count, width: column.width).enumerated() {
+            let first = row * column.count
+            for i in first..<min(first + column.count, subviews.count) {
+                subviews[i].place(at: CGPoint(x: bounds.minX + CGFloat(i - first) * (column.width + gap), y: y + height / 2),
+                                  anchor: .leading, proposal: ProposedViewSize(width: column.width, height: nil))
+            }
+            y += height + gap
+        }
+    }
+}
+
 /// What Force Field stopped this week. On its own, so the count ticking up as you browse redraws this alone, not
 /// the whole home page.
 private struct WeekReading: View {
@@ -753,7 +805,8 @@ private struct PaneCard: View {
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
             .background(alignment: .topTrailing) { CardStamp(symbol: pane.symbol, tint: pane.color, lit: hovering) }
-            .clipShape(shape)
+            // Not clipped: the words and the symbol sit well inside the corners, and a clip is one more mask to draw for
+            // every card at every step of a scroll.
             .background(shape.fill(Color.white.opacity(hovering ? 0.08 : 0.04)))
             .modifier(LiquidGlass(shape: shape, lit: hovering))
             .modifier(LitEdge(shape: shape, lit: hovering))
