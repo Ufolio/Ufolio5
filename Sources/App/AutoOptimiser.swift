@@ -122,7 +122,8 @@ final class AutoOptimiser: ObservableObject {
 
     private func tick() {
         // The disk's sizes every 10 minutes (walking the cache folder is the costly part), the rest at each check.
-        run(full: Date().timeIntervalSince(lastFullCheck) >= 590, byHand: false)
+        // (Either way, here and in coolDown: with the clock put back, neither ran again until it had caught up.)
+        run(full: abs(Date().timeIntervalSince(lastFullCheck)) >= 590, byHand: false)
         scheduleNext()
     }
 
@@ -244,7 +245,7 @@ final class AutoOptimiser: ObservableObject {
     @discardableResult
     private func coolDown(_ windows: [BrowserWindowController], acting: Bool) -> Bool {
         // No windows: nothing to cool down (it said pages loaded ahead were let go, every 5 minutes, with none open).
-        guard acting, !windows.isEmpty, Date().timeIntervalSince(lastThermalAction) > 300 else { return false }
+        guard acting, !windows.isEmpty, abs(Date().timeIntervalSince(lastThermalAction)) > 300 else { return false }
         lastThermalAction = Date()
         // The tabs awake now, each by its window: counted afterwards as rested only if still open and asleep. (The
         // number of pages before and after counted tabs closed meanwhile as rested, and tabs opened as none.)

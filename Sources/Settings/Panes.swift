@@ -913,6 +913,7 @@ private struct WebsiteDataSheet: View {
     }
 
     private func remove(_ chosen: [WKWebsiteDataRecord]) {
+        loading = true   // until the list is read again: a long removal showed nothing
         Task {
             PagePool.letGo()   // a page of it kept ready would still be signed in
             await store.removeData(ofTypes: types, for: chosen)

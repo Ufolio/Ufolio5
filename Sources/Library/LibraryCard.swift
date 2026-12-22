@@ -200,7 +200,7 @@ final class LibraryCard: NSView, AsideCard {
                 // A press there, not a release, as SlideCard's: a drag begun on the card (selecting in its search field) let
                 // go over the toolbar put the card away under it.
                 if inToolbar, type != .leftMouseUp {
-                    self.closedFromToolbar = Date()
+                    self.closedFromToolbar = ProcessInfo.processInfo.systemUptime
                     self.close()
                     return
                 }
@@ -218,6 +218,8 @@ final class LibraryCard: NSView, AsideCard {
             let isEsc = event.keyCode == 53, window = event.window
             let used = MainActor.assumeIsolated { () -> Bool in
                 guard let self, self.isOpen, isEsc, window === self.window else { return false }
+                // Composing (Japanese, Chinese) in the search field: Esc cancels that, not the card.
+                if (window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
                 // Typing in the address field (or any field outside the card): Esc is the field's, to put its text back.
                 if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor, !editor.isDescendant(of: self) { return false }
                 // Beside the page, the page can be used as it is: Esc there is the page's (a photo's lightbox, a site's
@@ -235,8 +237,9 @@ final class LibraryCard: NSView, AsideCard {
     /// Where a left click outside the card began (it closes the card if it's let go there).
     private var pressedOutside: NSPoint?
     /// When a click in the toolbar last put it away: the button under that click mustn't open it again.
-    private var closedFromToolbar = Date.distantPast
-    var justClosedFromToolbar: Bool { Date().timeIntervalSince(closedFromToolbar) < 0.6 }
+    /// By the Mac's running time, not the clock (set back, the button wouldn't open it again until it caught up).
+    private var closedFromToolbar: TimeInterval?
+    var justClosedFromToolbar: Bool { closedFromToolbar.map { ProcessInfo.processInfo.systemUptime - $0 < 0.6 } ?? false }
 
     private func stopWatching() {
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }

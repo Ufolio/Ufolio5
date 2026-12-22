@@ -177,6 +177,8 @@ final class ContentBlocker: ObservableObject {
                 // A web list you've switched off waits until it's switched on again (setEnabled): every one used
                 // to be downloaded again at launch, tens of megabytes each, for rules nothing used.
                 if let source = list.sourceURL {
+                    // Not tried yet as it needs to be now: if this doesn't get through, the next look tries again.
+                    if let i = lists.firstIndex(where: { $0.id == list.id }) { lists[i].triedAt = nil }
                     if list.enabled { importFromWeb(source, name: list.name) }
                 } else if let i = lists.firstIndex(where: { $0.id == list.id }), lists[i].enabled {
                     // Only as it's turned off: once off, this said so again at every launch.
@@ -763,7 +765,12 @@ final class ContentBlocker: ObservableObject {
         // Others wait their turn (several old lists can be refreshed one after another at launch).
         // The same list already downloading: a second click (or hushlist.online asking again)
         // used to queue a second full download and rebuild of all its rules.
-        if url == downloading { removedWhileDownloading = nil; return }   // removed, then added again: it's wanted after all
+        if url == downloading {
+            // Removed, then added again: fetched afresh once the one under way has ended as removed. Its rules and files
+            // went with the removal, so letting it carry on lost the list again (or kept one that was gone at the next launch).
+            if removedWhileDownloading == url, !waiting.contains(where: { $0.url == url }) { waiting.append((url, name)) }
+            return
+        }
         guard !isWorking else {
             if !waiting.contains(where: { $0.url == url }) { waiting.append((url, name)) }
             status = "Waiting for another filter list to finish…"
@@ -810,7 +817,7 @@ final class ContentBlocker: ObservableObject {
                 await importList(data: data, name: name ?? url.host ?? "Filter list", source: url)
             } catch {
                 // Offline: due again at the next look, not in a day (it counted as that day's try).
-                if let problem = error as? URLError, [.notConnectedToInternet, .networkConnectionLost].contains(problem.code) {
+                if let problem = error as? URLError, [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .dnsLookupFailed].contains(problem.code) {
                     await MainActor.run {
                         if let i = self.lists.firstIndex(where: { $0.sourceURL == url }) { self.lists[i].triedAt = nil; self.saveLists() }
                     }
@@ -841,7 +848,9 @@ final class ContentBlocker: ObservableObject {
         // A date ahead of now (the Mac's clock put back) is due too: the list wasn't updated until the clock caught up.
         func due(_ date: Date, _ source: URL?) -> Bool { !(0...Self.freshFor(source)).contains(Date().timeIntervalSince(date)) }
         let stale = lists.filter {
-            $0.enabled && $0.sourceURL != nil && due($0.updatedAt, $0.sourceURL) && due($0.triedAt ?? .distantPast, $0.sourceURL)
+            // One waiting to be converted again blocks nothing meanwhile, however lately it was updated: opened offline
+            // after such an update of Ufolio, its lists stayed out for up to a day.
+            $0.enabled && $0.sourceURL != nil && ($0.isOutdated || due($0.updatedAt, $0.sourceURL)) && due($0.triedAt ?? .distantPast, $0.sourceURL)
                 && !(HaGeZi.isManaged($0) && !HaGeZi.isWanted($0.sourceURL))
         }
         for (i, list) in stale.prefix(10).enumerated() {
@@ -1679,7 +1688,7 @@ enum UserScripts {
       // pressed, leaving the choice unmade. One the site itself has put away still measures nothing.
       function shown(el) {
         if (visible(el)) return true;
-        var own = document.getElementById('hush-cookie-banners'), sheet = own && own.sheet;
+        var own = document.getElementById('hush-cookie-banners'), sheet = (own && own.sheet) || window.__ufolioBannerSheet;
         if (!sheet || sheet.disabled) return false;
         sheet.disabled = true;
         try { return visible(el); } finally { sheet.disabled = false; }
@@ -1780,11 +1789,20 @@ enum UserScripts {
         let source = """
         (function(){
           var sel = \(String(reflecting: selectors));
+          var made = null;
           function inject(){
             var root = document.head || document.documentElement; if (!root) return false;
             var s = document.createElement('style'); s.id = 'hush-cookie-banners';
             s.textContent = sel + '{display:none!important;visibility:hidden!important}';
-            root.appendChild(s); return true;
+            root.appendChild(s);
+            // A site that allows no styles written in a page leaves it without a sheet (every banner stayed): one made
+            // by script does instead.
+            if (!s.sheet) try {
+              made = new CSSStyleSheet(); made.replaceSync(s.textContent);
+              document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).concat(made);
+              window.__ufolioBannerSheet = made;   // for the script that says no, which lifts it to find the buttons
+            } catch (e) { made = null; }
+            return true;
           }
           if (!inject()) document.addEventListener('readystatechange', inject, {once:true});
           // A banner that would have shown: there, not hidden by the site, and with something in it. An empty or
@@ -1797,7 +1815,7 @@ enum UserScripts {
             if (!all.length) return false;
             var answered = false;
             try { answered = document.cookie.indexOf('OptanonAlertBoxClosed=') >= 0; } catch (e) {}
-            var own = document.getElementById('hush-cookie-banners'), sheet = own && own.sheet;
+            var own = document.getElementById('hush-cookie-banners'), sheet = (own && own.sheet) || made;
             var off = !!sheet && !sheet.disabled;
             if (off) sheet.disabled = true;
             try {

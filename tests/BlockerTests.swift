@@ -183,6 +183,10 @@ func registerBlockerTests() {
             expect(FilterConverter.urlFilter(bare, allowMatchAll: false) == nil, "\(bare) blocks nothing")
             expect(FilterConverter.urlFilter(bare, allowMatchAll: true) == ".*", "\(bare) as a match-all where one is allowed")
         }
+        for stray in ["/*", "*/", "^", "|https://", "http://"] {
+            expect(FilterConverter.urlFilter(stray, allowMatchAll: false) == nil, "\(stray) blocks nothing")
+        }
+        expect(FilterConverter.urlFilter("|https://", allowMatchAll: true) != nil, "but one tied to a site or type is kept")
         let out = try FilterConverter.convert("||\n||$third-party\n||ads.example^\n")
         expect(out.ruleCount == 1, "only the real rule (got \(out.ruleCount)): \(out.json)")
         expect(out.json.contains("ads"), "the real rule kept: \(out.json)")

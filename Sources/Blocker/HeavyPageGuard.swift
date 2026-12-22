@@ -73,7 +73,7 @@ enum HeavyPageGuard {
     /// not told within the hour.
     static func shouldWarn(_ samples: [Sample], ignored: Bool, lastWarned: Date?, now: Date) -> Bool {
         guard !ignored, let share = share(samples), share >= threshold else { return false }
-        return lastWarned.map { now.timeIntervalSince($0) >= quietFor } ?? true
+        return lastWarned.map { abs(now.timeIntervalSince($0)) >= quietFor } ?? true   // (either way: the clock may be put back)
     }
 
     /// The processor time a process has used so far, in seconds (nil once it's gone). Cheap: one

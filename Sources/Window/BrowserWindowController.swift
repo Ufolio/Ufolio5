@@ -809,7 +809,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             settleWake = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
         } else {
-            let wasAsleep = tab(id)?.isSuspended == true
+            let wasAsleep = container.webView(for: id) == nil   // (selecting has marked it awake already)
             wake(id)
             // Its row alone, now it's awake: otherwise the sidebar saw a changed row and rebuilt the whole list, on the
             // very click that chose it.
@@ -2160,12 +2160,28 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func closeUnseenTabs() {
         guard let after = TabAutoClose.after(Prefs.string(Prefs.autoCloseTabs)) else { return }
         let onCall = Set(tabs.tabs.filter { $0.capture.isLive }.map(\.id))
-        closeTabs(tabs.unseenTabs(now: Date(), after: after).filter { id in
+        let unseen = tabs.unseenTabs(now: Date(), after: after).filter { id in
             id != floatingTab && !(container.webView(for: id).map(WebKitExtras.isPlayingAudio) ?? false)   // music keeps playing
                 && !onCall.contains(id)   // and a call stays on
                 && !declinedSleep(id)   // nor half-written typing, which sleep keeps awake for the same reason
                 && !(container.webView(for: id).map(WebKitExtras.isPictureInPictureActive) ?? false)   // nor a floating video
-        })
+        }
+        closeTabs(unseen.filter { container.webView(for: $0) == nil })
+        // An awake one is asked about unsent typing first: with sleep set to Never, or the Mac itself asleep since you
+        // left the tab, nothing had asked, and a half-written reply went with it.
+        for id in unseen {
+            guard let webView = container.webView(for: id) else { continue }
+            webView.evaluateJavaScript(Self.sleepCheck, in: nil, in: .defaultClient) { [weak self] result in
+                MainActor.assumeIsolated {
+                    let answer = (try? result.get()) as? [Any]
+                    guard let self, self.tabs.index(of: id) != nil else { return }
+                    if (answer?.last as? Bool) == true { self.sleepDeclined[id] = Date(); return }
+                    // Still unseen: you may have gone to it while its page answered.
+                    guard id != self.floatingTab, self.tabs.unseenTabs(now: Date(), after: after).contains(id) else { return }
+                    self.closeTabs([id])
+                }
+            }
+        }
     }
 
     /// The Mac is short of memory: only the last few tabs stay awake (as Ufolio2 did).
@@ -2780,7 +2796,8 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         pageArrived(webView)
         // A woken tab goes back to its place once it has loaded (didFinish), unless you've moved in it by then: on a slow
         // page you'd begun to read, it threw you back to the old place.
-        if let id = tabID(of: webView), pendingScroll[id] != nil {
+        // (Not while its picture is still up: you scroll that, and it's the picture's place the page is to go to.)
+        if let id = tabID(of: webView), pendingScroll[id] != nil, underStandIn[id] != ObjectIdentifier(webView) {
             webView.evaluateJavaScript(Self.noteMoves, in: nil, in: .defaultClient) { _ in }
         }
         // The address was held back while it loaded, and WebKit doesn't say it again: a PDF or text file, with no title to
@@ -2798,10 +2815,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if madeForceFieldCard?.isOpen == true, webView === selectedWebView { prepareForceField() }
     }
 
-    /// Notes a scroll, click or key of yours in the page (see didCommit), in Ufolio's own script world.
+    /// Notes you scrolling the page, by wheel or key (see didCommit), in Ufolio's own script world. Not a click or a key
+    /// like Shift: accepting a cookie banner while the page loaded lost the tab its place.
     private static let noteMoves = """
-        ['wheel', 'pointerdown', 'keydown'].forEach(type => addEventListener(type, e => {
-          if (e.isTrusted && !e.metaKey) window.__ufolioMoved = true;
+        ['wheel', 'keydown'].forEach(type => addEventListener(type, e => {
+          if (e.isTrusted && !e.metaKey && (type === 'wheel' || [' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key))) window.__ufolioMoved = true;
         }, { capture: true, passive: true })); true
         """
 

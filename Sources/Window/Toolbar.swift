@@ -428,7 +428,9 @@ extension BrowserWindowController {
     func askedForFavourites() {
         // After the click that focused it has selected the address, so the panel opens on a settled field.
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.addressField.isEditing else { return }
+            // Not over something half typed: ⌘L there put them on top of the search results.
+            guard let self, self.addressField.isEditing, let typed = self.addressField.currentEditor()?.string,
+                  typed.isEmpty || typed == self.addressField.fullAddress else { return }
             self.showFavouritesDropdown()
         }
     }

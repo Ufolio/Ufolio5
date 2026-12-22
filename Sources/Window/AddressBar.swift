@@ -691,7 +691,14 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     /// The field moved or changed size (the sidebar, the window, full screen): the list goes with it.
-    func follow() { if isShown { show(items) } }
+    /// What the rows were laid out for is kept: moved while a one-place search was still under way, the older rows counted
+    /// as the newer words' results, and Return opened the first of them.
+    func follow() {
+        guard isShown else { return }
+        let laidFor = (query: laidQuery, scope: laidScope)
+        show(items)
+        (laidQuery, laidScope) = (laidFor.query, laidFor.scope)
+    }
     /// Let go with the list, as the Favourites dropdown's is: a closed window's watcher stayed with the notification
     /// centre for the rest of the session.
     nonisolated(unsafe) private var anchorWatch: NSObjectProtocol?

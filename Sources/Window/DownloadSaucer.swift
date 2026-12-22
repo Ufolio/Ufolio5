@@ -72,12 +72,12 @@ struct DownloadSaucerArt: View, Animatable {
 
     /// The sticker saucer (UfolioArt), its hull where the old one's was.
     private static let saucer = Sticker.Scene(frames: 1, layers: [Sticker.Layer(id: "craft", p: CGPoint(x: 200, y: 102))]
-        + [Sticker.Layer(parent: "craft", shapes: UfolioArt.saucerBody)] + UfolioArt.lights(on: "craft", chasing: false))
+        + [Sticker.Layer(parent: "craft", shapes: UfolioArt.saucerBody)] + UfolioArt.lights(on: "craft"))
 
     private static func drawSaucer(_ ctx: GraphicsContext) {
         var c = ctx
         c.scaleBy(x: 0.1, y: 0.1)
-        Sticker.draw(saucer, frame: 0, in: c, pixels: 0.2, colour: { UfolioArt.colour($0) })
+        Sticker.draw(saucer, frame: 0, in: c, colour: { UfolioArt.colour($0) })
     }
 
     /// One part, drawn once at the screen's scale, for a Core Animation layer.

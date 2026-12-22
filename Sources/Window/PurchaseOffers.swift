@@ -108,14 +108,17 @@ extension BrowserWindowController {
     private func readFront(for wanted: VaultItem.Record, _ done: @escaping @MainActor (PurchaseSpotter.Finding?, URL?) -> Void) {
         guard let webView = selectedWebView, let url = shownURL(webView), ["http", "https"].contains(url.scheme ?? "") else { done(nil, nil); return }
         var answered = false
-        let finish: @MainActor (PurchaseSpotter.Finding?) -> Void = { if !answered { answered = true; done($0, url) } }
+        // (Worked out only if it's still wanted: a page answering after the form was up was read for nothing.)
+        let finish: @MainActor (() -> PurchaseSpotter.Finding?) -> Void = { if !answered { answered = true; done($0(), url) } }
         webView.evaluateJavaScript(Self.read, in: nil, in: .defaultClient) { result in
             let found = (try? result.get()) as? [String: Any]
-            finish(PurchaseSpotter.look(at: .init(url: url, siteName: found?["site"] as? String ?? "", text: found?["text"] as? String ?? "",
-                                                  cancelLinks: (found?["links"] as? [String] ?? []).compactMap(URL.init(string:))),
-                                        trials: wanted == .trial, receipts: wanted == .receipt))
+            finish {
+                PurchaseSpotter.look(at: .init(url: url, siteName: found?["site"] as? String ?? "", text: found?["text"] as? String ?? "",
+                                               cancelLinks: (found?["links"] as? [String] ?? []).compactMap(URL.init(string:))),
+                                     trials: wanted == .trial, receipts: wanted == .receipt)
+            }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { finish(nil) }   // a hung page
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { finish { nil } }   // a hung page
     }
 
     // MARK: Checking what was found

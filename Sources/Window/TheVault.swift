@@ -159,10 +159,11 @@ final class TheVault {
     /// How long until another try is allowed (nil: now).
     var secondsToWait: Int? {
         guard let waitUntil else { return nil }
-        let left = Int(ceil(waitUntil.timeIntervalSinceNow))
+        let left = ceil(waitUntil.timeIntervalSinceNow)
         // No wait is ever longer than an hour: one further off was set by a clock that has since gone back (a Mac
         // set a year ahead, then put right), and it kept The Vault shut, recovery key and all, until that day came.
-        return left > 0 && left <= 3600 ? left : nil
+        // (Made a whole number only then: a damaged setting's huge one, or none at all, crashed Ufolio at the door.)
+        return left > 0 && left <= 3600 ? Int(left) : nil
     }
 
     /// Tries your codes. Wrong ones make the next try wait, longer each time from the fifth.

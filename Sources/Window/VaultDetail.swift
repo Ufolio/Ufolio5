@@ -179,7 +179,7 @@ struct VaultFieldRow: View {
         if let current = currentValue { use(current); return }
         guard let load else { return }
         AutofillWork.run(load) { value in
-            guard let value else { return }
+            guard let value else { NSSound.beep(); return }   // couldn't be read: Show and Copy did nothing at all
             loaded = value
             use(value)
         }
@@ -444,6 +444,13 @@ private struct ItemEditor: View {
     @State private var problem: String?
     @State private var shownSecrets: Set<UUID> = []
 
+    /// A field found by its id, not its place: removing the one being typed in left its text box writing to a place
+    /// that was no longer there, which can crash.
+    private func binding(for field: VaultItem.Field) -> Binding<VaultItem.Field> {
+        Binding(get: { item.fields.first { $0.id == field.id } ?? field },
+                set: { new in if let i = item.fields.firstIndex(where: { $0.id == field.id }) { item.fields[i] = new } })
+    }
+
     var body: some View {
         EditorFrame(title: (isNew ? "New " : "Edit ") + item.kindTitle, canSave: true, saving: saving, problem: problem,
                     save: save, cancel: { done(nil) }) {
@@ -452,19 +459,20 @@ private struct ItemEditor: View {
                     TextField("Title", text: $item.title, prompt: Text(item.kindTitle))
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 14, weight: .semibold))
-                    ForEach($item.fields) { $field in
+                    ForEach(item.fields) { field in
+                        let live = binding(for: field)
                         HStack(spacing: 6) {
-                            TextField("Label", text: $field.label)
+                            TextField("Label", text: live.label)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 130)
                                 .accessibilityLabel("Label")
                             Group {
                                 if field.isDate {
-                                    RecordDateField(label: field.label, text: $field.value)
+                                    RecordDateField(label: field.label, text: live.value)
                                 } else if field.secret && !shownSecrets.contains(field.id) {
-                                    SecureField(field.label, text: $field.value)
+                                    SecureField(field.label, text: live.value)
                                 } else {
-                                    TextField(field.label, text: $field.value)
+                                    TextField(field.label, text: live.value)
                                 }
                             }
                             .textFieldStyle(.roundedBorder)
@@ -477,7 +485,7 @@ private struct ItemEditor: View {
                                     .accessibilityLabel(shownSecrets.contains(field.id) ? "Hide \(field.label)" : "Show \(field.label)")
                             }
                             Menu {
-                                Toggle("Hidden Until Shown", isOn: $field.secret)
+                                Toggle("Hidden Until Shown", isOn: live.secret)
                                 Button("Remove Field", role: .destructive) { item.fields.removeAll { $0.id == field.id } }
                             } label: { Image(systemName: "ellipsis.circle") }
                                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()

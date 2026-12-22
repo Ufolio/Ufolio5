@@ -55,6 +55,17 @@ func registerSyncTests() {
         SyncEngine.merge([a], into: &b, kinds: [.history])
         expect(SyncEngine.history(from: b, now: Date()).isEmpty, "cleared")
     }
+    test("a clock that ran ahead costs no history") {
+        let now = Date(), url = URL(string: "https://example.com/")!, id = url.absoluteString
+        let page = HistoryEntry(url: url, title: "T", visits: 1, lastVisit: now.addingTimeInterval(-60))
+        var a = SyncFile()
+        SyncEngine.collectHistory([id: page], removals: [:], clearedAt: now.addingTimeInterval(30 * 86_400), into: &a, now: now)
+        expect(SyncEngine.history(from: a, now: now)[id] != nil, "a clear dated next month takes nothing yet")
+        var b = SyncFile()
+        let ahead = HistoryEntry(url: url, title: "T", visits: 1, lastVisit: now.addingTimeInterval(30 * 86_400))
+        SyncEngine.collectHistory([id: ahead], removals: [:], clearedAt: nil, into: &b, now: now)
+        expect(SyncEngine.history(from: b, now: now)[id].map { abs($0.lastVisit.timeIntervalSince(now)) < 5 } == true, "a visit dated next month counts as now")
+    }
     test("a page put back with Undo after Sync saw it removed stays, here and on the other Mac") {
         var a = SyncFile(), b = SyncFile()
         let url = URL(string: "https://example.com/")!, id = url.absoluteString

@@ -108,7 +108,7 @@ struct ExtensionsPane: View {
                 }
             }
             let available = safari.filter { info in info.kind == .webExtension && !store.installed.contains { $0.id == "safari-\(info.bundleID)" } }
-            if !available.isEmpty {
+            if !available.isEmpty, ExtensionStore.isSupported {   // as the list above: Add could only fail
                 Section {
                     ForEach(available) { info in
                         LabeledContent {

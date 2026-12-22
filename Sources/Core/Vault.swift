@@ -746,9 +746,11 @@ enum Vault {
                 destroy(folder.appendingPathComponent(name))
             }
         }
+        // The marker before what's remembered: asked in between (a menu, a page), The Vault was found still set up by its
+        // marker, and stayed so, with nothing in it, until Ufolio reopened.
+        UserDefaults.standard.removeObject(forKey: setUpMarker)
         setUpKnown.withLock { $0 = nil }   // looked for again: the lock may not have been removable
         touchIDKnown.withLock { $0 = nil }
-        UserDefaults.standard.removeObject(forKey: setUpMarker)
         purgeErasedCopies()
     }
 
@@ -929,6 +931,15 @@ enum Vault {
         return decoded.contextsEverywhere == true
     }
 
+    /// Writes the contents, and a new key's copy still waiting beside them ("….next", when it couldn't take their place)
+    /// goes: older than what's just been written, it replaced it at the next unlock, and what was saved between was lost.
+    /// With `lock` held, and the contents in memory (so that copy, if it was the one in use, has been read).
+    private static func saveSealed(_ sealed: Data) -> Bool {
+        guard writeDurably(sealed, to: sealedFile) else { return false }
+        destroy(nextFile(sealedFile))
+        return true
+    }
+
     /// Passwords and cards saved the older way while The Vault was erased, and it was then put back: moved in (anything
     /// not already there), and the older files go. Restoring was refused while they were there, and the erased Vault was
     /// then destroyed after a week. With `lock` held, fully open.
@@ -948,7 +959,7 @@ enum Vault {
         }
         guard let plainNew = try? JSONEncoder().encode(merged),
               let sealedNew = try? VaultCrypto.seal(plainNew, with: key, context: contentsContext),
-              writeDurably(sealedNew, to: sealedFile) else { return contents }
+              saveSealed(sealedNew) else { return contents }
         destroy(keyFile)
         destroy(dataFile)
         return merged
@@ -1138,7 +1149,7 @@ enum Vault {
                 return false
             }
             guard let plain = try? JSONEncoder().encode(contents), let sealed = try? VaultCrypto.seal(plain, with: key, context: contentsContext),
-                  writeDurably(sealed, to: sealedFile) else { return false }
+                  saveSealed(sealed) else { return false }
             cache = contents
             lastHosts = contents.logins.map(\.host)
             return true
@@ -1429,7 +1440,7 @@ enum Vault {
         var contents = loadSealedLocked()
         contents.contextsEverywhere = true
         guard let plain = try? JSONEncoder().encode(contents),
-              let sealed = try? VaultCrypto.seal(plain, with: key, context: contentsContext), writeDurably(sealed, to: sealedFile) else { return }
+              let sealed = try? VaultCrypto.seal(plain, with: key, context: contentsContext), saveSealed(sealed) else { return }
         cache = contents
     }
 

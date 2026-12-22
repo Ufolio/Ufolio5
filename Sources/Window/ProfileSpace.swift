@@ -23,10 +23,8 @@ final class ProfileSpace {
 
     static var personal: ProfileSpace { space(for: Profiles.personalID) }
 
-    /// Quitting: every open profile's history, Favourites and closed tabs written now, and waited for. Only
+    /// Quitting: every open profile's history, Favourites and closed tabs written now, each once, and waited for. Only
     /// Personal's were, so a Work window's last few seconds of history, or a bookmark just added, were lost.
-    /// Every profile's history, bookmarks and closed tabs, each written once (quitting wrote Personal's twice:
-    /// on their own, then again here with the other profiles').
     static func saveAll() {
         // One deleted a moment ago (`erase` comes 1.5 seconds after) goes now: quitting first, its history and
         // bookmarks were written again and stayed on disk for good.

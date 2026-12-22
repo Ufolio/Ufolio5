@@ -91,14 +91,14 @@ final class YouTubeAds {
             lastProblem = nil
             var request = URLRequest(url: remote, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
             request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
-            guard let (data, response) = try? await URLSession.shared.data(for: request),
+            guard let (data, response) = try? await Signing.session.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200, data.count < 200_000,
                   let source = String(data: data, encoding: .utf8) else { lastProblem = "no answer from GitHub"; return }
             let newVersion = Self.version(of: source)
             guard newVersion > version else { return }   // nothing newer (an older copy is never taken back)
             var sigRequest = URLRequest(url: remoteSignature, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
             sigRequest.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
-            guard let (sigData, sigResponse) = try? await URLSession.shared.data(for: sigRequest),
+            guard let (sigData, sigResponse) = try? await Signing.session.data(for: sigRequest),
                   (sigResponse as? HTTPURLResponse)?.statusCode == 200,
                   let signature = String(data: sigData, encoding: .utf8),
                   isSigned(data, signature: signature) else {

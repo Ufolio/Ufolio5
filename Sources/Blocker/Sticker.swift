@@ -195,9 +195,8 @@ enum Sticker {
 
     // MARK: Drawing
 
-    /// Draws `frame` of the scene into `ctx`, whose transform maps scene units to the view. `pixels`: device pixels per
-    /// scene unit (kept for callers; slabs are now exact outlines at any size).
-    static func draw(_ scene: Scene, frame: Double, in ctx: GraphicsContext, pixels: CGFloat,
+    /// Draws `frame` of the scene into `ctx`, whose transform maps scene units to the view.
+    static func draw(_ scene: Scene, frame: Double, in ctx: GraphicsContext,
                      colour: (Paint) -> Color) {
         let ink = colour(.role(.ink))
         let all = poses(scene, frame)

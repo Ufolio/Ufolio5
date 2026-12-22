@@ -19,8 +19,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
     /// The Save or Sign In box up for each tab, so the page cancelling its request can take it down.
     private let boxes = NSMapTable<WKWebView, UfolioAlert>.weakToStrongObjects()
     /// When each tab may ask again after you said no: a page asking again the moment you pressed Cancel brought its box
-    /// straight back, round and round, and the box kept you from closing the tab.
-    private let declined = NSMapTable<WKWebView, NSDate>.weakToStrongObjects()
+    /// straight back, round and round, and the box kept you from closing the tab. (By the time since the Mac started:
+    /// by the clock, setting it back kept passkeys refused in that tab until it caught up.)
+    private let declined = NSMapTable<WKWebView, NSNumber>.weakToStrongObjects()
 
     func register(_ webView: WKWebView) {
         let controller = webView.configuration.userContentController
@@ -59,7 +60,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         // over whatever tab you were in.
         guard webView.window != nil, !webView.isHiddenOrHasHiddenAncestor else { replyHandler(["error": "NotAllowedError"], nil); return }
         guard turns.object(forKey: webView) == nil else { replyHandler(["error": "NotAllowedError"], nil); return }
-        if let until = declined.object(forKey: webView), until.timeIntervalSinceNow > 0 { replyHandler(["error": "NotAllowedError"], nil); return }
+        if let until = declined.object(forKey: webView), until.doubleValue > ProcessInfo.processInfo.systemUptime { replyHandler(["error": "NotAllowedError"], nil); return }
 
         let turn = Turn()
         let reply: @MainActor ([String: Any]) -> Void = { [weak self, weak webView] answer in
@@ -263,7 +264,7 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
 
     /// You said no to a tab's passkey request: it can't ask again for a few seconds, long enough to close it.
     private func saidNo(in webView: WKWebView) {
-        declined.setObject(NSDate(timeIntervalSinceNow: 10), forKey: webView)
+        declined.setObject(NSNumber(value: ProcessInfo.processInfo.systemUptime + 10), forKey: webView)
     }
 
     /// A box up for a tab. Also tracked as the page's own boxes are, so closing the tab takes it down (answered

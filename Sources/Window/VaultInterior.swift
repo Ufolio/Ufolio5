@@ -71,7 +71,8 @@ struct VaultInterior: View {
         .sheet(item: $editing) { target in
             VaultEditor(target: target) { saved in
                 editing = nil
-                if let saved { selection = saved; added = saved; vault.changed() }
+                // Out of a tool (⌘N works from one): the new password was saved behind it, with nothing to show for it.
+                if let saved { tool = nil; selection = saved; added = saved; vault.changed() }
             }
         }
         .sheet(isPresented: $changingCodes) { ChangeCodesSheet { changingCodes = false } }

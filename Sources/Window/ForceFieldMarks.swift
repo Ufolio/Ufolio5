@@ -28,7 +28,7 @@ extension BrowserWindowController {
         pendingSiteLoad = nil
         let changed = shieldSiteChanged
         shieldSiteChanged = []
-        for id in changed { webView(for: id)?.reload() }
+        for id in changed { reloadTab(id) }
     }
 
     /// Show on Page: a mark in each place an advert was taken out of the tab's page, or the marks taken off again.

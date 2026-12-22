@@ -205,25 +205,32 @@ final class UBlockOrigin: ObservableObject {
         return URLSession(configuration: config)
     }()
 
-    /// The commit of uBlock's newest release, if that commit is three days old or more (time for a bad one to be found and
-    /// pulled), fetched by its hash: a tag moved onto new code kept its release's old date.
+    /// The commit of uBlock's newest finished release whose commit is three days old or more (time for a bad one to be
+    /// found and pulled), fetched by its hash: a tag moved onto new code kept its release's old date. An older release
+    /// while the newest settles: only the newest was looked at, so a Mac new to Ufolio had no scriptlets at all for the
+    /// three days after each release.
     private nonisolated static func settledRelease() async throws -> String? {
-        let text = try await download(URL(string: "https://api.github.com/repos/gorhill/uBlock/releases/latest")!, limit: 500_000)
-        guard let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-              let tag = json["tag_name"] as? String, json["prerelease"] as? Bool != true, json["draft"] as? Bool != true,
-              tag.range(of: #"^[0-9]+(\.[0-9]+){1,3}$"#, options: .regularExpression) != nil,
-              let published = (json["published_at"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) else {
-            throw UBlockError("uBlock’s latest release couldn’t be read.")
+        let text = try await download(URL(string: "https://api.github.com/repos/gorhill/uBlock/releases?per_page=30")!, limit: 3_000_000)
+        let dates = ISO8601DateFormatter()
+        let releases = ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [[String: Any]] ?? []).compactMap { release -> (tag: String, published: Date)? in
+            guard let tag = release["tag_name"] as? String, release["prerelease"] as? Bool != true, release["draft"] as? Bool != true,
+                  tag.range(of: #"^[0-9]+(\.[0-9]+){1,3}$"#, options: .regularExpression) != nil,
+                  let published = (release["published_at"] as? String).flatMap({ dates.date(from: $0) }) else { return nil }
+            return (tag, published)
         }
-        guard Date().timeIntervalSince(published) >= 3 * 24 * 3600 else { return nil }
-        let info = try await download(URL(string: "https://api.github.com/repos/gorhill/uBlock/commits/\(tag)")!, limit: 2_000_000)
-        guard let commit = try? JSONSerialization.jsonObject(with: Data(info.utf8)) as? [String: Any],
-              let sha = commit["sha"] as? String, sha.range(of: #"^[0-9a-f]{40}$"#, options: .regularExpression) != nil,
-              let dates = (commit["commit"] as? [String: Any]),
-              let committed = ((dates["committer"] as? [String: Any])?["date"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) else {
-            throw UBlockError("uBlock’s release couldn’t be read.")
+        guard !releases.isEmpty else { throw UBlockError("uBlock’s latest release couldn’t be read.") }
+        let settled = releases.filter { Date().timeIntervalSince($0.published) >= 3 * 24 * 3600 }.sorted { $0.published > $1.published }
+        for release in settled.prefix(3) {
+            let info = try await download(URL(string: "https://api.github.com/repos/gorhill/uBlock/commits/\(release.tag)")!, limit: 2_000_000)
+            guard let commit = try? JSONSerialization.jsonObject(with: Data(info.utf8)) as? [String: Any],
+                  let sha = commit["sha"] as? String, sha.range(of: #"^[0-9a-f]{40}$"#, options: .regularExpression) != nil,
+                  let details = commit["commit"] as? [String: Any],
+                  let committed = ((details["committer"] as? [String: Any])?["date"] as? String).flatMap({ dates.date(from: $0) }) else {
+                throw UBlockError("uBlock’s release couldn’t be read.")
+            }
+            if Date().timeIntervalSince(committed) >= 3 * 24 * 3600 { return sha }
         }
-        return Date().timeIntervalSince(committed) >= 3 * 24 * 3600 ? sha : nil
+        return nil
     }
 
     private nonisolated static func download(_ url: URL, limit: Int) async throws -> String {
@@ -238,14 +245,21 @@ final class UBlockOrigin: ObservableObject {
 
     // MARK: Updating (the Update Center calls these)
 
+    /// The commit and version of Ufolio the saved scriptlets were made from.
+    private static let madeFromKey = "uBlock.scriptletsFrom"
+
     /// uBlock's scriptlet code, fetched again: every module the scriptlets use, from src/js on GitHub. Taken only if
     /// it all runs and holds the scriptlets; otherwise the last good copy stays. True if anything changed.
     func updateScriptlets() async throws -> Bool {
         guard Self.isOn else { return false }
-        // From uBlock's latest release, once it has been out three days, never its work in progress: whatever was on
+        // From uBlock's newest release that has been out three days, never its work in progress: whatever was on
         // its master branch ran in every page its lists name, before the page's own scripts, able to read a password
         // AutoFill had just put in.
         guard let commit = try await Self.settledRelease() else { return false }
+        // The same commit as last time, read by this same Ufolio, comes out the same: all its files (a hundred or so)
+        // were downloaded again every four hours to find that out.
+        let from = "\(commit) \(BrokenSiteReport.appVersion)"
+        if !catalog.isEmpty, UserDefaults.standard.string(forKey: Self.madeFromKey) == from { return false }
         let base = URL(string: "https://raw.githubusercontent.com/gorhill/uBlock/\(commit)/src/js/")!
         var modules: [String: String] = [:]
         var queue = ["resources/scriptlets.js"]
@@ -265,6 +279,7 @@ final class UBlockOrigin: ObservableObject {
             try data.write(to: catalogFile, options: .atomic)
             return list
         }.value
+        UserDefaults.standard.set(from, forKey: Self.madeFromKey)
         guard let list else { return false }
         use(catalog: list, lists: nil)
         return true

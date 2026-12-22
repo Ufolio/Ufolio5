@@ -231,12 +231,19 @@ enum SyncEngine {
     static func collectHistory(_ local: [String: HistoryEntry], removals: [String: Date], restorations: [String: Date] = [:], clearedAt: Date?,
                                into mine: inout SyncFile, now: Date) {
         var records = mine.history ?? [:]
-        if let cleared = clearedAt, cleared > (mine.historyCleared ?? .distantPast) {
+        // A clear dated ahead of the clock (made while it ran fast, since put right) counts for nothing: it took away
+        // everything visited since, every round, until its time came. HistoryStore dates it afresh.
+        let soon = now.addingTimeInterval(5 * 60)
+        if let ahead = mine.historyCleared, ahead > soon { mine.historyCleared = nil }
+        if let cleared = clearedAt, cleared <= soon, cleared > (mine.historyCleared ?? .distantPast) {
             mine.historyCleared = cleared
             records = records.filter { $0.value.deleted != nil || $0.value.changed > cleared }
         }
         for (id, entry) in local {
-            let last = SyncFile.repaired(entry.lastVisit, now: now)
+            // One visited while this Mac's clock ran ahead counts as visited now: repaired to 1970 it was older than History
+            // keeps, and the page went from here too. (One the old launch bug moved comes back as 2001 or later.)
+            let fixed = SyncFile.repaired(entry.lastVisit, now: now)
+            let last = entry.lastVisit > now && fixed < Date(timeIntervalSinceReferenceDate: 0) ? now : fixed
             if let r = records[id], r.deleted == nil, r.last == last, r.title == entry.title, r.visits == entry.visits { continue }
             let back = [restorations[id], records[id]?.restored].compactMap { $0 }.max()
             if let r = records[id], let gone = r.deleted, max(last, back ?? .distantPast) <= gone { continue }   // removed elsewhere since

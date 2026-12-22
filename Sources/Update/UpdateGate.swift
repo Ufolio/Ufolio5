@@ -71,10 +71,10 @@ final class UpdateGate: ObservableObject {
     func check() async {
         var request = URLRequest(url: Self.source, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await Updater.session.data(for: request),
+        guard let (data, response) = try? await Signing.session.data(for: request),
               (response as? HTTPURLResponse).map({ $0.statusCode == 200 }) ?? true, data.count < 10_000,
               // The signature is fetched fresh too: a cached older one wouldn't match a new file.
-              let (sigData, _) = try? await Updater.session.data(for: URLRequest(url: Self.source.appendingPathExtension("sig"),
+              let (sigData, _) = try? await Signing.session.data(for: URLRequest(url: Self.source.appendingPathExtension("sig"),
                   cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)),
               let sig = Data(base64Encoded: String(decoding: sigData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
               Signing.isSigned(Self.signingPrefix + data, signature: sig) else { return }   // can't tell: let them in
@@ -131,7 +131,12 @@ final class UpdateGate: ObservableObject {
         updating = true; updateProblem = nil
         defer { updating = false }
         let updater = Updater.shared
-        if case .ready = updater.state { updater.restartToUpdate(); return }
+        if case .ready = updater.state {
+            updater.restartToUpdate()
+            // Its files had been cleared from the temporary folder: fetched again below, and then installed. It stopped
+            // here, so Update Now downloaded it and never restarted.
+            if updater.hasPendingUpdate { return }
+        }
         await updater.check(userInitiated: true)
         // Already checking or downloading by itself: check() returns at once, so wait for it.
         while true {

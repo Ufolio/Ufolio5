@@ -115,9 +115,11 @@ final class DownloadCenter: NSObject, ObservableObject, WKDownloadDelegate {
         let running = items.filter { $0.state == .running }
         if running.isEmpty { return (nil, false) }
         let known = running.filter { $0.total > 0 }
-        let total = known.reduce(Int64(0)) { $0 + $1.total }
-        let received = known.reduce(Int64(0)) { $0 + min($1.received, $1.total) }
-        return (total > 0 ? Double(received) / Double(total) : 0, known.count < running.count)
+        // Added up as decimals: a server says how big its file is, and two absurd sizes together were past the largest
+        // whole number, which stopped Ufolio.
+        let total = known.reduce(0.0) { $0 + Double($1.total) }
+        let received = known.reduce(0.0) { $0 + Double(min($1.received, $1.total)) }
+        return (total > 0 ? received / total : 0, known.count < running.count)
     }
 
     fileprivate func didFinish(_ item: DownloadItem) {
@@ -741,8 +743,8 @@ struct DownloadsPanel: View {
         // All together, and only when every one of them says how big it is.
         let speed = coming.reduce(0) { $0 + $1.bytesPerSecond }
         guard speed > 0, coming.allSatisfy({ $0.total > 0 }) else { return count }
-        let left = coming.reduce(0) { $0 + max(0, $1.total - $1.received) }
-        return count + ", " + DownloadRow.timeLeft(Double(left) / speed)
+        let left = coming.reduce(0.0) { $0 + max(0, Double($1.total) - Double($1.received)) }   // decimals: see progress(of:)
+        return count + ", " + DownloadRow.timeLeft(left / speed)
     }
 
     private func section(_ title: String, _ items: [DownloadItem], clears: Bool) -> some View {

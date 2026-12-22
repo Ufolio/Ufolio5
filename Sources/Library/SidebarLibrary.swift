@@ -297,6 +297,7 @@ private struct TripRow: View {
     @State private var arrived = 0
 
     var body: some View {
+        let _ = arrived   // read here, or SwiftUI doesn't redraw the row when it changes
         let url = trip.entries[0].url
         Button(action: toggle) {
             HStack(spacing: 10) {
@@ -333,6 +334,7 @@ private struct SidebarLibraryRow: View {
     @State private var arrived = 0
 
     var body: some View {
+        let _ = arrived   // read here, or SwiftUI doesn't redraw the row when it changes
         Button { open(url, NSEvent.modifierFlags.contains(.command)) } label: {
             HStack(spacing: 8) {
                 Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) { arrived += 1 } ?? Favicons.placeholder)
@@ -413,6 +415,7 @@ private struct Save4LaterRow: View {
     @State private var arrived = 0
 
     var body: some View {
+        let _ = arrived   // read here, or SwiftUI doesn't redraw the row when it changes
         Button { go(newTab: NSEvent.modifierFlags.contains(.command)) } label: {
             HStack(alignment: .top, spacing: 9) {
                 if item.isPhoto {

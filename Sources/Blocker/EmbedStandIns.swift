@@ -51,6 +51,17 @@ enum EmbedStandIns {
         if (allow === null) frame.setAttribute('allow', 'autoplay; fullscreen; picture-in-picture; encrypted-media');
         else if (!/(^|;)\s*autoplay\b/.test(allow)) frame.setAttribute('allow', (allow.trim() ? allow.replace(/;?\s*$/, '; ') : '') + 'autoplay');
         standing.set(frame, frame.getAttribute('src'));
+        // A site that allows no styles written in a page (its rules are the stand-in's too) left it a blank box with
+        // nothing to click: the real player loads after all.
+        frame.addEventListener('load', function () {
+          if (!standing.has(frame)) return;
+          var unstyled = false;
+          try {
+            var link = frame.contentDocument && frame.contentDocument.querySelector('a');
+            unstyled = !!link && frame.contentWindow.getComputedStyle(link).position === 'static';
+          } catch (e) {}
+          if (unstyled) { standing.delete(frame); frame.removeAttribute('srcdoc'); }
+        });
         frame.setAttribute('srcdoc',
           '<!doctype html><meta charset="utf-8"><style>' +
           'html,body{margin:0;height:100%;overflow:hidden;background:#111}' +

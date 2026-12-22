@@ -318,6 +318,8 @@ struct PasswordsPane: View {
 
     private func unlock() {
         confirm("show your saved passwords") {
+            // Settings closed while it asked: the list was unlocked behind it, and showing when next opened.
+            guard SettingsWindow.model.isOpen else { return }
             let asked = lockCount
             AutofillWork.run({ PasswordVault.logins() }) { all in
                 // Locked again while they were being read (you switched apps): they stay locked.

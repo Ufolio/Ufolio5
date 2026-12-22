@@ -46,15 +46,11 @@ enum UfolioArt {
         Sticker.Shape(outline: Sticker.ellipse(0, 0, 118, 20), fill: .role(.paper), line: 3.5),
     ]
 
-    /// The five rim lights, on `parent`; `chasing`, each dims in turn on a 60 frame loop, as the website's do.
-    static func lights(on parent: String, chasing: Bool) -> [Sticker.Layer] {
+    /// The five rim lights, on `parent`.
+    static func lights(on parent: String) -> [Sticker.Layer] {
         (0..<5).map { i in
             let t = (0.2 + 0.6 * Double(i) / 4) * .pi
-            let pace = 12.0, at = Double(i) * pace
-            let chase = Sticker.Motion(loop: 5 * pace, o: Sticker.Track<Double>([
-                .init(t: 0, v: 100, curve: .hold), .init(t: at, v: 35, curve: .hold), .init(t: at + pace, v: 100, curve: .hold), .init(t: 5 * pace, v: 100),
-            ]))
-            return Sticker.Layer(parent: parent, motions: chasing ? [chase] : [], shapes: [
+            return Sticker.Layer(parent: parent, shapes: [
                 Sticker.Shape(outline: Sticker.ellipse(CGFloat(-cos(t) * 158), CGFloat(16 + sin(t) * 34), 9, 6), fill: .role(.gold), line: 3.5),
             ])
         }

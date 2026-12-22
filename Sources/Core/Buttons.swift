@@ -56,6 +56,7 @@ struct UfolioButtonStyle: ButtonStyle {
         }
 
         var body: some View {
+            let _ = useMac   // read here, or SwiftUI has no reason to redraw the button when it's switched
             let shape = RoundedRectangle(cornerRadius: ButtonLook.radius(height), style: .continuous)
             configuration.label
                 .font(.system(size: ButtonLook.fontSize(height), weight: style.prominent ? .semibold : .medium))
