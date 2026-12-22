@@ -3,6 +3,7 @@
 ## 5.0.0-beta.25
 
 - THE VAULT: after an update, unlocking with your Mac's password asks for it once, not twice, from the second unlock on. A right recovery key is never called wrong because the disk was full, documents show one by one as they're added, and an erased Vault can always be put back from its week's copy
+- HISTORY & BOOKMARKS: a new Overview with your Favourites along the top and a day of History under them, a timeline of what you did and when, and one search for everything
 - THROWAWAY EMAIL: now uses Guerrilla Mail, as mail.tm had no addresses to give out. Sites get a scrambled address, and each email is kept for an hour
 - SAFER: a page can't borrow the address, padlock, icon or permissions of a site it's only on its way to, and AutoFill never fills a page that arrived while Touch ID was up
 - LOOKS: Liquid Glass is now an accent, on menus, notices, the selected tab, the start page and the setup guide, with flat cards in Settings and the slide-outs. Corners match across Ufolio, and the search box loses its double outline

@@ -1344,6 +1344,7 @@ private struct HistoryList: View {
                     open(ids)
                 }
                 .onDeleteCommand { delete(model.historySelection) }
+                .onChange(of: bySite) { model.historySelection = [] }   // Sites come closed: pages picked in Pages were deleted unseen
                 .onKeyPress(.space) { preview = urls(model.historySelection).first; return preview == nil ? .ignored : .handled }
             }
         }
@@ -1460,7 +1461,7 @@ private struct HistoryList: View {
         }
         .padding(LibraryLayout.row)
         .padding(.bottom, 14))
-        if let day = model.days.first(where: { $0.id == pickedDay }) ?? model.days.first {
+        if let day = shownDay {
             still(DayPicker(days: model.days, shown: day) { picked in
                 model.historySelection = []   // a page picked on the day before was deleted unseen
                 pickedDay = picked.id == model.days.first?.id ? nil : picked.id
@@ -1630,8 +1631,13 @@ private struct HistoryList: View {
     /// Only pages listed now: a selection hidden by a search or a shorter span was deleted, opened,
     /// copied or added to Favourites unseen.
     private func listed(_ ids: Set<String>) -> Set<String> {
-        ids.intersection(model.listedIDs)
+        // The Overview lists one day: a page picked in its search stayed picked, on a day out of sight, once that was cleared.
+        guard overview, model.searchIsEmpty else { return ids.intersection(model.listedIDs) }
+        return ids.intersection(shownDay?.entries.map(\.id) ?? [])
     }
+
+    /// The Overview's day: the one you chose, or the latest.
+    private var shownDay: LibraryModel.Day? { model.days.first { $0.id == pickedDay } ?? model.days.first }
 
     /// One in place of the page you're on, or several in new tabs.
     private func open(_ ids: Set<String>) {
