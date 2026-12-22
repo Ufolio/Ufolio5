@@ -1,14 +1,29 @@
 # Project Beautify
 
 Started 19 December 2026. The aim: Ufolio polished to a very high standard. Native, or as near native as can be, controls and
-materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15's fallback); everything else made beautiful.
+materials; Liquid Glass on macOS 26 as an accent (the frosted material as macOS 15's fallback); everything else made beautiful.
+
+## Where glass goes (the owner's call, 22 December 2026)
+
+"Only using touches of Liquid Glass here and there, too much of it lags down the browsing experience." This replaces the first
+brief's pure Liquid Glass.
+
+- Glass: what floats for a moment and there's one of. Menus (`GlideMenu`), the Favourites dropdown, notices, Ufolio's boxes
+  (`UfolioAlert`), the permission bar, Reader's controls, the update card, and the toolbar's own buttons (the system's). Also,
+  by the owner's choice the same day: the selected tab (`TabPill`, and a selected pinned tile), one touch of it in the row, and
+  the setup guide's cards (`GuideGlass`).
+- Flat: what's on screen while you browse, what scrolls, and what comes in numbers. Every tab and pinned tile but
+  the selected one, the start page's cards (`StartCard`), Settings Home's search, readings and cards (`FlatCard`), the Library's
+  search field, and the slide-outs over a page (`CardBody`, solid in the window's own shade).
+- Never glass on glass, never a grid or list of it, never a pane of it over a live page. A new card takes `FlatCard`.
+- The Settings window is still one sheet of glass, the owner's design; nothing on it is glass as well.
 
 ## Rules
 
 - System first: `glassEffect` / `NSGlassEffectView`, system buttons, toolbars, sheets, menus and symbols before anything drawn
   by hand. A custom view only where the system has nothing (the tab strip, the saucer), and then it matches the system's
   metrics: corner radii from `Design.Radius`, the system's fonts, colours from the system palette.
-- One glass. Anything that floats over the page goes through `GlassSurface` (or its AppKit twin): no surface of its own.
+- One glass. Anything small that floats over the page for a moment goes through `GlassSurface` (or its AppKit twin): no surface of its own.
 - No fixed colours where a system colour exists (`.secondaryLabelColor`, `.separatorColor`, accent). Fixed colours stay only
   for brand art (the UFO, wallpapers).
 - No hand-made shadows on glass: the glass brings its own.
@@ -67,3 +82,4 @@ materials; pure Liquid Glass on macOS 26 (the frosted material only as macOS 15'
   highlight has corners running parallel to the menu's. Lists in Settings, Downloads, Save4Later and the Library ease as rows
   come and go (they still asked for the toolbar's stillness). Marks and drop outlines that were the Mac's blue are neutral.
   Private Browsing's card takes the shared corner and lit edge. Force Field's saucer lights up when it's on.
+- 22 December 2026: glass kept for accents (see "Where glass goes"). Not yet measured in a running copy.

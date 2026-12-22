@@ -200,17 +200,23 @@ private struct PinnedTile: View {
     }
 }
 
-/// A pinned tile's surface: Liquid Glass on macOS 26 (clearer when selected), a soft fill before.
+/// A pinned tile's surface: a soft fill and a hairline; selected, the chosen tab's bright pill with its touch of
+/// Liquid Glass (TabPill). Only that one: a glass tile each was drawn afresh with every change to the frost under them.
+/// Light or dark by the window it's in, not the app: a site's colour can turn one window light in a dark Ufolio.
 private struct TileMaterial: View {
     let selected: Bool
     let hovering: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Design.Radius.item, style: .continuous)
-        if #available(macOS 26.0, *) {
-            shape.fill(Color(nsColor: Design.fill(.selected)).opacity(selected ? 1 : 0))
-                .glassEffect(hovering && !selected ? .regular.interactive() : .regular, in: shape)
+        let k = contrast == .increased ? 1.6 : 1
+        if selected {
+            let fill = shape.fill(Color.white.opacity(scheme == .dark ? 0.1 : 0.7))
+            if #available(macOS 26.0, *) { fill.glassEffect(.regular, in: shape) } else { fill.overlay(shape.strokeBorder(Color.primary.opacity(0.14 * k), lineWidth: 0.5)) }
         } else {
-            shape.fill(Color(nsColor: Design.fill(selected ? .selected : .hover)).opacity(selected || hovering ? 1 : 0.6))
+            shape.fill(Color.primary.opacity((hovering ? 0.10 : 0.05) * k))
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.05 * k * k), lineWidth: 0.5))
         }
     }
 }

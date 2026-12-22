@@ -258,15 +258,12 @@ final class LibraryCard: NSView, AsideCard {
     }
 }
 
-/// The card itself: Liquid Glass on macOS 26 (as the toolbar and tabs are), so it floats over the page as the
-/// system's own panels do; before that, flat frosted glass with a pale wash, a fine edge and a soft shadow. Force
-/// Field's slide-out (SlideCard) is the same card.
+/// The card itself, in the window's own shade: solid, with a fine edge and a soft shadow. Nothing of the page shows
+/// through, so a page scrolling or playing beside and under it costs no more than without it (it was a pane of Liquid
+/// Glass the height of the window, over a live page). Force Field's slide-out (SlideCard) is the same card.
 @MainActor
 final class CardBody: NSView {
     private let clip = NSView()
-    private let frost = NSVisualEffectView()
-    /// The glass (macOS 26): it holds the card's contents, and draws its own edge and depth.
-    private var glass: NSView?
     private var host: NSView?
     var radius: CGFloat = 12 { didSet { needsLayout = true } }
     /// No surface of its own: its contents straight on the window's frosting (Force Field, with the page moved aside).
@@ -274,7 +271,6 @@ final class CardBody: NSView {
         didSet {
             guard plain != oldValue else { return }
             placeHost()
-            glass?.isHidden = plain
             clip.isHidden = plain
             styleForAppearance()
             needsLayout = true
@@ -287,11 +283,7 @@ final class CardBody: NSView {
     var plainCorners: CACornerMask = [.layerMinXMinYCorner, .layerMinXMaxYCorner] { didSet { needsLayout = true } }
     private func placeHost() {
         guard let host else { return }
-        if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
-            if plain { glass.contentView = nil; host.translatesAutoresizingMaskIntoConstraints = true; addSubview(host) } else { host.removeFromSuperview(); glass.contentView = host }
-        } else {
-            (plain ? self : clip).addSubview(host)
-        }
+        (plain ? self : clip).addSubview(host)
     }
 
     override init(frame: NSRect) {
@@ -304,19 +296,7 @@ final class CardBody: NSView {
         clip.layer?.masksToBounds = true
         clip.layer?.cornerCurve = .continuous
         clip.layer?.borderWidth = 0.5
-        frost.material = .popover
-        frost.blendingMode = .withinWindow
-        // Frosted even while another app is in front (following the window turned it flat grey).
-        frost.state = .active
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = radius
-            addSubview(glass)
-            self.glass = glass
-        } else {
-            addSubview(clip)
-            clip.addSubview(frost)
-        }
+        addSubview(clip)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Library")   // it shows Save4Later too
@@ -349,13 +329,7 @@ final class CardBody: NSView {
         layer?.maskedCorners = plain ? plainCorners : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         layer?.masksToBounds = plain && plainRadius > 0
         if plain { host?.frame = bounds; layer?.shadowPath = nil; styleForAppearance(); return }
-        if #available(macOS 26.0, *), let glass = glass as? NSGlassEffectView {
-            glass.frame = bounds
-            glass.cornerRadius = radius
-            return
-        }
         clip.frame = bounds
-        frost.frame = clip.bounds
         host?.frame = clip.bounds
         clip.layer?.cornerRadius = radius
         styleForAppearance()
@@ -368,11 +342,10 @@ final class CardBody: NSView {
     }
 
     private func styleForAppearance() {
-        guard glass == nil else { return }   // the glass has its own edge and depth
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         // Plain, it lies flat under the page (with no edge of its own, its words cast the shadow instead).
         layer?.shadowOpacity = plain ? 0 : dark ? 0.45 : 0.18
         clip.layer?.borderColor = (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.10)).cgColor
-        clip.layer?.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.03) : NSColor.white.withAlphaComponent(0.35)).cgColor
+        clip.layer?.backgroundColor = NSColor(white: WindowFrost.shade(dark: dark).white, alpha: 1).cgColor
     }
 }

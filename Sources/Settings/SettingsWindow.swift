@@ -500,30 +500,28 @@ private struct SettingsHome: View {
 
     var body: some View {
         ScrollView {
-            OneGlass {
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-                    searchField.padding(.top, 20)
-                    let query = model.search.trimmingCharacters(in: .whitespaces)
-                    if query.isEmpty {
-                        readings.padding(.top, 12)
-                        ForEach(SettingsPane.groups, id: \.self) { group in
-                            Text(group.isEmpty ? "Everyday" : group)
-                                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
-                                .padding(.top, 24).padding(.bottom, 8).padding(.leading, 2)
-                                .accessibilityAddTraits(.isHeader)
-                            grid(SettingsPane.allCases.filter { $0.group == group })
-                        }
-                    } else {
-                        let found = SettingsPane.allCases.filter { $0.matches(query) }
-                        if found.isEmpty {
-                            Text("No settings match “\(query)”.").foregroundStyle(.secondary).padding(.top, 24)
-                        } else {
-                            grid(found).padding(.top, 18)
-                        }
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                searchField.padding(.top, 20)
+                let query = model.search.trimmingCharacters(in: .whitespaces)
+                if query.isEmpty {
+                    readings.padding(.top, 12)
+                    ForEach(SettingsPane.groups, id: \.self) { group in
+                        Text(group.isEmpty ? "Everyday" : group)
+                            .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.secondary)
+                            .padding(.top, 24).padding(.bottom, 8).padding(.leading, 2)
+                            .accessibilityAddTraits(.isHeader)
+                        grid(SettingsPane.allCases.filter { $0.group == group })
                     }
-                    footer.padding(.top, 30)
+                } else {
+                    let found = SettingsPane.allCases.filter { $0.matches(query) }
+                    if found.isEmpty {
+                        Text("No settings match “\(query)”.").foregroundStyle(.secondary).padding(.top, 24)
+                    } else {
+                        grid(found).padding(.top, 18)
+                    }
                 }
+                footer.padding(.top, 30)
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 24)
@@ -601,8 +599,7 @@ private struct SettingsHome: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)))   // the cards' corners
-        .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: searching))
+        .modifier(FlatCard(lit: searching))
     }
 
     private var readings: some View {
@@ -679,35 +676,8 @@ enum Website {
     static let text2 = Color.white.opacity(0.62)
 }
 
-/// Liquid Glass on macOS 26 (tinted if asked, and lively under the pointer), flat frosted glass before it, as the
-/// slide-outs' groups.
-private struct LiquidGlass<S: InsettableShape>: ViewModifier {
-    let shape: S
-    var tint: Color? = nil
-    var lit = false
-
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(tint.map { Glass.regular.tint($0.opacity(0.3)).interactive() } ?? Glass.regular.interactive(), in: shape)
-        } else {
-            content
-                .background(tint.map { shape.fill($0.opacity(0.12)) })
-                .modifier(PanelGlass(shape: shape, lit: lit))
-        }
-    }
-}
-
-/// The home page's glass (its search, readings and cards) drawn as one on macOS 26. Each of the 19 pieces blurred what's
-/// behind it by itself at every step of a scroll; no other pane has any. No spacing: the pieces never melt together.
-private struct OneGlass<Content: View>: View {
-    @ViewBuilder let content: Content
-    var body: some View {
-        if #available(macOS 26.0, *) { GlassEffectContainer(spacing: 0) { content } } else { content }
-    }
-}
-
 /// The home page's cards: as many equal columns as fit at 200 points or more, 12 apart, as an adaptive LazyVGrid sets
-/// them. Every card is made as Home opens: a lazy grid made each row, glass and all, as it scrolled into view.
+/// them. Every card is made as Home opens: a lazy grid made each row as it scrolled into view.
 private struct CardGrid: Layout {
     private let minimum: CGFloat = 200, gap: CGFloat = 12
 
@@ -774,8 +744,7 @@ private struct Reading: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 13)
             .padding(.vertical, 10)
-            .modifier(LiquidGlass(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), tint: tint, lit: hovering))
-            .modifier(LitEdge(shape: RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous), lit: hovering))
+            .modifier(FlatCard(lit: hovering, tint: tint))
             .contentShape(RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous))
         }
         .buttonStyle(.press)
@@ -807,9 +776,7 @@ private struct PaneCard: View {
             .background(alignment: .topTrailing) { CardStamp(symbol: pane.symbol, tint: pane.color, lit: hovering) }
             // Not clipped: the words and the symbol sit well inside the corners, and a clip is one more mask to draw for
             // every card at every step of a scroll.
-            .background(shape.fill(Color.white.opacity(hovering ? 0.08 : 0.04)))
-            .modifier(LiquidGlass(shape: shape, lit: hovering))
-            .modifier(LitEdge(shape: shape, lit: hovering))
+            .modifier(FlatCard(lit: hovering))
             .contentShape(shape)
         }
         .buttonStyle(.press)

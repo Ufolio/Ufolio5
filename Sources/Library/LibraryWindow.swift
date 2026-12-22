@@ -673,7 +673,7 @@ private struct BlockedBadge: View {
     }
 }
 
-/// The top of each list: its tile, its name, how many there are, and its buttons in glass.
+/// The top of each list: its tile, its name, how many there are, and its buttons.
 private struct LibraryHeader<Trailing: View>: View {
     let title: String
     let subtitle: String
@@ -691,7 +691,7 @@ private struct LibraryHeader<Trailing: View>: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 12)
-            GlassGroup { trailing }
+            HStack(spacing: 8) { trailing }
         }
         .padding(.horizontal, 16)   // the list's own inset, so the tile lines up with the icons below
         .padding(.top, 3)   // its middle level with the sidebar's search field
@@ -714,18 +714,6 @@ private struct LibraryBar<Bar: View>: ViewModifier {
 
 private extension View {
     func libraryBar(@ViewBuilder _ bar: () -> some View) -> some View { modifier(LibraryBar(bar: bar())) }
-}
-
-/// Glass controls side by side share one container, so they read as one surface and blend.
-private struct GlassGroup<Content: View>: View {
-    @ViewBuilder var content: Content
-    var body: some View {
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 8) { HStack(spacing: 8) { content } }
-        } else {
-            HStack(spacing: 8) { content }
-        }
-    }
 }
 
 /// A page's row: its icon, its title, and its address without the https://www.

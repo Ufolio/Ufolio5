@@ -1,7 +1,7 @@
 import AppKit
 
 /// The tabs along the top, under the toolbar: a row of pills centred under the address field.
-/// The selected tab is a pill of glass (Liquid Glass on macOS 26, frosted before); the others are
+/// The selected tab is a bright pill (TabPill); the others are
 /// quiet titles, with a soft pill under the pointer. How they share the row is `TabWidths`'s, with
 /// "+N" for those that don't fit. Closing tabs one after another keeps the widths while the
 /// pointer stays in the row, so the next close button is right under it. Drag a tab to reorder,
@@ -36,7 +36,7 @@ final class TabBar: NSView {
     var folderMenu: (UUID) -> NSMenu? = { _ in nil }
     /// The tabs in the "+N" menu.
     private var overflowing: [TabID] = []
-    private let glass = TabGlass()
+    private let pill = TabPill()
     private let overflow = OverflowButton()
     /// The tab being dragged, and where the pointer took hold of it.
     private var dragging: (id: TabID, grab: CGFloat)?
@@ -62,7 +62,7 @@ final class TabBar: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        addSubview(glass)
+        addSubview(pill)
         overflow.onClick = { [weak self] in self?.showOverflow() }
         overflow.isHidden = true
         addSubview(overflow)
@@ -300,30 +300,30 @@ final class TabBar: NSView {
                                                    options: .alignAllEdgesNearest)
             if glide && overflow.frame.width > 0 { overflow.animator().frame = overflowFrame } else { overflow.frame = overflowFrame }
         }
-        placeGlass(animated: glide)
+        placePill(animated: glide)
     }
 
-    /// The glass sits under the selected tab. Choosing another tab, it glides there (stretching
+    /// The pill sits under the selected tab. Choosing another tab, it glides there (stretching
     /// or narrowing to fit), on the same curve as the tabs themselves; it moves with its tab as the
     /// row rearranges, rides along under a tab being dragged, and grows in the first time it
     /// shows. Never faded (faded glass loses its refraction); still with Reduce Motion.
-    private func placeGlass(animated: Bool) {
+    private func placePill(animated: Bool) {
         guard let id = selectedID, let b = buttons[id], !b.isHidden, b.frame.width > 0 else {
-            glass.isHidden = true
+            pill.isHidden = true
             return
         }
-        let appearing = glass.isHidden
-        glass.isHidden = false
-        // The glass glides from tab to tab (straight there with Reduce Motion, mid-drag, or as the row first appears).
+        let appearing = pill.isHidden
+        pill.isHidden = false
+        // The pill glides from tab to tab (straight there with Reduce Motion, mid-drag, or as the row first appears).
         if animated && !appearing && dragging == nil && !Motion.reduced && window != nil {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.28
                 context.timingFunction = Motion.glide
-                glass.animator().frame = b.frame
+                pill.animator().frame = b.frame
             }
         } else {
-            glass.frame = b.frame
-            if appearing && animated { glass.growIn(fading: false) }
+            pill.frame = b.frame
+            if appearing && animated { pill.growIn(fading: false) }
         }
     }
 
@@ -370,7 +370,7 @@ final class TabBar: NSView {
         case .moved:
             guard let grab = dragging?.grab else { return }
             b.frame.origin.x = min(max(dragSpan.lowerBound, x - grab), dragSpan.upperBound - b.frame.width)
-            placeGlass(animated: false)
+            placePill(animated: false)
             // Past halfway over a neighbour: it takes its place.
             let others = order.filter { !pinned.contains($0) }
             let hidden = Set(overflowing)
@@ -427,61 +427,39 @@ final class TabBar: NSView {
     }
 }
 
-/// The selected tab's button: Liquid Glass on macOS 26; before, the frosted material with a
-/// hairline edge. A soft fill lies under it, so the glass has something to bend and the selected
-/// tab still stands out in a window in the background (where the Mac flattens glass and frost).
+/// The selected tab's pill: a bright fill, with a touch of Liquid Glass over it on macOS 26 (the owner's choice) and a
+/// hairline edge before. The one piece of glass in the row. The fill lies under it so the glass has something to bend, and
+/// the selected tab still stands out in a window in the background (where the Mac flattens glass).
 /// Only drawn: clicks go to the tab on top of it.
 @MainActor
-final class TabGlass: NSView {
-    private let edge = CALayer()
+final class TabPill: NSView {
+    private var hasGlass = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        let radius = TabBar.tabCorner
-        layer?.cornerRadius = radius
+        layer?.cornerRadius = TabBar.tabCorner
         layer?.cornerCurve = .continuous
-        let material: NSView
         if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = radius
-            material = glass
-        } else {
-            let frost = NSVisualEffectView()
-            frost.material = .popover
-            frost.blendingMode = .withinWindow
-            frost.state = .followsWindowActiveState
-            frost.wantsLayer = true
-            frost.layer?.cornerRadius = radius
-            frost.layer?.cornerCurve = .continuous
-            frost.layer?.masksToBounds = true
-            material = frost
-            edge.cornerRadius = radius
-            edge.cornerCurve = .continuous
-            edge.borderWidth = 1
-            layer?.addSublayer(edge)
+            let glass = NSGlassEffectView(frame: bounds)
+            glass.cornerRadius = TabBar.tabCorner
+            glass.autoresizingMask = [.width, .height]
+            addSubview(glass)
+            hasGlass = true
         }
-        material.frame = bounds
-        material.autoresizingMask = [.width, .height]
-        addSubview(material, positioned: .below, relativeTo: nil)
         isHidden = true
     }
     required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        edge.frame = bounds
-        CATransaction.commit()
-    }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); updateLook() }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateLook() }
     private func updateLook() {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.1 : 0.7).cgColor
-        effectiveAppearance.performAsCurrentDrawingAppearance { edge.borderColor = NSColor.labelColor.withAlphaComponent(0.12).cgColor }
+        layer?.borderWidth = hasGlass && !more ? 0 : 0.5   // the glass draws its own edge
+        layer?.borderColor = (dark ? NSColor.white : .black).withAlphaComponent(more ? 0.5 : 0.14).cgColor
     }
 }
 
@@ -623,7 +601,7 @@ final class TabButton: NSView {
     var isSelected = false {
         didSet {
             guard isSelected != oldValue else { return }
-            // The title eases into its new weight and colour, with the glass gliding under it.
+            // The title eases into its new weight and colour, with the pill gliding under it.
             if bounds.width > 0, window != nil, !Motion.reduced {
                 let fade = CATransition()
                 fade.type = .fade
@@ -801,7 +779,7 @@ final class TabButton: NSView {
         updateDotColour()
     }
 
-    /// The pill under the pointer fades in and out (not on the selected tab: that's glass).
+    /// The pill under the pointer fades in and out (not on the selected tab: that has its own).
     private func updateWash() {
         let shown: Float = (isHovered || isDragging) && !isSelected ? 1 : 0
         guard wash.opacity != shown else { return }
@@ -1096,7 +1074,7 @@ final class HoverIconButton: NSView {
 }
 
 extension NSView {
-    /// A new tab (and its glass) grows in from the row: from 85% about the middle of its bottom
+    /// A new tab (and its pill) grows in from the row: from 85% about the middle of its bottom
     /// edge, gliding to full size. `fading`: it fades in as well (never the glass: faded glass
     /// loses its refraction).
     func growIn(fading: Bool = true) {

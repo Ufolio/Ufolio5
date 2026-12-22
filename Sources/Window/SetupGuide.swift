@@ -608,7 +608,7 @@ private struct GuideRow<Control: View>: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(minHeight: 58)
-        .modifier(StartGlass(radius: Design.Radius.tile))
+        .modifier(GuideGlass())
     }
 }
 
@@ -641,7 +641,7 @@ private struct GuidePreview: View {
         }
         .padding(8)
         .frame(height: 178)
-        .modifier(StartGlass(radius: Design.Radius.tile))
+        .modifier(GuideGlass())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview: tabs \(side ? "down the side" : "along the top"), \(level == .off ? "adverts showing" : "adverts stopped"), searching with \(engine)")
     }
@@ -703,5 +703,23 @@ struct GuideHeadline: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(pieces.map(\.0).joined().replacingOccurrences(of: "\n", with: " "))
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The setup guide's cards: clear Liquid Glass over its wallpaper on macOS 26 (the owner's choice for the guide), flat
+/// frosted glass on 15. Seen once, and never over a page, so it costs browsing nothing.
+private struct GuideGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Design.Radius.tile, style: .continuous)
+        if #available(macOS 26.0, *) {
+            // Clear glass: the regular kind frosts over the saucers behind it.
+            content.background(shape.fill(Color.white.opacity(0.06)))
+                .glassEffect(.clear, in: shape).modifier(LitEdge(shape: shape))
+        } else {
+            content
+                .background(shape.fill(Color.white.opacity(0.06)))
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5))
+        }
     }
 }

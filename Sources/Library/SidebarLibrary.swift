@@ -513,13 +513,9 @@ struct LibrarySearchField: View {
     }
 }
 
-/// The address field's glass: Liquid Glass on macOS 26, a soft fill before it (AddressCapsule).
+/// The address field's own fill (AddressCapsule), so the two match.
 private struct AddressMaterial: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: ControlShape(height: 32))
-        } else {
-            content.background(ControlShape(height: 32).fill(Color(nsColor: NSColor.quaternaryLabelColor.withAlphaComponent(0.12))))
-        }
+        content.background(ControlShape(height: 32).fill(Color(nsColor: .quaternarySystemFill)))
     }
 }

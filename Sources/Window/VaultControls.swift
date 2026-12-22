@@ -132,7 +132,7 @@ struct PasswordChecklist: View {
     }
 }
 
-/// The panel under the door's dial that the boxes sit on: the start page's glass, as the setup guide's cards.
+/// The panel under the door's dial that the boxes sit on: the start page's card.
 struct VaultPanel<Content: View>: View {
     var width: CGFloat = 320
     @ViewBuilder let content: Content
@@ -140,7 +140,7 @@ struct VaultPanel<Content: View>: View {
         VStack(spacing: 12) { content }
             .padding(20)
             .frame(width: width)
-            .modifier(StartGlass(radius: Design.Radius.tile))
+            .modifier(StartCard())
             .environment(\.colorScheme, .dark)
     }
 }

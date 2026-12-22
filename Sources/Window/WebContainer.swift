@@ -920,7 +920,7 @@ final class WindowFrost: NSVisualEffectView {
     /// The frost's own shade, and how much the full-screen material hides by itself: its blur under a wash of this shade
     /// (read from its layers on macOS 26: 50% in the dark, 48% in the light). A veil of the same shade makes up the rest.
     /// The sidebar's material was 80% and 84%, too solid to thin, so it can't be used for either.
-    private static func shade(dark: Bool) -> (white: CGFloat, hides: CGFloat) { dark ? (0.157, 0.50) : (0.965, 0.48) }
+    static func shade(dark: Bool) -> (white: CGFloat, hides: CGFloat) { dark ? (0.157, 0.50) : (0.965, 0.48) }
     private static func veilStrength(dark: Bool) -> CGFloat { 1 - (1 - cover) / (1 - shade(dark: dark).hides) }
 
     private let tint: NSColor?
