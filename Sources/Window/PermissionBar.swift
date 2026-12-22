@@ -173,7 +173,7 @@ private struct PermissionBarCard: View {
 
     @State private var remember = true
     /// A page can't time the bar under your click: the buttons wait this long before they listen.
-    @State private var shownAt = Date()
+    @State private var shownAt = ProcessInfo.processInfo.systemUptime   // not the clock: set back, it left the buttons dead
     private static let clickGuard: TimeInterval = 0.4
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
     private var denied: Bool { !request.systemDenied.isEmpty }
@@ -197,7 +197,7 @@ private struct PermissionBarCard: View {
         .padding(.vertical, Design.Space.m)
         .frame(maxWidth: .infinity)
         .modifier(GlassSurface(shape: shape))
-        .onAppear { shownAt = Date() }
+        .onAppear { shownAt = ProcessInfo.processInfo.systemUptime }
         .onExitCommand { answer(allow: false, remember: false) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(PermissionWording.sentence(for: request).plain)
@@ -249,7 +249,7 @@ private struct PermissionBarCard: View {
     }
 
     private func guarded(_ action: () -> Void) {
-        guard Date().timeIntervalSince(shownAt) >= Self.clickGuard else { return }
+        guard ProcessInfo.processInfo.systemUptime - shownAt >= Self.clickGuard else { return }
         action()
     }
 }

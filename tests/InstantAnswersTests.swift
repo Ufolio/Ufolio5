@@ -15,6 +15,10 @@ func registerInstantAnswersTests() {
         expect(InstantAnswers.answer(deep) == nil, "too deep is no answer, not a crash")
         expect(InstantAnswers.answer("-2^2")?.copy == "-4", "a power before the minus sign")
         expect(InstantAnswers.answer("2^-1")?.copy == "0.5", "a negative power")
+        expect(InstantAnswers.answer("1,5*2")?.copy == "3", "a decimal comma")
+        expect(InstantAnswers.answer("1,000*2")?.copy == "2,000", "a comma between thousands")
+        expect(InstantAnswers.answer("1,234,567+1")?.copy == "1,234,568", "two of them")
+        expect(InstantAnswers.answer("1.000,50+1") == nil, "thousands with points: no answer, not a wrong one")
         for date in ["21/12/2026", "12-21-2026"] { expect(InstantAnswers.answer(date) == nil, "a date isn't a sum: \(date)") }
     }
 
@@ -26,6 +30,7 @@ func registerInstantAnswersTests() {
         expect(InstantAnswers.answer("2 pints in ml")?.copy == "1,136.52", "British pints")
         expect(InstantAnswers.answer("5 km in kg") == nil, "nothing between different kinds")
         expect(InstantAnswers.answer("1,000 km in miles")?.answer == "621.371 miles", "a number grouped in thousands")
+        expect(InstantAnswers.answer("0,500 kg in g")?.copy == "500", "a half, not five hundred")
         expect(InstantAnswers.answer("1 mile in mm")?.copy == "1,609,344", "big answers kept exact")
         expect(InstantAnswers.answer("5 apples in pears") == nil, "nothing for unknown units")
     }

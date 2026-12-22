@@ -45,6 +45,10 @@ enum AppPaths {
             return .unreadable
         }
         if let value = try? decoder.decode(type, from: data) { return .found(value) }
+        // Kept already, just as it is: a damaged file nothing has written over since was copied again at every launch.
+        let folder = file.deletingLastPathComponent(), copies = file.deletingPathExtension().lastPathComponent + ".damaged-"
+        let present = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        if present.contains(where: { $0.hasPrefix(copies) && (try? Data(contentsOf: folder.appendingPathComponent($0))) == data }) { return .damaged }
         // Its own name each time: two damaged reads in the same second named the same copy, and the second version was lost.
         let backup = file.deletingPathExtension().appendingPathExtension("damaged-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8)).json")
         // No copy, no writing over it: when the copy couldn't be made (a full disk, say), the file was still

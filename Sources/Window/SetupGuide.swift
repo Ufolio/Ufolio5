@@ -251,26 +251,30 @@ private struct SetupGuideView: View {
 
     // MARK: 3. Make it yours
 
+    /// What's in use, as Settings reads it: a choice this version doesn't know (synced from a newer one) showed none picked.
+    private var level: BlockingMode { BlockingMode(rawValue: blocking) ?? .strict }
+    private var search: SearchEngine { SearchEngine(rawValue: engine) ?? .google }
+
     private var yours: some View {
         GuidePage(title: [("Make it ", false), ("yours", true)], detail: "Try each one: the window below shows what it does.") {
             EmptyView()
         } content: {
             VStack(alignment: .leading, spacing: Design.Space.l) {
-                GuidePreview(side: layout == TabLayout.side.rawValue, level: BlockingMode(rawValue: blocking) ?? .strict,
-                             engine: SearchEngine(rawValue: engine)?.name ?? SearchEngine.google.name)
+                GuidePreview(side: layout == TabLayout.side.rawValue, level: level,
+                             engine: search.name)
                 question("Tabs") {
                     ChoiceBar(label: "Tabs", options: [.init(id: TabLayout.top.rawValue, title: "Along the Top"), .init(id: TabLayout.side.rawValue, title: "Down the Side")],
                               chosen: compact && layout == TabLayout.top.rawValue ? "" : layout) { pick in
                         withAnimation(Motion.guideSpring) { layout = pick; compact = false }
                     }
                 }
-                question("Force Field", detail: BlockingMode(rawValue: blocking)?.detail) {
-                    ChoiceBar(label: "Force Field", options: ChoiceBar.levels, chosen: blocking) { pick in
+                question("Force Field", detail: level.detail) {
+                    ChoiceBar(label: "Force Field", options: ChoiceBar.levels, chosen: level.rawValue) { pick in
                         withAnimation(Motion.guideSpring) { blocking = pick }
                     }
                 }
                 question("Search with") {
-                    ChoiceBar(label: "Search with", options: SearchEngine.allCases.map { .init(id: $0.rawValue, title: $0.name) }, chosen: engine) { engine = $0 }
+                    ChoiceBar(label: "Search with", options: SearchEngine.allCases.map { .init(id: $0.rawValue, title: $0.name) }, chosen: search.rawValue) { engine = $0 }
                 }
             }
             .frame(width: Self.column)

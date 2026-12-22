@@ -69,7 +69,13 @@ enum PageCleanups {
                 var s = document.createElement('style'); s.id = 'ufolio-app-banners';
                 // Branch's banner pushes the page down with a margin while it shows.
                 s.textContent = KNOWN + '{display:none!important}html.branch-banner-is-active{margin-top:0!important}';
-                root.appendChild(s); return true;
+                root.appendChild(s);
+                // As the cookie banners' (ContentBlocker): a site that allows no styles written in a page.
+                if (!s.sheet) try {
+                  var made = new CSSStyleSheet(); made.replaceSync(s.textContent);
+                  document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).concat(made);
+                } catch (e) {}
+                return true;
               };
               if (!addSheet()) document.addEventListener('readystatechange', addSheet, { once: true });
             }

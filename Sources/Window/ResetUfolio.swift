@@ -85,7 +85,15 @@ enum ResetUfolio {
         if items.contains(.settings) { UfolioSync.shared.turnOff(removeThisMac: false) }
         AppDelegate.shared?.allWindows.forEach { $0.headStart.discard() }
         let once = Once()
-        let finish: @MainActor @Sendable () -> Void = { if !once.done { once.done = true; finishReset(items) } }
+        let finish: @MainActor @Sendable () -> Void = {
+            guard !once.done else { return }
+            once.done = true
+            Task { @MainActor in
+                // A Sync round already writing its records finishes first: written after they'd gone, they came back (above).
+                await UfolioSync.shared.settled()
+                finishReset(items)
+            }
+        }
         // Never held up for long: the rest goes ahead after 10 seconds whatever WebKit has left.
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: finish)
         if items.contains(.websiteData) {

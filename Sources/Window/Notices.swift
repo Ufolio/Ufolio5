@@ -63,8 +63,8 @@ final class WindowNotices {
     var isPassing: Bool { passing != nil }
     /// A standing notice is up (an update, an announcement): another standing one would replace it.
     var hasStanding: Bool { standing != nil }
-    /// The notice last read out to VoiceOver, and when, in any window.
-    private static var lastTold: (id: String, at: Date)?
+    /// The notice last read out to VoiceOver, and when (by the Mac's running time: the clock can be set back), in any window.
+    private static var lastTold: (id: String, at: TimeInterval)?
 
     init(in container: NSView) {
         self.container = container
@@ -104,9 +104,9 @@ final class WindowNotices {
         present(bump: again)
         // Once, not once a window: an update shows in every window at the same moment, and VoiceOver read it out
         // again for each of them.
-        let toldJustNow = Self.lastTold.map { $0.id == notice.id && Date().timeIntervalSince($0.at) < 2 } ?? false
+        let toldJustNow = Self.lastTold.map { $0.id == notice.id && ProcessInfo.processInfo.systemUptime - $0.at < 2 } ?? false
         if !sameStanding, !toldJustNow {
-            Self.lastTold = (notice.id, Date())
+            Self.lastTold = (notice.id, ProcessInfo.processInfo.systemUptime)
             NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                  userInfo: [.announcement: "\(notice.title). \(notice.detail)", .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         }

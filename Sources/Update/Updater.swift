@@ -167,7 +167,8 @@ final class Updater: ObservableObject {
     private var refusedReasons: [String: String] { UserDefaults.standard.dictionary(forKey: Self.refusedKey) as? [String: String] ?? [:] }
     /// What a check that passed over a refused version says, if it finds nothing else.
     private var refusal: String? {
-        guard let version = unverified.max(by: { AppVersion.isNewer($1, than: $0) }) else { return nil }
+        // Not a beta, once you're on Stable: it said one was out, on the channel that never offers them.
+        guard let version = unverified.filter({ Self.channel == .beta || !$0.contains("-") }).max(by: { AppVersion.isNewer($1, than: $0) }) else { return nil }
         return "Version \(version) is out, but it wasn’t installed. \(refusedReasons[version] ?? "It didn’t pass Ufolio’s checks.")"
     }
     /// Uploaded again and fine now.
@@ -245,7 +246,7 @@ final class Updater: ObservableObject {
                 request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
                 request.cachePolicy = .reloadIgnoringLocalCacheData
                 request.timeoutInterval = 20
-                let (data, response) = try await Self.session.data(for: request)
+                let (data, response) = try await Signing.session.data(for: request)
                 let http = response as? HTTPURLResponse
                 let status = http?.statusCode ?? 0
                 if status == 403 || status == 429 {
@@ -317,21 +318,6 @@ final class Updater: ObservableObject {
     /// When GitHub's API said it would answer again, after limiting this network.
     private var apiPausedUntil = Date.distantPast
 
-    /// Every question about updates (and the minimum version) goes through this: no cookies and no cache. Through
-    /// URLSession.shared, github.com's cookies were kept in a jar of Ufolio's own and sent with every check (an ID
-    /// for each copy), and a signature re-uploaded under the same version could come from the cache, still failing.
-    static let session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieAcceptPolicy = .never
-        config.urlCache = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        // Each request's 20 seconds is between bytes: an answer that dripped in held the check (and every check after
-        // it, one at a time) for days. Two minutes for the whole of any answer.
-        config.timeoutIntervalForResource = 120
-        return URLSession(configuration: config)
-    }()
-
     private static func fromAPI(_ data: Data, beta: Bool, skipping: Set<String> = []) throws -> Found? {
         try UpdateReleases.fromAPI(data, beta: beta, skipping: skipping)
     }
@@ -346,7 +332,7 @@ final class Updater: ObservableObject {
         if beta {
             var request = URLRequest(url: URL(string: "\(site)/releases.atom")!, timeoutInterval: 20)
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            guard let (data, response) = try? await Self.session.data(for: request),
+            guard let (data, response) = try? await Signing.session.data(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200, data.count < 2_000_000,
                   let feed = String(data: data, encoding: .utf8) else { return nil }
             let pattern = try NSRegularExpression(pattern: #"Repository/\d+/v([0-9A-Za-z.\-]+)</id>"#)
@@ -357,7 +343,7 @@ final class Updater: ObservableObject {
         } else {
             var request = URLRequest(url: URL(string: "\(site)/releases/latest")!, timeoutInterval: 20)
             request.cachePolicy = .reloadIgnoringLocalCacheData
-            guard let (_, response) = try? await Self.session.data(for: request, delegate: NoRedirects()),
+            guard let (_, response) = try? await Signing.session.data(for: request, delegate: NoRedirects()),
                   let http = response as? HTTPURLResponse, (300..<400).contains(http.statusCode),
                   let location = http.value(forHTTPHeaderField: "Location"),
                   let target = URL(string: location, relativeTo: URL(string: site)),
@@ -374,7 +360,7 @@ final class Updater: ObservableObject {
         func ready(_ url: URL) async -> Bool {
             var head = URLRequest(url: url, timeoutInterval: 20)
             head.httpMethod = "HEAD"
-            return ((try? await Self.session.data(for: head))?.1 as? HTTPURLResponse)?.statusCode == 200
+            return ((try? await Signing.session.data(for: head))?.1 as? HTTPURLResponse)?.statusCode == 200
         }
         // Ufolio's own name first, then the old name older releases use.
         for name in ["UfolioBrowser", "HushBrowser"] {
@@ -469,7 +455,7 @@ final class Updater: ObservableObject {
             guard let sigURL = signatureURL else { throw UpdateError("This update isn’t signed.") }
             var sigRequest = URLRequest(url: sigURL)
             sigRequest.timeoutInterval = 20
-            let (sigData, sigResponse) = try await Self.session.data(for: sigRequest)
+            let (sigData, sigResponse) = try await Signing.session.data(for: sigRequest)
             guard (sigResponse as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError("This update’s signature couldn’t be downloaded.") }
             // Downloaded but not a signature at all: as bad as a wrong one.
             guard sigData.count < 1024,
@@ -579,11 +565,16 @@ final class Updater: ObservableObject {
         // The installer starts only once Ufolio is really quitting (installOnQuit): started
         // here, a cancelled quit left it waiting to swap and reopen on some later quit.
         relaunchOnQuit = true
+        restarts += 1
+        let restart = restarts
         UserDefaults.standard.set(true, forKey: Self.restoreOnceKey)
         NSApp.terminate(nil)
         // Quitting can finish a few seconds later (clearing data on quit); still open well after
         // that, it was cancelled: a later quit installs without reopening, as usual.
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+            // Only the last try's: pressed again within 10 seconds, the first one's end took this off the second, and
+            // Ufolio quit to update without opening again.
+            guard Updater.shared.restarts == restart else { return }
             Updater.shared.relaunchOnQuit = false
             UserDefaults.standard.removeObject(forKey: Updater.restoreOnceKey)
         }
@@ -591,6 +582,8 @@ final class Updater: ObservableObject {
     /// Set as Ufolio restarts to update: the next launch puts your windows back.
     static let restoreOnceKey = "updates.restoreOnce"
     private var relaunchOnQuit = false
+    /// How many times Restart to Update has been tried, to tell a newer try from an older one.
+    private var restarts = 0
     private var isChecking = false
     private var checkAgain = false
 

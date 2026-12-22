@@ -23,6 +23,15 @@ enum ElementHider {
             var el = document.getElementById(id);
             if (!el) { el = document.createElement('style'); el.id = id; root.appendChild(el); }
             if (el.textContent !== css) el.textContent = css;
+            // A site that allows no styles written in a page leaves it without a sheet: one made by script does instead.
+            if (!el.sheet) try {
+              var made = window.__ufolioHiddenSheet;
+              if (!made) {
+                made = window.__ufolioHiddenSheet = new CSSStyleSheet();
+                document.adoptedStyleSheets = Array.from(document.adoptedStyleSheets).concat(made);
+              }
+              made.replaceSync(css);
+            } catch (e) {}
             return true;
           }
           if (!put()) document.addEventListener('DOMContentLoaded', put, { once: true });

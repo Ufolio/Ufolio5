@@ -63,6 +63,7 @@ func registerForceFieldExtrasTests() {
         expect(!HeavyPageGuard.shouldWarn(samples, ignored: true, lastWarned: nil, now: now), "not once ignored")
         expect(!HeavyPageGuard.shouldWarn(samples, ignored: false, lastWarned: now.addingTimeInterval(-1800), now: now), "not twice in an hour")
         expect(HeavyPageGuard.shouldWarn(samples, ignored: false, lastWarned: now.addingTimeInterval(-3601), now: now), "again after an hour")
+        expect(HeavyPageGuard.shouldWarn(samples, ignored: false, lastWarned: now.addingTimeInterval(7200), now: now), "and with the clock put back")
         let calm = [HeavyPageGuard.Sample(at: 0, cpu: 0), .init(at: 30, cpu: 9)]
         expect(!HeavyPageGuard.shouldWarn(calm, ignored: false, lastWarned: nil, now: now), "30% isn't busy")
     }

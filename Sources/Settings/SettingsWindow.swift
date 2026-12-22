@@ -495,6 +495,8 @@ private struct SettingsHome: View {
     @Bindable var model: SettingsModel
     @FocusState private var searching: Bool
     @AppStorage(Prefs.blockingMode) private var mode = "strict"
+    @AppStorage(Prefs.adBlockEnabled) private var blocksAds = true
+    @AppStorage(Prefs.trackerBlockEnabled) private var blocksTrackers = true
     @ObservedObject private var updates = UpdateCenter.shared
     @ObservedObject private var ublock = UBlockOrigin.shared
 
@@ -650,6 +652,11 @@ private struct SettingsHome: View {
     private var headline: (accent: String, colour: Color, lede: String) {
         if BlockingMode(rawValue: mode) == .off {
             return ("Force Field is off.", Website.hot, "Ads and trackers get through until you switch it back on.")
+        }
+        // Switched off by themselves: it still said both were stopped.
+        if !blocksAds || !blocksTrackers {
+            let through = blocksAds ? "Trackers get" : blocksTrackers ? "Ads get" : "Ads and trackers get"
+            return ("Partly protected.", Website.gold, "\(through) through until you turn that back on in Force Field.")
         }
         if !updatesLine.ok {
             return ("Updates need a look.", Website.gold, "Force Field couldn’t check for updates. It’ll try again shortly.")

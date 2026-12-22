@@ -564,12 +564,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Each keeps its Orbit and title (they all landed in the Orbit in front, untitled).
             for state in other.tabs.tabs where state.pinnedPage == nil && state.id != other.tabs.glance?.tab {
                 guard let url = other.webView(for: state.id)?.url ?? state.url else { continue }
-                let title = other.webView(for: state.id)?.title ?? state.title
                 // A sleeping tab stays asleep: merging used to load every one of them at once.
                 let id = front.openTab(url, select: false, after: after, asleep: other.webView(for: state.id) == nil)
                 front.takeHistory(other.history(of: state.id), for: id)   // Back and Forward come too (they were lost)
                 if other.mutedTabs.contains(state.id) { front.toggleMute(id) }   // still muted (it played aloud)
-                front.tabs.update(id) { $0.orbit = state.orbit; if !title.isEmpty { $0.title = title } }
+                // When it was last seen too, and how far down a sleeping one was: each counted as just seen, and woke at the top.
+                // Its title as the tab had it: the page's own is empty while it wakes, and an error page's is the error.
+                let seen = other.tabs.isOnScreen(state.id) ? Date() : state.lastSelected
+                front.tabs.update(id) {
+                    $0.orbit = state.orbit
+                    $0.lastSelected = seen
+                    if state.isSuspended { $0.scrollY = state.scrollY }
+                    if !state.title.isEmpty { $0.title = state.title }
+                }
                 after = id
             }
             front.reloadTabBar()   // the last one in kept its old place and no title

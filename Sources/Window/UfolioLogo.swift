@@ -55,7 +55,6 @@ struct Alien: View {
         Sticker.Shape(outline: Sticker.ellipse(-10, -7, 3), fill: .role(.white), line: 0),
         Sticker.Shape(outline: Sticker.ellipse(16, -7, 3), fill: .role(.white), line: 0),
     ])])
-    @Environment(\.displayScale) private var scale
 
     var body: some View {
         Canvas { ctx, size in
@@ -63,7 +62,7 @@ struct Alien: View {
             var c = ctx
             c.translateBy(x: (size.width - 100 * k) / 2, y: (size.height - 100 * k) / 2)
             c.scaleBy(x: k, y: k)
-            Sticker.draw(Self.scene, frame: 0, in: c, pixels: k * scale, colour: { UfolioArt.colour($0) })
+            Sticker.draw(Self.scene, frame: 0, in: c, colour: { UfolioArt.colour($0) })
         }
         .accessibilityHidden(true)
     }

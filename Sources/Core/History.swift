@@ -256,13 +256,20 @@ final class HistoryStore: ObservableObject {
     }
     private static func setForSync(_ value: [String: Date], _ key: String) {
         // Kept with Sync off too: a page deleted meanwhile must stay deleted once Sync is back on.
-        let keep = value
-        let trimmed = keep.count > 5_000
-            ? Dictionary(uniqueKeysWithValues: keep.sorted { $0.value > $1.value }.prefix(5_000).map { ($0.key, $0.value) }) : keep
+        let trimmed = value.count > 5_000
+            ? Dictionary(uniqueKeysWithValues: value.sorted { $0.value > $1.value }.prefix(5_000).map { ($0.key, $0.value) }) : value
         UserDefaults.standard.set(trimmed.isEmpty ? nil : trimmed, forKey: key)
     }
     private(set) var clearedAt: Date? {
-        get { syncs ? UserDefaults.standard.object(forKey: clearedKey) as? Date : nil }
+        get {
+            guard syncs, let at = UserDefaults.standard.object(forKey: clearedKey) as? Date else { return nil }
+            // Cleared while the clock ran ahead, and it's since been put right: dated now, once, and kept. Left ahead, Sync
+            // took away every page visited since, over and over, until that time came.
+            let now = Date()
+            guard at > now.addingTimeInterval(5 * 60) else { return at }
+            UserDefaults.standard.set(now, forKey: clearedKey)
+            return now
+        }
         set { if syncs { UserDefaults.standard.set(newValue, forKey: clearedKey) } }
     }
     /// Sync has written these to iCloud Drive: they're no longer waiting to be sent. Sync only
@@ -330,7 +337,8 @@ final class HistoryStore: ObservableObject {
         if let file {
             let folder = file.deletingLastPathComponent()
             let present = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            for name in ResetPlan.damagedCopies(of: [file.lastPathComponent], among: present) {
+            // Sync's records hold history too: a damaged copy of those kept it as well.
+            for name in ResetPlan.damagedCopies(of: [file.lastPathComponent] + (syncs ? ["sync-state.json"] : []), among: present) {
                 try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
             }
         }

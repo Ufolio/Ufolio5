@@ -127,9 +127,9 @@ final class TileIcons {
         guard loading.insert(host).inserted else { fetchers[host, default: []].append(done); return }
         let none = folder.appendingPathComponent("\(host).noicon")
         // A site with no icon is remembered: its mark was looked up on disk, on the main thread, for every tile of it on
-        // every new tab.
+        // every new tab. (One dated ahead of the clock, set back since, is old too, as Favicons has it.)
         if let date = noIcon[host] ?? ((try? FileManager.default.attributesOfItem(atPath: none.path))?[.modificationDate] as? Date),
-           Date().timeIntervalSince(date) < 7 * 86_400 { noIcon[host] = date; loading.remove(host); return }
+           (0..<7 * 86_400).contains(Date().timeIntervalSince(date)) { noIcon[host] = date; loading.remove(host); return }
         noIcon[host] = nil
         let asked = clears
         Task { @MainActor in

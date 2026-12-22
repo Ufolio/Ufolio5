@@ -35,8 +35,12 @@ enum PurchaseSpotter {
 
     /// `trials`, `receipts`: what's wanted. With trial offers off, an order's page that also mentions a trial is still a receipt.
     static func look(at page: Page, trials: Bool = true, receipts: Bool = true, now: Date = Date(), calendar: Calendar = RecordDate.gregorian, dayFirst: Bool = RecordDate.dayComesFirst) -> Finding? {
-        let text = String(page.text.prefix(30_000)).replacingOccurrences(of: "\u{a0}", with: " ").replacingOccurrences(of: "\u{202f}", with: " ")
+        let plain = String(page.text.prefix(30_000)).replacingOccurrences(of: "\u{a0}", with: " ").replacingOccurrences(of: "\u{202f}", with: " ")
             .replacingOccurrences(of: "\u{2011}", with: "-").replacingOccurrences(of: "’", with: "'")
+        // Long runs of spaces or empty lines cut short: "order" with thousands after it (a page can keep them) took the
+        // searches below minutes, and by hand they run while the window waits.
+        let text = plain.replacingOccurrences(of: "[^\\S\\n]+", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\n(?: ?\n){2,}", with: "\n\n", options: .regularExpression)
         // A trial first: its page may well thank you for your order too, and the charge to come is what matters.
         if trials, first(trialStarted, in: text) != nil {
             let ends = trialEnd(text, now: now, calendar: calendar, dayFirst: dayFirst)

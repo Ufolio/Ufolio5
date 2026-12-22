@@ -118,7 +118,17 @@ final class Reminders: ObservableObject {
         return saved.contains { $0.id == id }
     }
 
-    func forgetAll() { items = []; unreadable = false; save() }
+    func forgetAll() {
+        items = []
+        unreadable = false
+        save()
+        // And the copies kept of it when it was once damaged: they name every trial and order in it.
+        let folder = file.deletingLastPathComponent()
+        let present = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in ResetPlan.damagedCopies(of: [file.lastPathComponent], among: present) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
 
     private func change(_ id: UUID, _ edit: (inout Item) -> Void) {
         guard let i = items.firstIndex(where: { $0.id == id }) else { return }

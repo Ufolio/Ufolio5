@@ -763,6 +763,7 @@ private struct SiteIcon: View {
     /// Bumped when a saved icon has been read from disk (off the main thread), so the row draws it.
     @State private var arrived = 0
     var body: some View {
+        let _ = arrived   // read here, or SwiftUI doesn't redraw the row when it changes
         Image(nsImage: Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) { arrived += 1 } ?? Favicons.placeholder)
             .resizable().interpolation(.high).frame(width: 16, height: 16)
             .clipShape(RoundedRectangle(cornerRadius: Design.Radius.favicon, style: .continuous))
@@ -1362,6 +1363,21 @@ private struct HistoryList: View {
         PageRow(title: entry.title, url: entry.url, trailing: entry.lastVisit.formatted(date: .omitted, time: .shortened)).tag(entry.id)
     }
 
+    /// A site's front page. As you last reached it when that was the site itself: a router or a local server
+    /// (http://192.168.1.1:8080) was opened over https with no port, and nothing answered.
+    private static func front(of group: HistoryGroup) -> URL? {
+        if let latest = group.entries.first?.url, latest.host?.strippingWWW == group.site,
+           var parts = URLComponents(url: latest, resolvingAgainstBaseURL: true) {
+            parts.path = "/"
+            parts.query = nil
+            parts.fragment = nil
+            parts.user = nil
+            parts.password = nil
+            if let url = parts.url { return url }
+        }
+        return URL(string: "https://\(group.site)")
+    }
+
     private func siteRow(_ group: HistoryGroup) -> some View {
         HStack(spacing: 10) {
             if let first = group.entries.first { SiteIcon(url: first.url) }
@@ -1379,7 +1395,7 @@ private struct HistoryList: View {
             // Forget too: a file's group is named by its whole address, which matched no page, so it did nothing but
             // leave an Undo named "Forget file:///…".
             if group.entries.first?.url.host?.isEmpty == false {
-                Button("Open \(group.site)") { if let url = URL(string: "https://\(group.site)") { LibraryWindow.open(url, newTab: true, in: model.space.id) } }
+                Button("Open \(group.site)") { if let url = Self.front(of: group) { LibraryWindow.open(url, newTab: true, in: model.space.id) } }
                 Divider()
                 Button("Forget This Site", role: .destructive) { model.forgetSite(group.site, undo: undo) }
             }
@@ -1685,6 +1701,10 @@ private struct PreviewWebView: NSViewRepresentable {
         config.websiteDataStore = .nonPersistent()
         ContentBlocker.shared.attach(config.userContentController)   // Force Field, as in a tab
         ContentBlocker.shared.update(config.userContentController, forHost: url.host)   // the site's own settings, too
+        // JavaScript turned off, everywhere or for this site, is off here too (a page looked at here still ran its scripts).
+        let scriptsBlocked = url.host.map { !ContentBlocker.shared.isShieldsDown($0, privately: false)
+            && ShieldSettings.shared.effective(for: $0).scripts == .blockAll } ?? false
+        config.defaultWebpagePreferences.allowsContentJavaScript = Prefs.bool(Prefs.javaScript) && !scriptsBlocked
         let view = WKWebView(frame: .zero, configuration: config)
         // A file as a tab opens it: reading only what it may (itself, if it came from the web). Loaded as an ordinary
         // request, a downloaded page looked at here was given the whole disk to read. A bookmarklet (javascript:) isn't a

@@ -212,7 +212,8 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     }
 
     func locate(precise: Bool, _ done: @escaping (Result<CLLocation, LocationFailure>) -> Void) {
-        if let fix = manager.location, -fix.timestamp.timeIntervalSinceNow < 30,
+        // (Nor one "from the future", the clock having been set back: an old place was given out as where you are now.)
+        if let fix = manager.location, (-5..<30).contains(-fix.timestamp.timeIntervalSinceNow),
            !precise || fix.horizontalAccuracy <= 100 {
             return done(.success(fix))
         }

@@ -15,6 +15,21 @@ enum Signing {
         let path = url.path.lowercased()
         return path.hasPrefix("/" + repo.lowercased() + "/") || path == "/" + repo.lowercased()
     }
+    /// Every question about updates, the minimum version, the rules pack and PushQuick goes through this: no cookies and
+    /// no cache. Through URLSession.shared, github.com's cookies were kept in a jar of Ufolio's own and sent with every
+    /// check (an ID for each copy), and a signature re-uploaded under the same version could come from the cache, still failing.
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        // Each request's 20 or 30 seconds is between bytes: an answer that dripped in held the check (and every check
+        // after it, one at a time) for days. Two minutes for the whole of any answer.
+        config.timeoutIntervalForResource = 120
+        return URLSession(configuration: config)
+    }()
+
     static let publicKey = "I3yEyRvDeqKYFl1rl5LNZNTU5GOsJPi2JaOa3YKfM1g="
 
     static func isSigned(_ data: Data, signature: Data) -> Bool {

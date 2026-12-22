@@ -644,6 +644,12 @@ enum FilterConverter {
         if body.allSatisfy({ $0 == "*" }) {
             return allowMatchAll ? ".*" : nil
         }
+        // Nor only what every address has in it ("/*" and "*/" from a style sheet's or script's comments, "^", or
+        // "|https://" where a download was cut short): each blocked everything every page loads.
+        if !allowMatchAll {
+            let named = body.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/:.^*|"))
+            if ["", "http", "https"].contains(named) { return nil }
+        }
         for ch in body {
             guard ch.isASCII, !ch.isWhitespace else { return nil }
             switch ch {

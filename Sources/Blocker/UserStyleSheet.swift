@@ -40,7 +40,8 @@ enum UserStyleSheet {
         guard let css = (try? String(contentsOfFile: path, encoding: .utf8)) ?? (try? String(contentsOfFile: path, encoding: .isoLatin1)),
               let json = try? JSONSerialization.data(withJSONObject: [css]),
               let literal = String(data: json, encoding: .utf8) else { return nil }
-        let source = "(()=>{const r=document.head||document.documentElement;if(!r)return;const s=document.createElement('style');s.textContent=\(literal)[0];r.appendChild(s)})()"
+        // A site that allows no styles written in a page left the element without a sheet: it's then given one made by script.
+        let source = "(()=>{const r=document.head||document.documentElement;if(!r)return;const s=document.createElement('style');s.textContent=\(literal)[0];r.appendChild(s);if(!s.sheet)try{const c=new CSSStyleSheet();c.replaceSync(s.textContent);document.adoptedStyleSheets=[...document.adoptedStyleSheets,c]}catch(e){}})()"
         // At the start, so your style is there for the first paint (at the end it flashed in after the page was drawn).
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     }

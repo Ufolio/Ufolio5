@@ -181,7 +181,9 @@ enum EmailAliases {
         // Numbered character codes too, in one pass (BookmarkImport.decode): only a few named ones were turned back, so
         // most emails read "We&#8217;re" and "&#169; 2026".
         text = BookmarkImport.decode(text)
-        replace("[ \\t\\r\\f]+", " ")
+        // Every kind of space, not only the ordinary ones: a long run of "&nbsp;" was left for the next line, which took
+        // minutes over a big email made of them.
+        replace("[^\\S\\n]+", " ")
         replace("\\s*\n\\s*", "\n")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }

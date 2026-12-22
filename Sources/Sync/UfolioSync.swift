@@ -130,14 +130,43 @@ final class UfolioSync: ObservableObject {
 
     private init() {
         lastSynced = UserDefaults.standard.object(forKey: Key.last) as? Date
+        clearing = NotificationCenter.default.publisher(for: HistoryStore.clearedAll).sink { [weak self] note in
+            guard note.object as? HistoryStore === HistoryStore.shared else { return }
+            Task { @MainActor in await self?.dropClearedHistory() }
+        }
     }
+    private var clearing: AnyCancellable?
+
+    /// Clear History with Sync, or its history, switched off: no round comes to take the pages out of this Mac's own
+    /// records, and every one of them stayed in sync-state.json. (Switched on, the next round does it.)
+    private func dropClearedHistory() async {
+        guard !(isOn && syncs(.history)) else { return }
+        await loadMine()
+        // A round under way (or just stopped) puts its own copy back as it ends.
+        await settled()
+        guard mineLoaded, !running, !(isOn && syncs(.history)), mine.history != nil else { return }
+        mine.history = nil
+        do { try SyncEngine.encoder.encode(mine).write(to: mineFile, options: .atomic) } catch {
+            NSLog("Ufolio: cleared history couldn't be taken out of Sync's records (\(error.localizedDescription))")
+        }
+    }
+
+    /// Waits for a round under way to end, ten seconds at most.
+    func settled() async {
+        for _ in 0..<100 where running { try? await Task.sleep(nanoseconds: 100_000_000) }
+    }
+
+    /// Before this version was made: the Mac's clock has lost its place (a flat battery starts it years back). Every date
+    /// in the records then looks to be in the future and is thrown out, and all of history went with them.
+    private static var clockIsLost: Bool { Date().timeIntervalSince1970 < 1_796_083_200 }   // 1 December 2026
 
     // MARK: On and off
 
     /// At launch: carries on if sync is on.
     func start() {
-        guard isOn else { status = .off; return }
+        // Noted with Sync off too: turned on later, one bookmark added since made the rest count as deleted.
         bookmarksLost = !BookmarkStore.shared.isUsable && BookmarkStore.shared.canTakeFromSync
+        guard isOn else { status = .off; return }
         watch()
         Task { await loadMine() }   // read ahead of the first round, away from the main thread
         syncSoon(after: 2)
@@ -145,7 +174,7 @@ final class UfolioSync: ObservableObject {
 
     /// Reads this Mac's own records once, off the main thread. Rounds wait for it.
     private func loadMine() async {
-        if mineLoaded { return }
+        if mineLoaded || Self.clockIsLost { return }   // (reading them puts their dates right by the clock)
         let task: Task<Void, Never>
         if let mineLoad { task = mineLoad } else {
             let url = mineFile
@@ -177,7 +206,7 @@ final class UfolioSync: ObservableObject {
     /// the first round made the list count as yours again, with every bookmark but that one taken as deleted, and Sync
     /// deleted them from all your Macs.
     private func restoreLostBookmarks() {
-        guard bookmarksLost else { return }
+        guard bookmarksLost, isOn else { return }
         bookmarksLost = false
         let store = BookmarkStore.shared
         guard syncs(.bookmarks), store.canTakeFromSync, let records = mine.bookmarks else { return }
@@ -303,7 +332,8 @@ final class UfolioSync: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if NSApp.isActive || Date().timeIntervalSince(self.lastSynced ?? .distantPast) > 300 { self.syncSoon(after: 0) }
+                // (abs, here and for history below: with the clock put back, nothing was due until it caught up.)
+                if NSApp.isActive || abs(Date().timeIntervalSince(self.lastSynced ?? .distantPast)) > 300 { self.syncSoon(after: 0) }
             }
         }
         timer?.tolerance = 10
@@ -357,6 +387,10 @@ final class UfolioSync: ObservableObject {
         guard isOn else { return }
         guard Live.isOn("sync") else { status = .paused; return }   // PushQuick can pause Sync if it misbehaves
         guard let folder = Self.folder else { status = .needsICloud; return }
+        guard !Self.clockIsLost else {
+            status = .failed("This Mac’s date is wrong, so Sync is waiting. Set it in System Settings › General › Date & Time.")
+            return
+        }
         if running { again = true; return }
         running = true
         let round = generation
@@ -373,6 +407,7 @@ final class UfolioSync: ObservableObject {
             syncSoon(after: 60)
             return
         }
+        restoreLostBookmarks()   // records read while Sync was off
         // History removals and restorations read from this Mac: they stay saved here until this
         // round has written them, so a round that stops part-way (or a quit) never loses them.
         var taken: (removals: [String: Date], restorations: [String: Date]) = ([:], [:])
@@ -435,7 +470,7 @@ final class UfolioSync: ObservableObject {
             let tabsNow = syncs(.tabs) ? openTabs() : nil
             let fresh = Date().timeIntervalSince(mine.updated ?? .distantPast) < 86_400
             // Nothing changed anywhere: no merging (going through all of history every 45 seconds stutters).
-            let historyDue = historyChangedAt.map { Date().timeIntervalSince($0) >= Self.historyWait - 1 } ?? false   // a second early: timers drift
+            let historyDue = historyChangedAt.map { abs(Date().timeIntervalSince($0)) >= Self.historyWait - 1 } ?? false   // a second early: timers drift
             if !localChanged, !historyDue, read.changed.isEmpty, lastWritten != nil, tabsNow == mine.tabs, fresh {
                 finishRound()
                 return

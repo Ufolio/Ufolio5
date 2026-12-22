@@ -332,7 +332,7 @@ final class LivePack: @unchecked Sendable {
         var request = URLRequest(url: url(file), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("Ufolio", forHTTPHeaderField: "User-Agent")
         // A small file: read whole (byte by byte it was slow), and refused past 200 KB.
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await Signing.session.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200, data.count < 200_000 else { return nil }
         return data
     }

@@ -26,7 +26,9 @@ enum InstantAnswers {
     /// "12*(3+4)", "2^10", "15% of 80", "100/7". Only a sum with an operator in it (a number alone, a date, a phone
     /// number written with dashes isn't one).
     static func sum(_ q: String) -> InstantAnswer? {
-        var text = q.lowercased().replacingOccurrences(of: "×", with: "*").replacingOccurrences(of: "÷", with: "/")
+        // "1.000,50": thousands the other way round. No answer, rather than a wrong one.
+        if q.contains(","), q.range(of: #"\.\d+,"#, options: .regularExpression) != nil { return nil }
+        var text = pointed(q).lowercased().replacingOccurrences(of: "×", with: "*").replacingOccurrences(of: "÷", with: "/")
             .replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: ",", with: "")
         if text.hasPrefix("=") { text.removeFirst() }
         if text.hasSuffix("=") { text.removeLast() }
@@ -50,6 +52,14 @@ enum InstantAnswers {
         var asked = q.trimmingCharacters(in: .whitespaces)
         while asked.hasSuffix("=") { asked.removeLast() }
         return InstantAnswer(answer: shown, detail: asked.trimmingCharacters(in: .whitespaces) + " =", copy: shown, kind: .sum)
+    }
+
+    /// A comma that can only be a decimal one made a point, as conversions read it: "1,5*2" was worked out as 15*2. Those
+    /// between thousands are left.
+    private static func pointed(_ q: String) -> String {
+        guard q.contains(",") else { return q }
+        return q.replacingOccurrences(of: #"(?<![\d,.])(0(?=,\d)|\d+(?=,(?:\d{1,2}|\d{4,})(?![\d,.]))),(\d+)(?![\d,.])"#,
+                                      with: "$1.$2", options: .regularExpression)
     }
 
     /// Numbers, + - * / ^ (power) % (of a hundred) and brackets, the usual way round.
@@ -179,9 +189,9 @@ enum InstantAnswers {
         guard let match = conversionPattern?.firstMatch(in: q, range: NSRange(q.startIndex..., in: q)), match.numberOfRanges == 4,
               let a = Range(match.range(at: 1), in: q), let b = Range(match.range(at: 2), in: q), let c = Range(match.range(at: 3), in: q)
         else { return nil }
-        // "1,000 km" is a thousand (it was read as 1.0); "1,5 kg" is still one and a half.
+        // "1,000 km" is a thousand (it was read as 1.0); "1,5 kg" is still one and a half, and "0,500 kg" a half.
         let digits = String(q[a])
-        let grouped = digits.range(of: #"^-?\d{1,3}(,\d{3})+(\.\d+)?$"#, options: .regularExpression) != nil
+        let grouped = digits.range(of: #"^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$"#, options: .regularExpression) != nil
         guard let value = Double(grouped ? digits.replacingOccurrences(of: ",", with: "") : digits.replacingOccurrences(of: ",", with: "."))
         else { return nil }
         let fromWord = q[b].lowercased().trimmingCharacters(in: .whitespaces)

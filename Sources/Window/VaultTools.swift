@@ -421,8 +421,8 @@ private struct AddCodeSheet: View {
                 Button("Read QR Code from Clipboard") { readQR(from: NSImage(pasteboard: .general)) }
                 Button("Choose Picture…") { choosePicture() }
             }
-            TextField("Website (e.g. github.com)", text: $site).textFieldStyle(.roundedBorder)
-            TextField("Username (optional)", text: $account).textFieldStyle(.roundedBorder)
+            TextField("Website (e.g. github.com)", text: $site).textFieldStyle(.roundedBorder).autocorrectionDisabled()
+            TextField("Username (optional)", text: $account).textFieldStyle(.roundedBorder).autocorrectionDisabled()
             if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(VaultLight.wrong.color) }
             HStack {
                 Spacer()
@@ -629,11 +629,15 @@ private struct VaultDocumentsView: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
-            for provider in providers {
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url else { return }
-                    DispatchQueue.main.async { add(url) }
+            Task { @MainActor in
+                var urls: [URL] = []
+                for provider in providers {
+                    let url: URL? = await withCheckedContinuation { found in
+                        _ = provider.loadObject(ofClass: URL.self) { url, _ in found.resume(returning: url) }
+                    }
+                    if let url { urls.append(url) }
                 }
+                add(urls)
             }
             return true
         }
@@ -689,17 +693,23 @@ private struct VaultDocumentsView: View {
         panel.allowsMultipleSelection = true
         panel.message = "A copy of each file is sealed in The Vault. The originals are left where they are."
         guard panel.runModal() == .OK else { return }
-        panel.urls.forEach(add)
+        add(panel.urls)
     }
 
-    private func add(_ url: URL) {
-        AutofillWork.run({ () -> String? in
-            do { _ = try VaultDocuments.add(contentsOf: url); return nil }
-            catch VaultDocuments.Problem.tooLarge { return "\(url.lastPathComponent) is over 50 MB, too big for The Vault." }
-            catch VaultDocuments.Problem.locked { return "The Vault locked before \(url.lastPathComponent) could be added." }
-            catch { return "\(url.lastPathComponent) couldn’t be added." }
-        }) { failure in
-            if let failure { problem = failure } else { TheVault.shared.changed() }
+    /// All together, so every one that couldn't be added is named: one at a time, only the first was.
+    private func add(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        AutofillWork.run({ () -> [String] in
+            urls.compactMap { url -> String? in
+                do { _ = try VaultDocuments.add(contentsOf: url); return nil }
+                catch VaultDocuments.Problem.tooLarge { return "\(url.lastPathComponent) is over 50 MB, too big for The Vault." }
+                catch VaultDocuments.Problem.locked { return "The Vault locked before \(url.lastPathComponent) could be added." }
+                catch { return "\(url.lastPathComponent) couldn’t be added." }
+            }
+        }) { failures in
+            if failures.count < urls.count { TheVault.shared.changed() }
+            guard !failures.isEmpty else { return }
+            problem = failures.prefix(5).joined(separator: "\n") + (failures.count > 5 ? "\nAnd \(failures.count - 5) more." : "")
         }
     }
 
@@ -757,6 +767,8 @@ struct VaultImportSheet: View {
     @State private var imported = false
     /// Being saved: Return pressed twice brought everything in twice.
     @State private var saving = false
+    /// The chosen file is being read: a big one took a while, with nothing to say so.
+    @State private var reading = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -841,7 +853,7 @@ struct VaultImportSheet: View {
                 HStack {
                     Spacer()
                     Button("Cancel") { done() }.keyboardShortcut(.cancelAction)
-                    Button("Choose File…") { choose() }.buttonStyle(UfolioButtonStyle(prominent: true, dark: true)).keyboardShortcut(.defaultAction)
+                    Button(reading ? "Reading…" : "Choose File…") { choose() }.buttonStyle(UfolioButtonStyle(prominent: true, dark: true)).keyboardShortcut(.defaultAction).disabled(reading)
                 }
             }
         }
@@ -866,10 +878,12 @@ struct VaultImportSheet: View {
         // The last file's plan goes while this one is read: Import stayed on it, under the new file's name, and
         // brought in the file you'd chosen against.
         plan = nil
+        reading = true
         AutofillWork.run({ () -> Result<VaultImport.Plan, Error> in
             Result { try VaultImport.plan(file: url, existing: Vault.read()) }
         }) { result in
             guard file == url else { return }   // another file chosen since
+            reading = false
             switch result {
             case .success(let found): plan = found
             case .failure(VaultImport.Problem.unsupported(let why)): plan = nil; problem = why

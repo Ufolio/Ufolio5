@@ -83,10 +83,10 @@ enum ResetPlan {
 
     /// Settings kept through a reset: the update channel and the updater's own state, so a reset
     /// never changes which updates you get or trips the failed-launch check.
-    /// Force Field's rules-pack floor too (RemoteRules.floorKey), as the update floor is: reset, an older signed pack
+    /// The floors of Force Field's rules pack and PushQuick too (RemoteRules.floorKey, LivePack.floorKey), as the update floor is: reset, an older signed pack
     /// could be taken back once the saved copy had gone.
     static let keptKeys: Set<String> = [Prefs.betaUpdates, "minimumVersionIssued", "launch.failures", "launch.version",
-                                        "forceFieldRulesNewestVersion"]
+                                        "forceFieldRulesNewestVersion", "livePackNewestVersion"]
     static func keepsSetting(_ key: String) -> Bool {
         // The Vault's wrong-guess count and wait stay, or resetting would undo them.
         keptKeys.contains(key) || key.hasPrefix("updates.") || key.hasPrefix("theVault.")
