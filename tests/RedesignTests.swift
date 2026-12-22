@@ -37,6 +37,24 @@ func registerRedesignTests() {
         expect(trips.count == 1 && trips[0].name == "paper.example" && !trips[0].isTopic, "\(trips.map(\.name))")
     }
 
+    test("timeline: a day splits at a long break and as morning turns to afternoon, and says so") {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let midnight = utc.startOfDay(for: start)
+        func at(_ hour: Double, _ url: String) -> HistoryEntry {
+            HistoryEntry(url: URL(string: url)!, title: "", visits: 1, lastVisit: midnight.addingTimeInterval(hour * 3_600))
+        }
+        let day = [at(12.1, "https://a.example/1"), at(11.9, "https://a.example/2"), at(11.8, "https://b.example/"),
+                   at(9, "https://c.example/"), at(2, "https://d.example/")]
+        let cards = HistorySitting.sittings(in: day, today: true, calendar: utc)
+        expect(cards.map(\.title) == ["This afternoon", "This morning", "Earlier", "Early hours"], "\(cards.map(\.title))")
+        expect(cards.map(\.entries.count) == [1, 2, 1, 1] && cards[1].sites == 2, "\(cards.map(\.entries.count))")
+        expect(HistorySitting.sittings(in: day, today: false, calendar: utc).first?.title == "Afternoon", "another day's isn't \"this\"")
+        let rows = HistoryRow.rows(of: cards)
+        expect(rows.count == day.count + cards.count * 2 && Set(rows.map(\.id)).count == rows.count, "each row once, each with its own id")
+        expect(HistorySitting.sittings(in: [], today: true).isEmpty, "none from nothing")
+    }
+
     test("history trips: two words most pages share name it together, plurals as one") {
         let lamps = [page("https://a.example/1", "Desk lamps for small rooms", ago: 1), page("https://b.example/2", "The desk lamp, reviewed", ago: 3),
                      page("https://c.example/3", "Desk Lamps | C", ago: 6)]

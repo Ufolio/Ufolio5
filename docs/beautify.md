@@ -87,4 +87,7 @@ brief's pure Liquid Glass.
   highlight has corners running parallel to the menu's. Lists in Settings, Downloads, Save4Later and the Library ease as rows
   come and go (they still asked for the toolbar's stillness). Marks and drop outlines that were the Mac's blue are neutral.
   Private Browsing's card takes the shared corner and lit edge. Force Field's saucer lights up when it's on.
+- 22 December 2026: History & Bookmarks redrawn (`LibraryTimeline.swift`): an Overview with Favourites along the top and a day
+  of History under them, History as a timeline of cards, counts in the sidebar. All flat. Its lists draw their own picked row
+  (`QuietSelection`), and a card there is drawn in slices, a row each, so a long day still scrolls as a list.
 - 22 December 2026: glass kept for accents (see "Where glass goes"). Not yet measured in a running copy.

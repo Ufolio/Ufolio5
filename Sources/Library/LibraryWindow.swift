@@ -761,6 +761,7 @@ private struct LibraryHeader<Trailing: View>: View {
             Spacer(minLength: 12)
             HStack(spacing: 8) { trailing }
         }
+        .frame(minHeight: 28)   // with no buttons, the heading moved up as you searched
         .padding(.horizontal, LibraryLayout.edge)
         .padding(.top, 5)   // its middle level with the sidebar's search field
         .padding(.bottom, 10)
@@ -851,9 +852,11 @@ private struct BookmarkList: View {
             } else if grid {
                 cards
             } else {
+                let first = model.bookmarks.first?.id, last = model.bookmarks.last?.id
                 List(selection: $model.selection) {
                     ForEach(model.bookmarks) { mark in
-                        PageRow(title: mark.title, url: mark.url).tag(mark.id)
+                        CardPage(title: mark.title, url: mark.url, first: mark.id == first, last: mark.id == last,
+                                 selected: model.selection.contains(mark.id)).tag(mark.id)
                             .draggable(mark.id.uuidString)
                     }
                     .onMove(perform: model.canReorder ? { source, destination in
@@ -862,6 +865,7 @@ private struct BookmarkList: View {
                         }
                     } : nil)
                 }
+                .cardList()
                 .scrollContentBackground(.hidden)
                 .contextMenu(forSelectionType: UUID.self) { ids in
                     menu(for: ids)
@@ -1301,6 +1305,8 @@ private struct HistoryList: View {
     var overview = false
     /// The day the Overview shows, by its title: the latest until you choose one.
     @State private var pickedDay: String?
+    /// The sites opened to show their pages, in Sites.
+    @State private var openSites: Set<String> = []
     @State private var addingFavourite = false
     @State private var newAddress = ""
     @AppStorage("library.historyBySite") private var bySite = false
@@ -1330,9 +1336,7 @@ private struct HistoryList: View {
                 List(selection: $model.historySelection) {
                     if overview && model.searchIsEmpty { overviewRows } else { allRows }
                 }
-                .listStyle(.plain)
-                .environment(\.defaultMinListRowHeight, 1)
-                .background { QuietSelection() }
+                .cardList()
                 .scrollContentBackground(.hidden)
                 .contextMenu(forSelectionType: String.self) { ids in
                     if !ids.isEmpty { menu(for: ids) }
@@ -1483,11 +1487,12 @@ private struct HistoryList: View {
                 Text(model.bookmarks.count.formatted()).font(.system(size: 12.5)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
-            .padding(LibraryLayout.row).padding(.bottom, 10))
+            .padding(LibraryLayout.row).padding(.top, 8).padding(.bottom, 10))
             let first = model.bookmarks.first?.id, last = model.bookmarks.last?.id
             ForEach(model.bookmarks) { mark in
-                bare(FoundBookmark(mark: mark, first: mark.id == first, last: mark.id == last,
-                                   selected: model.historySelection.contains(Self.tag(mark))))
+                CardPage(title: mark.title, url: mark.url,
+                         trailing: BookmarkStore.isFavouritesFolder(mark.folder) ? "Favourites" : mark.folder,
+                         first: mark.id == first, last: mark.id == last, selected: model.historySelection.contains(Self.tag(mark)))
                     .tag(Self.tag(mark))
             }
             still(Color.clear.frame(height: 14))
@@ -1495,48 +1500,48 @@ private struct HistoryList: View {
         ForEach(model.days) { day in
             still(TimelineRow(row: .day(day.title, pages: day.entries.count)))
             if bySite && !overview {
-                ForEach(day.sites) { group in
-                    DisclosureGroup {
-                        ForEach(group.entries) { entry in
-                            pageRow(entry)
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Group { if model.historySelection.contains(entry.id) { PickedRow().padding(.horizontal, 12) } })
-                        }
-                    } label: {
-                        siteRow(group)
+                let rows = siteRows(of: day), first = rows.first?.id, last = rows.last?.id
+                ForEach(rows) { row in
+                    if let entry = row.page {
+                        CardPage(title: entry.title, url: entry.url, trailing: entry.lastVisit.formatted(date: .omitted, time: .shortened),
+                                 first: false, last: row.id == last, selected: model.historySelection.contains(entry.id), indent: 24)
+                            .tag(entry.id)
+                    } else {
+                        siteRow(row.group, key: row.id, first: row.id == first, last: row.id == last)
                     }
-                    .padding(.leading, 6).padding(.trailing, 5)
-                    .listRowSeparator(.hidden)
                 }
+                still(Color.clear.frame(height: 14))
             } else {
                 timeline(day.rows)
             }
         }
     }
 
+    /// A site in a day, or one of its pages under it once it's opened.
+    private struct SiteRow: Identifiable {
+        let id: String
+        let group: HistoryGroup
+        var page: HistoryEntry?
+    }
+
+    private func siteRows(of day: LibraryModel.Day) -> [SiteRow] {
+        day.sites.flatMap { group -> [SiteRow] in
+            let key = "\u{0}site " + day.id + " " + group.site
+            let site = SiteRow(id: key, group: group)
+            return openSites.contains(key) ? [site] + group.entries.map { SiteRow(id: $0.id, group: group, page: $0) } : [site]
+        }
+    }
+
     private func timeline(_ rows: [HistoryRow]) -> some View {
         ForEach(rows) { row in
             let page = if case .page = row { true } else { false }
-            bare(TimelineRow(row: row, selected: page && model.historySelection.contains(row.id)))
+            TimelineRow(row: row, selected: page && model.historySelection.contains(row.id)).bareRow()
                 .selectionDisabled(!page)
         }
     }
 
-    /// Edge to edge, with nothing of the list's own drawn.
-    private func bare(_ row: some View) -> some View {
-        row.frame(maxWidth: .infinity, alignment: .leading)
-            .environment(\.backgroundProminence, .standard)
-            .listRowInsets(EdgeInsets())
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-    }
-
     /// One that isn't a page, so can't be picked.
-    private func still(_ row: some View) -> some View { bare(row).selectionDisabled() }
-
-    private func pageRow(_ entry: HistoryEntry) -> some View {
-        PageRow(title: entry.title, url: entry.url, trailing: entry.lastVisit.formatted(date: .omitted, time: .shortened)).tag(entry.id)
-    }
+    private func still(_ row: some View) -> some View { row.bareRow().selectionDisabled() }
 
     /// A site's front page. As you last reached it when that was the site itself: a router or a local server
     /// (http://192.168.1.1:8080) was opened over https with no port, and nothing answered.
@@ -1553,17 +1558,35 @@ private struct HistoryList: View {
         return URL(string: "https://\(group.site)")
     }
 
-    private func siteRow(_ group: HistoryGroup) -> some View {
-        HStack(spacing: 10) {
-            if let first = group.entries.first { SiteIcon(url: first.url) }
-            Text(group.site).lineLimit(1)
-            Text(count(group.entries.count, "page", "pages")).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            if let latest = group.entries.first?.lastVisit {
-                Text(latest.formatted(date: .omitted, time: .shortened)).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+    private func siteRow(_ group: HistoryGroup, key: String, first: Bool, last: Bool) -> some View {
+        let open = openSites.contains(key)
+        return Button {
+            // Its pages leave the list as it closes: any picked was still there to be deleted unseen.
+            if open { openSites.remove(key); model.historySelection.subtract(group.entries.map(\.id)) } else { openSites.insert(key) }
+        } label: {
+            HStack(spacing: 11) {
+                if let page = group.entries.first {
+                    SiteArtwork(url: page.url, title: "")
+                        .frame(width: 24, height: 24)
+                        .clipShape(RoundedRectangle(cornerRadius: 24 * 0.235, style: .continuous))
+                        .accessibilityHidden(true)
+                }
+                Text(group.site).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text(count(group.entries.count, "page", "pages")).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if let latest = group.entries.first?.lastVisit {
+                    Text(latest.formatted(date: .omitted, time: .shortened)).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                }
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
             }
+            .frame(height: 40)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 3)
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "Expanded" : "Collapsed")
+        .cardRow(first: first, last: last)
+        .selectionDisabled()
         .contextMenu {
             // Only a website: pages opened from files on this Mac are grouped by their address, and "Open file:///…" went
             // to https://file:///…, a page that doesn't exist.
@@ -1750,14 +1773,18 @@ private struct RecentlyClosedList: View {
                     ContentUnavailableView("No Results", systemImage: "arrow.uturn.backward", description: Text("Try another word."))
                 }
             } else {
+                let first = shown.first?.id, last = shown.last?.id
                 List(selection: $selection) {
                     ForEach(shown) { tab in
                         TimelineView(.periodic(from: .now, by: 30)) { _ in   // "1 minute ago" kept up to date while the window's open
-                            PageRow(title: tab.title, url: tab.url, trailing: tab.closed.formatted(.relative(presentation: .named)))
+                            CardPage(title: tab.title, url: tab.url, trailing: tab.closed.formatted(.relative(presentation: .named)),
+                                     first: tab.id == first, last: tab.id == last, selected: selection.contains(tab.id))
                         }
+                        .bareRow()
                         .tag(tab.id)
                     }
                 }
+                .cardList()
                 .scrollContentBackground(.hidden)
                 .contextMenu(forSelectionType: String.self) { ids in
                     if !ids.isEmpty {

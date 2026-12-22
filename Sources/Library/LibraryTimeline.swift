@@ -163,17 +163,29 @@ struct LibraryPage: View {
     }
 }
 
-/// A bookmark found by a search of everything, in a card of its own kind.
-struct FoundBookmark: View {
-    let mark: Bookmark
+/// A page in a list that's one card from its first row to its last: bookmarks, and closed tabs.
+struct CardPage: View {
+    let title: String
+    let url: URL
+    var trailing: String?
     let first: Bool
     let last: Bool
     let selected: Bool
+    /// Set in under what it belongs to.
+    var indent: CGFloat = 0
 
     var body: some View {
-        LibraryPage(title: mark.title, url: mark.url, trailing: BookmarkStore.isFavouritesFolder(mark.folder) ? "Favourites" : mark.folder)
-            .padding(.horizontal, 14)
+        LibraryPage(title: title, url: url, trailing: trailing)
+            .padding(.leading, indent)
             .frame(height: 44)
+            .cardRow(first: first, last: last, selected: selected)
+    }
+}
+
+extension View {
+    /// A row of a card, which starts with the `first` and ends with the `last`.
+    func cardRow(first: Bool, last: Bool, selected: Bool = false) -> some View {
+        padding(.horizontal, 14)
             .background { if selected { PickedRow().padding(.horizontal, 6) } }
             .padding(.top, first ? 6 : 0).padding(.bottom, last ? 6 : 0)
             .background {
@@ -185,6 +197,21 @@ struct FoundBookmark: View {
                 }
             }
             .padding(LibraryLayout.row)
+            .bareRow()
+    }
+
+    /// Edge to edge, with nothing of the list's own drawn.
+    func bareRow() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .environment(\.backgroundProminence, .standard)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
+    /// A list whose rows are cards of ours.
+    func cardList() -> some View {
+        listStyle(.plain).environment(\.defaultMinListRowHeight, 1).background { QuietSelection() }
     }
 }
 
@@ -310,21 +337,24 @@ struct QuietSelection: NSViewRepresentable {
 
     final class Finder: NSView {
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); quieten() }
+        override func layout() { super.layout(); quieten() }
         func quieten() {
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                // The nearest list beside this view: it's behind the list, not in it.
-                var up = superview
-                while let view = up {
-                    if let table = Self.table(in: view) { table.selectionHighlightStyle = .none; return }
-                    up = view.superview
+                guard let self, let root = window?.contentView else { return }
+                // The list this is behind, told by where it is: SwiftUI puts the window's lists side by side, and the
+                // first one found was the sidebar's.
+                let middle = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)
+                var tables: [NSTableView] = []
+                Self.gather(root, into: &tables)
+                for table in tables where table.selectionHighlightStyle != .none {
+                    guard let scroll = table.enclosingScrollView, scroll.convert(scroll.bounds, to: nil).contains(middle) else { continue }
+                    table.selectionHighlightStyle = .none
                 }
             }
         }
-        private static func table(in view: NSView) -> NSTableView? {
-            if let table = view as? NSTableView { return table }
-            for child in view.subviews { if let table = table(in: child) { return table } }
-            return nil
+        private static func gather(_ view: NSView, into tables: inout [NSTableView]) {
+            if let table = view as? NSTableView { tables.append(table); return }
+            for child in view.subviews { gather(child, into: &tables) }
         }
     }
 }
