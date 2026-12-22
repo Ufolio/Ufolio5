@@ -860,7 +860,8 @@ final class ContentBlocker: ObservableObject {
                 // Removed while it waited: it stays removed. Switched off while it waited: it isn't
                 // fetched (it used to be downloaded once more anyway).
                 guard let self, Prefs.bool(Prefs.autoUpdateLists),
-                      self.lists.contains(where: { $0.id == list.id && $0.enabled }) else { return }
+                      // (Nor one fetched and converted meanwhile, by the round that converts lists again after an update.)
+                      self.lists.contains(where: { $0.id == list.id && $0.enabled && ($0.isOutdated || due($0.updatedAt, $0.sourceURL)) }) else { return }
                 self.update(list)
             }
         }

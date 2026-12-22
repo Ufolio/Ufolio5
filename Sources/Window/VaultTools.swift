@@ -1,4 +1,5 @@
 import AppKit
+import os
 import CoreImage
 import PDFKit
 import SwiftUI
@@ -629,15 +630,18 @@ private struct VaultDocumentsView: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
-            Task { @MainActor in
-                var urls: [URL] = []
-                for provider in providers {
-                    let url: URL? = await withCheckedContinuation { found in
-                        _ = provider.loadObject(ofClass: URL.self) { url, _ in found.resume(returning: url) }
-                    }
-                    if let url { urls.append(url) }
+            // All asked for now, while the drop is still on, then added together in the order dropped.
+            let found = OSAllocatedUnfairLock<[Int: URL]>(initialState: [:])
+            let group = DispatchGroup()
+            for (i, provider) in providers.enumerated() {
+                group.enter()
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { found.withLock { $0[i] = url } }
+                    group.leave()
                 }
-                add(urls)
+            }
+            group.notify(queue: .main) {
+                MainActor.assumeIsolated { add(found.withLock { $0 }.sorted { $0.key < $1.key }.map(\.value)) }
             }
             return true
         }
@@ -701,13 +705,16 @@ private struct VaultDocumentsView: View {
         guard !urls.isEmpty else { return }
         AutofillWork.run({ () -> [String] in
             urls.compactMap { url -> String? in
-                do { _ = try VaultDocuments.add(contentsOf: url); return nil }
+                do {
+                    _ = try VaultDocuments.add(contentsOf: url)
+                    DispatchQueue.main.async { MainActor.assumeIsolated { TheVault.shared.changed() } }   // each shows as it's sealed
+                    return nil
+                }
                 catch VaultDocuments.Problem.tooLarge { return "\(url.lastPathComponent) is over 50 MB, too big for The Vault." }
                 catch VaultDocuments.Problem.locked { return "The Vault locked before \(url.lastPathComponent) could be added." }
                 catch { return "\(url.lastPathComponent) couldn’t be added." }
             }
         }) { failures in
-            if failures.count < urls.count { TheVault.shared.changed() }
             guard !failures.isEmpty else { return }
             problem = failures.prefix(5).joined(separator: "\n") + (failures.count > 5 ? "\nAnd \(failures.count - 5) more." : "")
         }
@@ -834,7 +841,8 @@ struct VaultImportSheet: View {
                 // A save that failed said nothing here, so Import seemed to do nothing.
                 if let problem { Text(problem).font(.system(size: 12)).foregroundStyle(VaultLight.wrong.color).fixedSize(horizontal: false, vertical: true) }
                 HStack {
-                    Button("Choose Another…") { choose() }
+                    // (Not while it's saving: the new file was then called imported, and offered for the Bin.)
+                    Button("Choose Another…") { choose() }.disabled(saving)
                     Spacer()
                     Button("Cancel") { done() }.keyboardShortcut(.cancelAction)
                     Button("Import") { apply(plan) }.buttonStyle(UfolioButtonStyle(prominent: true, dark: true)).keyboardShortcut(.defaultAction).disabled(plan.isEmpty || saving)

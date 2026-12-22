@@ -135,7 +135,7 @@ installs, and if one ever won't start, Ufolio offers to go back. Choose Stable o
   only your Mac account can read.
 - Breach checks send the first 5 characters of a password's hash to Have I Been Pwned, never the password or
   enough to work it out.
-- Throwaway Email uses mail.tm's free service, so those inboxes are kept on its servers.
+- Throwaway Email uses Guerrilla Mail's free service, so those emails are kept on its servers, for an hour each.
 - Force Field's rules and PushQuick (wording and feature switches) are downloaded from this repository every few
   hours: plain downloads with no identifiers, each signed with the project's key, so a changed copy is refused.
   Filter lists come from their own publishers.

@@ -300,6 +300,7 @@ private struct LoginEditor: View {
                         Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
                             .buttonStyle(.borderless).accessibilityLabel(showPassword ? "Hide password" : "Show password")
                         Button { password = PasswordGenerator.make(); showPassword = true } label: { Image(systemName: "wand.and.stars") }
+                            .disabled(loading)   // the saved one, arriving after, replaced the new one
                             .buttonStyle(.borderless).help("Use a Strong Password").accessibilityLabel("Use a strong password")
                     }
                 }
@@ -646,7 +647,8 @@ struct ConfirmCodesSheet: View {
             if let wrong = vault.codesTried(right: result.right) { problem = wrong; self.password = ""; return }
             switch purpose {
             case .newRecoveryKey:
-                guard let pending = result.key else { problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?"; return }
+                // Locked as it was worked out: dropped, as locking does (its keys stayed in memory behind the locked door).
+                guard let pending = result.key, vault.isOpen else { problem = "A new recovery key couldn’t be made. Is The Vault still unlocked?"; return }
                 done()
                 vault.pendingRecovery = pending
                 vault.madeRecoveryKey = pending.text

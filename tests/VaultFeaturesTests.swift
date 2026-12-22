@@ -305,32 +305,56 @@ func registerVaultFeaturesTests() {
         expect(VaultImport.date("1700000000000") == Date(timeIntervalSince1970: 1_700_000_000), "Firefox milliseconds")
     }
 
-    // MARK: Throwaway email (mail.tm)
+    // MARK: Throwaway email (Guerrilla Mail)
 
-    test("Throwaway email: made with mail.tm, retrying a name it turns down") {
+    test("Throwaway email: the site gets the alias, a session that ended is opened again, and burning empties it") {
         let saved = EmailAliases.send
         defer { EmailAliases.send = saved }
-        nonisolated(unsafe) var tries = 0
-        nonisolated(unsafe) var sentBodies: [String] = []
+        nonisolated(unsafe) var sent: [[String: String]] = [], live = Set<String>(), made = 0, inbox = "", deleted = false
+        let mails = #"{"mail_id":1,"mail_from":"no-reply@guerrillamail.com","mail_timestamp":0},"#
+            + #"{"mail_id":"7","mail_from":"a@shop.test","mail_subject":"You&#039;re in","mail_excerpt":"Hi","mail_timestamp":"1700000000","mail_read":0}"#
         EmailAliases.send = { request in
-            if let body = request.httpBody { sentBodies.append(String(decoding: body, as: UTF8.self)) }
-            switch (request.httpMethod ?? "", request.url?.path ?? "") {
-            case ("GET", "/domains"):
-                return (200, Data(#"{"hydra:member":[{"domain":"private.tm","isActive":true,"isPrivate":true},{"domain":"mail.tm","isActive":true,"isPrivate":false}]}"#.utf8))
-            case ("POST", "/accounts"):
-                tries += 1
-                if tries == 1 { return (422, Data(#"{"hydra:description":"address: This value is already used."}"#.utf8)) }
-                let address = (try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: String])["address"]!
-                return (201, Data(#"{"id":"abc","address":"\#(address)"}"#.utf8))
+            expect(request.url?.query == nil && request.url?.scheme == "https", "nothing in the address")
+            var form = URLComponents()
+            form.percentEncodedQuery = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+            let f = Dictionary(uniqueKeysWithValues: (form.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+            sent.append(f)
+            func answer(_ text: String) -> (Int, Data) { (200, Data(text.utf8)) }
+            if f["f"] == "set_email_user" {
+                made += 1; inbox = f["email_user"] ?? ""; live = ["s\(made)"]
+                return answer(#"{"alias":"124rd1b+eq4r06","email_addr":"\#(inbox)@guerrillamailblock.com","sid_token":"s\#(made)"}"#)
+            }
+            let on = live.contains(f["sid_token"] ?? "")
+            switch f["f"] ?? "" {
+            case "get_email_list":
+                if !on { return answer(#"{"error":"Please call get_email_address or set_email_user first"}"#) }
+                return answer(#"{"email":"\#(inbox)@guerrillamailblock.com","list":["# + (deleted ? "" : mails) + "]}")
+            case "fetch_email": return answer(on && f["email_id"] == "7" ? #"{"mail_id":7,"mail_body":"<p>Your code is <b>482913</b></p>"}"# : "false")
+            case "del_email":
+                deleted = Set(f.filter { $0.key.hasPrefix("email_ids[") }.values) == ["1", "7"]
+                return answer("{}")
+            case "forget_me": return answer("true")
             default: return (500, Data())
             }
         }
         let alias = try wait { try await EmailAliases.create(for: "shop.example.co.uk") }
-        expect(alias.address.hasSuffix("@mail.tm") && alias.remoteID == "abc", "a public domain, not a private one")
-        expect(tries == 2, "a second name after the first was taken")
+        expect(alias.address == "124rd1b+eq4r06@guerrillamailblock.com" && !alias.address.contains(alias.inbox), "the alias, never the inbox's name")
         expect(alias.host == "example.co.uk", "remembered by site")
-        expect(!sentBodies.joined().contains("example"), "the site's name never goes to mail.tm")
-        expect(!alias.address.split(separator: "@")[0].contains("."), "no dots before the @ (mail.tm drops them)")
+        live = []   // the session ends, unused for 18 minutes
+        let list = try wait { try await EmailAliases.messages(for: alias) }
+        expect(made == 2 && sent.filter { $0["f"] == "set_email_user" }.allSatisfy { $0["email_user"] == alias.inbox && $0["sid_token"] == nil }, "opened again by name")
+        expect(list.map(\.subject) == ["You're in"] && list.first?.received == Date(timeIntervalSince1970: 1_700_000_000), "its email, not the welcome")
+        guard let first = list.first else { return }
+        let body = try wait { try await EmailAliases.body(of: first, in: alias) }
+        expect(EmailAliases.confirmationCode(in: body) == "482913", "its words: \(body)")
+        var old = first
+        old.id = "99"
+        let gone = old
+        do { _ = try wait { try await EmailAliases.body(of: gone, in: alias) }; expect(false, "an email that's gone") }
+        catch { expect(error as? EmailAliases.Problem == .gone, "said to be gone") }
+        try wait { try await EmailAliases.deleteRemote(alias) }
+        expect(deleted && sent.last?["f"] == "forget_me", "its emails deleted, then the address let go")
+        expect(!sent.contains { $0.values.contains { $0.contains("example") } || $0["ip"] != nil || $0["agent"] != nil }, "nothing of the site or you is sent")
     }
 
     test("Throwaway email: codes and confirm links found in what arrives") {

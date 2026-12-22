@@ -247,7 +247,11 @@ struct EditBookmarkForm: View {
         _address = State(initialValue: bookmark.url.absoluteString)
     }
 
-    private var url: URL? { AddressInput.isAddress(address) ? AddressInput.resolve(address, search: Prefs.searchURL(for:)) : nil }
+    private var url: URL? {
+        // Left as it was, its own address, as in the Library: a bookmarklet (javascript:…) couldn't be renamed here.
+        if address == bookmark.url.absoluteString { return bookmark.url }
+        return AddressInput.isAddress(address) ? AddressInput.resolve(address, search: Prefs.searchURL(for:)) : nil
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 12) {
@@ -263,7 +267,8 @@ struct EditBookmarkForm: View {
                 }
                 .buttonStyle(UfolioButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)
                 // Line breaks too, as Save trims them: a name of only a pasted line break saved the bookmark unnamed.
-                .disabled(url == nil || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                // (One with no name already can stay so, as in the Library: its address couldn't be changed.)
+                .disabled(url == nil || (title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !bookmark.title.isEmpty))
             }
         }
         .padding(16)

@@ -302,8 +302,13 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
     /// Whether the web view still shows a secure page on `host` (it may have moved on while the
     /// vault was read or Touch ID was up).
     private func stillOn(_ host: String, _ webView: WKWebView) -> Bool {
-        guard let url = webView.url, let current = url.host else { return false }
-        return PasswordVault.site(host: current, port: url.port ?? 0, secure: url.scheme == "https") == host
+        func matches(_ url: URL?) -> Bool {
+            guard let url, let current = url.host else { return false }
+            return PasswordVault.site(host: current, port: url.port ?? 0, secure: url.scheme == "https") == host
+        }
+        // The page really there too, not only the address: while a page loads, that's already the next one's, so another
+        // site's page on its way back to this one could be handed the password.
+        return matches(webView.url) && matches(pages.object(forKey: webView)?.window?.committedURL(webView) ?? webView.url)
     }
 
     // MARK: Filling in by itself
@@ -640,7 +645,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
         switch error as? EmailAliases.Problem {
         case .busy?: return "The throwaway email service is busy. Try again in a few seconds."
         case .unavailable(let why)?: return why
-        case .gone?: return "This address no longer exists at mail.tm. It may have been removed after a long time unused."
+        case .gone?: return "That email has gone. Guerrilla Mail keeps each one for an hour."
         case nil: return "Couldn’t reach the throwaway email service. Check your connection and try again."
         }
     }

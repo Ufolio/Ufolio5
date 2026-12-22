@@ -321,6 +321,8 @@ final class CacheWarmer: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        // A link for a new tab never opens from here, and isn't this page going anywhere (as Head Start's).
+        guard action.targetFrame != nil else { return decisionHandler(.cancel, preferences) }
         let scheme = action.request.url?.scheme?.lowercased() ?? ""
         // Nor on to plain http or a look-alike site (a redirect, a script), as Head Start turns them away: fetched
         // unseen, with your cookies, and no warning anyone could see.

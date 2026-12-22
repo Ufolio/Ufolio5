@@ -826,7 +826,7 @@ private struct CardStamp: View {
 
 // MARK: Shared parts
 
-/// The standard Mac search field (as System Settings' sidebar has), for the sidebar.
+/// The standard Mac search field (as System Settings' sidebar has), for the lists of website data and passwords.
 struct SidebarSearchField: NSViewRepresentable {
     @Binding var text: String
     func makeNSView(context: Context) -> NSSearchField {

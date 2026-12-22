@@ -78,7 +78,8 @@ extension BrowserWindowController {
         // A page still waking has "" for a title, not nil: the name the tab slept with (it was listed by its site).
         let live = page?.title ?? ""
         let title = page.map(PageError.isShowing) == true ? "" : live.isEmpty ? state.title : live
-        guard let item = Boomerang.shared.add(url, title: title, profile: space.id, orbit: state.orbit.raw, scrollY: scrollY, due: due) else {
+        guard let item = Boomerang.shared.add(url, title: title, profile: space.id, orbit: state.orbit.raw,
+                                               scrollY: keptPlace(id, scrollY), due: due) else {
             notices.show(.feature("boomerang", symbol: "arrow.uturn.left", title: "That tab couldn’t be thrown",
                                   detail: "Ufolio couldn’t save it to the list of Boomerangs, so the tab stays where it is."))
             return

@@ -459,7 +459,9 @@ extension ExtensionTab: WKWebExtensionTab {
         completionHandler(nil)
     }
     func reload(fromOrigin: Bool, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
-        if let webView = window?.webView(for: id) { _ = fromOrigin ? webView.reloadFromOrigin() : webView.reload() } else { window?.wakeInBackground(id) }
+        if let webView = window?.webView(for: id) {
+            if fromOrigin, webView.backForwardList.currentItem != nil { webView.reloadFromOrigin() } else { window?.reloadTab(id) }
+        } else { window?.wakeInBackground(id) }
         completionHandler(nil)
     }
 }

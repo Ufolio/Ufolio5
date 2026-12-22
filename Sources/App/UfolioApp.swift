@@ -565,12 +565,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for state in other.tabs.tabs where state.pinnedPage == nil && state.id != other.tabs.glance?.tab {
                 guard let url = other.webView(for: state.id)?.url ?? state.url else { continue }
                 // A sleeping tab stays asleep: merging used to load every one of them at once.
-                let id = front.openTab(url, select: false, after: after, asleep: other.webView(for: state.id) == nil)
-                front.takeHistory(other.history(of: state.id), for: id)   // Back and Forward come too (they were lost)
+                let id = front.openTab(url, select: false, after: after, asleep: other.webView(for: state.id) == nil,
+                                       history: other.history(of: state.id))   // Back and Forward come too (given after, the page loaded twice)
                 if other.mutedTabs.contains(state.id) { front.toggleMute(id) }   // still muted (it played aloud)
                 // When it was last seen too, and how far down a sleeping one was: each counted as just seen, and woke at the top.
                 // Its title as the tab had it: the page's own is empty while it wakes, and an error page's is the error.
-                let seen = other.tabs.isOnScreen(state.id) ? Date() : state.lastSelected
+                // An awake one counts as seen now: it's loaded again here, so what kept it open (music, a call) has stopped, and
+                // Automatically close tabs took it a minute later.
+                let seen = other.tabs.isOnScreen(state.id) || other.webView(for: state.id) != nil ? Date() : state.lastSelected
                 front.tabs.update(id) {
                     $0.orbit = state.orbit
                     $0.lastSelected = seen

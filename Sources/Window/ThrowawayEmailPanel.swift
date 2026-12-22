@@ -21,13 +21,13 @@ struct ThrowawayEmailPanel: View {
     @State private var opening = false
     @State private var found: (code: String?, link: URL?) = (nil, nil)
     @State private var making = false
-    /// The address being burnt, while mail.tm deletes it.
+    /// The address being burnt, while Guerrilla Mail deletes its emails.
     @State private var burning: UUID?
     @State private var problem: String?
     /// Which read of the list is newest: an older one finishing last put back an address just burnt.
     @State private var loads = 0
     private static let relative = RelativeDateTimeFormatter()
-    /// "5 minutes ago"; under a minute (or ahead, by mail.tm's clock) "just now": a new address was made "in 0 seconds".
+    /// "5 minutes ago"; under a minute (or ahead, by Guerrilla Mail's clock) "just now": a new address was made "in 0 seconds".
     private static func ago(_ date: Date) -> String {
         let now = Date()
         return now.timeIntervalSince(date) < 60 ? "just now" : relative.localizedString(for: date, relativeTo: now)
@@ -75,7 +75,7 @@ struct ThrowawayEmailPanel: View {
                 VStack(spacing: 6) {
                     Image(systemName: "tray").font(.system(size: 24)).foregroundStyle(.tertiary)
                     Text("No addresses yet").font(.headline)
-                    Text("Make one here, or choose Use a Throwaway Email in a sign-up form’s email box. mail.tm deletes inboxes left unused for a long time, so don’t use one for an account you’ll need to recover.")
+                    Text("Make one here, or choose Use a Throwaway Email in a sign-up form’s email box. Guerrilla Mail keeps each email for an hour, and the address goes when you quit Ufolio, so don’t use one for an account you’ll need to recover.")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .padding(16).frame(maxWidth: .infinity).guardCard()
@@ -124,7 +124,7 @@ struct ThrowawayEmailPanel: View {
                 VStack(spacing: 6) {
                     Image(systemName: "tray").font(.system(size: 24)).foregroundStyle(.tertiary)
                     Text(checking ? "Checking…" : "No email yet").font(.headline)
-                    Text("Emails sent to this address show here.").font(.caption).foregroundStyle(.secondary)
+                    Text("Emails sent to this address show here, and are kept for an hour.").font(.caption).foregroundStyle(.secondary)
                 }
                 .padding(16).frame(maxWidth: .infinity).guardCard()
             } else {
@@ -155,7 +155,7 @@ struct ThrowawayEmailPanel: View {
             .buttonStyle(UfolioButtonStyle())
             .foregroundStyle(.red)
             .disabled(burning == alias.id)
-            .help("Deletes this address and its inbox at mail.tm, for good")
+            .help("Deletes its emails at Guerrilla Mail, and this address from Ufolio")
         }
     }
 
@@ -221,7 +221,7 @@ struct ThrowawayEmailPanel: View {
         check(alias)
     }
 
-    /// `quietly`: the check every few seconds, which says nothing if mail.tm is busy (it said so every 10 seconds).
+    /// `quietly`: the check every few seconds, which says nothing if Guerrilla Mail is busy (it said so every 10 seconds).
     private func check(_ alias: EmailAlias, quietly: Bool = false) {
         checking = true
         Task { @MainActor in
@@ -279,7 +279,7 @@ struct ThrowawayEmailPanel: View {
         let alert = UfolioAlert()
         alert.symbol = "flame.fill"
         alert.messageText = "Burn This Address?"
-        alert.informativeText = "\(alias.address) and every email in it are deleted at mail.tm, for good. Any account that uses it won’t get email any more."
+        alert.informativeText = "Every email sent to \(alias.address) is deleted at Guerrilla Mail, and Ufolio forgets the address. You won’t see email sent to it any more."
         let delete = alert.addButton(withTitle: "Burn")
         delete.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")

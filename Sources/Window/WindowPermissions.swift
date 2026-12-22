@@ -15,6 +15,8 @@ extension BrowserWindowController {
               // A sandboxed frame has no origin of its own: it's refused (it was taken for the page, and got the
               // camera you'd allowed the page).
               let asking = frame.securityOrigin.address,
+              // A frame in a page with no address (a pop-up a script wrote) isn't its site asking on its own.
+              frame.isMainFrame || committedURL(webView) != nil,
               let requester = PermissionRequester.make(frame: asking, top: committedURL(webView)) else {
             decisionHandler(.deny)
             return
@@ -166,7 +168,7 @@ extension BrowserWindowController {
         let cameraOn = webView.cameraCaptureState != .none, microphoneOn = webView.microphoneCaptureState != .none
         guard cameraOn || microphoneOn else { return }
         let granted = permissionGrants.requesters(tab: id.raw)
-        let denying = granted.isEmpty ? webView.url.flatMap { PermissionRequester.make(frame: $0, top: nil) }.map { [$0] } ?? [] : granted
+        let denying = granted.isEmpty ? committedURL(webView).flatMap { PermissionRequester.make(frame: $0, top: nil) }.map { [$0] } ?? [] : granted
         let menu = NSMenu()
         if let who = denying.first?.displayName,
            let using = TabCapture.mark(cameraOn: cameraOn, microphoneOn: microphoneOn, asking: []).label {

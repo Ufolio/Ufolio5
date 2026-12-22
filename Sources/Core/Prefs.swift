@@ -262,7 +262,7 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     }
 }
 
-/// How hard Hush Guard works: Standard for everyday browsing, Strict for more protection
+/// How hard Force Field works: Standard for everyday browsing, Strict for more protection
 /// (a few sites may need it turned down), or Off.
 enum BlockingMode: String, CaseIterable, Identifiable {
     case standard, strict, off
