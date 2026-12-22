@@ -428,8 +428,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             case .all: return
             case .tabs:
                 // Ten, not the two the whole list shows: "more of what's there" showed only two tabs or bookmarks.
-                found = LocalSuggestions.openTabs(q, in: self.openTabs(besides: self.owner), limit: 10)
-                    .map { Suggestion(page: LocalPage(source: .openTab, url: $0.url, title: $0.title, tab: $0.tab)) }
+                found = LocalSuggestions.openTabs(q, in: self.openTabs(besides: self.owner), limit: 10).map(Suggestion.init(page:))
             case .bookmarks:
                 found = LocalSuggestions.bookmarks(q, in: (self.owner?.space.bookmarks ?? .shared).items, limit: 10).map(Suggestion.init(page:))
             case .history:
@@ -440,6 +439,7 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
                     let logins = await withCheckedContinuation { (done: CheckedContinuation<[Vault.Login], Never>) in
                         AutofillWork.run({ Vault.read().logins }) { done.resume(returning: $0) }
                     }
+                    guard TheVault.shared.isOpen else { return }   // locked while they were read: none are listed
                     found = logins.filter { $0.host.lowercased().contains(lower) || $0.account.lowercased().contains(lower) }.prefix(10)
                         .map { Suggestion(kind: .vault, text: "https://" + $0.host, title: $0.host, detail: $0.account) }
                 } else if Vault.isSetUp {
@@ -738,7 +738,10 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { rows[row].height }
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { item(at: row) != nil }
-    func tableViewSelectionDidChange(_ notification: Notification) { refreshHighlights(); updatePreview() }
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard isShown else { return }   // putting the list away clears its choice: the preview jumped to the first row as it faded
+        refreshHighlights(); updatePreview()
+    }
 
     /// Searching Wikipedia or YouTube straight away, under everything (not for an address, nor in one place only).
     private var showsSiteSearch: Bool { scope == .all && !AddressInput.isAddress(query) && !query.contains("://") }

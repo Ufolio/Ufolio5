@@ -68,6 +68,7 @@ func registerSettingsExtrasTests() {
         expect(LocalSuggestions.matchRank("ht", title: "Example", url: page) == nil, "\"ht\" isn't in the page's name or address")
         expect(LocalSuggestions.matchRank("ww", title: "Example", url: page) == nil, "nor \"ww\"")
         expect(LocalSuggestions.matchRank("news", title: "Example", url: page) == 3, "the path still matches")
+        expect(LocalSuggestions.matchRank("github.com/", title: "GitHub", url: URL(string: "https://github.com/")!) == 0, "a slash typed at the end still finds the home page")
     }
 
     test("An international site is found by its name as you'd type it") {

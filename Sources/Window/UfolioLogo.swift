@@ -73,7 +73,6 @@ struct Alien: View {
 /// match the Dock. `size` is the tile's side; the icon's own clear margin round it is left outside that.
 struct UfolioLogoTile: View {
     var size: CGFloat
-    var eclipse: CGFloat = 1
 
     var body: some View {
         Image(nsImage: NSApp.applicationIconImage)
@@ -83,6 +82,6 @@ struct UfolioLogoTile: View {
             .frame(width: size, height: size)
             .accessibilityLabel("Ufolio")
             .shadow(color: .black.opacity(0.22), radius: size * 0.03, y: size * 0.02)
-            .shadow(color: .black.opacity(0.22 * eclipse), radius: size * 0.16, y: size * 0.08)
+            .shadow(color: .black.opacity(0.22), radius: size * 0.16, y: size * 0.08)
     }
 }

@@ -82,7 +82,7 @@ struct VaultDetail: View {
         case .login(let login):
             VaultFieldRow(label: "Website", value: login.host)
             divider
-            VaultFieldRow(label: "Username", value: login.account.isEmpty ? "" : login.account)
+            VaultFieldRow(label: "Username", value: login.account)
             divider
             VaultFieldRow(label: "Password", value: nil, secret: true, load: { PasswordVault.password(for: login) })
         case .card(let card):
@@ -643,12 +643,16 @@ struct ConfirmCodesSheet: View {
                 vault.pendingRecovery = pending
                 vault.madeRecoveryKey = pending.text
             case .touchID:
+                busy = true   // the codes are checked again, a second or so: Continue looked ready to press meanwhile
                 Task {
+                    defer { busy = false }
                     if await vault.setTouchID(true, pin: pin, password: password) { done() }
                     else { problem = "Touch ID couldn’t be turned on. Check a fingerprint is set up in System Settings › Touch ID & Password." }
                 }
             case .remember:
+                busy = true
                 Task {
+                    defer { busy = false }
                     if await vault.setRemembered(true, pin: pin, password: password) { done() }
                     else { problem = "The Vault’s key couldn’t be kept in your login keychain, so your code is still needed." }
                 }

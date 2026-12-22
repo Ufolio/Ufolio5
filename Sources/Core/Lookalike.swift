@@ -16,8 +16,7 @@ enum Lookalike {
     private static var knownSet: Set<String> = []
     private static var builtAt = Date.distantPast
 
-    /// Sites people are most often tricked into copying. Bookmarks, history and saved passwords
-    /// join them once v5 has those (`extraSites`).
+    /// Sites people are most often tricked into copying. The sites you've saved a login for join them (`extraSites`).
     static let wellKnown = ["paypal.com", "apple.com", "icloud.com", "google.com", "gmail.com", "youtube.com",
         "amazon.com", "amazon.co.uk", "microsoft.com", "outlook.com", "live.com", "office.com", "facebook.com",
         "instagram.com", "whatsapp.com", "netflix.com", "spotify.com", "ebay.com", "ebay.co.uk", "linkedin.com",
@@ -25,7 +24,7 @@ enum Lookalike {
         "bankofamerica.com", "wellsfargo.com", "citi.com", "hsbc.co.uk", "barclays.co.uk", "lloydsbank.com",
         "natwest.com", "santander.co.uk", "monzo.com", "revolut.com", "royalmail.com", "gov.uk", "hmrc.gov.uk",
         "dhl.com", "fedex.com", "ups.com", "usps.com", "steampowered.com", "roblox.com", "discord.com"]
-    /// More sites you use (bookmarks, frequent history, saved passwords), once v5 keeps them.
+    /// More sites you use: The Vault's, set by AutofillCenter.
     nonisolated(unsafe) static var extraSites: () -> [String] = { [] }
 
     /// Rebuilds the list of sites you use, here and now (the very first check, if it comes before

@@ -253,7 +253,7 @@ extension BrowserWindowController: NSToolbarDelegate {
     /// toolbar's, padlock first, in the same glass capsule (the system's field fill on macOS 15).
     func makeSidebarAddress() -> NSView {
         addressField.removeFromSuperview()
-        let glass = Self.addressCapsule()
+        let glass = AddressCapsule()
         let holder = NSView()
         reloadButton.removeFromSuperview()
         securityIcon.removeFromSuperview()
@@ -321,7 +321,7 @@ extension BrowserWindowController {
             item.image = PrivateChrome.cloakedMark
             return
         }
-        let on = Prefs.bool(Prefs.profilesEnabled) && !isPrivate
+        let on = Prefs.bool(Prefs.profilesEnabled)
         let profile = space.profile
         let signature = on ? "\(profile.name)|\(profile.symbol)|\(profile.color.rawValue)|" + Profiles.all().map { "\($0.id)\($0.name)\($0.symbol)\($0.color.rawValue)" }.joined() : "off"
         guard signature != profileSignature else { return }
@@ -408,8 +408,8 @@ extension BrowserWindowController: NSTextFieldDelegate {
     func controlTextDidEndEditing(_ obj: Notification) { suggestions.hide(); madeDropdown?.hide() }   // (not made just to be hidden)
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if suggestions.handle(commandSelector) { return true }
-        if commandSelector == #selector(NSResponder.cancelOperation(_:)), favouritesDropdown.isShown {
-            favouritesDropdown.hide()
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)), let madeDropdown, madeDropdown.isShown {
+            madeDropdown.hide()   // (not made just to ask)
             return true
         }
         // Escape with no list open puts the page's address back, selected, as Safari does.
@@ -457,7 +457,7 @@ extension NSWindow {
 extension BrowserWindowController {
     @objc func goBack(_ sender: Any?) { frontWebView?.goBack() }
     @objc func goForward(_ sender: Any?) { frontWebView?.goForward() }
-    @objc func reloadPage(_ sender: Any?) { frontWebView?.reload() }
+    @objc func reloadPage(_ sender: Any?) { if let id = frontID { reloadTab(id) } }
     /// Bookmarks › Add Bookmark (⌘D): the page goes in Favourites (move it from History & Bookmarks).
     @objc func addBookmark(_ sender: Any?) {
         guard let webView = selectedWebView, let url = shownURL(webView), ["http", "https"].contains(url.scheme ?? "") else { NSSound.beep(); return }
@@ -486,7 +486,6 @@ extension BrowserWindowController {
 /// The capsule behind the address field, in the toolbar and in the sidebar: the system's quiet field fill, softly
 /// rounded at whatever height it's given. No glass of its own (its shadow and lip showed as a halo round the field).
 final class AddressCapsule: NSView {
-    private var content: NSView?
     private var radius: CGFloat { Design.Radius.control(bounds.height) }
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -507,18 +506,12 @@ final class AddressCapsule: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = NSColor.quaternarySystemFill.cgColor }
     }
     func setContent(_ view: NSView) {
-        content?.removeFromSuperview()
-        content = view
         subviews.forEach { $0.removeFromSuperview() }
         view.translatesAutoresizingMaskIntoConstraints = true
         view.frame = bounds
         view.autoresizingMask = [.width, .height]
         addSubview(view)
     }
-}
-
-extension BrowserWindowController {
-    static func addressCapsule() -> AddressCapsule { AddressCapsule() }
 }
 
 /// Timings for Project Butter, only when asked for: UFOLIO_POPOVER_TRACE=1 on a test build

@@ -190,7 +190,7 @@ struct VaultInterior: View {
                                                                      set: { on in Task {
                                                                          // Turning it on takes your codes (as the Mac password does).
                                                                          if on { codesFor = .touchID; return }
-                                                                         if await !vault.setTouchID(on) { model.problem = "Touch ID couldn’t be turned on. Check a fingerprint is set up in System Settings › Touch ID & Password." }
+                                                                         _ = await vault.setTouchID(false)
                                                                      } }))
                     }
                     // Also while it's on, so it can always be turned off.
@@ -198,7 +198,7 @@ struct VaultInterior: View {
                         Toggle("Use Mac Password Instead of Code", isOn: Binding(get: { _ = vault.revision; return Vault.isRememberedOnThisMac },
                                                                                  set: { on in Task {
                                                                                      if on { codesFor = .remember; return }
-                                                                                     if await !vault.setRemembered(on) { model.problem = "The Vault’s key couldn’t be kept in your login keychain, so your code is still needed." }
+                                                                                     if await !vault.setRemembered(false) { model.problem = "The Vault’s key couldn’t be removed from your login keychain, so your Mac’s password still opens The Vault. Delete “Ufolio – The Vault” in Keychain Access." }
                                                                                  } }))
                     }
                     Divider()
@@ -483,7 +483,7 @@ enum VaultEntry: Identifiable, Hashable {
     }
 }
 
-/// Where things are in The Vault: ten kinds and four tools, in five places.
+/// Where things are in The Vault: nine kinds and four tools, in five places.
 enum VaultPlace: String, CaseIterable, Identifiable {
     case today, passwords, money, you, notes
     var id: String { rawValue }

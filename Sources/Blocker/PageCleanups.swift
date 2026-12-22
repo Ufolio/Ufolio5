@@ -273,7 +273,8 @@ enum PageCleanups {
           schedule();
         }
         function watch() {
-          if (observer && !stopped && document.body) observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+          // Nor in a tab opened in the background, until it's first looked at.
+          if (observer && !stopped && !document.hidden && document.body) observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
         }
         function scrolled() { lastScroll = Date.now(); }
         window.addEventListener('scroll', scrolled, { passive: true, capture: true });

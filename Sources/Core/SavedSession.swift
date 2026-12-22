@@ -46,7 +46,7 @@ struct SavedSession: Codable, Equatable {
                 // A title is whatever the page's script set: kept to a line's worth, as Recently Closed keeps it (one of
                 // megabytes was encoded and written out with every save of the session).
                 kept.append(Tab(url: url, title: String(page.title.prefix(300)), orbit: page.orbit, pinnedPage: page.pinnedPage,
-                                lastSelected: extra?.lastSelected, scrollY: extra.map { $0.scrollY > 0 ? $0.scrollY : nil } ?? nil))
+                                lastSelected: extra?.lastSelected, scrollY: extra.map { $0.scrollY > 0 && $0.scrollY.isFinite ? $0.scrollY : nil } ?? nil))
             }
         }
         guard !kept.isEmpty else { return nil }

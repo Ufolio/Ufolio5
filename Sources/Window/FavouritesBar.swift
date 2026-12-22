@@ -133,7 +133,6 @@ private struct SiteIcon: View {
         }
         .frame(width: 14, height: 14)
         .task(id: url) {
-            // Off the main thread from disk (TileIcons), fetched if it has never been seen.
             // Off the main thread from disk (TileIcons), fetched only once the disk has been looked at.
             let fetch = { TileIcons.shared.load(url) { image = TileIcons.shared.icon(for: url) { } } }
             image = Favicons.shared.icon(for: url) ?? TileIcons.shared.icon(for: url) {

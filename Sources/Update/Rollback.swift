@@ -106,8 +106,9 @@ enum Rollback {
         BROKEN="$TARGET.broken-$(date +%s)"
         if mv "$TARGET" "$BROKEN" && mv "$PREV" "$TARGET"; then
           rm -rf "$BROKEN"
-        else
-          [ -d "$BROKEN" ] && [ ! -d "$TARGET" ] && mv "$BROKEN" "$TARGET"
+        elif [ -d "$BROKEN" ]; then
+          # Whatever part of it got there goes first (a copy between disks that ran out of room), as in the installer.
+          rm -rf "$TARGET"; mv "$BROKEN" "$TARGET"
         fi
         xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null
         open "$TARGET"

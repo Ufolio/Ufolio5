@@ -62,7 +62,7 @@ struct ExtensionsPane: View {
                 }
                 .disabled(!ExtensionStore.isSupported || store.isWorking)
                 if let status = store.status {
-                    Label(status, systemImage: store.statusIsError ? "exclamationmark.triangle.fill" : (store.isWorking ? "arrow.down.circle" : "checkmark.circle.fill"))
+                    Label(status, systemImage: store.statusIsError ? "exclamationmark.triangle.fill" : (store.isWorking ? "arrow.down.circle" : store.statusIsAdded ? "checkmark.circle.fill" : "info.circle"))
                         .font(.callout)
                         .foregroundStyle(store.statusIsError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                         .transition(.opacity)

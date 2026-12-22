@@ -7,8 +7,6 @@ import SwiftUI
 // illustrations/*.js, and drawn into a GraphicsContext already scaled to fit.
 
 enum Sticker {
-    /// Frames a second, as the website plays them.
-    static let fps = 60.0
     /// The outline (wobli's LINE).
     static let line: CGFloat = 5
     /// Which way and how far a slab of depth 1 reaches (wobli's house view).
@@ -48,8 +46,6 @@ enum Sticker {
 
         /// After Effects' easy ease: floats, sways.
         static let easy = Ease(0.333, 0, 0.667, 1)
-        /// Stars popping.
-        static let pop = Ease(0.75, 0, 0.25, 1)
     }
 
     /// How a key moves on to the next: in a straight line, eased, or not at all until it's reached.
@@ -88,15 +84,7 @@ enum Sticker {
 
     // MARK: Layers
 
-    /// What a motion adds to a layer's rest pose at one frame: a move, a turn, a scale and an opacity (percent).
-    struct Delta {
-        var p = CGPoint.zero
-        var r = 0.0
-        var s = CGPoint(x: 100, y: 100)
-        var o = 100.0
-    }
-
-    /// A loop of keys (or a function of the frame) laid over a layer, `at` frames into its loop.
+    /// A loop of keys laid over a layer, `at` frames into its loop.
     struct Motion {
         var at = 0.0
         /// The loop's length; the scene's when nil.
@@ -105,8 +93,6 @@ enum Sticker {
         var r: Track<Double>?
         var s: Track<CGPoint>?
         var o: Track<Double>?
-        /// For motion worked out rather than keyed (wobli samples these into keys; here they're exact).
-        var custom: ((Double) -> Delta)?
     }
 
     /// A slab's corner crease: where it sits, and the outward normals of its two edges (wobli's poly marks).
@@ -165,25 +151,16 @@ enum Sticker {
         var layers: [Layer]
     }
 
-    /// Something laid over a layer from outside the scene (the Force Field saucer's report flight): a transform in the
-    /// layer's own space before its pose, and an opacity that its children share.
-    struct Override {
-        var transform: CGAffineTransform = .identity
-        var opacity: Double = 1
-    }
-
     // MARK: Posing
 
     private struct Pose {
         var m: CGAffineTransform
         var o: Double
-        /// Opacity from overrides, passed down to children.
-        var carried: Double
     }
 
     private static func mod(_ a: Double, _ n: Double) -> Double { let r = a.truncatingRemainder(dividingBy: n); return r < 0 ? r + n : r }
 
-    private static func pose(_ L: Layer, _ f: Double, _ frames: Double) -> (m: CGAffineTransform, o: Double) {
+    private static func pose(_ L: Layer, _ f: Double, _ frames: Double) -> Pose {
         var (p, r, s, o) = (L.p, 0.0, CGPoint(x: 100, y: 100), 100.0)
         for m in L.motions {
             let g = mod(f - m.at, m.loop ?? frames)
@@ -191,22 +168,16 @@ enum Sticker {
             if let t = m.p { let d = t.at(g); p.x += d.x; p.y += d.y }
             if let t = m.s { let d = t.at(g); s = CGPoint(x: s.x * d.x / 100, y: s.y * d.y / 100) }
             if let t = m.o { o *= t.at(g) / 100 }
-            if let c = m.custom {
-                let d = c(g)
-                p.x += d.p.x; p.y += d.p.y; r += d.r
-                s = CGPoint(x: s.x * d.s.x / 100, y: s.y * d.s.y / 100)
-                o *= d.o / 100
-            }
         }
         // translate(p) rotate(r) scale(s) translate(-a): the order After Effects composes a layer in.
         let m = CGAffineTransform(translationX: -L.a.x, y: -L.a.y)
             .concatenating(CGAffineTransform(scaleX: s.x / 100, y: s.y / 100))
             .concatenating(CGAffineTransform(rotationAngle: r * .pi / 180))
             .concatenating(CGAffineTransform(translationX: p.x, y: p.y))
-        return (m, o)
+        return Pose(m: m, o: o)
     }
 
-    private static func poses(_ scene: Scene, _ frame: Double, _ overrides: [String: Override]) -> [Pose] {
+    private static func poses(_ scene: Scene, _ frame: Double) -> [Pose] {
         let f = mod(frame, scene.frames)
         var byId: [String: Int] = [:]
         for (i, L) in scene.layers.enumerated() { if let id = L.id { byId[id] = i } }
@@ -214,27 +185,12 @@ enum Sticker {
         func world(_ i: Int) -> Pose {
             if let hit = memo[i] { return hit }
             let L = scene.layers[i]
-            let own = pose(L, f, scene.frames)
-            let over = L.id.flatMap { overrides[$0] }
-            var m = own.m
-            if let over { m = over.transform.concatenating(m) }
-            var carried = over?.opacity ?? 1
-            if let up = L.parent.flatMap({ byId[$0] }) {
-                let parent = world(up)
-                m = m.concatenating(parent.m)
-                carried *= parent.carried
-            }
-            let hit = Pose(m: m, o: own.o, carried: carried)
+            var hit = pose(L, f, scene.frames)
+            if let up = L.parent.flatMap({ byId[$0] }) { hit.m = hit.m.concatenating(world(up).m) }
             memo[i] = hit
             return hit
         }
         return scene.layers.indices.map(world)
-    }
-
-    /// Where a layer's own 0, 0 lands at `frame`, in scene units.
-    static func origin(of id: String, in scene: Scene, frame: Double, overrides: [String: Override] = [:]) -> CGPoint {
-        guard let i = scene.layers.firstIndex(where: { $0.id == id }) else { return .zero }
-        return CGPoint.zero.applying(poses(scene, frame, overrides)[i].m)
     }
 
     // MARK: Drawing
@@ -242,11 +198,11 @@ enum Sticker {
     /// Draws `frame` of the scene into `ctx`, whose transform maps scene units to the view. `pixels`: device pixels per
     /// scene unit (kept for callers; slabs are now exact outlines at any size).
     static func draw(_ scene: Scene, frame: Double, in ctx: GraphicsContext, pixels: CGFloat,
-                     colour: (Paint) -> Color, overrides: [String: Override] = [:]) {
+                     colour: (Paint) -> Color) {
         let ink = colour(.role(.ink))
-        let all = poses(scene, frame, overrides)
+        let all = poses(scene, frame)
         for (L, pose) in zip(scene.layers, all) where !L.shapes.isEmpty {
-            let alpha = min(1, pose.o / 100) * pose.carried
+            let alpha = min(1, pose.o / 100)
             guard alpha > 0.001 else { continue }
             var c = ctx
             c.opacity *= alpha
@@ -415,26 +371,6 @@ enum Sticker {
     static func line(_ points: CGPoint...) -> Outline {
         var path = Path()
         path.addLines(points)
-        return Outline(path: path)
-    }
-
-    /// An open circular arc, in degrees clockwise from three o'clock.
-    static func arc(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat, _ from: Double, _ to: Double) -> Outline {
-        var path = Path()
-        path.addArc(center: CGPoint(x: cx, y: cy), radius: r, startAngle: .degrees(from), endAngle: .degrees(to), clockwise: to < from)
-        return Outline(path: path)
-    }
-
-    /// A four point sparkle with concave sides.
-    static func spark(_ cx: CGFloat, _ cy: CGFloat, _ r: CGFloat, pinch: CGFloat = 0.28) -> Outline {
-        let q = r * pinch
-        var path = Path()
-        path.move(to: CGPoint(x: cx, y: cy - r))
-        path.addQuadCurve(to: CGPoint(x: cx + r, y: cy), control: CGPoint(x: cx + q, y: cy - q))
-        path.addQuadCurve(to: CGPoint(x: cx, y: cy + r), control: CGPoint(x: cx + q, y: cy + q))
-        path.addQuadCurve(to: CGPoint(x: cx - r, y: cy), control: CGPoint(x: cx - q, y: cy + q))
-        path.addQuadCurve(to: CGPoint(x: cx, y: cy - r), control: CGPoint(x: cx - q, y: cy - q))
-        path.closeSubpath()
         return Outline(path: path)
     }
 

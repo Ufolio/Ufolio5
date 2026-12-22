@@ -84,7 +84,8 @@ extension BrowserWindowController {
                         #selector(toggleSplitView(_:)), self, key: "s", modifiers: [.command, .control])
         split.isEnabled = tabs.selectedID != nil
         if TabLayout.current() == .top {
-            let compact = add("Compact Mode", "rectangle.compress.vertical", #selector(toggleCompactMode(_:)), self)
+            let compact = add("Compact Mode", "rectangle.compress.vertical", #selector(toggleCompactMode(_:)), self,
+                              key: "c", modifiers: [.command, .control])
             compact.state = Prefs.bool(Prefs.compactMode) ? .on : .off
         }
 
@@ -168,10 +169,9 @@ private final class ZoomRow: NSView, GlideAdjustable {
         }
         percent.setAccessibilityValue(percent.title)   // its label is "Actual Size": VoiceOver reads the zoom too
         let hasPage = controller?.showsReader == true || controller?.frontWebView?.url != nil
-        for button in subviews.first?.subviews.last?.subviews.compactMap({ $0 as? NSButton }) ?? [] {
-            // The figure stays readable (it's greyed only with no page); − and + as their menu items.
-            guard button !== percent else { button.isEnabled = hasPage; continue }
-            let action = button.action == #selector(zoomIn) ? #selector(BrowserWindowController.zoomIn(_:)) : #selector(BrowserWindowController.zoomOut(_:))
+        // The figure stays readable (it's greyed only with no page); − and + as their menu items.
+        percent.isEnabled = hasPage
+        for (button, action) in [(out, #selector(BrowserWindowController.zoomOut(_:))), (into, #selector(BrowserWindowController.zoomIn(_:)))] {
             button.isEnabled = hasPage && controller?.validatePageCommand(NSMenuItem(title: "", action: action, keyEquivalent: "")) != false
         }
     }

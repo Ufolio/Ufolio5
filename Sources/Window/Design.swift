@@ -94,9 +94,9 @@ extension Motion {
 
     /// Runs AppKit changes animated, or straight away when motion is reduced.
     @MainActor
-    static func animate(_ duration: TimeInterval = standard, timing: CAMediaTimingFunction? = nil, guide: Bool = false,
+    static func animate(_ duration: TimeInterval = standard, timing: CAMediaTimingFunction? = nil,
                         _ changes: @escaping () -> Void) {
-        let still = guide ? guideStill : reduced   // an animator() outside a group still eases, so "still" is a group of no length
+        let still = reduced   // an animator() outside a group still eases, so "still" is a group of no length
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = still ? 0 : duration
             context.timingFunction = timing ?? CAMediaTimingFunction(name: .easeInEaseOut)

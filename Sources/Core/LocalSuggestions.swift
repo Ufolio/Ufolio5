@@ -41,6 +41,7 @@ enum LocalSuggestions {
         var q = query.trimmingCharacters(in: .whitespaces).lowercased()
         for scheme in ["https://", "http://"] where q.hasPrefix(scheme) { q.removeFirst(scheme.count) }
         q = q.strippingWWW
+        while q.hasSuffix("/") { q.removeLast() }   // the pages' own are left off too ("github.com/" found no home page)
         return q.count >= 2 ? q : nil
     }
 

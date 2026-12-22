@@ -309,7 +309,6 @@ extension MenuFiller: NSMenuItemValidation {}
 // MARK: The window's menu commands
 
 extension BrowserWindowController {
-    /// A page picked from History, Recently Closed or Favourites: in this tab, or a new one with ⌘.
     /// History › Recently Closed: that tab back, as ⇧⌘T brings back the last.
     @objc func reopenClosedFromMenu(_ sender: NSMenuItem) {
         guard let tab = sender.representedObject as? RecentlyClosed.Tab else { return }
@@ -321,6 +320,7 @@ extension BrowserWindowController {
     /// Picked from the menu bar with Settings or the Library in front: the page opened out of sight behind them.
     func comeForward() { if window?.isKeyWindow == false { window?.makeKeyAndOrderFront(nil) } }
 
+    /// A page picked from the History menu: in this tab, or a new one with ⌘.
     @objc func openFromMenu(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
         comeForward()

@@ -46,7 +46,8 @@ enum FeedAds {
         el.style.removeProperty("display");
         return false;
       };
-      const bare = (s) => (s.textContent || "").replace(/[\\u200B-\\u200D\\uFEFF\\s]+/g, " ").trim();
+      // The invisible characters go altogether: made into spaces, "Spon\\u200Bsored" read "Spon sored" and the ad stayed.
+      const bare = (s) => (s.textContent || "").replace(/[\\u200B-\\u200D\\u2060\\uFEFF]+/g, "").replace(/\\s+/g, " ").trim();
 
       // X: each post is an <article>, in a list entry of the timeline (December 2026: ul > li > div[role=article] >
       // article; before, a div[data-testid=cellInnerDiv]). An ad is marked for its tracking, or carries "Ad" or

@@ -213,6 +213,17 @@ extension BrowserWindowController {
         if let id = tabs.selectedID { duplicate(id) }
     }
 
+    /// Loads a tab's page again. One that never arrived (stopped, or its process ended first) is nothing WebKit can
+    /// reload, and the tab stayed blank: its address is loaded afresh.
+    func reloadTab(_ id: TabID) {
+        guard let webView = webView(for: id) else { return }
+        if webView.backForwardList.currentItem == nil, let url = tab(id)?.url, ["http", "https", "file"].contains(url.scheme?.lowercased() ?? "") {
+            userLoad(webView, url)
+        } else {
+            webView.reload()
+        }
+    }
+
     func pageURL(_ id: TabID) -> URL? { webView(for: id)?.url ?? tabs.tabs.first { $0.id == id }?.url }
 
     private func duplicate(_ id: TabID) {
@@ -287,7 +298,7 @@ extension BrowserWindowController {
         add("Reload Tab", enabled: hasPage) { [weak self] in
             // The tab gone while its menu was open: nothing to reload (selecting it picked a tab that isn't there).
             guard let self, self.tabs.index(of: id) != nil else { return }
-            if let webView = self.webView(for: id) { webView.reload() } else { self.select(id) }   // a sleeping tab wakes
+            if self.webView(for: id) != nil { self.reloadTab(id) } else { self.select(id) }   // a sleeping tab wakes
         }
         add("Duplicate Tab", enabled: hasPage) { [weak self] in self?.duplicate(id) }
         add(mutedTabs.contains(id) ? "Unmute Tab" : "Mute Tab") { [weak self] in self?.toggleMute(id) }
@@ -336,7 +347,9 @@ extension BrowserWindowController {
         let pages = kept.map { tab -> SavedSession.Page in
             let live = webView(for: tab.id)
             // Not the title of Ufolio's "can't open this page" page: the tab came back asleep, named after the error.
-            let title = live.map { PageError.isShowing($0) ? "" : ($0.title ?? tab.title) } ?? tab.title
+            // (A page still on its way in has "" for a title, not nil: a tab waking as Ufolio quit came back with no name.)
+            let shown = live?.title ?? ""
+            let title = live.map(PageError.isShowing) == true ? "" : shown.isEmpty ? tab.title : shown
             return (live?.url ?? tab.url, title, tab.orbit.raw, tab.pinnedPage)
         }
         let selected = kept.firstIndex { $0.id == tabs.selectedID } ?? 0
@@ -350,13 +363,15 @@ extension BrowserWindowController {
     func restore(_ saved: SavedSession.Window) {
         // Its size and place as you left it (saved with the session, but every window came back at one size, the
         // first window's, stacked on the one before).
-        if !saved.frame.isEmpty, let window {
+        func putBack() {
+            guard !saved.frame.isEmpty, let window else { return }
             window.setFrame(from: saved.frame)
             if let screen = window.screen ?? NSScreen.main {
                 window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: false)   // a screen since unplugged
             }
-            rememberSize()
         }
+        putBack()
+        if !saved.frame.isEmpty { rememberSize() }
         var ids: [TabID] = []
         let first = orbitStore.orbits[0].id
         for page in saved.tabs {
@@ -373,13 +388,7 @@ extension BrowserWindowController {
         }
         guard !ids.isEmpty else { return }
         tabs.markSuspended(ids)
-        // Kept on a screen here too: set again as saved, a window from a screen since unplugged went back off it.
-        if !saved.frame.isEmpty, let window {
-            window.setFrame(from: saved.frame)
-            if let screen = window.screen ?? NSScreen.main {
-                window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: false)
-            }
-        }
+        putBack()
         let selected = ids[min(max(saved.selected, 0), ids.count - 1)]
         currentOrbit = tab(selected)?.orbit ?? first
         tabs.ensurePinned(shownOrbit, now: Date())   // pinned since, or never opened in this window

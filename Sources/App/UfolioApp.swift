@@ -118,24 +118,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ContentBlocker.shared.whenReady { [self] in
             let open = { [self] in
                 // The first time Ufolio opens: the setup guide alone, and the window once it's done.
-                if SetupGuide.isNeeded {
-                    SetupGuide.showAlone { [self] in
-                        launched = true
-                        let restored = restoreLastSession()
-                        if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
-                        DueClock.shared.start()
-                    }
-                    return
-                }
-                launched = true
-                let restored = restoreLastSession()
-                if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
-                DueClock.shared.start()   // Boomerangs on their way back, and reminders
+                if SetupGuide.isNeeded { SetupGuide.showAlone { [self] in openFirstWindows() } } else { openFirstWindows() }
             }
             if shredding { whenShredded = open } else { open() }
         }
         keepSessionSaved()
         CacheWarmer.warmAtLaunch()   // Head Start: Favourites and most-visited sites into the cache
+    }
+
+    private func openFirstWindows() {
+        launched = true
+        let restored = restoreLastSession()
+        if !pendingURLs.isEmpty { application(NSApp, open: pendingURLs); pendingURLs = [] } else if !restored { newWindow(nil) }
+        DueClock.shared.start()   // Boomerangs on their way back, and reminders
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

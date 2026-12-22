@@ -115,7 +115,12 @@ struct UpdatesPane: View {
         case .downloading(let version, let progress):
             Text("Downloading \(version)… \(Int(progress * 100))%").foregroundStyle(.secondary)
         case .ready(let version):
-            tinted("Version \(version) is ready to install", "arrow.down.circle.fill", Brand.ink)
+            // Downloaded again after it couldn't be put in place: said only "ready", as if nothing had gone wrong.
+            if updater.installFailed == version, let problem = updater.installProblem {
+                tinted(problem, "exclamationmark.triangle.fill", .orange).fixedSize(horizontal: false, vertical: true)
+            } else {
+                tinted("Version \(version) is ready to install", "arrow.down.circle.fill", Brand.ink)
+            }
         case .failed(let message):
             tinted(message, "exclamationmark.triangle.fill", .orange)
                 .fixedSize(horizontal: false, vertical: true)

@@ -39,7 +39,7 @@ enum BookmarkImport {
                 pendingFolder = nil
             } else if whole == "</DL>" {
                 if !folders.isEmpty { folders.removeLast() }
-            } else if let href = attribute("HREF", in: group(3)), let url = URL(string: decode(href)),
+            } else if let href = Self.href(in: group(3)), let url = URL(string: decode(href)),
                       ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                 let title = decode(group(4)).trimmingCharacters(in: .whitespacesAndNewlines)
                 marks.append(ImportedBookmark(title: title.isEmpty ? (url.host ?? url.absoluteString) : title,
@@ -86,14 +86,13 @@ enum BookmarkImport {
             .filter { FileManager.default.isReadableFile(atPath: $0.1.path) }
     }
 
-    private static func attribute(_ name: String, in tag: String) -> String? {
-        // HREF's made once: made afresh for every link, a file of thousands of bookmarks compiled thousands.
-        let made: NSRegularExpression? = name == "HREF" ? hrefPattern
-            : (try? NSRegularExpression(pattern: name + #"\s*=\s*"([^"]*)""#, options: .caseInsensitive))
-        guard let regex = made,
+    /// A link's address, from inside its <A> tag.
+    private static func href(in tag: String) -> String? {
+        guard let regex = hrefPattern,
               let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)) else { return nil }
         return (tag as NSString).substring(with: match.range(at: 1))
     }
+    /// Made once: made afresh for every link, a file of thousands of bookmarks compiled thousands.
     private static let hrefPattern = try? NSRegularExpression(pattern: #"HREF\s*=\s*"([^"]*)""#, options: .caseInsensitive)
 
     /// HTML's character codes in a title or address, named (&amp;) or numbered (&#8217; &#x2019;),

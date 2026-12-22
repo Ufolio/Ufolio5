@@ -948,7 +948,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             if remembering, id != glanceGoing, let url = container.webView(for: id)?.url ?? state?.url {
                 // Not the title of Ufolio's own "can't open this page" page: Recently Closed listed the tab by the error.
                 let page = container.webView(for: id)
-                let title = page.map { PageError.isShowing($0) ? "" : ($0.title ?? "") } ?? state?.title ?? ""
+                // A tab still waking has no title from its page yet: the one it slept with (it was listed by its address).
+                let live = page?.title ?? ""
+                let title = page.map(PageError.isShowing) == true ? "" : live.isEmpty ? state?.title ?? "" : live
                 closedTabs.add(url, title: title, orbit: state?.orbit.raw)
             }
             ExtensionEvents.tabClosed(id, in: self)
@@ -1327,8 +1329,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
         let button = HoverIconButton(symbol: "arrow.clockwise", label: "Reload Page", pointSize: 12, weight: .semibold, size: 24)
         button.toolTip = "Reload Page"
         button.action = { [weak self] in
-            guard let webView = self?.frontWebView else { return }
-            if webView.isLoading { webView.stopLoading() } else { self?.reloadButton.turnOnce(); webView.reload() }
+            guard let self, let id = self.frontID, let webView = self.webView(for: id) else { return }
+            if webView.isLoading { webView.stopLoading() } else { self.reloadButton.turnOnce(); self.reloadTab(id) }
         }
         return button
     }()
@@ -1902,6 +1904,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Puts a page loaded ahead in a tab's place, as if it had loaded there.
     private func adopt(_ webView: WKWebView, for id: TabID) {
         observations[id] = nil; audioWatchers[id] = nil
+        // What Find found was the page it replaces: its count stayed up over this one.
+        if isFinding, id == tabs.selectedID { findBar?.forgetFound() }
         // The page it replaces goes, and so does all that was kept about it (a later page at the
         // same address mustn't inherit its silenced dialogs or error state).
         if let old = container.webView(for: id) {
@@ -2398,11 +2402,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
             // (Not "from the future": with the clock set back, every crash showed the error page rather than reloading.)
             if let last = crashedAt[key], (0..<20).contains(now.timeIntervalSince(last)) { crashedAt[key] = nil; PageError.showCrashed(in: webView); return }
             crashedAt[key] = now
-            webView.reload()
+            if let front = tabID(of: webView) { reloadTab(front) } else { webView.reload() }
             return
         }
         // One that can't sleep (its video floating, a call on) reloads, or it would stay blank.
-        if !putToSleep(id, scrollY: tabs.tabs.first { $0.id == id }?.scrollY ?? 0) { webView.reload() }
+        if !putToSleep(id, scrollY: tabs.tabs.first { $0.id == id }?.scrollY ?? 0) { reloadTab(id) }
     }
 
     func tabID(of webView: WKWebView) -> TabID? { container.tabID(of: webView) }
@@ -2774,6 +2778,11 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if let id = tabID(of: webView) { blockCounts[id]?.reset() }
         uncoverWhenDrawn(webView)
         pageArrived(webView)
+        // A woken tab goes back to its place once it has loaded (didFinish), unless you've moved in it by then: on a slow
+        // page you'd begun to read, it threw you back to the old place.
+        if let id = tabID(of: webView), pendingScroll[id] != nil {
+            webView.evaluateJavaScript(Self.noteMoves, in: nil, in: .defaultClient) { _ in }
+        }
         // The address was held back while it loaded, and WebKit doesn't say it again: a PDF or text file, with no title to
         // tell us either, left the last address (or none) in the field, and a tab that slept with none was lost.
         if let id = tabID(of: webView) { pageChanged(id, webView) }
@@ -2788,6 +2797,13 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // The card out over a tab that's gone to another site: it shows (and its switches act on) the new one.
         if madeForceFieldCard?.isOpen == true, webView === selectedWebView { prepareForceField() }
     }
+
+    /// Notes a scroll, click or key of yours in the page (see didCommit), in Ufolio's own script world.
+    private static let noteMoves = """
+        ['wheel', 'pointerdown', 'keydown'].forEach(type => addEventListener(type, e => {
+          if (e.isTrusted && !e.metaKey) window.__ufolioMoved = true;
+        }, { capture: true, passive: true })); true
+        """
 
     /// A page is in the tab: as it commits, or as Head Start hands over one it loaded ahead.
     private func pageArrived(_ webView: WKWebView) {
@@ -2855,7 +2871,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         // waiting, and some later page jumped to the old place.
         if !failed, let id = tabID(of: webView), let saved = pendingScroll.removeValue(forKey: id),
            webView.url?.host == saved.url.host, webView.url?.path == saved.url.path {   // the page, not just its site (a sign-in page jumped down)
-            webView.evaluateJavaScript("window.scrollTo(0, \(saved.y))") { [weak self, weak webView] _, _ in
+            webView.evaluateJavaScript("window.__ufolioMoved || window.scrollTo(0, \(saved.y)); true", in: nil, in: .defaultClient) { [weak self, weak webView] _ in
                 MainActor.assumeIsolated {
                     guard let self, let webView, let id = self.tabID(of: webView) else { return }
                     DispatchQueue.main.async { self.uncover(id, webView) }   // a frame at the new place first

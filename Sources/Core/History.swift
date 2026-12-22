@@ -93,6 +93,8 @@ final class HistoryStore: ObservableObject {
     /// After each change to `entries` (what `$entries` was: a publisher holding the pages would keep a second copy
     /// alive, and the next change would copy them all again).
     let entriesChanged = PassthroughSubject<Void, Never>()
+    /// Once, as history has been read from disk.
+    let loaded = PassthroughSubject<Void, Never>()
     /// Each page's address as it reads (`readable`), worked out once: its id is its address, so it never changes.
     private var readableCache: [String: String] = [:]
     /// Goes up with every change to `entries`: Sync compares this instead of all of history.
@@ -146,6 +148,7 @@ final class HistoryStore: ObservableObject {
                 if !loaded.isEmpty { self.entries = loaded.merging(self.entries, uniquingKeysWith: HistoryEntry.merged) }
                 self.isLoaded = true
                 self.prune()
+                self.loaded.send()
             }
         }
     }

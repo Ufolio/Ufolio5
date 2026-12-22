@@ -47,6 +47,11 @@ enum ProfileLook {
 @MainActor
 final class ProfileMenuFiller: NSObject, NSMenuDelegate {
     static let shared = ProfileMenuFiller()
+
+    /// No shortcuts in here. Without saying so, AppKit filled it, icons and all, before every shortcut you typed.
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+                              action: UnsafeMutablePointer<Selector?>) -> Bool { false }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         ProfileLook.newWindowItems().forEach(menu.addItem)

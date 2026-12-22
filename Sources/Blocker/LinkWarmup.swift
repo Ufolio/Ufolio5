@@ -24,20 +24,21 @@ enum LinkWarmup {
       var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.ufolioWarm;
       if (!handler) return;
       var warmed = new Set(), fetched = new Set(), timer = null, pageTimer = null;
-      function originOf(target) {
+      function linkOf(target) {
         var link = target && target.closest ? target.closest('a[href]') : null;
-        if (!link || link.hasAttribute('download')) return null;
-        var url;
-        try { url = new URL(link.href, location.href); } catch (e) { return null; }
-        if (url.protocol !== 'https:' || url.origin === location.origin) return null;
-        return url.origin;
+        // A link in a drawing (SVG) has an object for its address, not text: read as one, resting on it fetched
+        // "/[object SVGAnimatedString]" from the site.
+        if (!link || typeof link.href !== 'string' || link.hasAttribute('download')) return null;
+        try { var url = new URL(link.href, location.href); } catch (e) { return null; }
+        return url.protocol === 'https:' ? url : null;
+      }
+      function originOf(target) {
+        var url = linkOf(target);
+        return url && url.origin !== location.origin ? url.origin : null;
       }
       function pageOf(target) {
-        var link = target && target.closest ? target.closest('a[href]') : null;
-        if (!link || link.hasAttribute('download')) return null;
-        var url;
-        try { url = new URL(link.href, location.href); } catch (e) { return null; }
-        if (url.protocol !== 'https:' || url.origin !== location.origin) return null;
+        var url = linkOf(target);
+        if (!url || url.origin !== location.origin) return null;
         if (url.pathname === location.pathname && url.search === location.search) return null;
         url.hash = '';
         return url.href.length <= 2000 ? url.href : null;

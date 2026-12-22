@@ -376,7 +376,6 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
         case identity(UUID, String)
         case unlock
 
-
         var id: String {
             switch self {
             case .generate: return "generate"
@@ -389,6 +388,16 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
             case .unlock: return "unlock"
             }
         }
+    }
+
+    /// Your addresses and details in The Vault first, then your contact card. Off the main thread.
+    nonisolated private static func detailOptions() -> [Option] {
+        let kept = VaultItems.identities().prefix(5).map { item in
+            Option.identity(item.id, item.title.isEmpty ? (item.value(for: "name") ?? "Address") : item.title)
+        }
+        let status = MyCard.status
+        guard status != .denied, status != .restricted else { return kept }
+        return kept + [Option.contact(status == .authorized ? MyCard.displayName : nil)]
     }
 
     private func offer(kind: String, rect: [Double], host: String, rules: PasswordRules = PasswordRules(), in webView: WKWebView) {
@@ -441,20 +450,10 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
             guard Prefs.bool(Prefs.autofillPasswords) else { return }
             lookUp { OneTimeCodes.codes(for: host).map(Option.oneTimeCode) }
         case "signupemail":
-            // A throwaway address first, then your own details, as for any email box.
-            let throwaway: [Option] = [.throwawayEmail]   // kept outside The Vault: no unlocking for it
-            guard Prefs.bool(Prefs.autofillContact) else {
-                if !throwaway.isEmpty { show(throwaway, at: rect, host: host, in: webView) }
-                return
-            }
-            lookUp {
-                let kept = VaultItems.identities().prefix(5).map { item in
-                    Option.identity(item.id, item.title.isEmpty ? (item.value(for: "name") ?? "Address") : item.title)
-                }
-                let status = MyCard.status
-                guard status != .denied, status != .restricted else { return throwaway + Array(kept) }
-                return throwaway + Array(kept) + [.contact(status == .authorized ? MyCard.displayName : nil)]
-            }
+            // A throwaway address first (kept outside The Vault: no unlocking for it), then your own details, as for any
+            // email box.
+            guard Prefs.bool(Prefs.autofillContact) else { show([.throwawayEmail], at: rect, host: host, in: webView); return }
+            lookUp { [Option.throwawayEmail] + Self.detailOptions() }
         case "card":
             guard Prefs.bool(Prefs.autofillCards) else { return }
             lookUp { CardVault.list().map(Option.card) }
@@ -462,15 +461,7 @@ final class AutofillCenter: NSObject, WKScriptMessageHandler, NSPopoverDelegate 
             // Your card is read in the background too (a Contacts look-up stalled the page
             // you were typing in).
             guard Prefs.bool(Prefs.autofillContact) else { return }
-            lookUp {
-                // Your addresses and details in The Vault first, then your contact card.
-                let kept = VaultItems.identities().prefix(5).map { item in
-                    Option.identity(item.id, item.title.isEmpty ? (item.value(for: "name") ?? "Address") : item.title)
-                }
-                let status = MyCard.status
-                guard status != .denied, status != .restricted else { return Array(kept) }
-                return Array(kept) + [.contact(status == .authorized ? MyCard.displayName : nil)]
-            }
+            lookUp { Self.detailOptions() }
         default:
             return
         }

@@ -46,7 +46,7 @@ final class AutoInstall {
         deadline = nil
         let board = NoticeBoard.shared
         let defaults = UserDefaults.standard
-        guard case .ready = Updater.shared.state else {
+        guard case .ready(let version) = Updater.shared.state else {
             // Looked at for every step of a download (each percent): only what's changed is written, as each settings
             // write wakes every window, Force Field and Sync, a hundred times a download.
             if board.installsOn != nil { board.installsOn = nil }
@@ -72,6 +72,8 @@ final class AutoInstall {
         // With Shred on Quit, restarting by itself shredded every tab and sign-in mid-work, without your having quit:
         // it installs when you quit instead (unless it must, to keep Ufolio usable).
         if Prefs.bool(Prefs.autoShredOnQuit), UpdateGate.shared.state == .ok { decision = .whenYouChoose }
+        // It couldn't be put in place last time: restarting by itself would go round and round. Yours to try again.
+        if version == Updater.shared.installFailed { decision = .whenYouChoose }
         switch decision {
         case .installNow:
             // Not in the middle of a download: restarting by itself stopped it with no question (it's asked when

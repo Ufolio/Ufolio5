@@ -39,7 +39,6 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
         case line
 
         var tab: TabState? { if case .tab(let tab, _) = self { tab } else { nil } }
-        /// Nothing about the row looks different (a tab's page scrolling, or when it was last seen, doesn't).
         /// Which row it is, whatever it shows.
         var key: String {
             switch self {
@@ -48,6 +47,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
             case .tab(let tab, _): "tab " + tab.id.raw.uuidString
             }
         }
+        /// Nothing about the row looks different (a tab's page scrolling, or when it was last seen, doesn't).
         func looksLike(_ other: Row) -> Bool {
             switch (self, other) {
             case (.line, .line): true
@@ -65,7 +65,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
     private var lastSelected: TabID?
     /// Split View's two tabs (marked on their rows).
     private var split: Set<TabID> = []
-    private static let dragType = NSPasteboard.PasteboardType("com.danxharvard.hushbrowser.tab")
+    fileprivate static let dragType = NSPasteboard.PasteboardType("com.danxharvard.hushbrowser.tab")
 
     override func loadView() {
         let column = NSTableColumn(identifier: .init("tab"))
@@ -258,7 +258,7 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
                 self.configure(cell, now, folder: folder)
             }
         })
-        cell.configure(id: tab.id, title: Self.rowTitle(tab), icon: icon, audio: tab.audio, capture: tab.capture,
+        cell.configure(id: tab.id, title: tab.shownTitle, icon: icon, audio: tab.audio, capture: tab.capture,
                        asleep: tab.isSuspended, inSplit: split.contains(tab.id), inFolder: folder != nil)
     }
 
@@ -329,19 +329,6 @@ final class SidebarController: NSViewController, NSTableViewDataSource, NSTableV
             }
         }
         return true
-    }
-
-    /// A row's name: the page's title without the marks that turn text round (a page titled with them read as another
-    /// site's name, backwards from where it began) or control characters, else its site. A title of only spaces showed
-    /// a blank row.
-    private static func rowTitle(_ tab: TabState) -> String {
-        let turning: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
-        var scalars = String.UnicodeScalarView()
-        scalars.append(contentsOf: tab.title.unicodeScalars.filter { !turning.contains($0.value) && $0.properties.generalCategory != .control })
-        let title = String(scalars)
-        // A file from this Mac (a text file, a picture) has no title and no site: its name, not "New Tab".
-        let place = tab.url.flatMap { url -> String? in url.isFileURL ? url.lastPathComponent : url.host }.flatMap { $0.isEmpty ? nil : $0 }
-        return title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (place ?? "New Tab") : title
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -567,8 +554,7 @@ final class PinDropView: NSView {
     }
 
     private func name(_ info: NSDraggingInfo) -> String? {
-        let type = NSPasteboard.PasteboardType("com.danxharvard.hushbrowser.tab")
-        guard (info.draggingSource as? NSView)?.window === window, let name = info.draggingPasteboard.string(forType: type),
+        guard (info.draggingSource as? NSView)?.window === window, let name = info.draggingPasteboard.string(forType: SidebarController.dragType),
               UUID(uuidString: name) != nil else { return nil }   // a tab, not a folder
         return name
     }

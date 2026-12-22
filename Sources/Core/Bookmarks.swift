@@ -297,7 +297,9 @@ final class BookmarkStore: ObservableObject {
     func saveNow(waiting: Bool = false) {
         saveWork?.cancel()
         saveWork = nil
-        guard let file, !keepFile else { return }
+        // Damaged, and nothing changed since: not written. Quitting before Sync had put the bookmarks back wrote the empty
+        // list over the file, and the next launch took it as yours: Sync deleted every bookmark on your other Macs.
+        guard let file, !keepFile, !startedDamaged else { return }
         let snapshot = items
         let write = {
             let encoder = JSONEncoder()

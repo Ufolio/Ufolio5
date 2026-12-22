@@ -4,7 +4,7 @@ import SwiftUI
 /// Motion every part of Ufolio shares: short, on Apple's curves, locked to the display, and still when Reduce Motion is
 /// on (the Mac's, or Ufolio's own in Settings › Accessibility). The toolbar, tabs and sidebar move again (Project Butter,
 /// the owner's call on 21 December 2026: "this shouldn't have been turned off"). Everything that animates asks `reduced`
-/// or uses `smooth`/`hover`/`spring`; the setup guide asks `guideStill` and uses the `guide…` curves. The AppKit side is
+/// or uses `smooth`/`hover`/`spring`; the setup guide asks `guideStill` and uses `guideSpring`. The AppKit side is
 /// in Design.swift.
 enum Motion {
     /// Whether to keep things still: the Mac's Reduce Motion, or Ufolio's own (Settings › Accessibility).
@@ -30,8 +30,7 @@ enum Motion {
     static var contentSpring: Animation? { contentStill ? nil : .spring(response: 0.3, dampingFraction: 0.82) }
     static var contentSmooth: Animation? { contentStill ? nil : .smooth(duration: 0.28) }
 
-    /// The setup guide's curves (nil with Reduce Motion).
-    static var guideHover: Animation? { guideStill ? nil : .snappy(duration: 0.16) }
+    /// The setup guide's curve (nil with Reduce Motion).
     static var guideSpring: Animation? { guideStill ? nil : .spring(response: 0.3, dampingFraction: 0.8) }
 }
 
@@ -49,12 +48,6 @@ struct PopButtonStyle: ButtonStyle {
 
 extension ButtonStyle where Self == PopButtonStyle {
     static var pop: PopButtonStyle { PopButtonStyle() }
-}
-
-extension AnyTransition {
-    /// A section opening under its heading: it fades in while easing down a little. (Moved in by its whole height, it
-    /// slid across the heading and whatever was above.)
-    static var unfold: AnyTransition { .opacity.combined(with: .offset(y: -8)) }
 }
 
 extension View {

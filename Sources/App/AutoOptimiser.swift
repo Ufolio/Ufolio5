@@ -57,7 +57,7 @@ final class AutoOptimiser: ObservableObject {
     private var backgroundSince: Date?
     private var purgedThisBackground = false
     /// Each page process's processor time at the last check, and how many checks running it's been busy.
-    private var cpuSeen: [pid_t: (time: UInt64, at: UInt64)] = [:]
+    private var cpuSeen: [pid_t: HeavyPageGuard.Sample] = [:]
     private var busyRuns: [pid_t: Int] = [:]
     private var lastFullCheck: Date = .distantPast
     private var lastThermalAction: Date = .distantPast
@@ -169,10 +169,8 @@ final class AutoOptimiser: ObservableObject {
     /// True if any were sent to sleep.
     @discardableResult
     private func restBusyPages(in windows: [BrowserWindowController], acting: Bool) -> Bool {
-        var info = mach_timebase_info_data_t()
-        mach_timebase_info(&info)
-        let now = mach_absolute_time()
-        var stillSeen: [pid_t: (time: UInt64, at: UInt64)] = [:]
+        let now = ProcessInfo.processInfo.systemUptime
+        var stillSeen: [pid_t: HeavyPageGuard.Sample] = [:]
         var busyNow: Set<pid_t> = []
         var carried: Set<pid_t> = []
         // A process shared with a tab on screen (or the one you're using) is never judged: it's busy for you. Nor one
@@ -191,15 +189,14 @@ final class AutoOptimiser: ObservableObject {
             }
         }
         for pid in Set(candidates.map(\.pid)) {
-            guard let time = Self.processorTime(pid) else { continue }
-            stillSeen[pid] = (time, now)
-            if let before = cpuSeen[pid], now > before.at, time >= before.time {
-                let used = Double(time - before.time) * Double(info.numer) / Double(info.denom)   // nanoseconds
-                let elapsed = Double(now - before.at) * Double(info.numer) / Double(info.denom)
+            guard let cpu = HeavyPageGuard.cpuTime(pid) else { continue }
+            stillSeen[pid] = .init(at: now, cpu: cpu)
+            if let before = cpuSeen[pid], now > before.at, cpu >= before.cpu {
+                let used = cpu - before.cpu, elapsed = now - before.at
                 // Under half a minute since the last look (launch's first check, Optimise Now pressed twice) says
                 // nothing about "all minute long": a page loading for a few seconds counted as a busy check, and two
                 // quick presses rested it. The earlier reading and its count stand until a full interval has passed.
-                if elapsed < 30_000_000_000 {
+                if elapsed < 30 {
                     stillSeen[pid] = before
                     if busyRuns[pid] != nil { carried.insert(pid) }
                     continue
@@ -335,14 +332,5 @@ final class AutoOptimiser: ObservableObject {
     private func note(_ text: String, symbol: String) {
         actions.insert(Action(date: Date(), text: text, symbol: symbol), at: 0)
         if actions.count > 6 { actions.removeLast(actions.count - 6) }
-    }
-
-    /// A process's processor time so far (user and system), in mach time units; nil if it's gone.
-    private static func processorTime(_ pid: pid_t) -> UInt64? {
-        var info = rusage_info_v4()
-        let ok = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
-        }
-        return ok == 0 ? info.ri_user_time + info.ri_system_time : nil
     }
 }

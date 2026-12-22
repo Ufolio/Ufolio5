@@ -20,7 +20,6 @@ enum SetupGuide {
     /// What opens Ufolio's windows once the guide is done, the first time: until then the guide is all there is
     /// (it was shown over an empty browser window, frosted).
     private static var whenDone: (() -> Void)?
-    static var isOpen: Bool { window != nil }
 
     /// Ufolio hasn't been set up on this Mac yet (or UFOLIO_SETUP_TEST=1).
     static var isNeeded: Bool { TestHooks.value("UFOLIO_SETUP_TEST") == "1" || !Prefs.bool(Prefs.hasOnboarded) }
@@ -515,13 +514,12 @@ private struct GuidePage<Picture: View, Content: View>: View {
 
 /// The app icon's saucer, embossed as on the start page's wallpaper and at the head of Force Field's slide-out
 /// (EmbossedSaucer), over the same soft halo. Lit: bright silver, as Force Field's is when it's on.
-private struct GuideSaucer<Extra: View>: View {
-    var lit = false
+private struct GuideSaucer: View {
+    let lit: Bool
     var tilt: Double = 0
     var ticked = false
-    @ViewBuilder var extra: () -> Extra
 
-    static var side: CGFloat { 150 }
+    static let side: CGFloat = 150
 
     var body: some View {
         ZStack {
@@ -536,7 +534,6 @@ private struct GuideSaucer<Extra: View>: View {
                     .shadow(color: .black.opacity(0.5), radius: 5, y: 3)
                     .rotationEffect(.degrees(tilt))
             }
-            extra()
             if ticked {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 26, weight: .semibold))
@@ -552,12 +549,6 @@ private struct GuideSaucer<Extra: View>: View {
     }
 }
 
-extension GuideSaucer where Extra == EmptyView {
-    init(lit: Bool = false, tilt: Double = 0, ticked: Bool = false) {
-        self.init(lit: lit, tilt: tilt, ticked: ticked) { EmptyView() }
-    }
-}
-
 /// The embossed saucer, lifting a bookmark up its beam, over the browsers it comes from.
 private struct BeamPicture: View {
     let icons: [NSImage]
@@ -565,8 +556,8 @@ private struct BeamPicture: View {
     let done: Bool
 
     /// The beam's foot, and the saucer's disc, below the picture's middle (the icon's own 256 square: IconSaucer).
-    private static let foot = GuideSaucer<EmptyView>.side * (202 - 128) / 256
-    private static let disc = GuideSaucer<EmptyView>.side * (122 - 128) / 256
+    private static let foot = GuideSaucer.side * (202 - 128) / 256
+    private static let disc = GuideSaucer.side * (122 - 128) / 256
 
     var body: some View {
         VStack(spacing: Design.Space.s) {

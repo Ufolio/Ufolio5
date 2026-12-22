@@ -454,6 +454,9 @@ final class TheVault {
                     return (saves ? false : Vault.reopenFromMemory(), false)
                 }.value
                 fillOnly.value = fromMemory && !remembered
+                // Saved again after an update, and macOS wouldn't keep it: offered again once you've next typed your codes,
+                // rather than gone without a word (it's only ever offered once).
+                if remembered, !Vault.isRememberedOnThisMac { UserDefaults.standard.removeObject(forKey: Self.touchIDAskedKey) }
                 finish(fromMemory || remembered, !(fromMemory || remembered))
             }
         }
@@ -520,10 +523,18 @@ final class TheVault {
         }
     }
 
-    /// Keeps The Vault's key in the login keychain (while open), or forgets it.
+    /// Keeps The Vault's key in the login keychain (while open), or forgets it. True if it's now as asked.
     func setRemembered(_ on: Bool, pin: String = "", password: String = "") async -> Bool {
-        let ok = on ? (state == .open ? await Task.detached { Vault.rememberOnThisMac(pin: pin, password: password) }.value : false)
-                    : { Vault.forgetOnThisMac(); return true }()
+        if !on {
+            let gone = await Task.detached { () -> Bool in
+                Vault.forgetOnThisMac()
+                return !Vault.isRememberedOnThisMac   // macOS can refuse to remove it
+            }.value
+            revision += 1
+            return gone
+        }
+        guard state == .open else { return false }
+        let ok = await Task.detached { Vault.rememberOnThisMac(pin: pin, password: password) }.value
         revision += 1
         return ok
     }
@@ -685,12 +696,21 @@ enum VaultTries {
 
     static func read() -> (guesses: Int, until: Double) {
         guard Vault.usesKeychain else { return (0, 0) }
+        // From its comment first, which macOS never asks about: read as the item's secret, tries from before an update had
+        // macOS ask for the Mac's password as Ufolio opened (one saved by an older version still can, once).
         var query = base
-        query[kSecReturnData as String] = true
+        query[kSecReturnAttributes as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data,
-              let text = String(data: data, encoding: .utf8) else { return (0, 0) }
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return (0, 0) }
+        var text = (result as? [String: Any])?[kSecAttrComment as String] as? String ?? ""
+        if text.isEmpty {
+            query[kSecReturnAttributes as String] = nil
+            query[kSecReturnData as String] = true
+            result = nil
+            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return (0, 0) }
+            text = String(decoding: data, as: UTF8.self)
+        }
         let parts = text.split(separator: " ")
         return (Int(parts.first ?? "") ?? 0, parts.count > 1 ? Double(parts[1]) ?? 0 : 0)
     }
@@ -702,7 +722,8 @@ enum VaultTries {
         var item = base
         item[kSecAttrLabel as String] = "Ufolio – The Vault’s wrong tries"
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        item[kSecValueData as String] = Data("\(guesses) \(until)".utf8)
+        item[kSecAttrComment as String] = "\(guesses) \(until)"
+        item[kSecValueData as String] = Data("\(guesses) \(until)".utf8)   // for an older Ufolio put back
         SecItemAdd(item as CFDictionary, nil)
     }
 }

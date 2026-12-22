@@ -161,6 +161,8 @@ final class ExtensionStore: ObservableObject {
     @Published private(set) var isWorking = false
     @Published var status: String?
     @Published var statusIsError = false
+    /// Something was added (a tick); not "wasn't added", which had one too.
+    private(set) var statusIsAdded = false
 
     let folder: URL
     private var listFile: URL { folder.appendingPathComponent("extensions.json") }
@@ -207,10 +209,18 @@ final class ExtensionStore: ObservableObject {
 
     // MARK: Installing
 
+    /// One at a time. And not while the list can't be saved: it said "Added", and the extension was gone at the next launch.
+    @MainActor
+    private func canInstall() -> Bool {
+        guard !isWorking else { return false }
+        if unreadable { report("Ufolio couldn’t open its list of extensions. Quit and reopen Ufolio, then try again.", error: true) }
+        return !unreadable
+    }
+
     @MainActor
     func install(fromWebStore text: String) async {
-        // One at a time (checked first, so an error below can't mark a running install as done).
-        guard !isWorking else { return }
+        // Checked first, so an error below can't mark a running install as done.
+        guard canInstall() else { return }
         guard let id = WebStoreLink.id(from: text) else {
             report("That doesn’t look like a Chrome Web Store link. Open the extension’s page in the Web Store and copy its address.", error: true)
             return
@@ -256,7 +266,7 @@ final class ExtensionStore: ObservableObject {
     /// Adds a Safari web extension. It keeps running from inside its own app.
     @MainActor
     func install(safari info: SafariExtensionInfo) async {
-        guard !isWorking else { return }
+        guard canInstall() else { return }
         guard #available(macOS 15.4, *) else { report("Extensions need macOS 15.4 or later.", error: true); return }
         guard let bundle = Bundle(url: info.appexURL) else { report("Couldn’t open \(info.appName)’s extension.", error: true); return }
         isWorking = true
@@ -266,7 +276,7 @@ final class ExtensionStore: ObservableObject {
             let ext = try await WKWebExtension(appExtensionBundle: bundle)
             let name = ExtensionName.shown(ext.displayName, or: ExtensionName.shown(info.name, or: info.appName))
             guard await ExtensionManager.shared.confirmInstall(ext, name: name) else {
-                report("“\(name)” wasn’t added.", error: false)
+                report("“\(name)” wasn’t added.", error: false, added: false)
                 return
             }
             var record = InstalledExtension(id: "safari-" + info.bundleID, name: name,
@@ -301,7 +311,7 @@ final class ExtensionStore: ObservableObject {
     /// Installs an unpacked extension folder (for developers, or extensions from elsewhere).
     @MainActor
     func install(fromFolder url: URL) async {
-        guard !isWorking else { return }
+        guard canInstall() else { return }
         isWorking = true
         status = "Adding…"
         statusIsError = false
@@ -325,7 +335,7 @@ final class ExtensionStore: ObservableObject {
     /// Adds a Chrome extension saved as a file: a .crx (as the Web Store sends them) or a .zip of its folder.
     @MainActor
     func install(fromFile url: URL) async {
-        guard !isWorking else { return }
+        guard canInstall() else { return }
         isWorking = true
         status = "Adding…"
         statusIsError = false
@@ -373,7 +383,7 @@ final class ExtensionStore: ObservableObject {
             let ext = try await WKWebExtension(resourceBaseURL: staging)
             let name = ExtensionName.shown(ext.displayName, or: "Extension")
             guard await ExtensionManager.shared.confirmInstall(ext, name: name) else {
-                report("“\(name)” wasn’t added.", error: false)
+                report("“\(name)” wasn’t added.", error: false, added: false)
                 return
             }
             var record = InstalledExtension(id: id, name: name, version: ext.displayVersion ?? ext.version ?? "",
@@ -418,7 +428,7 @@ final class ExtensionStore: ObservableObject {
                 // It was removed while this update ran: don't bring it back, and don't leave its
                 // freshly copied files behind.
                 Self.discard(destination)
-                report("“\(name)” was removed, so it wasn’t updated.", error: false)
+                report("“\(name)” was removed, so it wasn’t updated.", error: false, added: false)
                 return
             }
             if let previous { record.enabled = installed[previous].enabled }
@@ -551,8 +561,9 @@ final class ExtensionStore: ObservableObject {
     }
 
     @MainActor
-    private func report(_ message: String, error: Bool) {
+    private func report(_ message: String, error: Bool, added: Bool = true) {
         isWorking = false
+        statusIsAdded = added && !error
         status = message
         statusIsError = error
         // "Added …" goes after a while (it stayed under the list for good); a problem stays until the next try.

@@ -74,6 +74,9 @@ final class PasskeyCenter: NSObject, WKScriptMessageHandlerWithReply {
         let request = Request(body: body, origin: originURL, rpID: rpID, turn: turn)
         // Unlocking The Vault for this request proves it's you; an open Vault doesn't, so a site that requires it gets
         // Touch ID or your Mac's password first.
+        // (A time that's up locks it first: found out only as it was opened, unlocking it didn't count, and a site that
+        // requires a check had you asked twice.)
+        TheVault.shared.checkAway()
         let unlocksNow = TheVault.shared.state != .open
         let requiresCheck = (body["userVerification"] as? String) == "required"
         let reason = type == "create" ? "save a passkey for \(rpID)" : "sign in to \(rpID) with your passkey"

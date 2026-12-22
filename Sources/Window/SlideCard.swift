@@ -145,11 +145,15 @@ final class SlideCard: NSView, AsideCard {
             sliding = false
             card.frame = shownFrame
             card.alphaValue = 0
-            Motion.animate(0.24, guide: true) { [card] in card.animator().alphaValue = 1 }
+            Motion.animate(0.24) { [card] in card.animator().alphaValue = 1 }
             onAsideMove()
             return
         }
         if Motion.guideStill {   // slides, as History and Bookmarks' does, unless Reduce Motion is on
+            // Brought back mid-slide away (Reduce Motion switched on meanwhile): that slide's end no longer counts, as
+            // LibraryCard's.
+            slides += 1
+            sliding = false
             card.frame = shownFrame
             card.alphaValue = 0
             Motion.animate(Motion.quick) { [card] in card.animator().alphaValue = 1 }

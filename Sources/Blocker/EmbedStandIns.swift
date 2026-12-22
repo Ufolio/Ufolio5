@@ -80,8 +80,14 @@ enum EmbedStandIns {
         // A player the page already loads lazily is still a stand-in (most sites' are, WordPress's for one): only the
         // waiting below is the page's own choice to make.
         var v = videoSite ? null : video(url);
+        // A player put in by your own click on the page's picture of the video, to play at once: left alone. The
+        // stand-in took its place, and the video had to be clicked a second time.
+        if (v && url.searchParams.get('autoplay') === '1' && navigator.userActivation && navigator.userActivation.isActive) return;
         if (v) { standIn(frame, url, v); return; }
         if (frame.hasAttribute('loading') || keepNow.test(url.hostname + url.pathname) || !big(frame)) return;
+        // Not one that isn't shown yet (a form in a closed pop-up): held back it never loads, and a page that waits for
+        // it before opening the pop-up never did.
+        if (frame.checkVisibility && !frame.checkVisibility()) return;
         frame.setAttribute('loading', 'lazy');
         frame.removeAttribute('src');
         frame.setAttribute('src', url.href);

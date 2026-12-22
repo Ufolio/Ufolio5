@@ -298,11 +298,11 @@ final class ContentBlocker: ObservableObject {
         scheduleRefresh()
     }
 
-    /// Force Field's rules pack from GitHub (RemoteRules): compiled under its version's name, older
-    /// versions removed, and every tab set up again.
     /// The rules pack asked for last: only its install may take the place of the others.
     private var latestRemoteRules: String?
 
+    /// Force Field's rules pack from GitHub (RemoteRules): compiled under its version's name, older
+    /// versions removed, and every tab set up again.
     func installRemoteRules(json: String, identifier: String, completion: @escaping (Bool) -> Void) {
         // Waited for with the lists set up at launch (whenReady): the windows opened before the pack was in, and the
         // pages they restored loaded what its rules block until it was.
@@ -836,6 +836,7 @@ final class ContentBlocker: ObservableObject {
     /// Refreshes web lists past `freshFor`, one at a time, spaced out so nothing slows down (the Update Center asks hourly).
     func updateStaleLists() {
         guard Prefs.bool(Prefs.autoUpdateLists) else { return }
+        HaGeZi.addMissing(to: self)
         // A HaGeZi level you no longer want isn't fetched again (it would only be removed).
         // A date ahead of now (the Mac's clock put back) is due too: the list wasn't updated until the clock caught up.
         func due(_ date: Date, _ source: URL?) -> Bool { !(0...Self.freshFor(source)).contains(Date().timeIntervalSince(date)) }
@@ -856,13 +857,11 @@ final class ContentBlocker: ObservableObject {
         }
     }
 
-
     /// How long a web list counts as up to date: a day (it was a week, while the lists change daily), and three hours
     /// for uBlock Origin's Quick fixes, which it updates as sites change their tricks.
     static func freshFor(_ source: URL?) -> TimeInterval {
         UBlockOrigin.isQuickFixes(source) ? 3 * 3_600 : 86_400
     }
-
 
     func update(_ list: FilterList) {
         guard let source = list.sourceURL else { return }

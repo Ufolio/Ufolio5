@@ -26,19 +26,12 @@ enum UfolioArt {
         Color(red: Double(hex >> 16 & 0xff) / 255, green: Double(hex >> 8 & 0xff) / 255, blue: Double(hex & 0xff) / 255)
     }
 
-    /// A paint's colour; `grey` turns each into a grey of its own lightness (Force Field off), keeping the ink.
-    static func colour(_ paint: Sticker.Paint, grey: Bool = false) -> Color {
-        let v: UInt32 = switch paint {
-        case .role(let role): hex(role)
-        case .hex(let v): v
+    static func colour(_ paint: Sticker.Paint) -> Color {
+        switch paint {
+        case .role(let role): color(hex(role))
+        case .hex(let v): color(v)
         }
-        if !grey { return color(v) }
-        if case .role(.ink) = paint { return color(v) }
-        let (r, g, b) = (Double(v >> 16 & 0xff) / 255, Double(v >> 8 & 0xff) / 255, Double(v & 0xff) / 255)
-        return Color(white: 0.2 + 0.75 * (0.2126 * r + 0.7152 * g + 0.0722 * b))
     }
-
-    private static func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
     // MARK: The saucer (common.js)
 
@@ -65,18 +58,5 @@ enum UfolioArt {
                 Sticker.Shape(outline: Sticker.ellipse(CGFloat(-cos(t) * 158), CGFloat(16 + sin(t) * 34), 9, 6), fill: .role(.gold), line: 3.5),
             ])
         }
-    }
-
-    /// The beam: a green cone with a pale core, hanging from under the hull, `h` long.
-    static func beam(_ w0: CGFloat = 52, _ w1: CGFloat = 170, _ h: CGFloat = 290, top: CGFloat = 40) -> [Sticker.Shape] {
-        [
-            Sticker.Shape(outline: Sticker.poly([pt(-w0, top), pt(w0, top), pt(w1, top + h), pt(-w1, top + h)], 6), fill: .role(.ok), line: 0),
-            Sticker.Shape(outline: Sticker.poly([pt(-w0 / 2, top), pt(w0 / 2, top), pt(w1 / 2, top + h), pt(-w1 / 2, top + h)], 6), fill: .role(.tint), line: 0),
-        ]
-    }
-
-    /// A white four point sparkle.
-    static func sparkle(_ p: CGPoint, _ r: CGFloat) -> Sticker.Shape {
-        Sticker.Shape(outline: Sticker.spark(p.x, p.y, r), fill: .role(.white))
     }
 }

@@ -269,7 +269,6 @@ enum Vault {
         return fillLogins.filter { $0.host == host }
     }
 
-    /// Reopens with the key kept aside. Only after the Mac has checked it's you.
     /// After a fill from the kept key: shut again, the key kept aside as it was (its hour not started again).
     static func endFill() {
         lock.lock(); defer { lock.unlock() }
@@ -279,6 +278,7 @@ enum Vault {
         lastHosts = []
     }
 
+    /// Reopens with the key kept aside. Only after the Mac has checked it's you.
     static func reopenFromMemory() -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let fillKey, fillKeyLive, isLockKey(fillKey) else {
@@ -314,9 +314,7 @@ enum Vault {
     static var isRememberedOnThisMac: Bool {
         guard usesKeychain else { return false }
         if let known = rememberedKnown.withLock({ $0 }) { return known }
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
-                                    kSecAttrAccount as String: rememberAccount, kSecReturnAttributes as String: true]
-        let found = SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+        let found = rememberedSaver() != nil
         rememberedKnown.withLock { $0 = found }
         return found
     }
@@ -333,15 +331,30 @@ enum Vault {
         return storeRemembered(key)
     }
 
-    private static func storeRemembered(_ key: SymmetricKey) -> Bool {
+    /// One change to the remembered key at a time: turned off, or The Vault erased, just as an unlock was saving it again,
+    /// it came back. (Never held while macOS asks for a password, nor while waiting for `lock`.)
+    private static let rememberLock = NSLock()
+    private static var rememberedItem: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService, kSecAttrAccount as String: rememberAccount]
+    }
+
+    /// `afterUpdate`: only if one saved by another version is still there (forgotten since it was read, it stays gone).
+    @discardableResult
+    private static func storeRemembered(_ key: SymmetricKey, afterUpdate: Bool = false) -> Bool {
         guard usesKeychain else { return false }
-        forgetOnThisMac()
-        let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
-                                   kSecAttrAccount as String: rememberAccount, kSecAttrLabel as String: "Ufolio – The Vault",
-                                   kSecAttrComment as String: rememberedBy,
-                                   kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-                                   kSecValueData as String: key.withUnsafeBytes { Data($0) }]
-        let added = SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        rememberLock.lock(); defer { rememberLock.unlock() }
+        if afterUpdate {
+            guard let saver = rememberedSaver(), saver != rememberedBy else { return false }
+        }
+        SecItemDelete(rememberedItem as CFDictionary)
+        var item = rememberedItem
+        item[kSecAttrLabel as String] = "Ufolio – The Vault"
+        item[kSecAttrComment as String] = rememberedBy
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        item[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
+        // Tried twice: the old one has just been removed, so failing here means your codes next time.
+        let added = SecItemAdd(item as CFDictionary, nil) == errSecSuccess || SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        if !added { NSLog("Ufolio: The Vault's key couldn't be kept in the login keychain") }
         // Not added: looked for again, as the one from before may still be there (macOS can refuse to remove it).
         rememberedKnown.withLock { $0 = added ? true : nil }
         return added
@@ -350,18 +363,19 @@ enum Vault {
     /// The version that saved the key, kept beside it (readable without asking). macOS lets only the very copy that saved
     /// an item read it without asking, and each update is another app to it.
     private static let rememberedBy = "Ufolio \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")"
-    private static var rememberedByThisVersion: Bool {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
-                                    kSecAttrAccount as String: rememberAccount, kSecReturnAttributes as String: true]
+    /// Which version saved the key that's there ("" if it doesn't say, as before this was kept); nil if there's none.
+    private static func rememberedSaver() -> String? {
+        var query = rememberedItem
+        query[kSecReturnAttributes as String] = true
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return false }
-        return (result as? [String: Any])?[kSecAttrComment as String] as? String == rememberedBy
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return (result as? [String: Any])?[kSecAttrComment as String] as? String ?? ""
     }
 
     static func forgetOnThisMac() {
         guard usesKeychain else { return }
-        let status = SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
-                                    kSecAttrAccount as String: rememberAccount] as CFDictionary)
+        rememberLock.lock(); defer { rememberLock.unlock() }
+        let status = SecItemDelete(rememberedItem as CFDictionary)
         // Refused: it's still there, so it isn't said to be gone.
         rememberedKnown.withLock { $0 = status == errSecSuccess || status == errSecItemNotFound ? false : nil }
     }
@@ -370,9 +384,9 @@ enum Vault {
     /// may ask once after an update): off the main thread.
     static func unlockFromThisMac() -> Bool {
         guard usesKeychain else { return false }
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: rememberService,
-                                    kSecAttrAccount as String: rememberAccount, kSecReturnData as String: true,
-                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        var query = rememberedItem
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data, data.count == 32 else { return false }
         let key = SymmetricKey(data: data)
@@ -392,7 +406,7 @@ enum Vault {
         lock.unlock()
         // Saved by the version before an update: macOS asked for the Mac's password itself, straight after Ufolio had, and
         // did at every unlock from then on. Saved again by this version (the key just checked), it asks only the once.
-        if !rememberedByThisVersion { _ = storeRemembered(key) }
+        storeRemembered(key, afterUpdate: true)
         return true
     }
 
@@ -491,7 +505,14 @@ enum Vault {
         // file moved away opened an empty Vault with someone else's key; an old key left by a crash opened old copies.
         lock.lock(); defer { lock.unlock() }
         // A lock with no check yet (from before them): the codes this time, which add it; Touch ID stays as it is.
-        guard isLockKey(key) else { return readLock().flatMap { VaultCrypto.isKey(key, of: $0) } == nil ? .unavailable : .noLongerValid }
+        guard isLockKey(key) else {
+            guard readLock().flatMap({ VaultCrypto.isKey(key, of: $0) }) == false else { return .unavailable }
+            // Another key's for certain (a new key cut short before Touch ID was turned off): turned off now, as the
+            // remembered key is. Left on, every unlock asked for a finger, then the codes, for good.
+            destroy(touchIDFile)
+            touchIDKnown.withLock { $0 = nil }
+            return .noLongerValid
+        }
         openKey = key
         cache = nil
         return .opened
@@ -510,7 +531,7 @@ enum Vault {
         // Opened afterwards only if nothing locked it meanwhile (the Mac slept while the work was done).
         guard let newLock = try? VaultCrypto.rekeyed(withPublic, currentKey: key, newKey: fresh, pin: pin, password: password, newRecovery: nil),
               rekey(from: key, lockedAs: saved, to: newLock, newKey: fresh, openAfter: true, unlessLockedSince: started) else { return false }
-        keepQuickWaysIn(fresh)
+        turnOffQuickWaysIn()
         return true
     }
 
@@ -536,7 +557,7 @@ enum Vault {
         // The key isn't opened again by this: if it locked (the Mac slept) while the codes were worked out, opening it
         // again behind a locked door let AutoFill fill passwords without asking.
         guard let newLock, rekey(from: key, lockedAs: read, to: newLock, newKey: fresh, openAfter: false) else { return nil }   // as on disk
-        keepQuickWaysIn(fresh)
+        turnOffQuickWaysIn()
         return ChangedCodes(newRecoveryKey: recoveryText)
     }
 
@@ -584,7 +605,7 @@ enum Vault {
     static func commit(_ pending: PendingRecovery) -> Bool {
         guard isOpen.withLock({ $0 }),
               rekey(from: pending.oldKey, lockedAs: pending.saved, to: pending.newLock, newKey: pending.newKey, openAfter: false) else { return false }
-        keepQuickWaysIn(pending.newKey)
+        turnOffQuickWaysIn()
         return true
     }
 
@@ -700,7 +721,7 @@ enum Vault {
     /// Touch ID and "Mac password instead" are turned off by a new key: new codes are what you'd choose if someone else
     /// might have got in, and a fingerprint they'd added, or the Mac's password, went on opening it after the change.
     /// Turned on again (with your codes) whenever you like.
-    private static func keepQuickWaysIn(_ key: SymmetricKey) {
+    private static func turnOffQuickWaysIn() {
         if touchIDIsOn { turnOffTouchID() }
         if isRememberedOnThisMac { forgetOnThisMac() }
     }
@@ -821,7 +842,6 @@ enum Vault {
 
     /// Erased copies more than a week old go for good.
     static func purgeErasedCopies() {
-        let fm = FileManager.default
         // Not while The Vault is missing its lock or sealed file (an erase or restore cut short): the copy may hold them.
         if isSetUp, !isRegularFile(lockFile) || !isRegularFile(sealedFile) { return }
         for copy in erasedCopies() {
@@ -890,8 +910,6 @@ enum Vault {
         }
     }
 
-    /// The Vault's contents, read with its key (with `lock` held). Empty and not kept while it's
-    /// locked, or while the file can't be read: then nothing is saved over it.
     /// The contents, opened with their context; without one only while The Vault doesn't say every file has it (an
     /// older copy put back in place can't claim that, and isn't taken once it's said).
     private static func openContents(_ sealed: Data, with key: SymmetricKey) -> Contents? {
@@ -936,6 +954,8 @@ enum Vault {
         return merged
     }
 
+    /// The Vault's contents, read with its key (with `lock` held). Empty and not kept while it's
+    /// locked, or while the file can't be read: then nothing is saved over it.
     private static func loadSealedLocked() -> Contents {
         if let cache { return cache }
         guard let key = openKey else { return Contents() }
@@ -1301,12 +1321,12 @@ enum Vault {
         contents.hiddenKeychain = hidden
     }
 
-    /// A key for one purpose, worked out from The Vault's own (so it changes if The Vault is erased
-    /// and set up again), for fingerprints that mustn't be guessable from outside it. Nil while
-    /// The Vault is locked; before it's set up, worked out from the older Vault.key.
     /// Every purpose derivedKey is asked for (kept through a new key).
     static let fingerprintPurposes = ["used lately", "breach fingerprints", "breach check"]
 
+    /// A key for one purpose, worked out from The Vault's own (so it changes if The Vault is erased
+    /// and set up again), for fingerprints that mustn't be guessable from outside it. Nil while
+    /// The Vault is locked; before it's set up, worked out from the older Vault.key.
     static func derivedKey(for purpose: String) -> SymmetricKey? {
         lock.lock(); defer { lock.unlock() }
         if isSetUp, openKey != nil, let kept = loadSealedLocked().fingerprintKeys?[purpose] { return SymmetricKey(data: kept) }
@@ -1327,10 +1347,10 @@ enum Vault {
         // Only the key is taken under the lock: sealing and writing up to 50 MB inside it held up AutoFill and every
         // other Vault read until the document was on disk.
         lock.lock()
-        var key = openKey
+        let key = openKey
         var generation = keyGeneration
         lock.unlock()
-        guard isSetUp, var current = key, var sealed = try? VaultCrypto.seal(data, with: current, context: documentContext(id.uuidString)) else { return false }
+        guard isSetUp, let key, var sealed = try? VaultCrypto.seal(data, with: key, context: documentContext(id.uuidString)) else { return false }
         do { try FileManager.default.createDirectory(at: documentsFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) } catch {
             NSLog("Ufolio: the folder for documents in The Vault couldn't be made (\(error.localizedDescription))")
             return false
@@ -1339,14 +1359,11 @@ enum Vault {
         // and never opened again, and the old codes opened it).
         lock.lock(); defer { lock.unlock() }
         while generation != keyGeneration {
-            key = openKey
             generation = keyGeneration
-            guard let now = key, let again = try? VaultCrypto.seal(data, with: now, context: documentContext(id.uuidString)) else { return false }
-            current = now
+            guard let now = openKey, let again = try? VaultCrypto.seal(data, with: now, context: documentContext(id.uuidString)) else { return false }
             sealed = again
         }
         guard openKey != nil, !fillOnly else { return false }
-        _ = current
         return writeDurably(sealed, to: documentsFolder.appendingPathComponent(id.uuidString))
     }
 

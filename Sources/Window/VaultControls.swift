@@ -107,6 +107,9 @@ struct VaultSecureField: View {
 struct PasswordChecklist: View {
     let password: String
     var body: some View {
+        // Shown only when it's so: with one pasted in, everything was ticked and the button stayed grey.
+        let hidden: [(String, Bool)] = password.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+            ? [("No hidden characters (type it, don’t paste it)", false)] : []
         let rules: [(String, Bool)] = [
             ("14 or more characters", password.count >= 14),
             ("A capital letter", password.contains { $0.isUppercase }),
@@ -114,7 +117,7 @@ struct PasswordChecklist: View {
             ("A symbol, like ! or #", password.contains { !$0.isLetter && !$0.isNumber && !$0.isWhitespace }),
         ]
         VStack(alignment: .leading, spacing: 3) {
-            ForEach(rules, id: \.0) { rule in
+            ForEach(hidden + rules, id: \.0) { rule in
                 HStack(spacing: 6) {
                     Image(systemName: rule.1 ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(rule.1 ? VaultLight.open.color : Color.white.opacity(0.35))

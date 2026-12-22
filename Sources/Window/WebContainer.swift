@@ -325,11 +325,6 @@ final class WebContainer: NSView {
         } })
     }
 
-    /// The divider dragged to `x` (in this view): the sides follow live; the ratio is kept on letting go.
-    /// While it's dragged the pages are told a live resize is under way, as when the window is resized: WebKit then
-    /// keeps its heavy relayout for the end rather than doing it for every step. The sides are laid out once a frame
-    /// (AppKit gathers the steps), not once per mouse event: a trackpad sends twice as many as the screen shows, and
-    /// each laid both pages out again, so the drag stuttered on busy pages.
     /// The pages on screen, told a live resize is under way while `changes` animate (the sidebar sliding): each frame
     /// re-laid the whole page out, so the slide stuttered on a busy one and the page reflowed all the way.
     func resizingPages(_ duration: TimeInterval, _ changes: @escaping () -> Void) {
@@ -344,6 +339,11 @@ final class WebContainer: NSView {
         }, completionHandler: { MainActor.assumeIsolated { pages.forEach { $0.viewDidEndLiveResize() } } })
     }
 
+    /// The divider dragged to `x` (in this view): the sides follow live; the ratio is kept on letting go.
+    /// While it's dragged the pages are told a live resize is under way, as when the window is resized: WebKit then
+    /// keeps its heavy relayout for the end rather than doing it for every step. The sides are laid out once a frame
+    /// (AppKit gathers the steps), not once per mouse event: a trackpad sends twice as many as the screen shows, and
+    /// each laid both pages out again, so the drag stuttered on busy pages.
     private func dragDivider(to x: CGFloat, done: Bool) {
         let room = frameView.bounds.width - Self.dividerWidth
         if room > 0 {
@@ -432,7 +432,6 @@ final class WebContainer: NSView {
         }
     }
 
-
     func webView(for id: TabID) -> WKWebView? { webViews[id] }
 
     /// The pointer is resting on a tab: its page is readied in the main side, so choosing it shows it at once. Not
@@ -455,9 +454,7 @@ final class WebContainer: NSView {
         for side in sides { side.trimKept() }
     }
 
-    func add(_ webView: WKWebView, for id: TabID) { put(webView, for: id) }
-
-    private func put(_ webView: WKWebView, for id: TabID) {
+    func add(_ webView: WKWebView, for id: TabID) {
         if let old = webViews[id] { tabIDs[ObjectIdentifier(old)] = nil }
         webViews[id] = webView
         tabIDs[ObjectIdentifier(webView)] = id
@@ -467,7 +464,7 @@ final class WebContainer: NSView {
     func replace(_ id: TabID, with webView: WKWebView) {
         let wasShown = sides.contains { $0.tabID == id && $0.webView != nil }
         remove(id)
-        put(webView, for: id)
+        add(webView, for: id)
         if wasShown { show(activeID, split: split) }
     }
 

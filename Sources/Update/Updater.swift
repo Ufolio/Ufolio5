@@ -108,10 +108,30 @@ final class Updater: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
             Task { @MainActor in await Updater.shared.check(userInitiated: false) }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { _ in
-            Task { @MainActor in await Updater.shared.check(userInitiated: false) }
+        // Looked at hourly: a check with no answer (no internet as Ufolio opened) waited six more hours, and a timer
+        // stands still while the Mac sleeps, so a laptop opened now and then went days without one.
+        timer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { _ in
+            Task { @MainActor in await Updater.shared.checkIfDue() }
         }
         timer?.tolerance = 600   // the Mac can fold it into another wake-up
+        wakeWatch = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            // Half a minute on, once the network is back.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+                Task { @MainActor in
+                    AutoInstall.shared.review()   // its 7 days may have passed while the Mac slept
+                    await Updater.shared.checkIfDue()
+                }
+            }
+        }
+        // The last install didn't go in: said here (and on the update screen) until the next check finds it again.
+        if let problem = installProblem { state = .failed(problem) }
+    }
+    private var wakeWatch: NSObjectProtocol?
+
+    /// Six hours since GitHub last answered (or it never has).
+    @MainActor private func checkIfDue() async {
+        guard abs(Date().timeIntervalSince(lastChecked ?? .distantPast)) >= 6 * 3600 - 600 else { return }
+        await check(userInitiated: false)
     }
 
     // MARK: Checking
@@ -129,13 +149,32 @@ final class Updater: ObservableObject {
         return all.filter { $0.value > since && AppVersion.isNewer($0.key, than: currentVersion) }
     }
     private var unverified: Set<String> { Set(unverifiedTimes.keys) }
-    private func markUnverified(_ version: String) {
+    private func refuse(_ version: String, _ reason: String) -> UpdateError {
         var kept = unverifiedTimes
         kept[version] = Date().timeIntervalSince1970
         UserDefaults.standard.set(kept, forKey: Self.unverifiedKey)
         // The old list (by version alone, never expiring) isn't read any more.
         UserDefaults.standard.removeObject(forKey: "updates.unverified")
+        var reasons = refusedReasons.filter { kept[$0.key] != nil }
+        reasons[version] = reason
+        UserDefaults.standard.set(reasons, forKey: Self.refusedKey)
         NSLog("Ufolio: update \(version) failed its checks; it's passed over for a day")
+        return UpdateError(reason)
+    }
+
+    /// Why each was refused: later checks said "Ufolio is up to date", with a newer version out.
+    private static let refusedKey = "updates.refusedBecause"
+    private var refusedReasons: [String: String] { UserDefaults.standard.dictionary(forKey: Self.refusedKey) as? [String: String] ?? [:] }
+    /// What a check that passed over a refused version says, if it finds nothing else.
+    private var refusal: String? {
+        guard let version = unverified.max(by: { AppVersion.isNewer($1, than: $0) }) else { return nil }
+        return "Version \(version) is out, but it wasn’t installed. \(refusedReasons[version] ?? "It didn’t pass Ufolio’s checks.")"
+    }
+    /// Uploaded again and fine now.
+    private func forgetRefusal(of version: String) {
+        var kept = unverifiedTimes
+        guard kept.removeValue(forKey: version) != nil else { return }
+        UserDefaults.standard.set(kept, forKey: Self.unverifiedKey)
     }
 
     /// `fallingBack`: a second look straight after the newest version failed its checks (once).
@@ -184,6 +223,10 @@ final class Updater: ObservableObject {
         // flashed in, put the waiting one back a moment later, and in between every window's update notice went and
         // came back and Auto Install's countdown started over.
         func settle(_ next: State) { if waiting == nil { state = next } }
+        // Asked for by you, one refused earlier is tried again: it may have been uploaded afresh, and if not, you're
+        // told why again.
+        let skipped = userInitiated && !fallingBack ? [] : unverified
+        func nothingNewer() { settle(skipped.isEmpty ? .upToDate : refusal.map { State.failed($0) } ?? .upToDate) }
         if waiting == nil { state = .checking }
         do {
             // HUSH_UPDATE_API lets a test point Hush at a local fake server; normal users never set it.
@@ -192,7 +235,6 @@ final class Updater: ObservableObject {
             // test builds included; otherwise only the latest finished release. Either way the
             // download has to pass exactly the same signature and fingerprint checks.
             let beta = Self.channel != .stable
-            let skipped = unverified
             var found: Found?
             // GitHub's API allows 60 questions an hour per network; when it's said no, it isn't
             // asked again until it said it would answer (github.com itself answers meanwhile).
@@ -218,27 +260,28 @@ final class Updater: ObservableObject {
                     UserDefaults.standard.set(lastChecked, forKey: "updates.lastChecked")
                     if status == 404 { settle(.upToDate); return } // nothing published yet
                     found = try Self.fromAPI(data, beta: beta, skipping: skipped)
-                    if found == nil { settle(.upToDate); return }
+                    if found == nil { nothingNewer(); return }
                 }
             }
             if found == nil {
                 // Limited by the API: the same answer from github.com's own pages.
                 guard api == "https://api.github.com" else { throw UpdateError("GitHub didn’t answer properly.") }
                 guard let fallback = try await Self.fromWebsite(beta: beta, skipping: skipped) else {
+                    if !skipped.isEmpty { nothingNewer(); return }   // on Stable, the page only names the one passed over
                     throw UpdateError("GitHub is limiting update checks from your network right now. Ufolio will try again later.")
                 }
                 lastChecked = Date()
                 UserDefaults.standard.set(lastChecked, forKey: "updates.lastChecked")
                 found = fallback
             }
-            guard let found else { settle(.upToDate); return }
+            guard let found else { nothingNewer(); return }
             let version = found.version
-            guard AppVersion.isNewer(version, than: waiting ?? currentVersion) else { settle(.upToDate); return }
+            guard AppVersion.isNewer(version, than: waiting ?? currentVersion) else { nothingNewer(); return }
             // A version that didn't start and was rolled back is skipped until a newer one is out. Not when
             // this version is too old to use any more: skipping the only update there was locked you out.
             // (Nor during the warning before that: Update Now said it couldn't download.)
             if UserDefaults.standard.string(forKey: Rollback.skipKey) == version, UpdateGate.shared.state == .ok {
-                settle(.upToDate)
+                settle(.failed("Version \(version) is out, but it didn’t start properly on this Mac, so Ufolio is skipping it until a newer one comes out."))
                 return
             }
             guard let link = found.asset, Self.isTrustedDownload(link) else {
@@ -432,16 +475,14 @@ final class Updater: ObservableObject {
             guard sigData.count < 1024,
                   let sigText = String(data: sigData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   let signature = Data(base64Encoded: sigText) else {
-                markUnverified(version)
-                throw UpdateError("This update’s signature couldn’t be read.")
+                throw refuse(version, "This update’s signature couldn’t be read.")
             }
             let genuine = try await Task.detached(priority: .utility) {
                 let data = try Data(contentsOf: zip, options: .mappedIfSafe)
                 return Signing.isSigned(data, signature: signature)
             }.value
             guard genuine else {
-                markUnverified(version)
-                throw UpdateError("This update isn’t signed by Ufolio, so it wasn’t installed.")
+                throw refuse(version, "This update isn’t signed by Ufolio, so it wasn’t installed.")
             }
 
             let unpacked = workDir.appendingPathComponent("unpacked", isDirectory: true)
@@ -452,12 +493,10 @@ final class Updater: ObservableObject {
 
             let info = NSDictionary(contentsOf: newApp.appendingPathComponent("Contents/Info.plist"))
             guard info?["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier else {
-                markUnverified(version)
-                throw UpdateError("The download isn’t Ufolio Browser.")
+                throw refuse(version, "The download isn’t Ufolio Browser.")
             }
             guard info?["CFBundleShortVersionString"] as? String == latest.version else {
-                markUnverified(version)
-                throw UpdateError("The download is the wrong version.")
+                throw refuse(version, "The download is the wrong version.")
             }
             // Never install a version this Mac can't open.
             if let minimum = info?["LSMinimumSystemVersion"] as? String {
@@ -466,24 +505,23 @@ final class Updater: ObservableObject {
                                                     minorVersion: parts.count > 1 ? parts[1] : 0,
                                                     patchVersion: parts.count > 2 ? parts[2] : 0)
                 guard ProcessInfo.processInfo.isOperatingSystemAtLeast(needed) else {
-                    markUnverified(version)   // passed over for a day: it was downloaded again at every check
-                    throw UpdateError("Ufolio \(latest.version) needs macOS \(minimum) or later. Update macOS in System Settings › General › Software Update to get it.")
+                    // Passed over for a day: it was downloaded again at every check.
+                    throw refuse(version, "Ufolio \(latest.version) needs macOS \(minimum) or later. Update macOS in System Settings › General › Software Update to get it.")
                 }
             }
             // A signed release whose app fails this check fails it every time: passed over for a day, as the other checks
             // do, or the whole download was fetched again at every check.
             do { try await Self.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path]) } catch {
-                markUnverified(version)
-                throw error
+                throw refuse(version, error.localizedDescription)
             }
             // The copy just checked, by its code hashes: only it is installed. It waits in the temporary folder, maybe for
             // days, where any app on this Mac can change it, and the installer's own check passed any app that was signed
             // at all (anyone can sign one), so another app put in its place was installed as Ufolio.
             guard let requirement = await Task.detached(priority: .utility, operation: { Self.designatedRequirement(newApp) }).value else {
-                markUnverified(version)
-                throw UpdateError("The downloaded app couldn’t be verified, so it wasn’t installed.")
+                throw refuse(version, "The downloaded app couldn’t be verified, so it wasn’t installed.")
             }
             try? FileManager.default.removeItem(at: zip)
+            forgetRefusal(of: version)
 
             // Switched to Stable while a beta downloaded: let go, not installed.
             if latest.version.contains("-"), Self.channel == .stable {
@@ -515,6 +553,16 @@ final class Updater: ObservableObject {
         releaseNotes = waiting.notes
         releasePage = waiting.page
         state = .ready(version: waiting.version)
+    }
+
+    /// The version the installer couldn't put in place, while this copy is still older than it. Ufolio reopened on the
+    /// old version with nothing said, and an important update restarted it again and again.
+    private static let installFailedKey = "updates.installFailed"
+    var installFailed: String? {
+        UserDefaults.standard.string(forKey: Self.installFailedKey).flatMap { AppVersion.isNewer($0, than: currentVersion) ? $0 : nil }
+    }
+    var installProblem: String? {
+        installFailed.map { "Version \($0) couldn’t be put in place, so you’re still on \(currentVersion). Try again, or download it from Ufolio’s website." }
     }
 
     /// Whether an update is downloaded and waiting to install.
@@ -616,6 +664,7 @@ final class Updater: ObservableObject {
             return
         }
         self.pending = nil
+        UserDefaults.standard.removeObject(forKey: Self.installFailedKey)   // the installer sets it again if this one fails
         // The installer's log only ever grew: keep its last couple of hundred lines.
         let log = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Ufolio Browser Update.log")
         if let size = (try? log.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size > 200_000,
@@ -635,6 +684,8 @@ final class Updater: ObservableObject {
         PREV="$PREVDIR/Ufolio Browser.app"
         # Not installing after all: Restart to Update still reopens the version you had (it quit and never came back).
         reopen() { [ "$RELAUNCH" = "1" ] || return 0; if [ -e "$TARGET" ]; then open "$TARGET"; else open "$RUNNING"; fi; }
+        # Noted for Ufolio to say, and not to restart by itself for this version again.
+        failed() { defaults write "$BUNDLEID" updates.installFailed -string "$NEWVERSION"; rm -rf "$WORK"; reopen; }
         exec >> "$HOME/Library/Logs/Ufolio Browser Update.log" 2>&1
         running() {
           ps -axo comm= | { while IFS= read -r EXE; do
@@ -647,23 +698,24 @@ final class Updater: ObservableObject {
         if kill -0 "$PID" 2>/dev/null; then echo "Ufolio is still open; not installing now"; rm -rf "$WORK"; exit 0; fi
         # A damaged copy (unpacked short, or changed since) is never put in place of a working one: only the very copy
         # Ufolio checked meets the requirement.
-        if ! codesign --verify --deep --strict -R="$REQUIREMENT" "$NEW" 2>/dev/null; then echo "the new copy failed its signature check; not installing"; rm -rf "$WORK"; reopen; exit 0; fi
+        if ! codesign --verify --deep --strict -R="$REQUIREMENT" "$NEW" 2>/dev/null; then echo "the new copy failed its signature check; not installing"; failed; exit 0; fi
         # Opened again while that check ran: the app it was about to move is in use (it was moved from under it).
         if running; then echo "Ufolio was opened again; not installing now"; rm -rf "$WORK"; exit 0; fi
         if [ ! -e "$TARGET" ]; then
           # Installing fresh (from the kept previous version, into Applications): nothing to replace.
-          mv "$NEW" "$TARGET" || echo "couldn't put $NEW at $TARGET"
+          mv "$NEW" "$TARGET" || { echo "couldn't put $NEW at $TARGET"; rm -rf "$TARGET"; failed; exit 0; }
         elif mv "$TARGET" "$BACKUP" && mv "$NEW" "$TARGET"; then
           # The version it replaces is kept, so you can go back if the new one won't start.
           mkdir -p "$PREVDIR" && rm -rf "$PREV" && mv "$BACKUP" "$PREV" || rm -rf "$BACKUP"
         else
-          [ -d "$BACKUP" ] && [ ! -d "$TARGET" ] && mv "$BACKUP" "$TARGET"
+          # Whatever part of the new one got there goes first (a copy onto another disk that ran out of room): the old
+          # version was only put back if nothing was there, which left a broken Ufolio in its place.
+          if [ -d "$BACKUP" ]; then rm -rf "$TARGET"; mv "$BACKUP" "$TARGET"; fi
+          echo "couldn't put $NEW in place of $TARGET"; failed; exit 0
         fi
         xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null
         rm -rf "$WORK"
         [ "$RELAUNCH" = "1" ] || exit 0
-        # Couldn't be put in place (installing fresh into Applications): reopen the version you had.
-        [ -e "$TARGET" ] || { open "$RUNNING"; exit 0; }
         # Reopened straight away: watch that the new version actually starts.
         started() {
           sleep 3
@@ -688,7 +740,7 @@ final class Updater: ObservableObject {
           echo "the previous version failed its signature check; not going back"
         elif [ "$ANSWER" = "Go Back" ]; then
           BROKEN="$TARGET.broken-$(date +%s)"
-          if mv "$TARGET" "$BROKEN" && mv "$PREV" "$TARGET"; then rm -rf "$BROKEN"; else [ -d "$BROKEN" ] && [ ! -d "$TARGET" ] && mv "$BROKEN" "$TARGET"; fi
+          if mv "$TARGET" "$BROKEN" && mv "$PREV" "$TARGET"; then rm -rf "$BROKEN"; elif [ -d "$BROKEN" ]; then rm -rf "$TARGET"; mv "$BROKEN" "$TARGET"; fi
           xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null
           defaults write "$BUNDLEID" updates.skipVersion "$NEWVERSION"
           defaults write "$BUNDLEID" launch.failures -int 0

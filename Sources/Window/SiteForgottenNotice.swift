@@ -37,7 +37,7 @@ enum SiteForgottenNotice {
 }
 
 /// The forgotten-site notice's picture, still: the saucer, its beam and a few cookie crumbs on
-/// their way up. (The crumbs' trip up the beam is kept in drawCrumbs, should it ever move again.)
+/// their way up.
 struct CrumbVacuum: View {
     let side: CGFloat
     var body: some View {
@@ -48,7 +48,7 @@ struct CrumbVacuum: View {
                 DownloadSaucerArt(parts: .beam)
                 Canvas { ctx, size in
                     ctx.scaleBy(x: size.width / DownloadSaucerArt.canvas.width, y: size.height / DownloadSaucerArt.canvas.height)
-                    Self.drawCrumbs(ctx, elapsed: 0, still: true)
+                    Self.drawCrumbs(ctx)
                 }
                 DownloadSaucerArt(parts: .saucer)
             }
@@ -62,18 +62,17 @@ struct CrumbVacuum: View {
     private struct Crumb {
         let x: CGFloat        // where it lies, in the saucer drawing's 40-point width
         let size: CGFloat
-        let delay: Double     // into each trip, as a share of it
         let shape: Int        // 0 round, 1 a chipped wedge, 2 a chocolate chip
         let spin: Double
-        let stillLift: Double // how far up it is in the still picture
+        let lift: Double      // how far up the beam it is
     }
 
     private static let crumbs: [Crumb] = [
-        Crumb(x: 14.0, size: 3.4, delay: 0.00, shape: 1, spin: 2.2, stillLift: 0.62),
-        Crumb(x: 24.5, size: 2.8, delay: 0.12, shape: 0, spin: -1.6, stillLift: 0.30),
-        Crumb(x: 19.0, size: 2.2, delay: 0.24, shape: 2, spin: 1.2, stillLift: 0.45),
-        Crumb(x: 28.0, size: 2.0, delay: 0.34, shape: 1, spin: -2.6, stillLift: 0.0),
-        Crumb(x: 11.5, size: 1.8, delay: 0.42, shape: 0, spin: 1.8, stillLift: 0.0),
+        Crumb(x: 14.0, size: 3.4, shape: 1, spin: 2.2, lift: 0.62),
+        Crumb(x: 24.5, size: 2.8, shape: 0, spin: -1.6, lift: 0.30),
+        Crumb(x: 19.0, size: 2.2, shape: 2, spin: 1.2, lift: 0.45),
+        Crumb(x: 28.0, size: 2.0, shape: 1, spin: -2.6, lift: 0.0),
+        Crumb(x: 11.5, size: 1.8, shape: 0, spin: 1.8, lift: 0.0),
     ]
 
     private static let dough = Color(red: 0.86, green: 0.64, blue: 0.38)
@@ -81,27 +80,10 @@ struct CrumbVacuum: View {
     private static let chip = Color(red: 0.32, green: 0.19, blue: 0.11)
     /// The foot of the beam, where crumbs lie, and its top, where they vanish into the saucer.
     private static let ground: CGFloat = 31, mouth: CGFloat = 14.5
-    /// The trip's timing, should it move again: a beat for the card, then two trips of 1.7 s.
-    private static let lead: TimeInterval = 0.35, cycle: TimeInterval = 1.7, loops = 2.0
 
-    private static func drawCrumbs(_ ctx: GraphicsContext, elapsed: TimeInterval, still: Bool) {
+    private static func drawCrumbs(_ ctx: GraphicsContext) {
         for (i, crumb) in crumbs.enumerated() {
-            let lift: Double, alpha: Double
-            if still {
-                lift = crumb.stillLift
-                alpha = 1
-            } else {
-                let played = elapsed - lead
-                guard played < cycle * loops else { continue }   // all hoovered up: at rest
-                let loop = max(0, played) / cycle
-                let phase = loop.truncatingRemainder(dividingBy: 1)
-                // Each trip, the crumbs are back on the floor (fading in after the first) until their turn.
-                let appear = loop < 1 ? 1 : min(1, phase / 0.08)
-                let u = max(0, min(1, (phase - crumb.delay) / 0.5))
-                lift = u
-                alpha = appear * (u > 0.8 ? (1 - u) / 0.2 : 1)
-                if alpha <= 0.001 { continue }
-            }
+            let lift = crumb.lift
             // Faster as the beam takes hold, drawn in towards the middle, smaller with height.
             let rise = lift * lift
             let pull = lift * lift * (3 - 2 * lift)
@@ -110,7 +92,6 @@ struct CrumbVacuum: View {
             let y = ground - (ground - mouth) * CGFloat(rise)
             let scale = CGFloat(1 - 0.55 * lift)
             var c = ctx
-            c.opacity = alpha
             c.translateBy(x: x, y: y)
             c.rotate(by: .radians(crumb.spin * lift * 3))
             c.scaleBy(x: scale, y: scale)

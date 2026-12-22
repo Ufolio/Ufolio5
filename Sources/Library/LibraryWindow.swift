@@ -490,6 +490,8 @@ final class LibraryModel: ObservableObject {
     func clearHistory(since start: Date, undo: UndoManager?) {
         let cleared = historyStore.entries.values.filter { $0.lastVisit >= start }
         removeHistory(Set(cleared.map(\.id)), name: "Clear History", undo: undo)
+        // Still being read at launch: what the file has from then on goes too, once it's in (it came back).
+        if !historyStore.isLoaded { historyStore.clear(since: start) }
         // The icons kept for sites no longer in History go too: the folder listed where you'd been.
         // Not a bookmarked site's: it's listed there anyway, and the start page's Favourites turned to letters.
         let left = Set(historyStore.entries.values.map { TileIcons.host($0.url) } + bookmarkStore.items.map { TileIcons.host($0.url) })
@@ -785,8 +787,6 @@ private struct BookmarkList: View {
     @State private var tidying = false
     @State private var message: String?
     @State private var arcResult: ArcImporter.Message?
-    /// Bumped as site icons arrive, so the cards redraw with them.
-    @State private var icons = 0
     @AppStorage("library.bookmarksGrid") private var grid = false
     @Environment(\.undoManager) private var undo
     /// The other browsers' bookmark files there are to import, looked for as the list appears: looked for in the ⋯
@@ -905,12 +905,14 @@ private struct BookmarkList: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 240), spacing: 14)], spacing: 14) {
                 ForEach(model.bookmarks) { mark in
-                    BookmarkCard(mark: mark, icons: icons) {
+                    BookmarkCard(mark: mark) {
                         LibraryWindow.open(mark.url, newTab: TabHabits.bookmarkInNewTab(asked: NSEvent.modifierFlags.contains(.command)), in: model.space.id)
                     }
                     .draggable(mark.id.uuidString)
                     .contextMenu { menu(for: [mark.id]) }
-                    .task(id: mark.url) { TileIcons.shared.load(mark.url) { icons += 1 } }
+                    // The card's picture hears of its icon itself: counted here, each one arriving as you scrolled redrew
+                    // the whole grid.
+                    .task(id: mark.url) { TileIcons.shared.load(mark.url) {} }
                 }
             }
             .padding(16)
@@ -994,12 +996,10 @@ private struct BookmarkList: View {
 /// A bookmark as a card: its site's icon, its name and where it goes.
 private struct BookmarkCard: View {
     let mark: Bookmark
-    let icons: Int
     let open: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        let _ = icons   // redraws as icons arrive
         Button(action: open) {
             VStack(alignment: .leading, spacing: 0) {
                 SiteArtwork(url: mark.url, title: mark.title)
@@ -1174,30 +1174,36 @@ private enum LinkChecker {
     static func dead(_ marks: [Bookmark], progress: @escaping @MainActor (Int) -> Void) async -> [Bookmark]? {
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
-        var pending = marks[...], found: [Bookmark] = [], done = 0, offline = false
-        await withTaskGroup(of: (Bookmark, Bool?).self) { group in
+        var pending = marks[...], found: [Bookmark] = [], done = 0, offline = false, answered = false
+        await withTaskGroup(of: (Bookmark, Answer).self) { group in
             for _ in 0..<min(6, pending.count) {
                 let mark = pending.removeFirst()
-                group.addTask { (mark, await isDead(mark.url, session)) }
+                group.addTask { (mark, await ask(mark.url, session)) }
             }
-            for await (mark, gone) in group {
+            for await (mark, answer) in group {
                 // Tidy Up put away mid-check: no more sites are asked. Its checks were cancelled, but each one still
                 // waiting was started in turn, through the whole of your bookmarks.
                 if Task.isCancelled { group.cancelAll(); break }
                 done += 1
                 await progress(done)
-                guard let gone else { offline = true; group.cancelAll(); break }
-                if gone { found.append(mark) }
-                if let next = pending.popFirst() { group.addTask { (next, await isDead(next.url, session)) } }
+                if answer == .offline { offline = true; group.cancelAll(); break }
+                if answer == .alive || answer == .gone { answered = true }
+                if answer == .gone || answer == .noSuchSite { found.append(mark) }
+                if let next = pending.popFirst() { group.addTask { (next, await ask(next.url, session)) } }
             }
         }
-        if offline { return nil }
+        // Not one site answered, and names weren't found: Wi-Fi with no internet behind it, which macOS doesn't call offline.
+        // Every bookmark was listed as a dead link, with Remove beside them.
+        if offline || (!answered && !found.isEmpty) { return nil }
         let gone = Set(found.map(\.id))   // looked up, not searched for each bookmark: thousands of each took a while
         return marks.filter { gone.contains($0.id) }   // in the bookmarks' own order
     }
 
-    private static func isDead(_ url: URL, _ session: URLSession) async -> Bool? {
-        guard LinkHealth.canCheck(url) else { return false }   // your own network's: can't tell from here
+    /// `alive` and `gone`: the site answered. `unknown`: not asked, or no answer.
+    private enum Answer { case alive, gone, noSuchSite, unknown, offline }
+
+    private static func ask(_ url: URL, _ session: URLSession) async -> Answer {
+        guard LinkHealth.canCheck(url) else { return .unknown }   // your own network's: can't tell from here
         do {
             var request = URLRequest(url: url, timeoutInterval: 12)
             request.httpMethod = "HEAD"
@@ -1208,10 +1214,10 @@ private enum LinkChecker {
                 body.task.cancel()
                 status = (response as? HTTPURLResponse)?.statusCode
             }
-            return LinkHealth.isDead(status: status, errorCode: nil)
+            return LinkHealth.isDead(status: status, errorCode: nil) ? .gone : .alive
         } catch {
-            if (error as NSError).code == NSURLErrorNotConnectedToInternet { return nil }
-            return LinkHealth.isDead(status: nil, errorCode: (error as NSError).code)
+            if (error as NSError).code == NSURLErrorNotConnectedToInternet { return .offline }
+            return LinkHealth.isDead(status: nil, errorCode: (error as NSError).code) ? .noSuchSite : .unknown
         }
     }
 
@@ -1430,7 +1436,6 @@ private struct HistoryList: View {
 private struct GlanceCards: View {
     let glance: LibraryModel.Glance
     let profile: UUID
-    @State private var icons = 0
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -1444,11 +1449,11 @@ private struct GlanceCards: View {
                 // As many icons as fit the card's width, busiest first.
                 ViewThatFits(in: .horizontal) {
                     ForEach([5, 4, 3, 2], id: \.self) { n in
-                        HStack(spacing: 8) { ForEach(glance.topSites.prefix(n)) { TopSite(page: $0, profile: profile, icons: icons) } }
+                        HStack(spacing: 8) { ForEach(glance.topSites.prefix(n)) { TopSite(page: $0, profile: profile) } }
                     }
                 }
                 .task(id: glance.topSites.map(\.url)) {
-                    for page in glance.topSites { TileIcons.shared.load(page.url) { icons += 1 } }
+                    for page in glance.topSites { TileIcons.shared.load(page.url) {} }
                 }
             }
             // Personal's only: the Privacy Report counts nothing in other profiles, whose card said "0 trackers stopped".
@@ -1473,11 +1478,9 @@ private struct GlanceCards: View {
 private struct TopSite: View {
     let page: HistoryEntry
     let profile: UUID
-    let icons: Int
     @State private var hovering = false
 
     var body: some View {
-        let _ = icons   // redraws as icons arrive
         let site = Domains.site(page.url.host ?? "")
         Button { LibraryWindow.open(page.url, newTab: true, in: profile) } label: {
             SiteArtwork(url: page.url, title: page.title)

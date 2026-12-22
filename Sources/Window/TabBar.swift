@@ -102,21 +102,8 @@ final class TabBar: NSView {
     /// One tab's title or address changed: only its button.
     func refresh(_ tab: TabState, selected: Bool) {
         if states[tab.id] != nil { states[tab.id] = tab }
-        buttons[tab.id]?.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio, capture: tab.capture)
+        buttons[tab.id]?.update(title: tab.shownTitle, icon: icon(tab), audio: tab.audio, capture: tab.capture)
         buttons[tab.id]?.isAsleep = tab.isSuspended
-    }
-
-    /// The page's title without the marks that turn text round or control characters, as the sidebar's rows have it (a
-    /// page titled with them read as another site's name here, in the tab and the "+N" menu), else its site. A title of
-    /// only spaces showed a blank tab.
-    private static func title(_ tab: TabState) -> String {
-        let turning: Set<UInt32> = [0x061C, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069]
-        var scalars = String.UnicodeScalarView()
-        scalars.append(contentsOf: tab.title.unicodeScalars.filter { !turning.contains($0.value) && $0.properties.generalCategory != .control })
-        let title = String(scalars)
-        // A file from this Mac (a text file, a picture) has no title and no site: its name, not "New Tab".
-        let place = tab.url.flatMap { url -> String? in url.isFileURL ? url.lastPathComponent : url.host }.flatMap { $0.isEmpty ? nil : $0 }
-        return title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? (place ?? "New Tab") : title
     }
 
     /// The page's icon; a pinned tab asleep since launch has none yet, so the site's own (as on the start page).
@@ -125,7 +112,7 @@ final class TabBar: NSView {
         Favicons.shared.icon(for: tab.url) ?? (pinned.contains(tab.id) ? tab.url.flatMap { url in
             TileIcons.shared.icon(for: url) { [weak self] in
                 guard let self, let now = self.states[tab.id], now.url == url, TileIcons.shared.icon(for: url, then: {}) != nil else { return }
-                self.buttons[tab.id]?.update(title: Self.title(now), icon: self.icon(now), audio: now.audio, capture: now.capture)
+                self.buttons[tab.id]?.update(title: now.shownTitle, icon: self.icon(now), audio: now.audio, capture: now.capture)
             }
         } : nil)
     }
@@ -198,7 +185,7 @@ final class TabBar: NSView {
     // MARK: Layout
 
     private func configure(_ button: TabButton, _ tab: TabState, selected: TabID?) {
-        button.update(title: Self.title(tab), icon: icon(tab), audio: tab.audio, capture: tab.capture)
+        button.update(title: tab.shownTitle, icon: icon(tab), audio: tab.audio, capture: tab.capture)
         button.isAsleep = tab.isSuspended
         button.isSelected = tab.id == selected
         button.isPinned = pinned.contains(tab.id)
@@ -347,7 +334,7 @@ final class TabBar: NSView {
         for id in overflowing {
             guard let tab = states[id] else { continue }
             // Shortened in the middle, as Safari's menus are: one long title made the menu wider than the screen.
-            let item = NSMenuItem(title: MenuFiller.shortened(Self.title(tab)), action: #selector(chooseHidden(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: MenuFiller.shortened(tab.shownTitle), action: #selector(chooseHidden(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = id
             item.image = icon(tab).map { image in
@@ -513,7 +500,7 @@ final class TabFolderChip: NSView {
             needsLayout = true
         }
     }
-    /// Its width with its name (at most 150 points).
+    /// Its width with its name (at most 160 points).
     private(set) var fullWidth: CGFloat = TabFolderChip.compactWidth
     static let compactWidth: CGFloat = 34
     var isCompact = false { didSet { if isCompact != oldValue { needsLayout = true } } }
@@ -1143,5 +1130,17 @@ enum TabRest {
     @MainActor static var pointerIsResting: Bool {
         guard let event = NSApp.currentEvent else { return true }
         return event.type != .scrollWheel && NSEvent.pressedMouseButtons == 0
+    }
+}
+
+extension TabState {
+    /// A tab's name, in the bar, the "+N" menu and the sidebar: the page's title made plain (see plainTitle), else its
+    /// site. A title of only spaces showed a blank tab.
+    var shownTitle: String {
+        let title = BrowserWindowController.plainTitle(self.title).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard title.isEmpty else { return title }
+        // A file from this Mac (a text file, a picture) has no title and no site: its name, not "New Tab".
+        let place = url.flatMap { url -> String? in url.isFileURL ? url.lastPathComponent : url.host } ?? ""
+        return place.isEmpty ? "New Tab" : place
     }
 }

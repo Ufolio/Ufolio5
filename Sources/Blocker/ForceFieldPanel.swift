@@ -24,7 +24,6 @@ struct ForceFieldPanel: View {
     /// Lowered or raised here, ahead of the window's next look at the tab.
     @State private var loweredChoice: Bool?
     @State private var showMore = false
-    @Environment(\.colorScheme) private var scheme
     @ObservedObject private var siteShields = ShieldSettings.shared
 
     init(host: String?, icon: NSImage? = nil, page: PageBlockCount, isPrivate: Bool = false, onToggle: @escaping (Bool) -> Void,
@@ -650,30 +649,27 @@ struct SymbolTile: View {
 @MainActor
 final class PageBlockCount: ObservableObject {
     @Published private(set) var count = 0
-    @Published private(set) var ads = 0
-    private var pending = 0, pendingAds = 0
+    private var pending = 0
     private var flushScheduled = false
     /// Which companies, for Blocked on This Page (forgotten with the count).
     let blocked = PageBlockedDomains()
     /// How many gaps are marked on the page (Show on Page); nil until asked. A new page has no marks.
     @Published var shownOnPage: Int?
 
-    func reset() { if shownOnPage != nil { shownOnPage = nil }; pending = 0; pendingAds = 0; if count != 0 { count = 0 }; if ads != 0 { ads = 0 }; blocked.reset() }
+    func reset() { if shownOnPage != nil { shownOnPage = nil }; pending = 0; if count != 0 { count = 0 }; blocked.reset() }
 
     /// Returns the running total, counting the one just noted.
     @discardableResult
-    func note(ad: Bool = false) -> Int {
+    func note(ad _: Bool = false) -> Int {
         pending += 1
-        if ad { pendingAds += 1 }
         if !flushScheduled {
             flushScheduled = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
                 guard let self else { return }
                 self.flushScheduled = false
-                if self.pendingAds > 0 { self.ads += self.pendingAds }
-                self.count += self.pending
+                // Nothing left (a new page came meanwhile): not published, or the panel was redrawn for nothing.
+                if self.pending > 0 { self.count += self.pending }
                 self.pending = 0
-                self.pendingAds = 0
             }
         }
         return count + pending

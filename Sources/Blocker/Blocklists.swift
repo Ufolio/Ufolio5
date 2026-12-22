@@ -74,6 +74,14 @@ enum HaGeZi {
         }
     }
 
+    /// A level or the pop-up list you've chosen that isn't here (its first download failed, offline say) is fetched
+    /// again: Settings showed it as chosen, and it was never tried again.
+    static func addMissing(to blocker: ContentBlocker) {
+        for list in levels + [popupAds] where isWanted(list.url) && !blocker.lists.contains(where: { $0.sourceURL == list.url }) {
+            blocker.importFromWeb(list.url, name: "HaGeZi \(list.name)")
+        }
+    }
+
     /// Hushlist has been retired: a copy that used it moves to HaGeZi Normal (once).
     @MainActor static func retireHushlist() {
         let blocker = ContentBlocker.shared

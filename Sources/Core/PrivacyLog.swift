@@ -230,10 +230,11 @@ final class PrivacyLog {
         }
     }
 
-    /// Written away from the main thread (this ran every 10 seconds while you browsed); `waiting`
-    /// as Ufolio quits.
+    /// The file is there but couldn't be opened: not saved over (see init).
     private var unreadable = false
 
+    /// Written away from the main thread (this ran every 10 seconds while you browsed); `waiting`
+    /// as Ufolio quits.
     func saveNow(waiting: Bool = false) {
         guard let file, !unreadable else { return }
         let snapshot = days

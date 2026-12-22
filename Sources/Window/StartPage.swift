@@ -35,6 +35,7 @@ final class StartPageModel: ObservableObject {
     var isShown = false
     private var historyWatch: AnyCancellable?
     private var favouritesWatch: AnyCancellable?
+    private var loadWatch: AnyCancellable?
 
     /// The window's profile: its Favourites and history fill the page.
     let space: ProfileSpace
@@ -52,6 +53,10 @@ final class StartPageModel: ObservableObject {
         self.suggests = suggests
         historyWatch = space.history.entriesChanged
             .debounce(for: .seconds(1), scheduler: RunLoop.main)
+            .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown == true { self?.reload() } } }
+        // History read at launch: straight away, not a second later with the pages visited (Carry On came in late, and
+        // moved the page under the pointer).
+        loadWatch = space.history.loaded
             .sink { [weak self] _ in MainActor.assumeIsolated { if self?.isShown == true { self?.reload() } } }
         // A Favourite added, renamed or deleted (in the bar above, say) shows at once.
         favouritesWatch = space.bookmarks.itemsChanged
@@ -217,7 +222,7 @@ struct StartPageView: View {
                 UfolioWallpaper().ignoresSafeArea()
             }
         }
-        .modifier(NightSky(on: true))   // light text on the sky, whatever the Mac's appearance
+        .environment(\.colorScheme, .dark)   // light text on the sky, whatever the Mac's appearance
         .animation(Motion.contentSmooth, value: closed.tabs.count)
     }
 
@@ -357,24 +362,13 @@ private struct StoppedToday: View {
     }
 }
 
-private struct StartSection<Content: View, Accessory: View>: View {
+private struct StartSection<Content: View>: View {
     let title: String
-    let accessory: Accessory
-    let content: Content
-
-    init(title: String, @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.accessory = accessory()
-        self.content = content()
-    }
+    @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-                Spacer()
-                accessory
-            }
+            Text(title).font(.system(size: 20, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
             content
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -407,7 +401,7 @@ private struct CarryOnSection: View {
                         .contextMenu {
                             Button("Open Last Page Only") { model.onOpen(trip.entries[0].url, false) }
                             Divider()
-                            Button(trip.isTopic ? "Don’t Show Trips About “\(trip.subject.capitalized)”" : "Don’t Show “\(trip.name)”") { withAnimation(Motion.contentSmooth) { model.hide(trip) } }
+                            Button("Don’t Show Trips About “\(trip.subject.capitalized)”") { withAnimation(Motion.contentSmooth) { model.hide(trip) } }
                         }
                     }
                     ForEach(tabs) { tab in
@@ -558,8 +552,7 @@ struct SiteTile: View {
         .contextMenu {
             Button("Open in New Tab") { model.onOpen(site.url, true) }
             if site.bookmark == nil {
-                // A Frequently Visited tile (the Favourites sheet shows them too): removing it forgets the
-                // site's history, so it must say so, not "from Favourites".
+                // A suggestion (the Favourites sheet shows them too): so not "from Favourites".
                 Button("Add to Favourites") { model.space.bookmarks.addFavourite(url: site.url, title: site.title); model.reload() }
                 Divider()
                 Button("Remove from Suggestions") { model.remove(site) }
@@ -707,14 +700,6 @@ private extension View {
 }
 
 // MARK: World UFO Day
-
-/// The start page in night colours on World UFO Day.
-private struct NightSky: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View {
-        if on { content.environment(\.colorScheme, .dark) } else { content }
-    }
-}
 
 /// A deep-blue night with a fixed field of stars (drawn once), and the saucer drifting across it
 /// the first time the start page shows that day.

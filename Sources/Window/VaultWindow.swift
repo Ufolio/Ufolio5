@@ -63,7 +63,7 @@ enum VaultWindow {
         UfolioAlert.cancelAll(over: window)
         func end(_ parent: NSWindow) {
             var left = 8   // a sheet that doesn't come off at once would have kept this going for ever
-        while left > 0, let sheet = parent.attachedSheet {
+            while left > 0, let sheet = parent.attachedSheet {
                 left -= 1
                 end(sheet)
                 parent.endSheet(sheet, returnCode: .abort)

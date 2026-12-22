@@ -102,18 +102,9 @@ final class UBlockOrigin: ObservableObject {
             let index = UBlockCore.Index(lists: texts, aliases: aliases)
             await MainActor.run {
                 guard generation == self.indexGeneration else { return }
-                // Tabs that had scriptlets too, not only those that have them now: a site whose scriptlets were all
-                // taken out of the lists kept running the old ones until it was opened again.
-                let had = Set(self.made.filter { !$0.value.signature.isEmpty }.keys)
                 self.index = index
                 self.filterCount = index.count
-                self.made = [:]
-                ContentBlocker.shared.reconfigure { host in
-                    guard let host else { return false }
-                    var key = host.lowercased()
-                    while key.hasSuffix(".") { key.removeLast() }
-                    return had.contains(key) || !self.signature(for: host).isEmpty
-                }
+                self.setUpTabsAgain()
             }
         }
     }
@@ -164,9 +155,12 @@ final class UBlockOrigin: ObservableObject {
             if !Self.isOn, let installed { blocker.remove(installed) }
         }
         if !Self.isOn { blocker.cancelWaiting { Self.isManaged($0) } }
-        guard reconfiguring else { return }
-        // Only tabs whose scriptlets change: on sites that had some, or have some now. Every tab in every window was
-        // set up again (the lists' own change sets up the rule lists anyway).
+        if reconfiguring { setUpTabsAgain() }
+    }
+
+    /// Only the tabs whose scriptlets may have changed: on sites that have some now, or had some (one whose scriptlets
+    /// were all taken out kept running the old ones until it was opened again).
+    private func setUpTabsAgain() {
         let had = Set(made.filter { !$0.value.signature.isEmpty }.keys)
         made = [:]
         ContentBlocker.shared.reconfigure { host in

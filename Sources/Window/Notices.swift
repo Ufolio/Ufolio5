@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: Delivering them
 
-/// A window's notices, all delivered the same way: one slim bar at the foot of the page, in its middle. A passing notice stays as long as it takes to read, counting only the
+/// A window's notices, all delivered the same way: one slim bar at the foot of the page, in its middle. A passing notice stays 10 seconds, counting only the
 /// time you could be reading it: the count stops while the pointer is on it, while the window
 /// isn't the one in front, and while you're away from the Mac, and you always get a few seconds
 /// more when you come back. A standing one (an update) stays until it's dismissed or acted on, and passing ones show over it.
@@ -88,7 +88,7 @@ final class WindowNotices {
     }
 
     /// Shows `notice` with its `buttons`. `onDismiss` runs if it's closed with its ×.
-    /// A passing notice stays as long as it takes to read, or `stays` if it asks for a time.
+    /// A passing notice stays 10 seconds, or `stays` if it asks for a time.
     func show(_ notice: Notice, buttons: [NoticeButton] = [], standing isStanding: Bool = false, stays: TimeInterval? = nil,
               onDismiss: @escaping () -> Void = {}, onReplaced: @escaping () -> Void = {}) {
         let entry = Model.Entry(notice: notice, buttons: buttons, onDismiss: onDismiss, onReplaced: onReplaced)

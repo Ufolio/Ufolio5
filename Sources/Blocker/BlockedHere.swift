@@ -432,15 +432,14 @@ struct StoppedCompanies: View {
 
     // No company icons: fetching one would mean contacting the very tracker you just blocked.
     private func rowView(_ row: BlockedCompany) -> some View {
-        let isAd = row.ads * 2 >= row.count && row.count > 0
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name).lineLimit(1).truncationMode(.middle)
-                Text(detail(row, isAd: isAd)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(detail(row)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .help(row.domains.joined(separator: ", "))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(row.name), \(detail(row, isAd: isAd))")
+            .accessibilityLabel("\(row.name), \(detail(row))")
             Spacer(minLength: 6)
             Button(row.allowed ? "Stop" : "Let In") {
                 SiteAllowances.shared.set(row.domains, allowed: !row.allowed, on: host, privately: isPrivate)
@@ -454,7 +453,7 @@ struct StoppedCompanies: View {
         .frame(height: 40)
     }
 
-    private func detail(_ row: BlockedCompany, isAd: Bool) -> String {
+    private func detail(_ row: BlockedCompany) -> String {
         if row.allowed { return row.viaFilterList ? "Let in, but your filter lists stop it" : "Let in on this site" }
         // Ads and trackers counted apart: a company's whole count was called "ads" when half of it was.
         let ads = row.ads, trackers = row.count - row.ads

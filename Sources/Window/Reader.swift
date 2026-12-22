@@ -364,7 +364,8 @@ extension BrowserWindowController {
         reader.onClose = { [weak self] in self?.closeReader(id) }
         reader.onOpenLink = { [weak self] link, newTab in
             guard let self else { return }
-            if newTab { self.openTab(link, select: false); return }
+            // In front if Settings › Tabs makes new tabs active, as a ⌘-clicked link in a page (it always opened behind).
+            if newTab { self.openTab(link, select: Prefs.bool(Prefs.newTabsActive)); return }
             self.closeReader(id)
             if let page = self.webView(for: id) { self.userLoad(page, link) }
         }
@@ -385,8 +386,12 @@ extension BrowserWindowController {
         }, completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                // Only from Reader (gone already, its window has the keys): an address or a search you'd begun typing as it
+                // faded lost the keyboard to the page.
+                let keys = self.window?.firstResponder
+                let hadKeys = keys === self.window || (keys as? NSView)?.isDescendant(of: reader) == true
                 if self.container.overlay(forTab: id) === reader { self.container.setOverlay(nil, forTab: id) }
-                if self.tabs.selectedID == id, let page { self.window?.makeFirstResponder(page) }
+                if hadKeys, self.tabs.selectedID == id, let page { self.window?.makeFirstResponder(page) }
             }
         })
     }
@@ -394,7 +399,18 @@ extension BrowserWindowController {
     /// The tab's Reader, while it's still on the page it was made from (going elsewhere ends it).
     func reader(for id: TabID?, at url: URL?) -> ReaderView? {
         guard let id, let reader = readers[id] else { return nil }
-        guard let url, url == reader.pageURL else { readers[id] = nil; return nil }
+        guard let url, url == reader.pageURL else {
+            readers[id] = nil
+            if tabs.selectedID == id {
+                if isFinding { findBar?.forgetFound() }   // the article's matches aren't the next page's
+                // The keys go to the page as Reader leaves it (Back, say): with nothing to take them, Space and the arrows
+                // did nothing until you clicked.
+                if let keys = window?.firstResponder as? NSView, keys.isDescendant(of: reader), let page = webView(for: id) {
+                    window?.makeFirstResponder(page)
+                }
+            }
+            return nil
+        }
         return reader
     }
 }

@@ -42,6 +42,7 @@ final class UpdateGate: ObservableObject {
     /// Checks a few seconds after launch, then every 6 hours.
     @MainActor
     func start() {
+        updateProblem = Updater.shared.installProblem   // the last try didn't go in: the update screen says so
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Task { await self.check() } }
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 3_600, repeats: true) { _ in Task { await self.check() } }
         timer?.tolerance = 600

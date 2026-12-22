@@ -198,32 +198,14 @@ enum PasswordGenerator {
     static func make() -> String {
         let letters = Array("abcdefghijkmnopqrstuvwxyz")   // no "l", easily confused with "1"
         let digits = Array("23456789")
-        var groups: [[Character]] = (0..<3).map { _ in (0..<6).map { _ in letters[random(letters.count)] } }
-        let g = random(3)
-        groups[g][random(6)] = digits[random(digits.count)]
-        var other = random(3)
+        var groups: [[Character]] = (0..<3).map { _ in (0..<6).map { _ in letters[secureRandom(letters.count)] } }
+        let g = secureRandom(3)
+        groups[g][secureRandom(6)] = digits[secureRandom(digits.count)]
+        var other = secureRandom(3)
         if other == g { other = (g + 1) % 3 }
-        let i = random(6)
+        let i = secureRandom(6)
         groups[other][i] = Character(groups[other][i].uppercased())
         return groups.map { String($0) }.joined(separator: "-")
-    }
-
-    /// A uniformly random number below `bound` from the system's secure random generator.
-    private static func random(_ bound: Int) -> Int {
-        var value: UInt32 = 0
-        let limit = UInt32.max - UInt32.max % UInt32(bound)
-        repeat {
-            let status = withUnsafeMutableBytes(of: &value) { buffer -> OSStatus in
-                guard let base = buffer.baseAddress else { return errSecParam }
-                return SecRandomCopyBytes(kSecRandomDefault, 4, base)
-            }
-            // Never happens in practice; the system generator is secure too (arc4random).
-            if status != errSecSuccess {
-                var system = SystemRandomNumberGenerator()
-                return Int.random(in: 0..<bound, using: &system)
-            }
-        } while value >= limit
-        return Int(value % UInt32(bound))
     }
 }
 

@@ -115,12 +115,8 @@ enum DownloadAutoRemover {
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in MainActor.assumeIsolated { tidy() } }
         timer?.tolerance = 120
         quitWatch = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated {
-                DownloadCenter.shared.quitting()
-                guard DownloadAutoRemove.current() == .quit else { return }
-                // Finished ones only: removing a stopped or failed one binned the part-file it could resume from.
-                DownloadCenter.shared.items.filter { $0.state == .done }.forEach(DownloadCenter.shared.remove)
-            }
+            // The list isn't kept past a quit, so nothing needs taking off it (Settings' When Ufolio Quits included).
+            MainActor.assumeIsolated { DownloadCenter.shared.quitting() }
         }
     }
 

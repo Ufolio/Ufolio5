@@ -95,9 +95,6 @@ final class TileIcons {
     /// Rows waiting on a disk read, by host.
     private var readers: [String: [@MainActor () -> Void]] = [:]
 
-    /// Fetches the site's icon if it isn't known (at most once a week for a site without one).
-    /// `keep` false (a Private window): held in memory only, so the sites you visit there leave
-    /// no icon, nor a mark, in the Tile Icons folder.
     /// Moves on with each Clear History or Forget: an icon still being fetched then is let go, not kept (it was
     /// written back to disk after the clear, and the folder listed the site again).
     private var generation = 0
@@ -108,6 +105,9 @@ final class TileIcons {
     /// Disk work in the order it was asked for: a write queued before a clear could otherwise land after it.
     nonisolated private static let disk = DispatchQueue(label: "ufolio.tile-icons.disk", qos: .utility)
 
+    /// Fetches the site's icon if it isn't known (at most once a week for a site without one).
+    /// `keep` false (a Private window): held in memory only, so the sites you visit there leave
+    /// no icon, nor a mark, in the Tile Icons folder.
     func load(_ url: URL, keep: Bool = true, done: @escaping @MainActor () -> Void) {
         let host = Self.host(url)
         guard Self.fileSafe(host), cache.object(forKey: host as NSString) == nil else { return }

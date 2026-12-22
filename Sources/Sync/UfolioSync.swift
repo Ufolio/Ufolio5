@@ -613,10 +613,12 @@ final class UfolioSync: ObservableObject {
             if fresh, comparable == before, sealedThere { return (comparable, false) }   // iCloud uploads every write
             var stamped = file
             stamped.updated = now
-            try SyncLock.seal(try SyncEngine.encoder.encode(stamped), with: key).write(to: target, options: .atomic)
+            // This Mac's own records first, and the round fails if they can't be written (a full disk): the removals in
+            // them were then forgotten as sent, and after a restart pages you'd deleted came back into History.
             var kept = full
             kept.updated = now
-            try? SyncEngine.encoder.encode(kept).write(to: state, options: .atomic)
+            try SyncEngine.encoder.encode(kept).write(to: state, options: .atomic)
+            try SyncLock.seal(try SyncEngine.encoder.encode(stamped), with: key).write(to: target, options: .atomic)
             return (comparable, true)
         }.value
         // Started over, paired or turned off meanwhile: what was written is sealed with the old key, and noted as

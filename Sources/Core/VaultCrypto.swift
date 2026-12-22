@@ -92,8 +92,6 @@ enum VaultCrypto {
         Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery mac".utf8) + byRecovery + publicKey + salt, using: auth))
     }
 
-    /// What `recoveryCheck` must be for this key, public half and salt (the salt too: changed on disk, the codes still
-    /// worked, and the next new key was sealed for a recovery key that could never open it again).
     /// A lock's recovery check from before the salt was in it, made the new way (only with its key, after the codes).
     static func withSaltInRecoveryCheck(_ lock: Lock, key: SymmetricKey) -> Lock? {
         guard let publicKey = lock.recoveryPublic, let check = lock.recoveryCheck,
@@ -107,6 +105,8 @@ enum VaultCrypto {
         return new
     }
 
+    /// What `recoveryCheck` must be for this key, public half and salt (the salt too: changed on disk, the codes still
+    /// worked, and the next new key was sealed for a recovery key that could never open it again).
     static func recoveryCheck(_ publicKey: Data, salt: Data, key: SymmetricKey) -> Data {
         Data(HMAC<SHA256>.authenticationCode(for: Data("Ufolio The Vault recovery public 2".utf8) + publicKey + salt, using: key))
     }

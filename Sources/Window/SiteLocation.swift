@@ -81,7 +81,6 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-
     /// `navigator.geolocation`, answered by Ufolio: the same calls and errors as the standard, so
     /// maps and "near me" pages work as they do in Safari. `navigator.permissions` says what you've
     /// decided for this site (without asking).

@@ -29,8 +29,14 @@ final class LibraryCard: NSView, AsideCard {
         needsLayout = true
     }
     func matchWindow() { card.appearance = isAside ? window?.appearance : nil }
-    private var clickMonitor: Any?
-    private var keyMonitor: Any?
+    nonisolated(unsafe) private var clickMonitor: Any?
+    nonisolated(unsafe) private var keyMonitor: Any?
+    /// A window closed with the card out never takes it out of the window first (as SlideCard's): its two watchers
+    /// stayed, run on every click and key for the rest of the session.
+    deinit {
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    }
 
     init(model: LibraryModel, canSave: Bool = true, open: @escaping (URL, _ newTab: Bool) -> Void, openAll: @escaping ([URL]) -> Void) {
         self.model = model
@@ -109,7 +115,7 @@ final class LibraryCard: NSView, AsideCard {
             sliding = false
             card.frame = shownFrame
             card.alphaValue = 0
-            Motion.animate(0.24, guide: true) { [card] in card.animator().alphaValue = 1 }
+            Motion.animate(0.24) { [card] in card.animator().alphaValue = 1 }
             onAsideMove()
             return
         }
@@ -191,7 +197,9 @@ final class LibraryCard: NSView, AsideCard {
                 // `justClosedFromToolbar`, so the same click doesn't bring it straight back.
                 let inToolbar = point.y > window.contentLayoutRect.maxY
                 let outside = !inToolbar && !self.card.frame.contains(self.convert(point, from: nil))
-                if inToolbar {
+                // A press there, not a release, as SlideCard's: a drag begun on the card (selecting in its search field) let
+                // go over the toolbar put the card away under it.
+                if inToolbar, type != .leftMouseUp {
                     self.closedFromToolbar = Date()
                     self.close()
                     return

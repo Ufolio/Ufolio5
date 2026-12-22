@@ -438,7 +438,7 @@ private struct Save4LaterRow: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).fontWeight(item.read ? .regular : .semibold).lineLimit(2)
-                    Text(item.summary ?? (item.url.host ?? "").replacingOccurrences(of: "^www\\.", with: "", options: .regularExpression))
+                    Text(item.summary ?? (item.url.host ?? "").strippingWWW)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     // Ticks while the card is open ("1 minute ago" stayed as it was).
                     TimelineView(.periodic(from: .now, by: 30)) { _ in Text(item.added.formatted(.relative(presentation: .named))) }

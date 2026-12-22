@@ -70,7 +70,6 @@ enum WebKitExtras {
     /// process are given back even if something still holds on to the web view.
     static func close(_ webView: WKWebView) { call(webView, "_close") }
 
-
     /// Light Sleep: the page gives back the memory it can rebuild (caches, decoded images) and
     /// carries on as it was. WebKit's own call for this, guarded like the others.
     static func releaseMemory(_ webView: WKWebView) {

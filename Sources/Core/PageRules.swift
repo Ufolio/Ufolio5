@@ -26,5 +26,4 @@ enum PageRules {
         return ["logout", "signout", "logoff", "signoff", "unsubscribe", "delete", "remove",
                 "cancel", "confirm"].contains { words.contains($0) }
     }
-
 }
