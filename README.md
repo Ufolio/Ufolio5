@@ -24,14 +24,14 @@
 
 ## At a glance
 
-- **Native and small.** A download of under 10 MB and about 60 MB of memory for the app itself. It uses
+- **Native and small.** A download of about 11 MB and about 60 MB of memory for the app itself. It uses
   the WebKit already on your Mac, so there's no second browser engine on board.
 - **Quick where you feel it.** Head Start loads the page you're heading for before you press Return.
 - **Blocking built in.** Force Field stops ads, trackers, cookie banners and pop-ups, with uBlock Origin's
   lists inside.
 - **Private by default.** No account and no analytics. Your history, bookmarks and passwords stay on
   your Mac.
-- **Light with lots of tabs.** Tabs you're not using hand their memory back, even with 250 open.
+- **Light with lots of tabs.** Tabs you're not using hand their memory back, even with 100 open.
 
 ---
 
