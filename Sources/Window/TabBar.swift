@@ -862,7 +862,9 @@ final class TabButton: NSView {
         // Measured only when the text or its weight changed: every tab is laid out again as one opens or closes.
         let key = TitleMeasure(text: title.stringValue, font: title.font)
         if measured?.key != key {
-            let size = title.intrinsicContentSize
+            // The cell's size, not the field's own: that leaves out the 4 points the cell keeps round its words, and every
+            // name lost its last letters ("New T…" in a tab with room to spare).
+            let size = title.cell?.cellSize ?? title.intrinsicContentSize
             measured = (key, NSSize(width: ceil(size.width) + 1, height: ceil(size.height)))
         }
         let textHeight = measured?.size.height ?? 16
