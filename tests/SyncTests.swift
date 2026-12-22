@@ -64,6 +64,14 @@ func registerSyncTests() {
         var b = SyncFile()
         let ahead = HistoryEntry(url: url, title: "T", visits: 1, lastVisit: now.addingTimeInterval(30 * 86_400))
         SyncEngine.collectHistory([id: ahead], removals: [:], clearedAt: nil, into: &b, now: now)
+        var c = SyncFile()
+        SyncEngine.collectHistory([id: page], removals: [:], clearedAt: nil, into: &c, now: now)
+        SyncEngine.collectHistory([:], removals: [id: now], clearedAt: nil, into: &c, now: now)
+        SyncEngine.collectHistory([:], removals: [:], clearedAt: now.addingTimeInterval(1), into: &c, now: now.addingTimeInterval(1))
+        expect(c.history?[id] == nil, "Clear History takes the names of pages removed before it too")
+        let far = now.addingTimeInterval(3 * 86_400)
+        expect(SyncFile.repairedOwn(far, now: now) == now && SyncFile.repaired(far, now: now) < Date(timeIntervalSinceReferenceDate: 0), "this Mac's own counts as now, another's as old")
+        expect(SyncFile.repaired(page.lastVisit, now: now) == page.lastVisit, "a good date comes back untouched")
         expect(SyncEngine.history(from: b, now: now)[id].map { abs($0.lastVisit.timeIntervalSince(now)) < 5 } == true, "a visit dated next month counts as now")
     }
     test("a page put back with Undo after Sync saw it removed stays, here and on the other Mac") {

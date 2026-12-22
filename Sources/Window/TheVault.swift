@@ -36,9 +36,13 @@ final class TheVault {
     /// The new recovery key shown, put in use only when you say you've kept it.
     var pendingRecovery: Vault.PendingRecovery?
 
+    /// Done pressed twice put it in use twice: the second was refused, and said your old key still worked when it no longer did.
+    private var finishingKey = false
     /// You've kept the new recovery key: it's put in use now (the old one stops working). False if it couldn't be.
     func finishRecoveryKey() async -> Bool {
-        defer { madeRecoveryKey = nil; pendingRecovery = nil; revision += 1 }
+        guard !finishingKey else { return true }   // the first press answers
+        finishingKey = true
+        defer { finishingKey = false; madeRecoveryKey = nil; pendingRecovery = nil; revision += 1 }
         guard let pending = pendingRecovery else { return true }
         guard state == .open else { return false }
         return await Task.detached { Vault.commit(pending) }.value
@@ -90,12 +94,10 @@ final class TheVault {
         UserAuth.confirm("restore the erased Vault", for: .erase) { ok in
             MainActor.assumeIsolated {
                 guard ok else { return }
+                self.problem = nil
                 let tries = Vault.keptTries(copy)
-                guard Vault.restoreErased(copy) else {
-                    self.problem = Vault.isSetUp || Vault.hasOlderStore
-                        ? "The erased Vault couldn’t be put back while passwords saved since are here." : "The erased Vault couldn’t be put back."
-                    return
-                }
+                // (Passwords saved since no longer stop it, so they aren't blamed: you might have deleted them to try again.)
+                guard Vault.restoreErased(copy) else { self.problem = "The erased Vault couldn’t be put back."; return }
                 let now = VaultTries.read()
                 let guesses = max(now.guesses, tries.guesses), until = max(now.until, tries.until)
                 VaultTries.write(guesses: guesses, until: until)
@@ -211,6 +213,7 @@ final class TheVault {
         Task.detached(priority: .userInitiated) {
             let ok = Vault.recover(recoveryKey: recoveryKey, pin: pin, password: password)
             let unreadable = !ok && Vault.readLock() == nil
+            let rightKey = !ok && Vault.isRecoveryKey(recoveryKey)
             await MainActor.run {
                 self.busy = false
                 // Asleep or the screen locked while it was worked out: it stays locked, as unlock does. (The new codes are
@@ -223,7 +226,11 @@ final class TheVault {
                     done(true)
                     return
                 }
-                if ok { self.opened() } else if unreadable { self.problem = Self.lockUnreadable } else {
+                if ok { self.opened() } else if unreadable { self.problem = Self.lockUnreadable } else if rightKey {
+                    // The key was right and the new codes couldn't be saved: called wrong, it was made to wait, and the only
+                    // way left seemed to be erasing everything.
+                    self.problem = "Your recovery key is right, but the new codes couldn’t be saved, so nothing was changed. Check your Mac has free space, then try again."
+                } else {
                     self.wrong()
                     if self.secondsToWait == nil { self.problem = "That recovery key isn’t right. Check it and try again." }
                 }
@@ -245,6 +252,8 @@ final class TheVault {
     /// guess without ever waiting. The message to show, or nil if it can be tried now.
     func codesTried(right: Bool) -> String? {
         if right { return nil }
+        // As at the door: with the lock's file unreadable no code can be checked, so none is called wrong.
+        if Vault.readLock() == nil { return Self.lockUnreadable }
         let shown = problem
         wrong()
         defer { problem = shown }

@@ -341,14 +341,15 @@ extension BrowserWindowController {
         guard let id = tabs.selectedID else { return }
         if shownGlance != nil { closeGlance() }   // Reader is the tab's: it opened unseen behind the Glance
         if readers[id] != nil { closeReader(id); return }
-        guard let page = selectedWebView, let url = page.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+        // The page on screen, not one it's on its way to: its words stood under the next site's address and padlock.
+        guard let page = selectedWebView, let url = committedURL(page), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             notices.show(.feature("readerUnavailable", symbol: "doc.plaintext", title: "Reader isn’t available here",
                                   detail: "Reader works on articles: open a story or blog post and try again."))
             return
         }
         page.callAsyncJavaScript(ReaderExtract.script, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak page] result in
             // Pressed twice while the article was being read: one Reader (the second was laid over the first, which stayed).
-            guard let self, let page, page.url == url, self.tabs.selectedID == id, self.readers[id] == nil else { return }
+            guard let self, let page, self.committedURL(page) == url, self.tabs.selectedID == id, self.readers[id] == nil else { return }
             guard case .success(let value) = result, let json = value as? String,
                   let article = try? JSONDecoder().decode(ReaderArticle.self, from: Data(json.utf8)), !article.html.isEmpty else {
                 self.notices.show(.feature("readerUnavailable", symbol: "doc.plaintext", title: "Reader isn’t available here",

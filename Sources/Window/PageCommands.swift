@@ -57,7 +57,7 @@ extension BrowserWindowController {
         guard let webView = frontWebView else { return }
         let zoom = direction == 0 ? normalZoom : SiteZoom.step(webView.pageZoom, by: direction)
         webView.pageZoom = zoom
-        guard let host = webView.url?.host else { return }
+        guard let host = committedURL(webView)?.host else { return }   // the page you see, not one on its way
         // Not written down from a private window: the site would be on disk after it closed. Kept in memory while
         // private windows are open instead (it went back to normal at the next link).
         if isPrivate { Self.privateZooms[Domains.site(host)] = zoom } else { SiteZoom.set(zoom, for: host, normal: normalZoom) }
@@ -353,7 +353,11 @@ extension BrowserWindowController {
             return (live?.url ?? tab.url, title, tab.orbit.raw, tab.pinnedPage)
         }
         let selected = kept.firstIndex { $0.id == tabs.selectedID } ?? 0
-        let seen = kept.map { (lastSelected: $0.lastSelected, scrollY: $0.isSuspended ? $0.scrollY : 0) }
+        // One on screen is seen now, whenever it was chosen (Split View's other side was closed as unseen after a relaunch):
+        // to the hour, or the session would differ, and be written again, at every look.
+        let hour = Date(timeIntervalSinceReferenceDate: (Date().timeIntervalSinceReferenceDate / 3600).rounded(.down) * 3600)
+        let seen = kept.map { (lastSelected: tabs.isOnScreen($0.id) ? max($0.lastSelected, hour) : $0.lastSelected,
+                               scrollY: $0.isSuspended ? $0.scrollY : keptPlace($0.id, 0)) }
         let frame = window.styleMask.contains(.fullScreen) ? frameBeforeFullScreen ?? window.frameDescriptor : window.frameDescriptor
         return SavedSession.window(profile: space.id, tabs: pages, selected: selected, frame: frame, seen: seen)
     }

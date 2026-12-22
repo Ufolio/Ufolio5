@@ -135,6 +135,7 @@ func registerBugHuntTests() {
         expect(UBlockCore.arguments(#"trusted-rpnt, script, "isPro":false, "isPro":true"#) == ["trusted-rpnt", "script", #""isPro":false"#, #""isPro":true"#], "kept")
     }
     test("redirects: Disqus's signature goes, href.li's section stays") {
+        UserDefaults.standard.register(defaults: [Prefs.debounceLinks: true])   // as Prefs registers it (it leaned on another test's)
         let disqus = URL(string: "https://disq.us/url?url=https%3A%2F%2Fnews.example%2Fpage%3AoI3vQabcdefghij&cuid=1")!
         expect(CleanLinks.skipRedirect(disqus)?.absoluteString == "https://news.example/page", "no signature")
         expect(CleanLinks.skipRedirect(URL(string: "https://href.li/?https://news.example/page#part")!)?.absoluteString == "https://news.example/page#part", "the section")

@@ -432,7 +432,8 @@ private struct WaitEnds: ViewModifier {
         content.task(id: TheVault.shared.waitUntil) {
             guard let until = TheVault.shared.waitUntil else { return }
             let left = until.timeIntervalSinceNow
-            if left > 0 { try? await Task.sleep(nanoseconds: UInt64((left + 0.05) * 1_000_000_000)) }
+            // No wait is longer than an hour: a damaged setting's huge one crashed Ufolio here, made a whole number.
+            if left > 0 { try? await Task.sleep(nanoseconds: UInt64((min(left, 3600) + 0.05) * 1_000_000_000)) }
             guard !Task.isCancelled, TheVault.shared.secondsToWait == nil else { return }
             if TheVault.shared.problem?.contains("Try again in") == true { TheVault.shared.problem = nil }
             tick += 1
@@ -486,7 +487,7 @@ private struct SetUpPanel: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Set Up The Vault") { step = .codes; DispatchQueue.main.async { focus = .pin } }
+            Button("Set Up The Vault") { vault.problem = nil; step = .codes; DispatchQueue.main.async { focus = .pin } }
                 .buttonStyle(UfolioButtonStyle(prominent: true, fills: true, size: .large, dark: true))
                 .keyboardShortcut(.defaultAction)
             // Kept aside for a week after erasing, still sealed: put back, it opens with the codes it had.
@@ -506,6 +507,11 @@ private struct SetUpPanel: View {
                 .fixedSize()
                 .font(.system(size: 11.5))
                 .foregroundStyle(.white.opacity(0.55))
+            }
+            // An erased Vault that couldn't be put back said nothing here.
+            if let problem = vault.problem {
+                Text(problem).font(.system(size: 11.5)).foregroundStyle(VaultLight.wrong.color)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

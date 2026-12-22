@@ -159,7 +159,7 @@ func registerSettingsExtrasTests() {
     }
 
     test("Reset Ufolio keeps the update channel and the updater's state") {
-        for key in [Prefs.betaUpdates, "updates.lastChecked", "updates.skipVersion", "launch.failures", "launch.version", "minimumVersionIssued"] {
+        for key in [Prefs.betaUpdates, "updates.lastChecked", "updates.skipVersion", "launch.failures", "launch.version", "minimumVersionIssued", "livePackNewestVersion"] {
             expect(ResetPlan.keepsSetting(key), "\(key) kept")
         }
         for key in [Prefs.searchEngine, Prefs.homepage, Prefs.appearance, Prefs.hasOnboarded, Prefs.autoInstallUpdates] {

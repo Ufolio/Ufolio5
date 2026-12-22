@@ -130,10 +130,10 @@ final class AutoOptimiser: ObservableObject {
     private func run(full: Bool, byHand: Bool) {
         guard Self.isOn || byHand, !checking else { return }
         let windows = AppDelegate.shared?.allWindows ?? []
-        // Optimise Now acts even with the optimiser off (it only measured, so the button did nothing but say all was well).
-        let rested = restBusyPages(in: windows, acting: Self.isOn || byHand)
+        // From here Optimise Now acts even with the optimiser off (it only measured, so the button did nothing but say all was well).
+        let rested = restBusyPages(in: windows)
         let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
-        let cooled = hot && coolDown(windows, acting: Self.isOn || byHand)
+        let cooled = hot && coolDown(windows, acting: true)
         let acted = rested || cooled
         purgeMemoryInBackground(windows)
         var health = self.health
@@ -168,8 +168,7 @@ final class AutoOptimiser: ObservableObject {
 
     /// Background pages keeping a core busy for two checks running go to sleep.
     /// True if any were sent to sleep.
-    @discardableResult
-    private func restBusyPages(in windows: [BrowserWindowController], acting: Bool) -> Bool {
+    private func restBusyPages(in windows: [BrowserWindowController]) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         var stillSeen: [pid_t: HeavyPageGuard.Sample] = [:]
         var busyNow: Set<pid_t> = []
@@ -213,7 +212,6 @@ final class AutoOptimiser: ObservableObject {
         for pid in busyNow { runs[pid] = (busyRuns[pid] ?? 0) + 1 }
         for pid in carried { runs[pid] = busyRuns[pid] }
         busyRuns = runs
-        guard acting else { return false }
         var acted = false
         for pid in busyNow where (runs[pid] ?? 0) >= 2 {
             acted = true
@@ -306,7 +304,6 @@ final class AutoOptimiser: ObservableObject {
 
     /// The page cache over 1 GB: cleared while Ufolio is in the background (or when you ask), never mid-browse.
     /// True if it's clearing.
-    @discardableResult
     private func trimCache(bytes: Int64, byHand: Bool) -> Bool {
         // By itself only while Performance › Disk's "Clear page cache when it's over 1 GB" is on: switched off, the
         // cache was still cleared whenever Ufolio sat in the background.

@@ -583,6 +583,7 @@ private struct LoginSheet: View {
                             .accessibilityLabel(showPassword ? "Hide password" : "Show password")
                         Button { password = PasswordGenerator.make(); showPassword = true } label: { Image(systemName: "wand.and.stars") }
                             .buttonStyle(.borderless)
+                            .disabled(loading)   // the saved one then replaced the new one, and showed without asking
                             .help("Use a Strong Password")
                             .accessibilityLabel("Use a strong password")
                     }

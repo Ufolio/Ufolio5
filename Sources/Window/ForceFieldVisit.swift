@@ -7,15 +7,19 @@ extension BrowserWindowController {
     /// `reload`: false when something else loads the page again straight after (Force Field switched off on the site).
     func setLoweredForVisit(_ lower: Bool, reload: Bool = true) {
         guard let id = tabs.selectedID, let webView = selectedWebView else { return }
+        // Your choice now: with a page of another site still on its way, the reload stopped that load, and
+        // lowerAgainIfStayed lowered what you'd just raised.
+        pendingRaise[id] = nil
         if lower {
-            guard let host = webView.url?.host else { return }
+            // The page on screen, as the pop-up names: lowered for a site still loading, the reload raised it again at once.
+            guard let host = committedURL(webView)?.host else { return }
             loweredVisits.lower(id, on: host)
         } else {
             loweredVisits.raise(id)
         }
         ContentBlocker.shared.setLowered(lower, for: webView.configuration.userContentController)
         guard reload else { return }
-        webView.reload()
+        reloadTab(id)
         if madeForceFieldCard?.isOpen == true { prepareForceField() }   // its "Lowered for this visit" is this tab's
     }
 

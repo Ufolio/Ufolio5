@@ -20,7 +20,13 @@ enum UndoMerge {
     }
 
     static func bookmarks(before: BookmarkStore.Snapshot, after: BookmarkStore.Snapshot, now: BookmarkStore.Snapshot) -> BookmarkStore.Snapshot {
-        let items = list(before: before.items, after: after.items, now: now.items, key: \.id)
+        var items = list(before: before.items, after: after.items, now: now.items, key: \.id)
+        // One the step deleted that's back already, bookmarked again or changed on another Mac (a new bookmark here): not
+        // brought back beside it, twice in one folder.
+        func page(_ mark: Bookmark) -> String { BookmarkStore.key(mark.url) + "\n" + (mark.folder ?? "") }
+        let old = Set(before.items.map(\.id)), here = Set(now.items.map(\.id))
+        let since = Set(items.filter { !old.contains($0.id) }.map(page))
+        if !since.isEmpty { items.removeAll { !here.contains($0.id) && since.contains(page($0)) } }
         let filled = Set(items.compactMap(\.folder))
         let folders = list(before: before.emptyFolders, after: after.emptyFolders, now: now.emptyFolders, key: { $0 })
         return BookmarkStore.Snapshot(items: items, emptyFolders: folders.filter { !filled.contains($0) })

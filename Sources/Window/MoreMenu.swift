@@ -61,7 +61,7 @@ extension BrowserWindowController {
         menu.addItem(.separator())
 
         _ = add("Print…", "printer", #selector(printPage(_:)), self, key: "p")
-        if let url = selectedWebView?.url, ["http", "https"].contains(url.scheme ?? "") {
+        if let url = shownURL(selectedWebView), ["http", "https"].contains(url.scheme ?? "") {
             // The system's picker, from the ⋯ button (its ready-made Share item only works inside a system menu).
             let share = ActionMenuItem(title: "Share…") { [weak anchor] in
                 guard let anchor else { return }

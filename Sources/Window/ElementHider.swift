@@ -57,7 +57,7 @@ enum ElementHider {
     /// Starts picking on the page; what you click is hidden and remembered for its site.
     static func pick(in webView: WKWebView, into store: HiddenElements) {
         // Not on Ufolio's own error page, shown at the site's address: what was hidden there stayed hidden on the site.
-        guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? ""), !PageError.isShowingOrArriving(webView)
+        guard let page = DialogGuard.address(of: webView), let host = page.host, ["http", "https"].contains(page.scheme ?? ""), !PageError.isShowingOrArriving(webView)
         else { NSSound.beep(); return }
         let site = Domains.site(host)
         webView.window?.makeFirstResponder(webView)
@@ -76,7 +76,7 @@ enum ElementHider {
     /// sits in, as the picker would), kept for the site with the rest of Force Field's hidden elements. `point` is
     /// in the web view's own coordinates.
     static func hide(at point: NSPoint, in webView: WKWebView, into store: HiddenElements) {
-        guard let host = webView.url?.host, ["http", "https"].contains(webView.url?.scheme ?? ""), !PageError.isShowingOrArriving(webView)
+        guard let page = DialogGuard.address(of: webView), let host = page.host, ["http", "https"].contains(page.scheme ?? ""), !PageError.isShowingOrArriving(webView)
         else { NSSound.beep(); return }
         let site = Domains.site(host)
         // The page's own CSS pixels: its zoom and any pinch scale the view's points.

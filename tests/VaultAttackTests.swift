@@ -198,6 +198,7 @@ func registerVaultAttackTests() {
             let lockBefore = try Data(contentsOf: lockFile(folder))
             let fresh = Vault.newRecoveryKey(pin: "8888", password: password)
             expect(fresh != nil, "a new recovery key")
+            expect(Vault.isRecoveryKey(fresh ?? "") && !Vault.isRecoveryKey(recovery) && !Vault.isRecoveryKey(""), "only the new one is known as right")
             Vault.lockNow()
             expect(!Vault.recover(recoveryKey: recovery, pin: "9999", password: password), "the old one stops")
             // The old recovery key and the old lock (a backup) against today's files.
@@ -402,6 +403,20 @@ func registerVaultAttackTests() {
             expect(copies.count == 1, "one copy kept aside")
             expect(Vault.restoreErased(copies[0]), "put back")
             expect(Vault.isSetUp && Vault.unlock(pin: pin, password: password) && PasswordVault.logins().count == 1, "it opens as before")
+            Vault.purgeErasedCopies()
+        }
+    }
+
+    test("Erased with a new-key copy still waiting beside it: put back, it opens with everything in it") {
+        try withVault { folder in
+            expect(PasswordVault.save(host: "bank.example", account: "me", password: "s3cret-Pass"), "saved")
+            let waiting = sealedFile(folder).appendingPathExtension("next")
+            try Data(contentsOf: sealedFile(folder)).write(to: waiting)
+            Vault.eraseEverything()
+            expect(!Vault.isSetUp && !fm.fileExists(atPath: waiting.path), "erased, the waiting copy too")
+            guard let copy = Vault.erasedCopies().first else { return expect(false, "a copy kept aside") }
+            expect(Vault.restoreErased(copy), "put back")
+            expect(Vault.unlock(pin: pin, password: password) && PasswordVault.logins().count == 1, "it opens as before")
             Vault.purgeErasedCopies()
         }
     }

@@ -128,14 +128,15 @@ extension BrowserWindowController {
     /// Safari asks): a page can't fill your Downloads folder by itself. A tab in the background
     /// gets no more than its first.
     func mayDownload(from webView: WKWebView, _ answer: @escaping @MainActor (Bool) -> Void) {
-        let site = webView.url?.host() ?? ""
+        // The page on screen's, not the file's (or a site it's on its way to): the box named that one, and its yes counted.
+        let address = committedURL(webView), site = address?.host() ?? ""
         guard DownloadGate.counts(webView) else { return answer(true) }
         if downloadSites.contains(site) { return answer(true) }
         guard let window, isShowing(webView), window.attachedSheet == nil, !UfolioAlert.isShowing(over: window) else { return answer(false) }
         let alert = UfolioAlert()
         alert.messageText = "Allow more downloads?"
         alert.subtitle = site.isEmpty ? nil : site
-        alert.icon = Favicons.shared.icon(for: webView.url)
+        alert.icon = Favicons.shared.icon(for: address)
         alert.symbol = "arrow.down"
         alert.informativeText = "This page is trying to download another file."
         alert.addButton(withTitle: "Allow")
@@ -170,7 +171,8 @@ extension BrowserWindowController {
         let alert = UfolioAlert()
         let host = frame.securityOrigin.host
         // The page's icon only beside the page's own words: a frame of another site's (an ad) spoke under your bank's icon.
-        alert.icon = frame.isMainFrame || host == webView.url?.host ? Favicons.shared.icon(for: webView.url) : nil
+        let address = DialogGuard.address(of: webView)
+        alert.icon = frame.isMainFrame || host == address?.host ? Favicons.shared.icon(for: address) : nil
         alert.symbol = "text.bubble.fill"
         alert.messageText = !host.isEmpty ? "\(host) says" : frame.isMainFrame ? "This page says" : "A frame on this page says"
         alert.informativeText = String(message.prefix(2_000))   // a page can't fill the screen with text
@@ -321,5 +323,11 @@ enum DialogGuard {
         untrack(alert, for: webView)
     }
 
-    private static func site(of webView: WKWebView) -> String { webView.url?.host() ?? "" }
+    /// The page on screen's address, not one it's on its way to: a page sending itself to your bank spoke under the
+    /// bank's icon, and began its messages again once you'd stopped them.
+    static func address(of webView: WKWebView) -> URL? {
+        BrowserWindowController.owning(webView)?.committedURL(webView) ?? webView.url
+    }
+
+    private static func site(of webView: WKWebView) -> String { address(of: webView)?.host() ?? "" }
 }

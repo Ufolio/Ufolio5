@@ -52,6 +52,8 @@ final class LocationBridge: NSObject, WKScriptMessageHandlerWithReply {
             guard let webView = message.webView,
                   let browser = BrowserWindowController.owning(webView),
                   let frame = origin.address,
+                  // A frame in a page with no address (a pop-up a script wrote) isn't its site asking on its own.
+                  message.frameInfo.isMainFrame || browser.committedURL(webView) != nil,
                   // The page really showing (as the camera's): mid-navigation webView.url is already the next one,
                   // so a request from the page going was shown as the arriving site's.
                   let requester = PermissionRequester.make(frame: frame, top: browser.committedURL(webView)), requester.isSecure,

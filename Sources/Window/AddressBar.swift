@@ -593,7 +593,8 @@ final class SuggestionsController: NSObject, NSTableViewDataSource, NSTableViewD
             return window.tabs.tabs.compactMap { tab in
                 if window === owner && tab.id == owner.tabs.selectedID { return nil }
                 let view = window.webView(for: tab.id)
-                guard let url = view?.url ?? tab.url else { return nil }
+                // The page it shows, not one it's on its way to: a page sending itself to your bank was offered as the bank's tab.
+                guard let url = window.shownURL(view) ?? tab.url else { return nil }
                 return LocalSuggestions.Tab(ref: OpenTabRef(window: number, tab: tab.id), url: url,
                                             title: view?.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title, lastSelected: tab.lastSelected)
             }
@@ -997,6 +998,9 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var isLongLived = false
     /// The page has finished loading ahead (not just started).
     private(set) var isFinished = false
+    /// A page has arrived in the view for `url`, and whether it's now on its way to another one: its address is
+    /// already the next page's then, while the one drawn is still the last.
+    private var committed = false, movingOn = false
     /// The tab whose history the page was given, and the page that tab was showing then: it can only take that tab's
     /// place while the tab is still there.
     private var seededFor: (tab: TabID, item: ObjectIdentifier)?
@@ -1068,7 +1072,7 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         // report ready or failed for the new address.
         seen = webView.load(URLRequest(url: target)).map { [$0] } ?? []
         historyClean = seededFor != nil   // its history is the tab's now, not the earlier page's: nothing to clear
-        isFinished = false
+        isFinished = false; committed = false; movingOn = false
         view = webView; url = target; isLongLived = lifetime > 30
         let work = DispatchWorkItem { [weak self] in self?.discard() }
         expiry = work
@@ -1078,7 +1082,7 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// Head Start has this address loaded (or loading) ahead.
     func holds(_ target: URL) -> Bool {
         guard let view, let url else { return false }
-        return PageRules.same(url, target) || view.url.map { PageRules.same($0, target) } == true
+        return PageRules.same(url, target) || !movingOn && view.url.map { PageRules.same($0, target) } == true
     }
 
     /// The page loaded ahead for this address, for the preview beside the live search results: a small picture of it,
@@ -1090,17 +1094,17 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
         let shot = WKSnapshotConfiguration()
         shot.snapshotWidth = 480
         shot.afterScreenUpdates = false
-        view.takeSnapshot(with: shot) { [weak view] image, _ in
+        view.takeSnapshot(with: shot) { [weak self, weak view] image, _ in
             MainActor.assumeIsolated {
                 // Read without a picture too: a search's answer and results are words, and a page not yet drawn gave
                 // neither.
-                guard let view else { done(nil); return }
+                guard let self, let view else { done(nil); return }
                 view.evaluateJavaScript(PagePeek.script, in: nil, in: .defaultClient) { result in
                     MainActor.assumeIsolated {
                         var peek = PagePeek.read(((try? result.get()) as? String) ?? "")
                         // Moved on to another site since (a "!bang" or "I'm feeling lucky" search, a redirect): that site's
                         // page could dress its own links up as the engine's answer and results, shown under the engine's name.
-                        if view.url?.host?.lowercased() != target.host?.lowercased() { peek.answer = ""; peek.results = [] }
+                        if self.movingOn || view.url?.host?.lowercased() != target.host?.lowercased() { peek.answer = ""; peek.results = [] }
                         peek.picture = image
                         done(peek)
                     }
@@ -1112,7 +1116,11 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     /// The page loaded ahead for this address, handed over to take `tab`'s place (it's no longer Head Start's): loaded
     /// behind that tab's history, or the tab is empty. Nil if it was loaded for another tab, or the tab has moved on.
     func take(_ target: URL, tab id: TabID?, showing current: WKWebView?) -> WKWebView? {
-        guard let view, let url, PageRules.same(url, target) || view.url.map({ PageRules.same($0, target) }) == true else { return nil }
+        // Not one on its way to another page: the tab took that page's address as the one on screen, so a page that sent
+        // itself to "bank.com:81" (a port that never answers) stood there as bank.com, padlock and all. Nor a reused
+        // view still showing the page before.
+        guard let view, let url, !movingOn, committed || !reused,
+              PageRules.same(url, target) || view.url.map({ PageRules.same($0, target) }) == true else { return nil }
         if let seededFor {
             guard seededFor.tab == id, current?.backForwardList.currentItem.map(ObjectIdentifier.init) == seededFor.item else { return nil }
         } else {
@@ -1152,13 +1160,16 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     // back-forward cache, so it neither holds memory nor turns up behind Back if opened. Only
     // the first time: later entries are the new page's own, as in a fresh view.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        guard webView === view, !isStale(navigation), reused, !historyClean else { return }
+        guard webView === view, !isStale(navigation) else { return }
+        committed = true; movingOn = false
+        guard reused, !historyClean else { return }
         let list = webView.backForwardList
         if list.backItem != nil || list.forwardItem != nil { list.perform(Self.clearHistory) }
         historyClean = list.backItem == nil && list.forwardItem == nil
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if webView === view, !isStale(navigation) { movingOn = committed }
         if webView === view, let navigation, !isStale(navigation), !seen.contains(where: { $0 === navigation }) {
             seen.append(navigation)
             isFinished = false   // moving on to another page: not ready until that one has loaded
@@ -1176,6 +1187,9 @@ final class HeadStart: NSObject, WKNavigationDelegate, WKUIDelegate {
     // A page loading ahead stays in its place: no other schemes, downloads, pop-ups or dialogs.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        // A link its script clicks for a new tab: it never opens, and isn't this page going anywhere (the page took the
+        // other site's Force Field rules, or was thrown away for it).
+        guard action.targetFrame != nil else { return decisionHandler(.cancel, preferences) }
         let mainFrame = action.targetFrame?.isMainFrame ?? true
         let scheme = action.request.url?.scheme?.lowercased() ?? ""
         // Nor on to plain http or a look-alike site (a redirect, a script): only the tab itself asks about those, and

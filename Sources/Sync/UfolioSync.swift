@@ -134,8 +134,13 @@ final class UfolioSync: ObservableObject {
             guard note.object as? HistoryStore === HistoryStore.shared else { return }
             Task { @MainActor in await self?.dropClearedHistory() }
         }
+        // Sync on or off: a Clear History dated ahead of the clock is put right as the clock is (see `clearedAt`).
+        _ = HistoryStore.shared.clearedAt
+        clockWatch = NotificationCenter.default.publisher(for: .NSSystemClockDidChange).receive(on: RunLoop.main)
+            .sink { _ in _ = HistoryStore.shared.clearedAt }
     }
     private var clearing: AnyCancellable?
+    private var clockWatch: AnyCancellable?
 
     /// Clear History with Sync, or its history, switched off: no round comes to take the pages out of this Mac's own
     /// records, and every one of them stayed in sync-state.json. (Switched on, the next round does it.)
@@ -156,10 +161,6 @@ final class UfolioSync: ObservableObject {
         for _ in 0..<100 where running { try? await Task.sleep(nanoseconds: 100_000_000) }
     }
 
-    /// Before this version was made: the Mac's clock has lost its place (a flat battery starts it years back). Every date
-    /// in the records then looks to be in the future and is thrown out, and all of history went with them.
-    private static var clockIsLost: Bool { Date().timeIntervalSince1970 < 1_796_083_200 }   // 1 December 2026
-
     // MARK: On and off
 
     /// At launch: carries on if sync is on.
@@ -174,7 +175,7 @@ final class UfolioSync: ObservableObject {
 
     /// Reads this Mac's own records once, off the main thread. Rounds wait for it.
     private func loadMine() async {
-        if mineLoaded || Self.clockIsLost { return }   // (reading them puts their dates right by the clock)
+        if mineLoaded || HistoryStore.clockIsLost { return }   // (reading them puts their dates right by the clock)
         let task: Task<Void, Never>
         if let mineLoad { task = mineLoad } else {
             let url = mineFile
@@ -186,7 +187,7 @@ final class UfolioSync: ObservableObject {
                 if !self.mineLoaded {
                     switch saved {
                     case .found(let file):
-                        self.mine = file.repairingDates()
+                        self.mine = file.repairingDates(own: true)
                         self.mineLoaded = true
                         self.restoreLostBookmarks()
                     case .none, .damaged: self.mine = SyncFile(); self.mineLoaded = true   // a damaged file is kept aside
@@ -387,7 +388,8 @@ final class UfolioSync: ObservableObject {
         guard isOn else { return }
         guard Live.isOn("sync") else { status = .paused; return }   // PushQuick can pause Sync if it misbehaves
         guard let folder = Self.folder else { status = .needsICloud; return }
-        guard !Self.clockIsLost else {
+        // Every date in the records would look to be in the future and be thrown out, and all of history went with them.
+        guard !HistoryStore.clockIsLost else {
             status = .failed("This Mac’s date is wrong, so Sync is waiting. Set it in System Settings › General › Date & Time.")
             return
         }
@@ -486,18 +488,21 @@ final class UfolioSync: ObservableObject {
             let settingsBefore = syncs(.settings) ? settingsNow() : nil
             var here = take()
             let merged = await Task.detached(priority: .utility) { [mine] in
-                var file = mine
+                // Changes made here while the clock ran ahead, once it's put right: left ahead, your other Macs took none of them.
+                var file = mine.repairingDates(own: true)
                 Self.collect(here, into: &file, joining: joining)
                 let ownMarks = file   // this Mac's bookmarks before the other Macs' join them
                 SyncEngine.merge(others, into: &file, kinds: kinds)
                 var wanted = here.history != nil && file.history != nil ? SyncEngine.history(from: file, now: Date()) : nil
                 // Compared here, off the main thread: already what's here means nothing to put in place.
                 if let current = here.history?.entries, wanted == current { wanted = nil }
-                return (file: file, history: wanted, ownMarks: ownMarks)
+                // Bookmarks too: thousands of them worked out on the main thread held the window up at every round.
+                let marks = here.bookmarks.map { SyncEngine.bookmarks(from: file, current: $0) }
+                return (file: file, history: wanted, marks: marks, ownMarks: ownMarks)
             }.value
             guard round == generation, isOn else { return }
             mine = merged.file
-            let put = applyHere(history: merged.history, ifStill: here.history?.version, bookmarksStill: here.bookmarks, settingsStill: settingsBefore)
+            let put = applyHere(history: merged.history, ifStill: here.history?.version, bookmarks: merged.marks, bookmarksStill: here.bookmarks, settingsStill: settingsBefore)
             // Settings not put in place (switched off as this round ran): the other Macs' values aren't here, so
             // this Mac's old ones would count as changes to them once settings sync again.
             if !put.settings { mine.settings = merged.ownMarks.settings }
@@ -712,7 +717,7 @@ final class UfolioSync: ObservableObject {
     /// changed while Sync was working (a page you visited or a bookmark you added meanwhile is
     /// never lost: the next round has it). Says whether bookmarks and settings were put in place.
     private func applyHere(history wanted: [String: HistoryEntry]?, ifStill before: Int?,
-                           bookmarksStill marksBefore: [Bookmark]? = nil, settingsStill settingsBefore: [String]? = nil) -> (bookmarks: Bool, settings: Bool) {
+                           bookmarks wantedMarks: [Bookmark]?, bookmarksStill marksBefore: [Bookmark]?, settingsStill settingsBefore: [String]?) -> (bookmarks: Bool, settings: Bool) {
         applying = true
         defer { DispatchQueue.main.async { self.applying = false } }
         var marksPut = false, settingsPut = false
@@ -723,7 +728,7 @@ final class UfolioSync: ObservableObject {
             if marksBefore.map({ store.items != $0 }) ?? store.isUsable {
                 localChanged = true   // changed meanwhile: next round
             } else {
-                let wanted = SyncEngine.bookmarks(from: mine, current: store.items)
+                let wanted = wantedMarks ?? SyncEngine.bookmarks(from: mine, current: store.items)   // (none taken: a damaged file)
                 if wanted != store.items { store.replaceFromSync(wanted) }
                 marksPut = true
             }

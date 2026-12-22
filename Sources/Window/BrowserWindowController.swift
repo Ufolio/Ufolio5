@@ -67,8 +67,18 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// A sleeping tab sent somewhere else (Back to Pinned Page): its kept history would have woken it on the old page.
     func dropSleptHistory(of id: TabID) { sleptHistory[id] = nil }
 
-    /// A tab's Back and Forward history: its page's, or the one kept while it sleeps.
-    func history(of id: TabID) -> Any? { webView(for: id)?.interactionState ?? sleptHistory[id] }
+    /// A tab's Back and Forward history: its page's, or the one kept while it sleeps. None for a page that never arrived
+    /// (its process ended first, or it was stopped): loaded from an empty history, the tab woke, or was copied, blank.
+    func history(of id: TabID) -> Any? {
+        guard let webView = webView(for: id) else { return sleptHistory[id] }
+        return webView.isLoading || webView.backForwardList.currentItem != nil ? webView.interactionState : nil
+    }
+    /// How far down a tab is, from what its page says (`y`): one still on its way to its old place (loading, or showing
+    /// an error) is at its top, and that place was lost when it slept again or was thrown.
+    func keptPlace(_ id: TabID, _ y: Double) -> Double {
+        guard y <= 0, let waiting = pendingScroll[id], waiting.url == tab(id)?.url else { return y }
+        return waiting.y
+    }
     /// Gives a tab moved here (Merge All Windows) the history it had: at once if its page is open, else when it wakes.
     func takeHistory(_ history: Any?, for id: TabID) {
         guard let history else { return }
@@ -80,6 +90,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// The click (or key) that last opened a link in a new tab with ⌘ or the middle button: each opens one.
     private var clickUsedForNewTab: TimeInterval = -1   // (BrowserWindow.lastInput: the Mac's running time)
     private var pagePrefsSignature = ""
+    private var shownFullAddress: Bool?
     /// Compact Mode: the strip along the top that brings the chrome back, whether it's showing,
     /// and the check that puts it away once the pointer has gone.
     var compactEdge: NSView?
@@ -638,7 +649,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
                 continue
             }
             let url = webView.url
-            let history = webView.interactionState   // Back and Forward come along (a plain reload lost them)
+            let history = self.history(of: id)   // Back and Forward come along (a plain reload lost them)
             let hadKeyboard = window?.firstResponder.map { ($0 as? NSView)?.isDescendant(of: webView) == true } ?? false
             // Let go as any page is: a camera or microphone question it had left waiting would
             // otherwise be asked of the new page (forgetWebView also starts it with Force Field up).
@@ -815,9 +826,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             // very click that chose it.
             if wasAsleep { refreshTabUI(id) }
         }
-        if let other = tabs.shownSplit?.partner(of: id) { wake(other) }   // never asleep while on screen
+        let other = tabs.shownSplit?.partner(of: id)
+        let wokenBeside = other.flatMap { container.webView(for: $0) == nil ? $0 : nil }
+        if let wokenBeside { wake(wokenBeside) }   // never asleep while on screen
         showPages()
         coverWhileWaking(id)
+        // Split View's other side too: never covered, it still counted as covered, and scrolling it as it loaded was undone.
+        if let wokenBeside { coverWhileWaking(wokenBeside) }
         reloadTabBar()
         // Shown a moment later, and only if this tab is still the one in front (switching straight on showed it over the next).
         // Split View's other side too: it's on screen, and stayed blank until clicked.
@@ -854,7 +869,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             self.container.showStandIn(image, for: id)
             // However the page fares, the picture never stays long.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak page] in
-                MainActor.assumeIsolated { if let self, let page { self.uncover(id, page) } }
+                MainActor.assumeIsolated {
+                    guard let self, let page, self.underStandIn[id] == ObjectIdentifier(page) else { return }
+                    self.uncover(id, page)
+                    // Still loading: it's the page itself you scroll from here (see didCommit).
+                    if self.pendingScroll[id] != nil { page.evaluateJavaScript(Self.noteMoves, in: nil, in: .defaultClient) { _ in } }
+                }
             }
         }
     }
@@ -1956,6 +1976,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     /// Settings that apply to open pages too (Privacy & Security, Advanced), applied only when one of them changed (any
     /// setting written anywhere calls this, and going through hundreds of tabs each time would stutter).
     func applyPagePreferences() {
+        // Show full website address, from Settings or Sync: open windows kept the old address until the page or tab changed.
+        let full = Prefs.bool(Prefs.showFullAddress)
+        if let shown = shownFullAddress, shown != full { refreshChrome() }
+        shownFullAddress = full
         let signature = [Prefs.fraudWarning, Prefs.tabHighlightsLinks, Prefs.blockPopups, Prefs.developerFeatures, Prefs.showWebsiteColor]
             .map { Prefs.bool($0) ? "1" : "0" }.joined() + "\(Prefs.double(Prefs.minimumFontSize))|\(Prefs.double(Prefs.defaultZoom))" + PerformanceMode.current.rawValue
         guard signature != pagePrefsSignature else { return }
@@ -2173,9 +2197,10 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
             guard let webView = container.webView(for: id) else { continue }
             webView.evaluateJavaScript(Self.sleepCheck, in: nil, in: .defaultClient) { [weak self] result in
                 MainActor.assumeIsolated {
-                    let answer = (try? result.get()) as? [Any]
-                    guard let self, self.tabs.index(of: id) != nil else { return }
-                    if (answer?.last as? Bool) == true { self.sleepDeclined[id] = Date(); return }
+                    // No answer (its process ended, or its window closed, while it was asked): left alone, not closed unasked.
+                    guard let self, case .success(let value) = result, let answer = value as? [Any],
+                          self.tabs.index(of: id) != nil else { return }
+                    if (answer.last as? Bool) == true { self.sleepDeclined[id] = Date(); return }
                     // Still unseen: you may have gone to it while its page answered.
                     guard id != self.floatingTab, self.tabs.unseenTabs(now: Date(), after: after).contains(id) else { return }
                     self.closeTabs([id])
@@ -2217,8 +2242,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate {
     private func putToSleep(_ id: TabID, scrollY: Double) -> Bool {
         guard !tabs.isOnScreen(id), floatingTab != id, container.webView(for: id) != nil,
               tabs.tabs.first(where: { $0.id == id })?.capture.isLive != true else { return false }
-        tabs.update(id) { $0.scrollY = scrollY }
-        sleptHistory[id] = container.webView(for: id)?.interactionState   // Back and Forward, kept for waking
+        let place = keptPlace(id, scrollY)
+        tabs.update(id) { $0.scrollY = place }
+        sleptHistory[id] = history(of: id)   // Back and Forward, kept for waking
         tabs.markSuspended([id])
         forgetWebView(id)
         refreshTabUI(id)   // it dims at once, not at the next tab switch
@@ -2562,7 +2588,7 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         let alert = UfolioAlert()
         alert.messageText = "Open “\(name)”?"
         // Who really asked: a frame inside the page (an ad, say) was named as the page you're on.
-        let page = webView.url?.host ?? "This page"
+        let page = committedURL(webView)?.host ?? "This page"   // the one on screen, not one it's on its way to
         let asker = frame.isMainFrame ? page : frame.securityOrigin.host.isEmpty ? "Something on \(page)" : frame.securityOrigin.host
         alert.informativeText = "\(asker) wants to open \(name)."
         alert.icon = NSWorkspace.shared.icon(forFile: app.path)
@@ -2815,11 +2841,14 @@ extension BrowserWindowController: WKNavigationDelegate, WKUIDelegate {
         if madeForceFieldCard?.isOpen == true, webView === selectedWebView { prepareForceField() }
     }
 
-    /// Notes you scrolling the page, by wheel or key (see didCommit), in Ufolio's own script world. Not a click or a key
-    /// like Shift: accepting a cookie banner while the page loaded lost the tab its place.
+    /// Notes you scrolling the page, by wheel or key, or typing in it (see didCommit), in Ufolio's own script world. Not a
+    /// click or a key like Shift: accepting a cookie banner while the page loaded lost the tab its place.
     private static let noteMoves = """
         ['wheel', 'keydown'].forEach(type => addEventListener(type, e => {
-          if (e.isTrusted && !e.metaKey && (type === 'wheel' || [' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key))) window.__ufolioMoved = true;
+          if (!e.isTrusted || e.metaKey) return;
+          const t = e.composedPath()[0];
+          const typing = type === 'keydown' && !!t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName));
+          if (type === 'wheel' || typing || [' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key)) window.__ufolioMoved = true;
         }, { capture: true, passive: true })); true
         """
 
@@ -2975,7 +3004,7 @@ extension BrowserWindowController {
             // Off for the whole site the card names ("bbc.co.uk · Off for this site"): it was kept for the subdomain
             // only, so the site's other pages stayed blocked. On again from any of its pages clears it.
             ContentBlocker.shared.setShields(up, for: up ? host : Domains.site(host), privately: self.isPrivate)
-            self.webView(for: id)?.reload()
+            self.reloadTab(id)
         }, onSiteChange: { [weak self] in self?.siteShieldsChanged(id) }, onSettings: { [weak self] in
             self?.forceFieldCard.close()
             SettingsWindow.show(.forceField)

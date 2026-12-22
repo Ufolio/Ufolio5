@@ -46,18 +46,29 @@ struct SyncFile: Codable {
             t = (t - Date.timeIntervalBetween1970AndReferenceDate) / 1000
             steps += 1
         }
-        return t > now.timeIntervalSince1970 + clockSkew || !t.isFinite ? beginning : Date(timeIntervalSince1970: t)
+        if t > now.timeIntervalSince1970 + clockSkew || !t.isFinite { return beginning }
+        // Nothing to put right: the very same date. Made again from seconds since 1970 it lost its last bit, so history
+        // never quite matched what was here, and all of it was put in place again after nearly every round.
+        return steps == 0 ? date : Date(timeIntervalSince1970: t)
+    }
+
+    /// As `repaired`, for something done on this Mac: made while its clock ran ahead, it counts as made now. Counted as
+    /// older than anything, a page visited then went from History, a bookmark changed then went back to how your other
+    /// Macs had it, and one deleted then came back. (One the old launch bug moved comes back as 2001 or later.)
+    static func repairedOwn(_ date: Date, now: Date) -> Date {
+        let fixed = repaired(date, now: now)
+        return date > now && fixed < Date(timeIntervalSinceReferenceDate: 0) ? now : fixed
     }
 
     /// This file with any time from the old launch bug brought back, and none in the future
-    /// (see `repaired`).
-    func repairingDates(now: Date = Date()) -> SyncFile {
-        func fix(_ d: Date) -> Date { Self.repaired(d, now: now) }
+    /// (see `repaired`). `own`: this Mac's own records (see `repairedOwn`).
+    func repairingDates(now: Date = Date(), own: Bool = false) -> SyncFile {
+        func fix(_ d: Date) -> Date { own ? Self.repairedOwn(d, now: now) : Self.repaired(d, now: now) }
         var file = self
         // When it last synced is only shown, so a time ahead of the clock just reads as now.
         file.updated = updated.map { let d = fix($0); return d == Self.beginning ? min($0, now) : d }
         file.bookmarkOrderModified = bookmarkOrderModified.map(fix)
-        file.historyCleared = historyCleared.map(fix)
+        file.historyCleared = historyCleared.map { Self.repaired($0, now: now) }   // this Mac's own is dated afresh by HistoryStore
         file.bookmarks = bookmarks?.mapValues { var r = $0; r.modified = fix(r.modified); return r }
         file.history = history?.mapValues { var r = $0; r.last = fix(r.last); r.deleted = r.deleted.map(fix); r.restored = r.restored.map(fix); return r }
         file.settings = settings?.mapValues { var r = $0; r.modified = fix(r.modified); return r }
@@ -237,15 +248,15 @@ enum SyncEngine {
         if let ahead = mine.historyCleared, ahead > soon { mine.historyCleared = nil }
         if let cleared = clearedAt, cleared <= soon, cleared > (mine.historyCleared ?? .distantPast) {
             mine.historyCleared = cleared
-            records = records.filter { $0.value.deleted != nil || $0.value.changed > cleared }
+            records = records.filter { $0.value.changed > cleared }   // (removals before it too: see the end of `merge`)
         }
         for (id, entry) in local {
-            // One visited while this Mac's clock ran ahead counts as visited now: repaired to 1970 it was older than History
-            // keeps, and the page went from here too. (One the old launch bug moved comes back as 2001 or later.)
-            let fixed = SyncFile.repaired(entry.lastVisit, now: now)
-            let last = entry.lastVisit > now && fixed < Date(timeIntervalSinceReferenceDate: 0) ? now : fixed
+            let last = SyncFile.repairedOwn(entry.lastVisit, now: now)
             if let r = records[id], r.deleted == nil, r.last == last, r.title == entry.title, r.visits == entry.visits { continue }
-            let back = [restorations[id], records[id]?.restored].compactMap { $0 }.max()
+            // Undo counts from after the removal it undoes: that can be dated a little ahead (after a visit on a Mac with a
+            // fast clock), and the page put back went again at the next round.
+            let undone = restorations[id].map { after(records[id]?.deleted, now: $0) }
+            let back = [undone, records[id]?.restored].compactMap { $0 }.max()
             if let r = records[id], let gone = r.deleted, max(last, back ?? .distantPast) <= gone { continue }   // removed elsewhere since
             records[id] = .init(url: entry.url, title: entry.title, visits: entry.visits, last: last, deleted: nil, restored: back)
         }
@@ -347,7 +358,9 @@ enum SyncEngine {
         }
         if let cleared = mine.historyCleared, let records = mine.history {
             // Put back with Undo since counts as a visit since: by its last visit alone, the next round took it away again.
-            mine.history = records.filter { $0.value.deleted != nil || $0.value.changed > cleared }
+            // Pages removed before the clear go too: it covers them, and their addresses and titles stayed in Sync's
+            // records for up to 90 days after Clear History.
+            mine.history = records.filter { $0.value.changed > cleared }
         }
     }
 
@@ -356,12 +369,12 @@ enum SyncEngine {
     static func bookmarks(from mine: SyncFile, current: [Bookmark]) -> [Bookmark] {
         let live = (mine.bookmarks ?? [:]).filter { $0.value.deleted != true }
         let keys = ordered(live.mapValues(\.modified), order: mine.bookmarkOrder)
-        let ids = Dictionary(current.map { (BookmarkStore.key($0.url), $0.id) }, uniquingKeysWith: { a, _ in a })
+        let keyed = current.map { (key: BookmarkStore.key($0.url), mark: $0) }   // each worked out once
+        let ids = Dictionary(keyed.map { ($0.key, $0.mark.id) }, uniquingKeysWith: { a, _ in a })
         // Sync keeps one record per page; your other bookmarks of the same page (in another folder, say) stay here,
         // each after the synced one, rather than being dropped by the next round.
         var seen = Set<String>(), extras: [String: [Bookmark]] = [:]
-        for bookmark in current {
-            let key = BookmarkStore.key(bookmark.url)
+        for (key, bookmark) in keyed {
             if !seen.insert(key).inserted, live[key] != nil { extras[key, default: []].append(bookmark) }
         }
         return keys.flatMap { key -> [Bookmark] in

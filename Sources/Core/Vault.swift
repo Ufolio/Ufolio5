@@ -535,6 +535,13 @@ enum Vault {
         return true
     }
 
+    /// Whether this is The Vault's recovery key now: recovery can also fail with the right one (a full disk, a document
+    /// that can't be read just now).
+    static func isRecoveryKey(_ text: String) -> Bool {
+        guard let bytes = VaultCrypto.parseRecoveryKey(text), let saved = readLock() else { return false }
+        return VaultCrypto.open(saved, recovery: bytes) != nil
+    }
+
     /// What changing your codes gave: a recovery key to write down if the old one had to go with the old key (a Vault set
     /// up before new keys came in, or one whose lock had been tampered with).
     struct ChangedCodes { let newRecoveryKey: String? }
@@ -768,7 +775,8 @@ enum Vault {
         guard (try? fm.createDirectory(at: aside, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return }
         // The lock last: a crash part way leaves the lock in place, so The Vault still opens rather than looking set up
         // with no lock (and the copy holding it, never listed, destroyed a week later).
-        for url in [documentsFolder, sealedFile, lockFile] where fm.fileExists(atPath: url.path) {
+        // (And contents under a new key still waiting to take their place: left out, the copy could never be opened.)
+        for url in [documentsFolder, nextFile(sealedFile), sealedFile, lockFile] where fm.fileExists(atPath: url.path) {
             try? fm.moveItem(at: url, to: aside.appendingPathComponent(url.lastPathComponent))
         }
         lastErasedCopy = aside
@@ -798,11 +806,10 @@ enum Vault {
     static func restoreErased(_ copy: URL) -> Bool {
         let fm = FileManager.default
         lock.lock(); defer { lock.unlock() }
-        // Not with passwords saved the old way since erasing (they'd be hidden, left with their key beside them).
         // Passwords saved the older way since erasing stay where they are and are moved in at the next unlock.
         guard !isSetUp, copy.lastPathComponent.hasPrefix(erasedPrefix), isRealFolder(copy) else { return false }
         var moved: [URL] = []
-        for url in [documentsFolder, sealedFile, lockFile] {   // the lock last: until it's there, nothing is set up
+        for url in [documentsFolder, nextFile(sealedFile), sealedFile, lockFile] {   // the lock last: until it's there, nothing is set up
             let kept = copy.appendingPathComponent(url.lastPathComponent)
             guard fm.fileExists(atPath: kept.path) else { continue }
             guard (try? fm.moveItem(at: kept, to: url)) != nil else {
@@ -819,6 +826,8 @@ enum Vault {
         // What was read the older way while it was erased isn't The Vault's: kept, it was given back as its contents.
         cache = nil
         lastHosts = []
+        // As setting up does: tabs already open get the passkey script now there's a Vault again. (Not in tests.)
+        if usesKeychain { DispatchQueue.main.async { ContentBlocker.shared.refresh() } }
         return isSetUp
     }
 

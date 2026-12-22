@@ -260,13 +260,17 @@ final class HistoryStore: ObservableObject {
             ? Dictionary(uniqueKeysWithValues: value.sorted { $0.value > $1.value }.prefix(5_000).map { ($0.key, $0.value) }) : value
         UserDefaults.standard.set(trimmed.isEmpty ? nil : trimmed, forKey: key)
     }
+    /// Before this version was made: the Mac's clock has lost its place (a flat battery starts it years back).
+    static var clockIsLost: Bool { Date().timeIntervalSince1970 < 1_796_083_200 }   // 1 December 2026
+    /// Also read as Ufolio opens and as the clock is changed (UfolioSync), for the date to be put right there and then:
+    /// with Sync off it was put right only once Sync was turned on, and took every page visited until then, on all your Macs.
     private(set) var clearedAt: Date? {
         get {
             guard syncs, let at = UserDefaults.standard.object(forKey: clearedKey) as? Date else { return nil }
             // Cleared while the clock ran ahead, and it's since been put right: dated now, once, and kept. Left ahead, Sync
             // took away every page visited since, over and over, until that time came.
             let now = Date()
-            guard at > now.addingTimeInterval(5 * 60) else { return at }
+            guard at > now.addingTimeInterval(5 * 60), !Self.clockIsLost else { return at }
             UserDefaults.standard.set(now, forKey: clearedKey)
             return now
         }

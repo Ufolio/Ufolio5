@@ -336,7 +336,7 @@ extension BrowserWindowController {
 
     /// File › Share…: the system's picker, under the address field.
     @objc func sharePage(_ sender: Any?) {
-        guard let url = selectedWebView?.url, ["http", "https"].contains(url.scheme ?? ""), let page = selectedWebView else { NSSound.beep(); return }
+        guard let url = shownURL(selectedWebView), ["http", "https"].contains(url.scheme ?? ""), let page = selectedWebView else { NSSound.beep(); return }
         // From the top of the page when the field is out of sight (Compact Mode with the toolbar tucked away, or the
         // sidebar shut): a picker can't hang from a view that isn't on screen.
         guard addressField.window == nil || addressField.isHiddenOrHasHiddenAncestor else {
