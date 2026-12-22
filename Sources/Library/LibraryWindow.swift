@@ -1454,7 +1454,7 @@ private struct HistoryList: View {
                 model.changeBookmarks("Delete Bookmark", undo: undo) { model.bookmarkStore.remove(ids: [mark.id]) }
             }
         }
-        .padding(.horizontal, LibraryLayout.edge)
+        .padding(LibraryLayout.row)
         .padding(.bottom, 14))
         if let day = model.days.first(where: { $0.id == pickedDay }) ?? model.days.first {
             still(DayPicker(days: model.days, shown: day) { picked in
@@ -1464,7 +1464,7 @@ private struct HistoryList: View {
                 model.span = .all
                 model.place = .history
             }
-            .padding(.horizontal, LibraryLayout.edge)
+            .padding(LibraryLayout.row)
             .padding(.bottom, 10))
             timeline(day.rows)
         } else if !model.sortingHistory {
@@ -1475,7 +1475,7 @@ private struct HistoryList: View {
 
     @ViewBuilder private var allRows: some View {
         if !overview && model.searchIsEmpty && model.span == .all {
-            still(GlanceCards(glance: model.glance, profile: model.space.id).padding(.horizontal, LibraryLayout.edge))
+            still(GlanceCards(glance: model.glance, profile: model.space.id).padding(LibraryLayout.row))
         }
         if overview && !model.bookmarks.isEmpty {
             still(HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -1483,7 +1483,7 @@ private struct HistoryList: View {
                 Text(model.bookmarks.count.formatted()).font(.system(size: 12.5)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, LibraryLayout.edge).padding(.bottom, 10))
+            .padding(LibraryLayout.row).padding(.bottom, 10))
             let first = model.bookmarks.first?.id, last = model.bookmarks.last?.id
             ForEach(model.bookmarks) { mark in
                 bare(FoundBookmark(mark: mark, first: mark.id == first, last: mark.id == last,
@@ -1500,12 +1500,12 @@ private struct HistoryList: View {
                         ForEach(group.entries) { entry in
                             pageRow(entry)
                                 .listRowSeparator(.hidden)
-                                .listRowBackground(Group { if model.historySelection.contains(entry.id) { PickedRow().padding(.horizontal, LibraryLayout.edge - 8) } })
+                                .listRowBackground(Group { if model.historySelection.contains(entry.id) { PickedRow().padding(.horizontal, 12) } })
                         }
                     } label: {
                         siteRow(group)
                     }
-                    .padding(.horizontal, LibraryLayout.edge - 8)
+                    .padding(.leading, 6).padding(.trailing, 5)
                     .listRowSeparator(.hidden)
                 }
             } else {

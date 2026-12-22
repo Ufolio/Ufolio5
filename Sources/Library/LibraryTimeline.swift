@@ -6,6 +6,8 @@ import SwiftUI
 /// Where things sit across the window's right side, so the heading, the favourites and the timeline line up.
 enum LibraryLayout {
     static let edge: CGFloat = 20
+    /// The same inside a list, which keeps 8 points of its own on the left and 9 on the right.
+    static let row = EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 11)
     static let time: CGFloat = 58
     static let dot: CGFloat = 26
 }
@@ -18,7 +20,7 @@ struct TimelineRow: View {
     var body: some View {
         switch row {
         case .day(let title, let pages):
-            DayHeading(title: title, pages: pages).padding(.horizontal, LibraryLayout.edge).padding(.top, 8).padding(.bottom, 10)
+            DayHeading(title: title, pages: pages).padding(LibraryLayout.row).padding(.top, 8).padding(.bottom, 10)
         case .sitting(let sitting, let last):
             HStack(spacing: 0) {
                 Text(sitting.latest.formatted(date: .omitted, time: .shortened))
@@ -40,7 +42,7 @@ struct TimelineRow: View {
                 .background { CardSlice(top: true, bottom: false) }
             }
             .frame(height: 40)
-            .padding(.horizontal, LibraryLayout.edge)
+            .padding(LibraryLayout.row)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
         case .page(let entry, let end, let last):
@@ -55,14 +57,14 @@ struct TimelineRow: View {
                     .background { CardSlice(top: false, bottom: end) }
             }
             .frame(height: end ? 50 : 44)
-            .padding(.horizontal, LibraryLayout.edge)
+            .padding(LibraryLayout.row)
         case .gap(_, let last):
             HStack(spacing: 0) {
                 ZStack { if !last { TimelineLine() } }.frame(width: LibraryLayout.dot).padding(.leading, LibraryLayout.time)
                 Spacer(minLength: 0)
             }
             .frame(height: last ? 16 : 12)
-            .padding(.horizontal, LibraryLayout.edge)
+            .padding(LibraryLayout.row)
             .accessibilityHidden(true)
         }
     }
@@ -77,7 +79,6 @@ struct DayHeading: View {
             Text(pages == 1 ? "1 page" : "\(pages.formatted()) pages").font(.system(size: 12.5)).foregroundStyle(.secondary)
         }
         .lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -183,7 +184,7 @@ struct FoundBookmark: View {
                     CardSlice(top: first, bottom: last)
                 }
             }
-            .padding(.horizontal, LibraryLayout.edge)
+            .padding(LibraryLayout.row)
     }
 }
 
@@ -257,7 +258,8 @@ struct DayPicker: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            DayHeading(title: shown.title, pages: shown.entries.count).layoutPriority(1)
+            DayHeading(title: shown.title, pages: shown.entries.count).fixedSize()
+            Spacer(minLength: 0)
             HStack(spacing: 4) {
                 ViewThatFits(in: .horizontal) {
                     ForEach([4, 3, 2], id: \.self) { n in
